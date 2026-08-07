@@ -158,7 +158,7 @@ public class TestEncryptingFileIO {
   }
 
   @Test
-  public void bulkDecryptRoutesFilesByKeyMetadata() {
+  public void bulkInputFilesRoutesFilesByKeyMetadata() {
     EncryptionManager em = mock(EncryptionManager.class);
     FileIO io = mock(FileIO.class);
 
@@ -176,7 +176,7 @@ public class TestEncryptingFileIO {
     when(em.decrypt(captor.capture())).thenReturn(List.of(decryptedInputFile));
 
     Map<String, InputFile> result =
-        EncryptingFileIO.combine(io, em).bulkDecrypt(List.of(plaintextFile, encryptedFile));
+        EncryptingFileIO.combine(io, em).bulkInputFiles(List.of(plaintextFile, encryptedFile));
 
     assertThat(result)
         .containsEntry("s3://bucket/plaintext.parquet", plaintextInputFile)
@@ -194,7 +194,7 @@ public class TestEncryptingFileIO {
   }
 
   @Test
-  public void bulkDecryptSkipsEncryptionManagerWhenAllFilesArePlaintext() {
+  public void bulkInputFilesSkipsEncryptionManagerWhenAllFilesArePlaintext() {
     EncryptionManager em = mock(EncryptionManager.class);
     FileIO io = mock(FileIO.class);
 
@@ -202,7 +202,7 @@ public class TestEncryptingFileIO {
     InputFile plaintextInputFile = mockInputFile(io, plaintextFile);
 
     Map<String, InputFile> result =
-        EncryptingFileIO.combine(io, em).bulkDecrypt(List.of(plaintextFile));
+        EncryptingFileIO.combine(io, em).bulkInputFiles(List.of(plaintextFile));
 
     assertThat(result)
         .containsExactly(Map.entry("s3://bucket/plaintext.parquet", plaintextInputFile));

@@ -26,9 +26,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.ContentFile;
-import org.apache.iceberg.DataFile;
-import org.apache.iceberg.DeleteFile;
-import org.apache.iceberg.ManifestFile;
+import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.ManifestListFile;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.DelegateFileIO;
@@ -68,11 +66,20 @@ public class EncryptingFileIO implements FileIO, Serializable {
     this.em = em;
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #bulkInputFiles(Iterable)}
+   *     instead.
+   */
+  @Deprecated
   public Map<String, InputFile> bulkDecrypt(Iterable<? extends ContentFile<?>> files) {
+    return bulkInputFiles(files);
+  }
+
+  public Map<String, InputFile> bulkInputFiles(Iterable<? extends EncryptedFile> files) {
     ImmutableMap.Builder<String, InputFile> builder = ImmutableMap.builder();
 
     List<EncryptedInputFile> encryptedFiles = Lists.newArrayList();
-    for (ContentFile<?> file : files) {
+    for (EncryptedFile file : files) {
       if (file.keyMetadata() != null) {
         encryptedFiles.add(wrap(file));
       } else {
@@ -104,29 +111,11 @@ public class EncryptingFileIO implements FileIO, Serializable {
   }
 
   @Override
-  public InputFile newInputFile(DataFile file) {
-    return newInputFile((ContentFile<?>) file);
-  }
-
-  @Override
-  public InputFile newInputFile(DeleteFile file) {
-    return newInputFile((ContentFile<?>) file);
-  }
-
-  private InputFile newInputFile(ContentFile<?> file) {
+  public InputFile newInputFile(EncryptedFile file) {
     if (file.keyMetadata() != null) {
       return newDecryptingInputFile(file.location(), file.fileSizeInBytes(), file.keyMetadata());
     } else {
       return newInputFile(file.location(), file.fileSizeInBytes());
-    }
-  }
-
-  @Override
-  public InputFile newInputFile(ManifestFile manifest) {
-    if (manifest.keyMetadata() != null) {
-      return newDecryptingInputFile(manifest.path(), manifest.length(), manifest.keyMetadata());
-    } else {
-      return newInputFile(manifest.path(), manifest.length());
     }
   }
 
@@ -181,7 +170,7 @@ public class EncryptingFileIO implements FileIO, Serializable {
     }
   }
 
-  private SimpleEncryptedInputFile wrap(ContentFile<?> file) {
+  private SimpleEncryptedInputFile wrap(EncryptedFile file) {
     InputFile encryptedInputFile = io.newInputFile(file.location(), file.fileSizeInBytes());
     return new SimpleEncryptedInputFile(encryptedInputFile, toKeyMetadata(file.keyMetadata()));
   }

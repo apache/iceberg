@@ -28,10 +28,10 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.MockFileScanTask;
@@ -83,7 +83,7 @@ class TestInputFilesDecryptor {
     this.dataInputFile = Mockito.mock(InputFile.class);
     this.deleteInputFile = Mockito.mock(InputFile.class);
     this.encryptingIO = Mockito.mock(EncryptingFileIO.class);
-    Mockito.when(encryptingIO.bulkDecrypt(any()))
+    Mockito.when(encryptingIO.bulkInputFiles(any()))
         .thenReturn(
             ImmutableMap.of(
                 DATA_FILE.location(), dataInputFile,
@@ -100,7 +100,7 @@ class TestInputFilesDecryptor {
   }
 
   @Test
-  void inputFilesResolvedByBulkDecrypt() {
+  void inputFilesResolvedByBulkInputFiles() {
     InputFilesDecryptor decryptor =
         InputFilesDecryptor.fromTasks(
             ImmutableList.of(new MockFileScanTask(DATA_FILE, new DeleteFile[] {DELETE_FILE})),
@@ -109,7 +109,7 @@ class TestInputFilesDecryptor {
     assertThat(decryptor.getInputFile(DATA_FILE.location())).isSameAs(dataInputFile);
     assertThat(decryptor.getInputFile(DELETE_FILE.location())).isSameAs(deleteInputFile);
 
-    Mockito.verify(encryptingIO, Mockito.times(1)).bulkDecrypt(any());
+    Mockito.verify(encryptingIO, Mockito.times(1)).bulkInputFiles(any());
   }
 
   @Test
@@ -135,15 +135,15 @@ class TestInputFilesDecryptor {
     decryptor.getInputFile(DATA_FILE.location());
 
     @SuppressWarnings("unchecked")
-    ArgumentCaptor<Iterable<ContentFile<?>>> captor = ArgumentCaptor.forClass(Iterable.class);
-    Mockito.verify(encryptingIO).bulkDecrypt(captor.capture());
+    ArgumentCaptor<Iterable<EncryptedFile>> captor = ArgumentCaptor.forClass(Iterable.class);
+    Mockito.verify(encryptingIO).bulkInputFiles(captor.capture());
     assertThat(captor.getValue())
         .containsExactlyInAnyOrder(DATA_FILE, OTHER_DATA_FILE, DELETE_FILE);
   }
 
   @Test
   void resolvesInputFilesOnceWhenAccessedConcurrently() throws Exception {
-    Mockito.when(encryptingIO.bulkDecrypt(any()))
+    Mockito.when(encryptingIO.bulkInputFiles(any()))
         .thenAnswer(
             invocation -> {
               Thread.sleep(50);
@@ -175,6 +175,6 @@ class TestInputFilesDecryptor {
       pool.shutdownNow();
     }
 
-    Mockito.verify(encryptingIO, Mockito.times(1)).bulkDecrypt(any());
+    Mockito.verify(encryptingIO, Mockito.times(1)).bulkInputFiles(any());
   }
 }
