@@ -39,6 +39,7 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Predicate;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -72,6 +73,9 @@ class ManifestListProducer implements ProducerActions {
   private final Map<Integer, DataFileSet> newDataFilesBySpec = Maps.newHashMap();
   private final List<DeleteFile> v2Deletes = Lists.newArrayList();
   private final Map<String, List<DeleteFile>> dvsByReferencedFile = Maps.newLinkedHashMap();
+  private final List<DeleteFile> droppedRemovals = Lists.newArrayList();
+  private Map<String, DeleteFile> concurrentDVsByReferencedFile = ImmutableMap.of();
+  private final List<String> mergedDVFileLocations = Lists.newArrayList();
   private final List<ManifestFile> appendManifests = Lists.newArrayList();
   private final List<ManifestFile> rewrittenAppendManifests = Lists.newArrayList();
 
@@ -521,6 +525,8 @@ class ManifestListProducer implements ProducerActions {
     }
 
     if (cachedNewDeleteManifests.isEmpty()) {
+      // merged DV files from an earlier attempt are not referenced by the new manifests
+      deleteMergedDVFiles();
       List<DeleteFile> mergedDVs = mergeDVs();
       Map<Integer, List<DeleteFile>> newDeleteFilesBySpec =
           Streams.stream(Iterables.concat(mergedDVs, DeleteFileSet.of(v2Deletes)))
@@ -541,14 +547,24 @@ class ManifestListProducer implements ProducerActions {
   }
 
   private List<DeleteFile> mergeDVs() {
+    boolean requiresMerge = !concurrentDVsByReferencedFile.isEmpty();
     for (Map.Entry<String, List<DeleteFile>> entry : dvsByReferencedFile.entrySet()) {
       if (entry.getValue().size() > 1) {
+        requiresMerge = true;
         LOG.warn(
             "Merging {} duplicate DVs for data file {} in table {}.",
             entry.getValue().size(),
             entry.getKey(),
             tableName);
       }
+    }
+
+    Map<String, List<DeleteFile>> dvsToMerge = Maps.newLinkedHashMap(dvsByReferencedFile);
+    for (Map.Entry<String, DeleteFile> entry : concurrentDVsByReferencedFile.entrySet()) {
+      List<DeleteFile> dvs = Lists.newArrayList(dvsByReferencedFile.get(entry.getKey()));
+      // the null data sequence number matches this operation's pending DVs, as merging requires
+      dvs.add(Delegates.pendingDeleteFile(entry.getValue(), null));
+      dvsToMerge.put(entry.getKey(), dvs);
     }
 
     String dvOutputLocation =
@@ -558,12 +574,65 @@ class ManifestListProducer implements ProducerActions {
                     String.format(
                         "merged-dvs-%s-%s", snapshotId, dvMergeAttempt.incrementAndGet())));
 
-    return DVUtil.mergeAndWriteDVsIfRequired(
-        dvsByReferencedFile,
-        dvOutputLocation,
-        ops.io(),
-        ops.current().specsById(),
-        ThreadPools.getDeleteWorkerPool());
+    List<DeleteFile> mergedDVs =
+        DVUtil.mergeAndWriteDVsIfRequired(
+            dvsToMerge,
+            dvOutputLocation,
+            ops.io(),
+            ops.current().specsById(),
+            ThreadPools.getDeleteWorkerPool());
+
+    if (requiresMerge) {
+      mergedDVFileLocations.add(ops.io().newOutputFile(dvOutputLocation).location());
+    }
+
+    return mergedDVs;
+  }
+
+  void deleteMergedDVFiles() {
+    for (String mergedDVFileLocation : mergedDVFileLocations) {
+      deleteFunc.accept(mergedDVFileLocation);
+    }
+
+    mergedDVFileLocations.clear();
+  }
+
+  void mergeConcurrentDVs(List<DeleteFile> concurrentDVs) {
+    Map<String, DeleteFile> newestDVByReferencedFile = Maps.newHashMap();
+    for (DeleteFile dv : concurrentDVs) {
+      newestDVByReferencedFile.merge(
+          dv.referencedDataFile(),
+          dv,
+          (dv1, dv2) -> dv1.dataSequenceNumber() >= dv2.dataSequenceNumber() ? dv1 : dv2);
+    }
+
+    if (DeleteFileSet.of(newestDVByReferencedFile.values())
+        .equals(DeleteFileSet.of(concurrentDVsByReferencedFile.values()))) {
+      return;
+    }
+
+    if (!newestDVByReferencedFile.isEmpty()) {
+      LOG.info(
+          "Merging {} concurrently added DVs into the new DVs in table {}",
+          newestDVByReferencedFile.size(),
+          tableName);
+    }
+
+    // restore the removals requested by this operation before applying the new concurrent DVs
+    concurrentDVsByReferencedFile.values().forEach(deleteFilterManager::dropDelete);
+    droppedRemovals.forEach(deleteFilterManager::delete);
+    droppedRemovals.clear();
+
+    for (DeleteFile file : deleteFilterManager.filesToBeDeleted()) {
+      if (newestDVByReferencedFile.containsKey(file.referencedDataFile())) {
+        droppedRemovals.add(file);
+      }
+    }
+
+    droppedRemovals.forEach(deleteFilterManager::dropDelete);
+    newestDVByReferencedFile.values().forEach(deleteFilterManager::delete);
+    this.concurrentDVsByReferencedFile = newestDVByReferencedFile;
+    this.hasNewDeleteFiles = true;
   }
 
   private ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {

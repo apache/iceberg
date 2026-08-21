@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -464,17 +465,31 @@ class CommitValidator {
     }
   }
 
+  void assertNoNewDVsFor(Set<String> referencedDataFiles) {
+    newDVsFor(referencedDataFiles, false);
+  }
+
   /**
-   * Validates that no deletion vectors have been concurrently added for the referenced data files
-   * since the starting snapshot.
+   * Finds deletion vectors that delete operations have concurrently added for the referenced data
+   * files since the starting snapshot.
    *
    * @param referencedDataFiles data files referenced by this operation's deletion vectors
+   * @return concurrently added deletion vectors that can be merged into this operation's
+   * @throws ValidationException if another kind of operation added a deletion vector for a
+   *     referenced data file, or if data files were added along with a mergeable deletion vector
    */
-  void assertNoNewDVsFor(Set<String> referencedDataFiles) {
+  List<DeleteFile> mergeableNewDVsFor(Set<String> referencedDataFiles) {
+    List<DeleteFile> concurrentDVs = newDVsFor(referencedDataFiles, true);
+    assertNoAddedDataFilesForMerge(concurrentDVs);
+    return concurrentDVs;
+  }
+
+  private List<DeleteFile> newDVsFor(
+      Set<String> referencedDataFiles, boolean canMergeConcurrentDVs) {
     requireParentSet();
     // skip if there is no current table state or this operation doesn't add new DVs
     if (parent == null || referencedDataFiles.isEmpty()) {
-      return;
+      return ImmutableList.of();
     }
 
     requireNoV4ConcurrentCommit();
@@ -490,15 +505,61 @@ class CommitValidator {
             filterManifestsByPartition(conflictDetectionFilter, addedDeleteManifests),
             ManifestFile::hasAddedFiles);
 
+    List<DeleteFile> concurrentDVs = Collections.synchronizedList(Lists.newArrayList());
+
+    // only DVs added by delete operations can be merged
+    Set<Long> mergeableSnapshotIds;
+    if (canMergeConcurrentDVs) {
+      mergeableSnapshotIds =
+          newSnapshotIds.stream()
+              .filter(id -> DataOperations.DELETE.equals(base.snapshot(id).operation()))
+              .collect(Collectors.toSet());
+    } else {
+      mergeableSnapshotIds = ImmutableSet.of();
+    }
+
     Tasks.foreach(matchingManifests)
         .stopOnFailure()
         .throwFailureWhenFinished()
         .executeWith(workerPool)
-        .run(manifest -> checkManifestForAddedDVs(manifest, newSnapshotIds, referencedDataFiles));
+        .run(
+            manifest ->
+                checkManifestForAddedDVs(
+                    manifest,
+                    newSnapshotIds,
+                    referencedDataFiles,
+                    mergeableSnapshotIds,
+                    concurrentDVs));
+
+    return concurrentDVs;
+  }
+
+  // rows deleted by a merged DV may have been copied into concurrently added data files
+  private void assertNoAddedDataFilesForMerge(List<DeleteFile> concurrentDVs) {
+    if (concurrentDVs.isEmpty()) {
+      return;
+    }
+
+    try (CloseableIterable<ManifestEntry<DataFile>> addedDataFiles = addedDataFiles()) {
+      CloseableIterator<ManifestEntry<DataFile>> addedDataFilesIterator = addedDataFiles.iterator();
+      if (addedDataFilesIterator.hasNext()) {
+        throw new ValidationException(
+            "Cannot merge concurrently added DV for %s: data files were added concurrently, e.g. %s",
+            concurrentDVs.get(0).referencedDataFile(),
+            addedDataFilesIterator.next().file().location());
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(
+          String.format("Failed to validate no appends matching %s", conflictDetectionFilter), e);
+    }
   }
 
   private void checkManifestForAddedDVs(
-      ManifestFile manifest, Set<Long> newSnapshotIds, Set<String> referencedDataFiles) {
+      ManifestFile manifest,
+      Set<Long> newSnapshotIds,
+      Set<String> referencedDataFiles,
+      Set<Long> mergeableSnapshotIds,
+      List<DeleteFile> concurrentDVs) {
     try (CloseableIterable<ManifestEntry<DeleteFile>> entries =
         ManifestFiles.readDeleteManifest(manifest, io, base.specsById())
             .filterRows(conflictDetectionFilter)
@@ -507,12 +568,15 @@ class CommitValidator {
 
       for (ManifestEntry<DeleteFile> entry : entries) {
         DeleteFile file = entry.file();
-        if (newSnapshotIds.contains(entry.snapshotId()) && ContentFileUtil.isDV(file)) {
+        if (newSnapshotIds.contains(entry.snapshotId())
+            && ContentFileUtil.isDV(file)
+            && referencedDataFiles.contains(file.referencedDataFile())) {
           ValidationException.check(
-              !referencedDataFiles.contains(file.referencedDataFile()),
+              mergeableSnapshotIds.contains(entry.snapshotId()),
               "Found concurrently added DV for %s: %s",
               file.referencedDataFile(),
               ContentFileUtil.dvDesc(file));
+          concurrentDVs.add(file.copy());
         }
       }
     } catch (IOException e) {
