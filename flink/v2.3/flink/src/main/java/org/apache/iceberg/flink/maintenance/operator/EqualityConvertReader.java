@@ -82,6 +82,8 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
   // representation (e.g. days for DATE, micros for TIMESTAMP).
   private transient InternalRecordWrapper keyWrapper;
   private transient EncryptingFileIO encryptingIO;
+  private transient EqualityKeyReader keyReader;
+  private transient DeletionVectorHelper deletionVectorHelper;
 
   public EqualityConvertReader(
       TableLoader tableLoader, Set<Integer> eqFieldIds, boolean stagingOnTargetBranch) {
@@ -110,6 +112,8 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     fieldSerializer = new StructLikeSerializer();
     keyWrapper = new InternalRecordWrapper(keySchema.asStruct());
     encryptingIO = EncryptingFileIO.combine(table.io(), table.encryption());
+    keyReader = new EqualityKeyReader(encryptingIO, table.schema(), eqFieldIds);
+    deletionVectorHelper = new DeletionVectorHelper(table);
   }
 
   @Override
@@ -158,11 +162,10 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     PositionDeleteIndex existingDeletes = loadExistingDVs(task, file.location(), decryptor);
 
     int specId = file.specId();
-    StructLike partition = file.partition();
     // Use the planner-serialized task spec, not the reader's table, which is loaded once and may
     // lack specs added after startup.
     Types.StructType partitionType = task.spec().partitionType();
-    byte[] partitionBytes = fieldSerializer.encodePartition(partition, partitionType);
+    byte[] partitionBytes = keyReader.encodePartition(file.partition(), partitionType);
 
     InputFile input = decryptor.getInputFile(file.location());
     ReadBuilder<Record, Schema> builder =
