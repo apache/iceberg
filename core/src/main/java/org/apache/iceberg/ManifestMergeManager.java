@@ -19,6 +19,7 @@
 package org.apache.iceberg;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Array;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -30,6 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.exceptions.RuntimeIOException;
+import org.apache.iceberg.inmemory.InMemoryInputFile;
+import org.apache.iceberg.io.IOUtil;
+import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.ListMultimap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -40,6 +45,8 @@ import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.Tasks;
 
 abstract class ManifestMergeManager<F extends ContentFile<F>> {
+  private static final long MAX_PREFETCH_BYTES = 8 * 1024 * 1024;
+
   private final long targetSizeBytes;
   private final int minCountToMerge;
   private final boolean mergeEnabled;
@@ -70,11 +77,10 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
 
   protected abstract ManifestWriter<F> newManifestWriter(PartitionSpec spec);
 
-  protected abstract ManifestReader<F> newManifestReader(ManifestFile manifest);
+  protected abstract InputFile newInputFile(ManifestFile manifest);
 
-  protected ManifestReader<F> newManifestReader(ManifestFile manifest, boolean isCommitted) {
-    return newManifestReader(manifest);
-  }
+  protected abstract ManifestReader<F> newManifestReader(
+      ManifestFile manifest, InputFile file, boolean isCommitted);
 
   Iterable<ManifestFile> mergeManifests(Iterable<ManifestFile> manifests) {
     Iterator<ManifestFile> manifestIter = manifests.iterator();
@@ -144,6 +150,7 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
     // merged the next time.
     ListPacker<ManifestFile> packer = new ListPacker<>(targetSizeBytes, 1, false);
     List<List<ManifestFile>> bins = packer.packEnd(group, ManifestFile::length);
+    Map<String, InputFile> prefetched = prefetch(first, bins);
 
     // process bins in parallel, but put results in the order of the bins into an array to preserve
     // the order of manifests and contents. preserving the order helps avoid random deletes when
@@ -161,30 +168,84 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
               List<ManifestFile> outputManifests = Lists.newArrayList();
               binResults[index] = outputManifests;
 
-              if (bin.size() == 1) {
-                // no need to rewrite
-                outputManifests.add(bin.get(0));
-                return;
-              }
-
-              // if the bin has the first manifest (the new data files or an appended manifest file)
-              // then only merge it
-              // if the number of manifests is above the minimum count. this is applied only to bins
-              // with an in-memory
-              // manifest so that large manifests don't prevent merging older groups.
-              if (bin.contains(first) && bin.size() < minCountToMerge) {
+              if (shouldMerge(first, bin)) {
+                // merge the bin into a single manifest
+                outputManifests.add(createManifest(specId, bin, prefetched));
+              } else {
                 // not enough to merge, add all manifest files to the output list
                 outputManifests.addAll(bin);
-              } else {
-                // merge the bin into a single manifest
-                outputManifests.add(createManifest(specId, bin));
               }
             });
 
     return Iterables.concat(binResults);
   }
 
-  private ManifestFile createManifest(int specId, List<ManifestFile> bin) {
+  private boolean shouldMerge(ManifestFile first, List<ManifestFile> bin) {
+    if (bin.size() == 1) {
+      // no need to rewrite
+      return false;
+    }
+
+    // if the bin has the first manifest (the new data files or an appended manifest file) then only
+    // merge it if the number of manifests is above the minimum count. this is applied only to bins
+    // with an in-memory manifest so that large manifests don't prevent merging older groups.
+    return !bin.contains(first) || bin.size() >= minCountToMerge;
+  }
+
+  // reads the smallest manifests of the bins to merge into memory, up to MAX_PREFETCH_BYTES
+  private Map<String, InputFile> prefetch(ManifestFile first, List<List<ManifestFile>> bins) {
+    List<ManifestFile> candidates = Lists.newArrayList();
+    for (List<ManifestFile> bin : bins) {
+      if (shouldMerge(first, bin) && !mergedManifests.containsKey(bin)) {
+        candidates.addAll(bin);
+      }
+    }
+
+    candidates.sort(Comparator.comparingLong(ManifestFile::length));
+    List<ManifestFile> manifests = Lists.newArrayList();
+    long remainingBytes = Math.min(targetSizeBytes, MAX_PREFETCH_BYTES);
+    for (ManifestFile manifest : candidates) {
+      if (manifest.length() > remainingBytes) {
+        break;
+      }
+
+      remainingBytes -= manifest.length();
+      manifests.add(manifest);
+    }
+
+    Map<String, InputFile> prefetched = Maps.newConcurrentMap();
+    Tasks.foreach(manifests)
+        .stopOnFailure()
+        .throwFailureWhenFinished()
+        .executeWith(workerPoolSupplier.get())
+        .run(manifest -> prefetched.put(manifest.path(), readFully(manifest)));
+
+    return prefetched;
+  }
+
+  private InputFile readFully(ManifestFile manifest) {
+    InputFile file = newInputFile(manifest);
+    byte[] content = new byte[Math.toIntExact(file.getLength())];
+    try (SeekableInputStream stream = file.newStream()) {
+      IOUtil.readFully(stream, content, 0, content.length);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read manifest: " + manifest.path(), e);
+    }
+
+    return new InMemoryInputFile(manifest.path(), content);
+  }
+
+  private InputFile inputFile(ManifestFile manifest, Map<String, InputFile> prefetched) {
+    InputFile file = prefetched.remove(manifest.path());
+    if (file != null) {
+      return file;
+    }
+
+    return newInputFile(manifest);
+  }
+
+  private ManifestFile createManifest(
+      int specId, List<ManifestFile> bin, Map<String, InputFile> prefetched) {
     // if this merge was already rewritten, use the existing file.
     // if the new files are in this merge, then the ManifestFile for the new files has changed and
     // will be a cache miss.
@@ -198,7 +259,8 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
       for (ManifestFile manifest : bin) {
         boolean isCommitted =
             manifest.snapshotId() != null && snapshotId() != manifest.snapshotId();
-        try (ManifestReader<F> reader = newManifestReader(manifest, isCommitted)) {
+        InputFile file = inputFile(manifest, prefetched);
+        try (ManifestReader<F> reader = newManifestReader(manifest, file, isCommitted)) {
           for (ManifestEntry<F> entry : reader.entries()) {
             if (entry.status() == Status.DELETED) {
               // suppress deletes from previous snapshots. only files deleted by this snapshot
