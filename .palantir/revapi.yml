@@ -1041,6 +1041,19 @@ acceptedBreaks:
         \ removal in 1.12.0"
   "1.12.0":
     org.apache.iceberg:iceberg-core:
+      - code: "java.element.noLongerDeprecated"
+        old: "method org.apache.iceberg.rest.RESTTableOperations org.apache.iceberg.rest.RESTSessionCatalog::newTableOps(org.apache.iceberg.rest.RESTClient,\
+        \ java.lang.String, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, org.apache.iceberg.io.FileIO, org.apache.iceberg.TableMetadata,\
+        \ java.util.Set<org.apache.iceberg.rest.Endpoint>)"
+        new: "method org.apache.iceberg.rest.RESTTableOperations org.apache.iceberg.rest.RESTSessionCatalog::newTableOps(org.apache.iceberg.rest.RESTClient,\
+        \ java.lang.String, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, org.apache.iceberg.io.FileIO, org.apache.iceberg.TableMetadata,\
+        \ java.lang.String, java.util.Set<org.apache.iceberg.rest.Endpoint>, java.util.Map<java.lang.String,\
+        \ java.lang.String>)"
+        justification: "Removing deprecations for 1.13.0"
       - code: "java.field.removedWithConstant"
         old: "field org.apache.iceberg.rest.RESTCatalogProperties.SIGNER_ENDPOINT"
         justification: "Removing deprecations for 1.13.0"
@@ -1072,6 +1085,19 @@ acceptedBreaks:
         \ java.lang.String, java.lang.String, java.lang.String, java.util.Map<java.lang.String,\
         \ java.lang.Long>) throws java.io.IOException"
         justification: "Add sequence number overload for RewriteTablePath copy plan"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method org.apache.iceberg.rest.RESTTableOperations org.apache.iceberg.rest.RESTSessionCatalog::newTableOps(org.apache.iceberg.rest.RESTClient,\
+        \ java.lang.String, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, org.apache.iceberg.io.FileIO, org.apache.iceberg.TableMetadata,\
+        \ java.util.Set<org.apache.iceberg.rest.Endpoint>)"
+        new: "method org.apache.iceberg.rest.RESTTableOperations org.apache.iceberg.rest.RESTSessionCatalog::newTableOps(org.apache.iceberg.rest.RESTClient,\
+        \ java.lang.String, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, java.util.function.Supplier<java.util.Map<java.lang.String,\
+        \ java.lang.String>>, org.apache.iceberg.io.FileIO, org.apache.iceberg.TableMetadata,\
+        \ java.lang.String, java.util.Set<org.apache.iceberg.rest.Endpoint>, java.util.Map<java.lang.String,\
+        \ java.lang.String>)"
+        justification: "Removing deprecations for 1.13.0"
       - code: "java.method.numberOfParametersChanged"
         old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
         \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
