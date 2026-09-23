@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import java.util.List;
 import java.util.Set;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -164,6 +165,8 @@ class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements 
       validateNoNewDeletesForDataFiles(
           base, startingSnapshotId, replacedDataFiles, dataFileSequenceNumber, parent);
     }
+
+    validateAddedDVs(base, startingSnapshotId, Expressions.alwaysTrue(), parent);
   }
 
   private void validateReplacedAndAddedFiles() {
