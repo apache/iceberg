@@ -34,7 +34,7 @@ public class NameMappingWithAvroSchema extends AvroWithTypeByStructureVisitor<Ma
     List<MappedField> fields = Lists.newArrayListWithExpectedSize(fieldResults.size());
 
     for (int i = 0; i < fieldResults.size(); i += 1) {
-      Types.NestedField field = struct.asStructType().fields().get(i);
+      Types.NestedField field = AvroSchemaUtil.asStructType(struct).fields().get(i);
       MappedFields result = fieldResults.get(i);
       fields.add(MappedField.of(field.fieldId(), field.name(), result));
     }

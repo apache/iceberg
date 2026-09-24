@@ -231,6 +231,14 @@ public class AvroSchemaUtil {
         && valueField.schema().getType() == Schema.Type.BYTES;
   }
 
+  static Types.StructType asStructType(Type type) {
+    if (type.isFileType()) {
+      return type.asFileType().asStruct();
+    }
+
+    return type.asStructType();
+  }
+
   static Schema createMap(int keyId, Schema keySchema, int valueId, Schema valueSchema) {
     String keyValueName = "k" + keyId + "_v" + valueId;
 

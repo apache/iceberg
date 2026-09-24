@@ -55,7 +55,7 @@ public class AvroWithTypeByStructureVisitor<T> extends AvroWithPartnerByStructur
 
   @Override
   protected Pair<String, Type> fieldNameAndType(Type structType, int pos) {
-    Types.NestedField field = structType.asStructType().fields().get(pos);
+    Types.NestedField field = AvroSchemaUtil.asStructType(structType).fields().get(pos);
     return Pair.of(field.name(), field.type());
   }
 

@@ -112,7 +112,7 @@ public class GenericAvroReader<T>
         return ValueReaders.skipStruct(fieldResults);
       }
 
-      Types.StructType expected = partner.asStructType();
+      Types.StructType expected = AvroSchemaUtil.asStructType(partner);
       List<Pair<Integer, ValueReader<?>>> readPlan =
           ValueReaders.buildReadPlan(expected, record, fieldResults, idToConstant);
 

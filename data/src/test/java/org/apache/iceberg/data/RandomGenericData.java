@@ -126,6 +126,11 @@ public class RandomGenericData {
 
       return rec;
     }
+
+    @Override
+    public Object file(Types.FileType file, Iterable<Object> fieldResults) {
+      return struct(file.asStruct(), fieldResults);
+    }
   }
 
   private static class DictionaryEncodedGenerator extends RandomRecordGenerator {

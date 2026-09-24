@@ -35,7 +35,8 @@ public abstract class AvroSchemaWithTypeVisitor<T> {
   public static <T> T visit(Type iType, Schema schema, AvroSchemaWithTypeVisitor<T> visitor) {
     switch (schema.getType()) {
       case RECORD:
-        return visitRecord(iType != null ? iType.asStructType() : null, schema, visitor);
+        return visitRecord(
+            iType != null ? AvroSchemaUtil.asStructType(iType) : null, schema, visitor);
 
       case UNION:
         return visitUnion(iType, schema, visitor);

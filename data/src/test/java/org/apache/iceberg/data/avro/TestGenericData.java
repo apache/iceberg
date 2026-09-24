@@ -105,4 +105,9 @@ public class TestGenericData extends DataTestBase {
   protected boolean supportsGeospatial() {
     return true;
   }
+
+  @Override
+  protected boolean supportsFile() {
+    return true;
+  }
 }
