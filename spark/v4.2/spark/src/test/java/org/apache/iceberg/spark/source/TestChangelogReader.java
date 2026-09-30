@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.spark.source;
 
+import static org.apache.iceberg.TableProperties.FORMAT_VERSION;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +27,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogOperation;
 import org.apache.iceberg.ChangelogScanTask;
@@ -42,7 +44,6 @@ import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.io.CloseableIterable;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.types.Types;
@@ -51,13 +52,27 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestChangelogReader extends TestBase {
+  private static final TableIdentifier TABLE_IDENT = TableIdentifier.of("default", "test");
   private static final Schema SCHEMA =
       new Schema(
           required(1, "id", Types.IntegerType.get()), optional(2, "data", Types.StringType.get()));
   private static final PartitionSpec SPEC =
       PartitionSpec.builderFor(SCHEMA).bucket("data", 16).build();
+
+  public static Object[][] parameters() {
+    return new Object[][] {{2}, {3}};
+  }
+
+  @Parameter(0)
+  private int formatVersion;
+
   private final List<Record> records1 = Lists.newArrayList();
   private final List<Record> records2 = Lists.newArrayList();
 
@@ -69,7 +84,9 @@ public class TestChangelogReader extends TestBase {
 
   @BeforeEach
   public void before() throws IOException {
-    table = catalog.createTable(TableIdentifier.of("default", "test"), SCHEMA, SPEC);
+    table =
+        catalog.createTable(
+            TABLE_IDENT, SCHEMA, SPEC, Map.of(FORMAT_VERSION, String.valueOf(formatVersion)));
     // create some data
     GenericRecord record = GenericRecord.create(table.schema());
     records1.add(record.copy("id", 29, "data", "a"));
@@ -88,7 +105,9 @@ public class TestChangelogReader extends TestBase {
 
   @AfterEach
   public void after() {
-    catalog.dropTable(TableIdentifier.of("default", "test"));
+    records1.clear();
+    records2.clear();
+    catalog.dropTable(TABLE_IDENT);
   }
 
   @Test
@@ -157,10 +176,7 @@ public class TestChangelogReader extends TestBase {
     table.newAppend().appendFile(dataFile2).commit();
     long snapshotId2 = table.currentSnapshot().snapshotId();
 
-    table
-        .newRewrite()
-        .rewriteFiles(ImmutableSet.of(dataFile1), ImmutableSet.of(dataFile2))
-        .commit();
+    table.newRewrite().deleteFile(dataFile1).addFile(dataFile2).commit();
 
     // the rewrite operation should generate no Changelog rows
     CloseableIterable<ScanTaskGroup<ChangelogScanTask>> taskGroups =
