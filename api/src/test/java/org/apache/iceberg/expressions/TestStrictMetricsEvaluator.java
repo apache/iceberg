@@ -43,10 +43,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers.Row;
 import org.apache.iceberg.TestHelpers.TestDataFile;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.IntegerType;
@@ -919,5 +921,56 @@ public class TestStrictMetricsEvaluator {
     boolean shouldRead =
         new StrictMetricsEvaluator(SCHEMA, startsWith("struct.nested_string_col", "a")).eval(FILE);
     assertThat(shouldRead).as("Should not match: nested column is not supported").isFalse();
+  }
+
+  @Test
+  public void equalityDeleteIgnoresNonKeyColumnStats() {
+    DataFile file = equalityDeleteFile(ImmutableList.of(1));
+
+    assertThat(new StrictMetricsEvaluator(SCHEMA, greaterThan("required", "aaa")).eval(file))
+        .as("Stats of a column outside the equality fields must not prove a match")
+        .isFalse();
+  }
+
+  @Test
+  public void equalityDeleteKeyColumnStatsMatch() {
+    DataFile file = equalityDeleteFile(ImmutableList.of(1));
+
+    assertThat(new StrictMetricsEvaluator(SCHEMA, greaterThan("id", 5)).eval(file))
+        .as("Stats of an equality field must still prove a match")
+        .isTrue();
+  }
+
+  @Test
+  public void equalityDeleteWithoutFieldIdsDoesNotMatch() {
+    DataFile file = equalityDeleteFile(ImmutableList.of());
+
+    assertThat(new StrictMetricsEvaluator(SCHEMA, greaterThan("id", 5)).eval(file))
+        .as("Equality delete without equality field IDs must not be proven to match")
+        .isFalse();
+  }
+
+  private static DataFile equalityDeleteFile(List<Integer> equalityFieldIds) {
+    return new TestDataFile(
+        "eq-delete.parquet",
+        Row.of(),
+        10,
+        ImmutableMap.of(1, 10L, 3, 10L),
+        ImmutableMap.of(1, 0L, 3, 0L),
+        null,
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), 10), 3, toByteBuffer(StringType.get(), "bbb")),
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), 20), 3, toByteBuffer(StringType.get(), "eee"))) {
+      @Override
+      public FileContent content() {
+        return FileContent.EQUALITY_DELETES;
+      }
+
+      @Override
+      public List<Integer> equalityFieldIds() {
+        return equalityFieldIds;
+      }
+    };
   }
 }
