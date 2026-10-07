@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import org.apache.iceberg.exceptions.CommitFailedException;
@@ -575,5 +576,58 @@ public class TestSnapshotProducer extends TestBase {
             Streams.stream(retryTable.snapshots())
                 .map(snapshot -> new File(snapshot.manifestListLocation()).getName())
                 .toArray(String[]::new));
+  }
+
+  @Test
+  public void committedSnapshotFilesSurviveFailedCommitCleanup() {
+    // Simulates a catalog that applies a commit but reports it as failed, followed by a retry
+    // that fails validation because the snapshot is already on the table. The failure-path
+    // cleanup must not delete the manifest list or manifests of the committed snapshot.
+    String tableName = "apply-but-report-failure";
+    AtomicLong appliedSnapshotId = new AtomicLong(-1L);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          private boolean firstCommit = true;
+
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (base != null && firstCommit) {
+              firstCommit = false;
+              appliedSnapshotId.set(current().currentSnapshot().snapshotId());
+              throw new CommitFailedException("Injected apply-but-report-failure");
+            }
+          }
+        };
+    TestTables.TestTable commitTable =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+
+    SnapshotUpdate<?> append =
+        commitTable
+            .newAppend()
+            .appendFile(FILE_A)
+            .validateWith(
+                baseSnapshots ->
+                    Streams.stream(baseSnapshots)
+                        .mapToLong(Snapshot::snapshotId)
+                        .noneMatch(id -> id == appliedSnapshotId.get()));
+
+    assertThatThrownBy(append::commit).isInstanceOf(ValidationException.class);
+
+    Snapshot committed = commitTable.currentSnapshot();
+    assertThat(committed).isNotNull();
+    assertThat(committed.snapshotId()).isEqualTo(appliedSnapshotId.get());
+
+    assertThat(commitTable.io().newInputFile(committed.manifestListLocation()).exists())
+        .as("Manifest list of the committed snapshot must not be deleted")
+        .isTrue();
+    assertThat(committed.allManifests(commitTable.io()))
+        .isNotEmpty()
+        .allSatisfy(
+            manifest ->
+                assertThat(commitTable.io().newInputFile(manifest.path()).exists())
+                    .as("Manifest of the committed snapshot must not be deleted")
+                    .isTrue());
   }
 }
