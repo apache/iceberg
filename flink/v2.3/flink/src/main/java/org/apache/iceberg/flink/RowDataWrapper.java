@@ -44,6 +44,13 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
 
+/**
+ * Wraps Flink {@link RowData} as an Iceberg {@link StructLike}.
+ *
+ * <p>{@link #wrap(RowData)} reuses this instance, and nested structs, lists and maps are views of
+ * the wrapped data rather than copies. They are only valid until the next {@link #wrap(RowData)}
+ * call or until the {@link RowData} is reused, so copy them to keep them.
+ */
 public class RowDataWrapper implements StructLike {
 
   private final LogicalType[] types;
