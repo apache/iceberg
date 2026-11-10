@@ -194,6 +194,53 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @Test
+  void readStreamAfterPartitionSpecRevert() throws Exception {
+    appendAcrossPartitionSpecRevert();
+    appendData(Lists.newArrayList(new SimpleRecord(4, "four")));
+
+    StreamingQuery query = startStream();
+
+    assertThat(rowsAvailable(query))
+        .containsExactlyInAnyOrder(
+            new SimpleRecord(1, "one"),
+            new SimpleRecord(2, "two"),
+            new SimpleRecord(3, "three"),
+            new SimpleRecord(4, "four"));
+  }
+
+  @Test
+  void readStreamEndingAtPartitionSpecRevert() throws Exception {
+    appendAcrossPartitionSpecRevert();
+
+    Map<String, String> options = Maps.newHashMap();
+    options.put(SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED, async.toString());
+    if (async) {
+      options.put(SparkReadOptions.STREAMING_SNAPSHOT_POLLING_INTERVAL_MS, "1");
+    }
+
+    StreamingQuery query =
+        spark
+            .readStream()
+            .options(options)
+            .format("iceberg")
+            .load(tableName)
+            .writeStream()
+            .format("memory")
+            .queryName(MEMORY_TABLE)
+            .trigger(Trigger.AvailableNow())
+            .start();
+
+    assertThat(query.awaitTermination(60000)).isTrue();
+    assertThat(
+            spark
+                .sql("select * from " + MEMORY_TABLE)
+                .as(Encoders.bean(SimpleRecord.class))
+                .collectAsList())
+        .containsExactlyInAnyOrder(
+            new SimpleRecord(1, "one"), new SimpleRecord(2, "two"), new SimpleRecord(3, "three"));
+  }
+
+  @Test
   public void testReadStreamWithMaxFiles1() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
 
@@ -1274,6 +1321,17 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     for (List<SimpleRecord> l : data) {
       appendData(l);
     }
+  }
+
+  private void appendAcrossPartitionSpecRevert() {
+    table.updateSpec().addField("data").commit();
+    sql("REFRESH TABLE %s", tableName);
+    appendData(Lists.newArrayList(new SimpleRecord(1, "one")));
+    appendData(Lists.newArrayList(new SimpleRecord(2, "two")));
+    table.refresh();
+    table.updateSpec().removeField("data").commit();
+    sql("REFRESH TABLE %s", tableName);
+    appendData(Lists.newArrayList(new SimpleRecord(3, "three")));
   }
 
   private void appendData(List<SimpleRecord> data) {
