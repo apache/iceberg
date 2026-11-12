@@ -31,6 +31,8 @@ import com.nimbusds.jwt.PlainJWT;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.auth.OAuth2Util.AuthSession;
@@ -154,15 +156,36 @@ public class TestOAuth2Util {
   }
 
   @Test
-  void fromTokenResponseOpaqueTokenDoesNotInheritParentExpiry() {
+  void fromTokenResponseOpaqueTokenUsesExpiresIn() {
     AuthSession parent = parentSession(7200);
     OAuthTokenResponse response = childTokenResponse("opaque-access-token", 600);
+    long startTimeMillis = 1_000_000L;
+
+    AuthSession child =
+        AuthSession.fromTokenResponse(null, null, response, startTimeMillis, parent);
+
+    assertThat(child.expiresAtMillis())
+        .as(
+            "Child session with opaque token should expire at start + expires_in, "
+                + "not inherit parent's expiresAtMillis")
+        .isEqualTo(startTimeMillis + TimeUnit.SECONDS.toMillis(600));
+  }
+
+  @Test
+  void fromTokenResponseOpaqueTokenWithoutExpiresInHasNoExpiry() {
+    AuthSession parent = parentSession(7200);
+    OAuthTokenResponse response =
+        OAuthTokenResponse.builder()
+            .withToken("opaque-access-token")
+            .withTokenType(BEARER)
+            .withIssuedTokenType(OAuth2Properties.ACCESS_TOKEN_TYPE)
+            .build();
 
     AuthSession child =
         AuthSession.fromTokenResponse(null, null, response, System.currentTimeMillis(), parent);
 
     assertThat(child.expiresAtMillis())
-        .as("Child session with opaque token should not inherit parent's expiresAtMillis")
+        .as("Without exp claim or expires_in the expiry is unknown")
         .isNull();
   }
 
@@ -203,6 +226,44 @@ public class TestOAuth2Util {
       assertThat(session.expiresAtMillis())
           .as("After refresh, session should use the refreshed token's exp")
           .isEqualTo(TimeUnit.SECONDS.toMillis(500));
+    }
+  }
+
+  @Test
+  void refreshOpaqueTokenUsesExpiresInOfSuccessfulAttempt() throws IOException {
+    AuthConfig authConfig =
+        AuthConfig.builder()
+            .token("opaque-access-token")
+            .tokenType(OAuth2Properties.ACCESS_TOKEN_TYPE)
+            .keepRefreshed(true)
+            .exchangeEnabled(false)
+            .credential("testClientId:testClientSecret")
+            .oauth2ServerUri("/v1/token")
+            .build();
+
+    OAuthTokenResponse response = childTokenResponse("refreshed-opaque-access-token", 500);
+    AtomicLong failedAttemptMillis = new AtomicLong();
+
+    try (RESTClient client = Mockito.mock(RESTClient.class);
+        AuthSession session = new AuthSession(Map.of(), authConfig)) {
+      Mockito.when(client.postForm(any(), anyMap(), any(), anyMap(), any()))
+          .thenAnswer(
+              invocation -> {
+                failedAttemptMillis.set(System.currentTimeMillis());
+                throw new RuntimeException("token endpoint unavailable");
+              })
+          .thenReturn(response);
+
+      session.refresh(client);
+
+      // the retry starts at least the minimum backoff after the failed attempt, so an expiry
+      // measured from before the retries would be earlier than this
+      assertThat(session.expiresAtMillis())
+          .as("After refresh, an opaque token's expiry is measured from the successful attempt")
+          .isGreaterThanOrEqualTo(
+              failedAttemptMillis.get()
+                  + TableProperties.COMMIT_MIN_RETRY_WAIT_MS_DEFAULT
+                  + TimeUnit.SECONDS.toMillis(500));
     }
   }
 
