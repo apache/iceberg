@@ -217,7 +217,7 @@ class StatsUtil {
     return type.typeId() != Type.TypeID.VECTOR;
   }
 
-  private static boolean isFloatingPoint(Type type) {
+  static boolean isFloatingPoint(Type type) {
     return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
   }
 
