@@ -20,6 +20,7 @@ package org.apache.iceberg.flink;
 
 import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.LocalDateTime;
 import java.util.AbstractList;
 import java.util.AbstractMap;
@@ -38,12 +39,16 @@ import org.apache.flink.table.types.logical.ArrayType;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.MapType;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.flink.types.variant.BinaryVariant;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
+import org.apache.iceberg.variants.Variant;
+import org.apache.iceberg.variants.VariantMetadata;
+import org.apache.iceberg.variants.VariantValue;
 
 /**
  * Wraps Flink {@link RowData} as an Iceberg {@link StructLike}.
@@ -210,6 +215,25 @@ public class RowDataWrapper implements StructLike {
             buildConverter(mapType.getValueType(), icebergMapType.valueType());
         return value ->
             new MapDataMap((MapData) value, keyGetter, keyConverter, valueGetter, valueConverter);
+
+      case VARIANT:
+        return value -> {
+          Preconditions.checkArgument(
+              value instanceof BinaryVariant,
+              "Expected BinaryVariant but got: %s",
+              value.getClass().getSimpleName());
+
+          BinaryVariant binaryVariant = (BinaryVariant) value;
+          VariantMetadata metadata =
+              VariantMetadata.from(
+                  ByteBuffer.wrap(binaryVariant.getMetadata()).order(ByteOrder.LITTLE_ENDIAN));
+          VariantValue variantValue =
+              VariantValue.from(
+                  metadata,
+                  ByteBuffer.wrap(binaryVariant.getValue()).order(ByteOrder.LITTLE_ENDIAN));
+
+          return Variant.of(metadata, variantValue);
+        };
 
       default:
         return null;
