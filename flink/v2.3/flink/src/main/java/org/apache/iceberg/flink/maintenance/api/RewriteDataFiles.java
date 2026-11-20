@@ -33,6 +33,7 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.flink.maintenance.operator.DataFileRewriteCommitter;
 import org.apache.iceberg.flink.maintenance.operator.DataFileRewritePlanner;
 import org.apache.iceberg.flink.maintenance.operator.DataFileRewriteRunner;
+import org.apache.iceberg.flink.maintenance.operator.RemoveDanglingDeletes;
 import org.apache.iceberg.flink.maintenance.operator.TaskResultAggregator;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 
@@ -56,6 +57,8 @@ public class RewriteDataFiles {
   public static class Builder extends MaintenanceTaskBuilder<RewriteDataFiles.Builder> {
     private boolean partialProgressEnabled =
         org.apache.iceberg.actions.RewriteDataFiles.PARTIAL_PROGRESS_ENABLED_DEFAULT;
+    private boolean removeDanglingDeletes =
+        org.apache.iceberg.actions.RewriteDataFiles.REMOVE_DANGLING_DELETES_DEFAULT;
     private int partialProgressMaxCommits =
         org.apache.iceberg.actions.RewriteDataFiles.PARTIAL_PROGRESS_MAX_COMMITS_DEFAULT;
     private final Map<String, String> rewriteOptions = Maps.newHashMapWithExpectedSize(6);
@@ -76,6 +79,22 @@ public class RewriteDataFiles {
      */
     public Builder partialProgressEnabled(boolean newPartialProgressEnabled) {
       this.partialProgressEnabled = newPartialProgressEnabled;
+      return this;
+    }
+
+    /**
+     * Enables removal of delete-file metadata references that no longer apply to live data files.
+     * Disabled by default.
+     *
+     * <p>Cleanup is attempted after the rewrite phase completes, including cycles that report
+     * rewrite errors or select no files to rewrite. Reported rewrite and cleanup errors are
+     * retained in the task result. Cleanup does not delete physical data or delete files.
+     *
+     * @param newRemoveDanglingDeletes whether to enable dangling-delete cleanup
+     * @return this for method chaining
+     */
+    public Builder removeDanglingDeletes(boolean newRemoveDanglingDeletes) {
+      this.removeDanglingDeletes = newRemoveDanglingDeletes;
       return this;
     }
 
@@ -251,6 +270,7 @@ public class RewriteDataFiles {
 
       // Config about the rewriter
       this.partialProgressEnabled(rewriteDataFilesConfig.partialProgressEnable())
+          .removeDanglingDeletes(rewriteDataFilesConfig.removeDanglingDeletes())
           .partialProgressMaxCommits(rewriteDataFilesConfig.partialProgressMaxCommits())
           .maxRewriteBytes(rewriteDataFilesConfig.maxRewriteBytes())
           // Config about the schedule
@@ -317,21 +337,37 @@ public class RewriteDataFiles {
                   .uid(COMMIT_TASK_NAME + uidSuffix())
                   .forceNonParallel());
 
-      return setSlotSharingGroup(
-          trigger
-              .union(updated)
-              .connect(
-                  planned
-                      .getSideOutput(TaskResultAggregator.ERROR_STREAM)
-                      .union(
-                          rewritten.getSideOutput(TaskResultAggregator.ERROR_STREAM),
-                          updated.getSideOutput(TaskResultAggregator.ERROR_STREAM)))
-              .transform(
-                  operatorName(AGGREGATOR_TASK_NAME),
-                  TypeInformation.of(TaskResult.class),
-                  new TaskResultAggregator(tableName(), taskName(), index()))
-              .uid(AGGREGATOR_TASK_NAME + uidSuffix())
-              .forceNonParallel());
+      SingleOutputStreamOperator<TaskResult> result =
+          setSlotSharingGroup(
+              trigger
+                  .union(updated)
+                  .connect(
+                      planned
+                          .getSideOutput(TaskResultAggregator.ERROR_STREAM)
+                          .union(
+                              rewritten.getSideOutput(TaskResultAggregator.ERROR_STREAM),
+                              updated.getSideOutput(TaskResultAggregator.ERROR_STREAM)))
+                  .transform(
+                      operatorName(AGGREGATOR_TASK_NAME),
+                      TypeInformation.of(TaskResult.class),
+                      new TaskResultAggregator(tableName(), taskName(), index()))
+                  .uid(AGGREGATOR_TASK_NAME + uidSuffix())
+                  .forceNonParallel());
+
+      if (!removeDanglingDeletes) {
+        return result;
+      }
+
+      return RemoveDanglingDeletes.append(
+          result,
+          tableName(),
+          taskName(),
+          tableLoader(),
+          branch,
+          parallelism(),
+          uidSuffix(),
+          slotSharingGroup(),
+          index());
     }
   }
 }
