@@ -29,6 +29,7 @@ import org.apache.iceberg.FileContent;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.deletes.PositionDeleteIndex;
+import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.flink.maintenance.operator.DVPosition;
 import org.apache.iceberg.flink.maintenance.operator.DeletionVectorHelper;
 import org.apache.iceberg.flink.maintenance.operator.EqualityKeyReader;
@@ -50,7 +51,11 @@ class PkIndexFileReader {
 
   PkIndexFileReader(Table table, Set<Integer> equalityFieldIds) {
     this.table = table;
-    this.keyReader = new EqualityKeyReader(table.io(), table.schema(), equalityFieldIds);
+    this.keyReader =
+        new EqualityKeyReader(
+            EncryptingFileIO.combine(table.io(), table.encryption()),
+            table.schema(),
+            equalityFieldIds);
     this.deletionVectorHelper = new DeletionVectorHelper(table);
   }
 
