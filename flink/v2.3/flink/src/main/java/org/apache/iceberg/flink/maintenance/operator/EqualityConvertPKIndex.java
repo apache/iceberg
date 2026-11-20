@@ -20,6 +20,7 @@ package org.apache.iceberg.flink.maintenance.operator;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.ListState;
@@ -191,23 +192,31 @@ public class EqualityConvertPKIndex
   @Override
   public void processBroadcastElement(IndexCommand cmd, Context ctx, Collector<DVPosition> out) {
     Preconditions.checkArgument(
-        cmd.type() == IndexCommand.Type.CLEAR_INDEX,
-        "Broadcast element must be %s",
-        IndexCommand.Type.CLEAR_INDEX);
+        cmd.type() == IndexCommand.Type.CLEAR_INDEX
+            || cmd.type() == IndexCommand.Type.EVICT_PARTITIONS,
+        "Broadcast element must be %s or %s",
+        IndexCommand.Type.CLEAR_INDEX,
+        IndexCommand.Type.EVICT_PARTITIONS);
 
-    final long broadcastGeneration = cmd.indexGeneration();
     try {
-      ctx.applyToKeyedState(
-          INDEXED_ROWS_DESCRIPTOR, (key, rows) -> evictOlderRows(rows, broadcastGeneration));
-      ctx.applyToKeyedState(
-          LEGACY_INDEX_GENERATION_DESCRIPTOR,
-          (key, legacyGeneration) -> {
-            // Every key with legacy rows has a legacy generation.
-            legacyGeneration.clear();
-            legacyFilePositions.clear();
-          });
+      if (cmd.type() == IndexCommand.Type.CLEAR_INDEX) {
+        long broadcastGeneration = cmd.indexGeneration();
+        ctx.applyToKeyedState(
+            INDEXED_ROWS_DESCRIPTOR, (key, rows) -> evictOlderRows(rows, broadcastGeneration));
+        ctx.applyToKeyedState(
+            LEGACY_INDEX_GENERATION_DESCRIPTOR,
+            (key, legacyGeneration) -> {
+              // Every key with legacy rows has a legacy generation.
+              legacyGeneration.clear();
+              legacyFilePositions.clear();
+            });
+      } else {
+        Set<IndexPartition> partitions = Sets.newHashSet(cmd.partitions());
+        ctx.applyToKeyedState(
+            INDEXED_ROWS_DESCRIPTOR, (key, rows) -> evictPartitions(rows, partitions));
+      }
     } catch (Exception e) {
-      LOG.error("PKIndex failed to apply CLEAR_INDEX for snapshot {}", cmd.mainSnapshotId(), e);
+      LOG.error("PKIndex failed to apply {} for snapshot {}", cmd.type(), cmd.mainSnapshotId(), e);
       ctx.output(TaskResultAggregator.ERROR_STREAM, e);
       out.collect(DVPosition.ABORT);
     }
@@ -352,10 +361,26 @@ public class EqualityConvertPKIndex
 
   private void evictOlderRows(ListState<IndexedRow> rows, long broadcastGeneration)
       throws Exception {
+    if (evictRows(rows, row -> row.indexGeneration() < broadcastGeneration)) {
+      eagerlyEvictedKeyNumCounter.inc();
+    }
+  }
+
+  // The planner evicts only partitions that receive no keyed command in the evicting cycle, and the
+  // maintenance lock delays the next cycle until this broadcast is applied, so no row of an evicted
+  // partition can arrive after its eviction.
+  private void evictPartitions(ListState<IndexedRow> rows, Set<IndexPartition> partitions)
+      throws Exception {
+    evictRows(rows, row -> partitions.contains(IndexPartition.of(row.position())));
+  }
+
+  /** Removes the rows matching {@code predicate} and returns whether the key has no rows left. */
+  private boolean evictRows(ListState<IndexedRow> rows, Predicate<IndexedRow> predicate)
+      throws Exception {
     List<IndexedRow> kept = Lists.newArrayList();
     boolean evicted = false;
     for (IndexedRow row : rows.get()) {
-      if (row.indexGeneration() < broadcastGeneration) {
+      if (predicate.test(row)) {
         evicted = true;
       } else {
         kept.add(row);
@@ -364,9 +389,9 @@ public class EqualityConvertPKIndex
 
     if (evicted) {
       rows.update(kept);
-      if (kept.isEmpty()) {
-        eagerlyEvictedKeyNumCounter.inc();
-      }
+      return kept.isEmpty();
     }
+
+    return false;
   }
 }
