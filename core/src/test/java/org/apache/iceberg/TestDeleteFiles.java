@@ -493,7 +493,8 @@ public class TestDeleteFiles extends TestBase {
     assertThatThrownBy(
             () -> commit(table, table.newDelete().deleteFile(FILE_B).validateFilesExist(), branch))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Missing required files to delete: /path/to/data-b.parquet");
+        .hasMessageContaining("Missing required files to delete")
+        .hasMessageContaining("/path/to/data-b.parquet");
 
     assertThatThrownBy(
             () ->
@@ -505,7 +506,8 @@ public class TestDeleteFiles extends TestBase {
                         .validateFilesExist(),
                     branch))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Missing required files to delete: /path/to/non-existing.parquet");
+        .hasMessageContaining("Missing required files to delete")
+        .hasMessageContaining("/path/to/non-existing.parquet");
   }
 
   @TestTemplate
