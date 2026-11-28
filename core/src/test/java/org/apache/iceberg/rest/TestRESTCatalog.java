@@ -42,10 +42,8 @@ import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.NoRouteToHostException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -62,12 +60,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
-import javax.net.ssl.SSLHandshakeException;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.hc.client5.http.ConnectTimeoutException;
-import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
-import org.apache.hc.core5.http.NoHttpResponseException;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.BaseTransaction;
 import org.apache.iceberg.CatalogProperties;
@@ -143,7 +136,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -3244,11 +3236,6 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     return adapter;
   }
 
-  private static RESTException transportFailure(IOException cause) {
-    // what HTTPClient throws when the connection fails
-    return new RESTException(cause, "Error occurred while processing %s request", "POST");
-  }
-
   @Test
   public void testReconcileOnLostCommitResponse() {
     RESTCatalog[] catalog = new RESTCatalog[1];
@@ -3258,7 +3245,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     Mockito.doAnswer(
             invocation -> {
               invocation.callRealMethod();
-              throw transportFailure(new SocketTimeoutException("Read timed out"));
+              throw new UnknownRequestOutcomeException(
+                  new SocketTimeoutException("Read timed out"), "POST");
             })
         .when(adapter)
         .execute(
@@ -3275,33 +3263,13 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     assertThat(reloaded.snapshots()).hasSize(1);
   }
 
-  /** Transport failures after which the server may have received the request. */
-  private static Stream<IOException> failuresAfterSending() {
-    return Stream.of(
-        new SocketTimeoutException("Read timed out"),
-        new NoHttpResponseException("localhost:8181 failed to respond"),
-        new SocketException("Connection reset"));
-  }
-
-  /** Transport failures that happen before the request is sent. */
-  private static Stream<IOException> failuresBeforeSending() {
-    return Stream.of(
-        new ConnectException("Connection refused"),
-        new ConnectTimeoutException("Connect to localhost:8181 failed: Connect timed out"),
-        new ConnectionRequestTimeoutException("Timeout deadline: 180000 MILLISECONDS"),
-        new UnknownHostException("catalog.example.com"),
-        new NoRouteToHostException("No route to host"),
-        new SSLHandshakeException("Received fatal alert: handshake_failure"));
-  }
-
-  @ParameterizedTest
-  @MethodSource("failuresAfterSending")
-  public void testLostCommitResponseIsCommitStateUnknown(IOException failure) {
+  @Test
+  public void testLostCommitResponseIsCommitStateUnknown() {
     RESTCatalog[] catalog = new RESTCatalog[1];
     RESTCatalogAdapter adapter = catalogWithTable(catalog);
 
-    // Simulate: the request may or may not have arrived; this time it did not
-    Mockito.doThrow(transportFailure(failure))
+    Mockito.doThrow(
+            new UnknownRequestOutcomeException(new SocketException("Connection reset"), "POST"))
         .when(adapter)
         .execute(
             matches(HTTPMethod.POST, RESOURCE_PATHS.table(TABLE)),
@@ -3314,25 +3282,32 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("Error occurred while processing POST request")
         .hasMessageContaining("Cannot determine whether the commit was successful")
-        .hasRootCauseInstanceOf(failure.getClass());
+        .hasRootCauseInstanceOf(SocketException.class);
   }
 
-  @ParameterizedTest
-  @MethodSource("failuresBeforeSending")
-  public void testCommitThatWasNeverSentIsNotCommitStateUnknown(IOException failure) {
-    // Called directly rather than through a table commit: the commit's retry loop treats an
-    // InterruptedIOException such as ConnectionRequestTimeoutException as an interruption of the
-    // calling thread.
-    assertThatThrownBy(
-            () ->
-                RESTTableOperations.commitRequest(
-                    () -> {
-                      throw transportFailure(failure);
-                    }))
+  @Test
+  public void testCommitThatNeverReachedServerIsNotCommitStateUnknown() {
+    RESTCatalog[] catalog = new RESTCatalog[1];
+    RESTCatalogAdapter adapter = catalogWithTable(catalog);
+
+    Mockito.doThrow(
+            new RESTException(
+                new ConnectException("Connection refused"),
+                "Error occurred while processing %s request",
+                "POST"))
+        .when(adapter)
+        .execute(
+            matches(HTTPMethod.POST, RESOURCE_PATHS.table(TABLE)),
+            eq(LoadTableResponse.class),
+            any(),
+            any());
+
+    Table table = catalog[0].loadTable(TABLE);
+    assertThatThrownBy(() -> table.updateProperties().set("k", "v").commit())
         .isInstanceOf(RESTException.class)
         .isNotInstanceOf(CommitStateUnknownException.class)
         .hasMessage("Error occurred while processing POST request")
-        .hasRootCauseInstanceOf(failure.getClass());
+        .hasRootCauseInstanceOf(ConnectException.class);
   }
 
   @Test
@@ -3344,7 +3319,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     Mockito.doAnswer(
             invocation -> {
               invocation.callRealMethod();
-              throw transportFailure(new SocketTimeoutException("Read timed out"));
+              throw new UnknownRequestOutcomeException(
+                  new SocketTimeoutException("Read timed out"), "POST");
             })
         .when(adapter)
         .execute(matches(HTTPMethod.POST, RESOURCE_PATHS.commitTransaction()), any(), any(), any());
