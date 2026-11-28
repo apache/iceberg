@@ -23,18 +23,26 @@ import static org.apache.iceberg.PlanningMode.LOCAL;
 import static org.apache.spark.sql.functions.col;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkSchemaUtil;
@@ -747,6 +755,9 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME), tablePropsAsString(TABLE_PROPERTIES));
     configurePlanningMode(tableName(OTHER_TABLE_NAME), planningMode);
     sql("INSERT INTO %s VALUES (1, 'x'), (2, 'y'), (3, 'x')", tableName(OTHER_TABLE_NAME));
+    // The runtime filter keeps dept_id 1 and 3, so the query only succeeds if it skips the file of
+    // dept_id 2, which is deleted from disk but still in the table metadata
+    deleteNotMatchingFiles(Expressions.in("dept_id", 1, 3), 1);
 
     String query =
         String.format(
@@ -1006,8 +1017,10 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
                 () -> {
                   SparkPlan plan = executeAndKeepPlan(query);
                   assertThat(plan.toString()).contains("SortMergeJoin");
-                  assertThat(hasNonLeadingPartitionKeyProjection(plan))
-                      .as("SPJ should project the trailing bucket join key")
+                  assertThat(hasNonLeadingPartitionKeyProjection(plan, partiallyClustered))
+                      .as(
+                          "SPJ should project the trailing bucket join key, and partially "
+                              + "cluster that side if enabled")
                       .isTrue();
                   assertEquals(
                       "SPJ must preserve rows for mixed partition types",
@@ -1016,24 +1029,58 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
                 }));
   }
 
-  private boolean hasNonLeadingPartitionKeyProjection(SparkPlan plan) {
+  private boolean hasNonLeadingPartitionKeyProjection(SparkPlan plan, boolean partiallyClustered) {
     if (plan instanceof QueryStageExec stage) {
-      return hasNonLeadingPartitionKeyProjection(stage.plan());
+      return hasNonLeadingPartitionKeyProjection(stage.plan(), partiallyClustered);
     }
 
     if (plan instanceof GroupPartitionsExec grouping
         && grouping.joinKeyPositions().isDefined()
-        && CollectionConverters.asJava(grouping.joinKeyPositions().get()).equals(List.of(1))) {
+        && CollectionConverters.asJava(grouping.joinKeyPositions().get()).equals(List.of(1))
+        && grouping.distributePartitions() == partiallyClustered) {
       return true;
     }
 
     for (SparkPlan child : CollectionConverters.asJava(plan.children())) {
-      if (hasNonLeadingPartitionKeyProjection(child)) {
+      if (hasNonLeadingPartitionKeyProjection(child, partiallyClustered)) {
         return true;
       }
     }
 
     return false;
+  }
+
+  // Deletes the data files of the table that the filter doesn't match from disk, keeping them in
+  // the table metadata, so that a query that reads one of them fails.
+  private void deleteNotMatchingFiles(Expression filter, int expectedDeletedFileCount) {
+    Table table = validationCatalog.loadTable(tableIdent);
+    FileIO io = table.io();
+
+    Set<String> matchingFileLocations = Sets.newHashSet();
+    try (CloseableIterable<FileScanTask> files = table.newScan().filter(filter).planFiles()) {
+      for (FileScanTask file : files) {
+        matchingFileLocations.add(file.file().location());
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+
+    Set<String> deletedFileLocations = Sets.newHashSet();
+    try (CloseableIterable<FileScanTask> files = table.newScan().planFiles()) {
+      for (FileScanTask file : files) {
+        String location = file.file().location();
+        if (!matchingFileLocations.contains(location)) {
+          io.deleteFile(location);
+          deletedFileLocations.add(location);
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+
+    assertThat(deletedFileLocations)
+        .as("Deleted unexpected number of files")
+        .hasSize(expectedDeletedFileCount);
   }
 
   private void checkBroadcastJoinOrdering(String direction) {
