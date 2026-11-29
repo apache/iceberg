@@ -685,6 +685,29 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
 
   @ParameterizedTest
   @EnumSource(PlanningMode.class)
+  void minRowsRequestedCountsRecords(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    configurePlanningBehavior(planMode);
+    Table table = createTableWithScanPlanning(restCatalog, "min_rows_counts_records");
+    long rowsPerFile = 10L;
+    DataFile fileA = DataFiles.builder(SPEC).copy(FILE_A).withRecordCount(rowsPerFile).build();
+    DataFile fileB = DataFiles.builder(SPEC).copy(FILE_B).withRecordCount(rowsPerFile).build();
+    DataFile fileC = DataFiles.builder(SPEC).copy(FILE_C).withRecordCount(rowsPerFile).build();
+    table.newAppend().appendFile(fileA).appendFile(fileB).appendFile(fileC).commit();
+    setParserContext(table);
+
+    for (long requestedRows : new long[] {5L, 10L, 15L}) {
+      int expectedTasks = (int) ((requestedRows + rowsPerFile - 1) / rowsPerFile);
+      try (CloseableIterable<FileScanTask> tasks =
+          table.newScan().minRowsRequested(requestedRows).planFiles()) {
+        assertThat(tasks).as("Tasks for %s requested rows", requestedRows).hasSize(expectedTasks);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
   void minRowsRequestedDoesNotCountFilesWithDeletes(
       Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
     configurePlanningBehavior(planMode);
