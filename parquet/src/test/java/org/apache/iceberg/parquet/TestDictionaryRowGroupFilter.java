@@ -1474,6 +1474,34 @@ public class TestDictionaryRowGroupFilter {
                   .shouldRead(fileSchema, rowGroup, dictionaries))
           .as("Double -0.0 must match -0.0")
           .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, or(isNaN("float_col"), equal("float_col", +0.0F)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, or(isNaN("double_col"), equal("double_col", +0.0D)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("float_col"), in("float_col", +0.0F, 1.0F)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("double_col"), in("double_col", +0.0D, 1.0D)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isTrue();
     }
   }
 
@@ -1563,6 +1591,302 @@ public class TestDictionaryRowGroupFilter {
                   .shouldRead(fileSchema, rowGroup, dictionaries))
           .as("AND must prune when one predicate cannot match")
           .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("float_col"), notEqual("float_col", +0.0F)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("double_col"), notEqual("double_col", -0.0D)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("float_col"), notIn("float_col", +0.0F, 1.0F)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(
+                      signedZeroSchema, and(notNaN("double_col"), notIn("double_col", -0.0D, 1.0D)))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .as("NaN predicate dictionary cache must preserve signed-zero semantics")
+          .isFalse();
+    }
+  }
+
+  @TestTemplate
+  public void testStrictRangeSignedZeroDictionaryFiltering() throws IOException {
+    Schema schema =
+        new Schema(
+            required(1, "float_col", FloatType.get()), required(2, "double_col", DoubleType.get()));
+
+    File parquetFile = new File(temp.toFile(), "strict-range-zero.parquet");
+
+    try (FileAppender<Record> appender =
+        Parquet.write(Files.localOutput(parquetFile))
+            .schema(schema)
+            .writerVersion(writerVersion)
+            .build()) {
+      GenericRecordBuilder builder = new GenericRecordBuilder(convert(schema, "signed_zero"));
+
+      for (int i = 0; i < 1000; i += 1) {
+        builder.set("float_col", -0.0F);
+        builder.set("double_col", +0.0D);
+        appender.add(builder.build());
+      }
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(parquetFile)))) {
+      assertThat(reader.getRowGroups()).hasSize(1);
+
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      DictionaryPageReadStore dictionaries = reader.getNextDictionaryReader();
+
+      assertThat(getColumnForName(rowGroup, "float_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+      assertThat(getColumnForName(rowGroup, "double_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, lessThan("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, greaterThan("double_col", -0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, lessThanOrEqual("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, greaterThanOrEqual("double_col", -0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+    }
+  }
+
+  @TestTemplate
+  public void testReverseStrictRangeSignedZeroDictionaryFiltering() throws IOException {
+    Schema schema =
+        new Schema(
+            required(1, "float_col", FloatType.get()), required(2, "double_col", DoubleType.get()));
+
+    File parquetFile = new File(temp.toFile(), "reverse-strict-range-zero.parquet");
+
+    try (FileAppender<Record> appender =
+        Parquet.write(Files.localOutput(parquetFile))
+            .schema(schema)
+            .writerVersion(writerVersion)
+            .build()) {
+      GenericRecordBuilder builder = new GenericRecordBuilder(convert(schema, "signed_zero"));
+
+      for (int i = 0; i < 1000; i += 1) {
+        builder.set("float_col", +0.0F);
+        builder.set("double_col", -0.0D);
+        appender.add(builder.build());
+      }
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(parquetFile)))) {
+      assertThat(reader.getRowGroups()).hasSize(1);
+
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      DictionaryPageReadStore dictionaries = reader.getNextDictionaryReader();
+
+      assertThat(getColumnForName(rowGroup, "float_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+      assertThat(getColumnForName(rowGroup, "double_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, greaterThan("float_col", -0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, lessThan("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isFalse();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, greaterThanOrEqual("float_col", -0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, lessThanOrEqual("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+    }
+  }
+
+  @TestTemplate
+  public void testNullableSignedZeroDictionaryFiltering() throws IOException {
+    Schema schema =
+        new Schema(
+            optional(1, "float_col", FloatType.get()), optional(2, "double_col", DoubleType.get()));
+
+    File parquetFile = new File(temp.toFile(), "nullable-zero.parquet");
+
+    try (FileAppender<Record> appender =
+        Parquet.write(Files.localOutput(parquetFile))
+            .schema(schema)
+            .writerVersion(writerVersion)
+            .build()) {
+      GenericRecordBuilder builder = new GenericRecordBuilder(convert(schema, "signed_zero"));
+
+      for (int i = 0; i < 1000; i += 1) {
+        builder.set("float_col", i % 2 == 0 ? null : -0.0F);
+        builder.set("double_col", i % 2 == 0 ? null : -0.0D);
+        appender.add(builder.build());
+      }
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(parquetFile)))) {
+      assertThat(reader.getRowGroups()).hasSize(1);
+
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      DictionaryPageReadStore dictionaries = reader.getNextDictionaryReader();
+
+      assertThat(getColumnForName(rowGroup, "float_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+      assertThat(getColumnForName(rowGroup, "double_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notEqual("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notEqual("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("float_col", +0.0F, 1.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("double_col", +0.0D, 1.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, equal("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, equal("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+    }
+  }
+
+  @TestTemplate
+  public void testNaNAndSignedZeroDictionaryFiltering() throws IOException {
+    Schema schema =
+        new Schema(
+            required(1, "float_col", FloatType.get()), required(2, "double_col", DoubleType.get()));
+
+    File parquetFile = new File(temp.toFile(), "nan-and-zero.parquet");
+
+    try (FileAppender<Record> appender =
+        Parquet.write(Files.localOutput(parquetFile))
+            .schema(schema)
+            .writerVersion(writerVersion)
+            .build()) {
+      GenericRecordBuilder builder = new GenericRecordBuilder(convert(schema, "signed_zero"));
+
+      for (int i = 0; i < 1000; i += 1) {
+        builder.set("float_col", i % 2 == 0 ? Float.NaN : -0.0F);
+        builder.set("double_col", i % 2 == 0 ? Double.NaN : -0.0D);
+        appender.add(builder.build());
+      }
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(parquetFile)))) {
+      assertThat(reader.getRowGroups()).hasSize(1);
+
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      DictionaryPageReadStore dictionaries = reader.getNextDictionaryReader();
+
+      assertThat(getColumnForName(rowGroup, "float_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+      assertThat(getColumnForName(rowGroup, "double_col").getEncodings())
+          .containsAnyOf(Encoding.RLE_DICTIONARY, Encoding.PLAIN_DICTIONARY);
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("float_col", +0.0F, 1.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("double_col", +0.0D, 1.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, in("float_col", +0.0F, 1.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, in("double_col", +0.0D, 1.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, isNaN("float_col"))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, isNaN("double_col"))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("float_col", +0.0F))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, notIn("double_col", +0.0D))
+                  .shouldRead(fileSchema, rowGroup, dictionaries))
+          .isTrue();
     }
   }
 

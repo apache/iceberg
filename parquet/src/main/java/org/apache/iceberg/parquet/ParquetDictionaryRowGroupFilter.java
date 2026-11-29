@@ -99,16 +99,6 @@ public class ParquetDictionaryRowGroupFilter {
     }
   }
 
-  private static <T> boolean containsEquivalent(Set<T> values, T target, Comparator<T> comparator) {
-    for (T value : values) {
-      if (comparator.compare(value, target) == 0) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
   private class EvalVisitor extends BoundExpressionVisitor<Boolean> {
     private DictionaryPageReadStore dictionaries = null;
     private Map<Integer, Set<?>> dictCache = null;
@@ -224,7 +214,7 @@ public class ParquetDictionaryRowGroupFilter {
       // as dictionary
       // cannot contain null values.
       // No need to check type: incompatible types will be handled during expression binding.
-      return Comparators.forType(ref.type().asPrimitiveType());
+      return signedZeroComparator(ref, Comparators.forType(ref.type().asPrimitiveType()));
     }
 
     @Override
@@ -331,9 +321,7 @@ public class ParquetDictionaryRowGroupFilter {
       Comparator<T> comparator = signedZeroComparator(ref, lit.comparator());
       Set<T> dictionary = dict(id, comparator);
 
-      return containsEquivalent(dictionary, lit.value(), comparator)
-          ? ROWS_MIGHT_MATCH
-          : ROWS_CANNOT_MATCH;
+      return dictionary.contains(lit.value()) ? ROWS_MIGHT_MATCH : ROWS_CANNOT_MATCH;
     }
 
     @Override
@@ -351,9 +339,7 @@ public class ParquetDictionaryRowGroupFilter {
         return ROWS_MIGHT_MATCH;
       }
 
-      return containsEquivalent(dictionary, lit.value(), comparator)
-          ? ROWS_CANNOT_MATCH
-          : ROWS_MIGHT_MATCH;
+      return dictionary.contains(lit.value()) ? ROWS_CANNOT_MATCH : ROWS_MIGHT_MATCH;
     }
 
     @Override
@@ -368,20 +354,23 @@ public class ParquetDictionaryRowGroupFilter {
       Comparator<T> comparator = signedZeroComparator(ref, ref.comparator());
       Set<T> dictionary = dict(id, comparator);
 
-      // we need to find out the smaller set to iterate through
+      Set<T> normalizedLiterals = Sets.newTreeSet(comparator);
+      normalizedLiterals.addAll(literalSet);
+
+      // Iterate through the smaller set.
       Set<T> smallerSet;
       Set<T> biggerSet;
 
-      if (literalSet.size() < dictionary.size()) {
-        smallerSet = literalSet;
+      if (normalizedLiterals.size() < dictionary.size()) {
+        smallerSet = normalizedLiterals;
         biggerSet = dictionary;
       } else {
         smallerSet = dictionary;
-        biggerSet = literalSet;
+        biggerSet = normalizedLiterals;
       }
 
       for (T e : smallerSet) {
-        if (containsEquivalent(biggerSet, e, comparator)) {
+        if (biggerSet.contains(e)) {
           // value sets intersect so rows match
           return ROWS_MIGHT_MATCH;
         }
@@ -406,10 +395,17 @@ public class ParquetDictionaryRowGroupFilter {
         return ROWS_MIGHT_MATCH;
       }
 
+      Set<T> normalizedLiterals = Sets.newTreeSet(comparator);
+      normalizedLiterals.addAll(literalSet);
+
+      if (dictionary.size() > normalizedLiterals.size()) {
+        return ROWS_MIGHT_MATCH;
+      }
+
       // ROWS_CANNOT_MATCH if no values in the dictionary that are not also in the set (the
       // difference is empty)
       for (T value : dictionary) {
-        if (!containsEquivalent(literalSet, value, comparator)) {
+        if (!normalizedLiterals.contains(value)) {
           return ROWS_MIGHT_MATCH;
         }
       }
