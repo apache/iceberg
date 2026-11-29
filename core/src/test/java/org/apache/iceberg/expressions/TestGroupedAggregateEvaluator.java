@@ -122,7 +122,8 @@ class TestGroupedAggregateEvaluator {
             .withPath("/path/to/empty.parquet")
             .withFileSizeInBytes(10)
             .withPartition(Row.of("b"))
-            .withMetrics(new Metrics(0L, null, ImmutableMap.of(1, 0L), ImmutableMap.of(1, 0L), null))
+            .withMetrics(
+                new Metrics(0L, null, ImmutableMap.of(1, 0L), ImmutableMap.of(1, 0L), null))
             .build();
     evaluator.update(emptyFile);
 
