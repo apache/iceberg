@@ -21,7 +21,9 @@ package org.apache.iceberg;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class PartitionStatisticsFileParser {
 
@@ -36,10 +38,20 @@ public class PartitionStatisticsFileParser {
   }
 
   public static String toJson(PartitionStatisticsFile partitionStatisticsFile, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(partitionStatisticsFile, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(partitionStatisticsFile, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link
+   *     #toJson(PartitionStatisticsFile, JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(PartitionStatisticsFile statisticsFile, JsonGenerator generator)
+      throws IOException {
+    toJson(statisticsFile, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(PartitionStatisticsFile statisticsFile, JsonWriter generator)
       throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(SNAPSHOT_ID, statisticsFile.snapshotId());
@@ -48,7 +60,12 @@ public class PartitionStatisticsFileParser {
     generator.writeEndObject();
   }
 
+  @Deprecated
   static PartitionStatisticsFile fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  static PartitionStatisticsFile fromJson(JsonTree node) {
     long snapshotId = JsonUtil.getLong(SNAPSHOT_ID, node);
     String path = JsonUtil.getString(STATISTICS_PATH, node);
     long fileSizeInBytes = JsonUtil.getLong(FILE_SIZE_IN_BYTES, node);

@@ -23,7 +23,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 /**
  * Parses TableIdentifiers from a JSON representation, which is the JSON representation utilized in
@@ -52,11 +54,20 @@ public class TableIdentifierParser {
   }
 
   public static String toJson(TableIdentifier identifier, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(identifier, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(identifier, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(TableIdentifier,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(TableIdentifier identifier, JsonGenerator generator)
       throws IOException {
+    toJson(identifier, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(TableIdentifier identifier, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeFieldName(NAMESPACE);
     generator.writeArray(identifier.namespace().levels(), 0, identifier.namespace().length());
@@ -69,10 +80,18 @@ public class TableIdentifierParser {
         json != null, "Cannot parse table identifier from invalid JSON: null");
     Preconditions.checkArgument(
         !json.isEmpty(), "Cannot parse table identifier from invalid JSON: ''");
-    return JsonUtil.parse(json, TableIdentifierParser::fromJson);
+    return TableIdentifierParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static TableIdentifier fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  public static TableIdentifier fromJson(JsonTree node) {
     Preconditions.checkArgument(
         node != null && !node.isNull() && node.isObject(),
         "Cannot parse missing or non-object table identifier: %s",

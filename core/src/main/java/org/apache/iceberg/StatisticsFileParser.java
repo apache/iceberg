@@ -26,7 +26,9 @@ import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class StatisticsFileParser {
 
@@ -47,10 +49,20 @@ public class StatisticsFileParser {
   }
 
   public static String toJson(StatisticsFile statisticsFile, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(statisticsFile, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(statisticsFile, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(StatisticsFile,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(StatisticsFile statisticsFile, JsonGenerator generator)
+      throws IOException {
+    toJson(statisticsFile, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(StatisticsFile statisticsFile, JsonWriter generator)
       throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(SNAPSHOT_ID, statisticsFile.snapshotId());
@@ -65,26 +77,30 @@ public class StatisticsFileParser {
     generator.writeEndObject();
   }
 
+  @Deprecated
   static StatisticsFile fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  static StatisticsFile fromJson(JsonTree node) {
     long snapshotId = JsonUtil.getLong(SNAPSHOT_ID, node);
     String path = JsonUtil.getString(STATISTICS_PATH, node);
     long fileSizeInBytes = JsonUtil.getLong(FILE_SIZE_IN_BYTES, node);
     long fileFooterSizeInBytes = JsonUtil.getLong(FILE_FOOTER_SIZE_IN_BYTES, node);
     ImmutableList.Builder<BlobMetadata> blobMetadata = ImmutableList.builder();
-    JsonNode blobsJson = node.get(BLOB_METADATA);
+    JsonTree blobsJson = node.get(BLOB_METADATA);
     Preconditions.checkArgument(
         blobsJson != null && blobsJson.isArray(),
         "Cannot parse blob metadata from non-array: %s",
         blobsJson);
-    for (JsonNode blobJson : blobsJson) {
+    for (JsonTree blobJson : blobsJson) {
       blobMetadata.add(blobMetadataFromJson(blobJson));
     }
     return new GenericStatisticsFile(
         snapshotId, path, fileSizeInBytes, fileFooterSizeInBytes, blobMetadata.build());
   }
 
-  private static void toJson(BlobMetadata blobMetadata, JsonGenerator generator)
-      throws IOException {
+  private static void toJson(BlobMetadata blobMetadata, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeStringField(TYPE, blobMetadata.type());
     generator.writeNumberField(SNAPSHOT_ID, blobMetadata.sourceSnapshotId());
@@ -101,7 +117,7 @@ public class StatisticsFileParser {
     generator.writeEndObject();
   }
 
-  private static BlobMetadata blobMetadataFromJson(JsonNode node) {
+  private static BlobMetadata blobMetadataFromJson(JsonTree node) {
     String type = JsonUtil.getString(TYPE, node);
     long sourceSnapshotId = JsonUtil.getLong(SNAPSHOT_ID, node);
     long sourceSnapshotSequenceNumber = JsonUtil.getLong(SEQUENCE_NUMBER, node);
