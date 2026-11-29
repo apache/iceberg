@@ -35,12 +35,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
-import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
@@ -58,9 +58,11 @@ import java.util.stream.Stream;
 import org.apache.iceberg.TableMetadata.MetadataLogEntry;
 import org.apache.iceberg.TableMetadata.SnapshotLogEntry;
 import org.apache.iceberg.encryption.PlaintextEncryptionManager;
+import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -69,6 +71,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -553,7 +556,7 @@ public class TestTableMetadata {
 
   private static String toJsonWithoutSpecAndSchemaList(TableMetadata metadata) {
     StringWriter writer = new StringWriter();
-    try (JsonGenerator generator = JsonUtil.factory().createGenerator(writer)) {
+    try (JsonWriter generator = JsonUtil.newJsonWriter(writer, false)) {
       generator.writeStartObject(); // start table metadata object
 
       generator.writeNumberField(FORMAT_VERSION, 1);
@@ -2396,5 +2399,19 @@ public class TestTableMetadata {
 
     assertThat(replacement.schema().asStruct()).isEqualTo(expected.asStruct());
     assertThat(replacement.lastColumnId()).isEqualTo(expected.highestFieldId());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "{ not json"})
+  public void testReadInvalidFile(String content) throws IOException {
+    File file = temp.resolve("invalid.metadata.json").toFile();
+    try (PositionOutputStream out = Files.localOutput(file).create()) {
+      out.write(content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    assertThatThrownBy(() -> TableMetadataParser.read(localInput(file)))
+        .isInstanceOf(RuntimeIOException.class)
+        .hasMessageStartingWith("Failed to read file")
+        .hasCauseInstanceOf(IOException.class);
   }
 }
