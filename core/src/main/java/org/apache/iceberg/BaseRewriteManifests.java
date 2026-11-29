@@ -26,7 +26,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -126,7 +125,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
 
   @Override
   public RewriteManifests deleteManifest(ManifestFile manifest) {
-    deletedManifests.add(manifest);
+    // a copy compares by path, as the manifests of the current snapshot it is matched with do
+    deletedManifests.add(GenericManifestFile.copyOf(manifest).build());
     return this;
   }
 
@@ -323,11 +323,17 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   // a manifest staged earlier in a transaction keeps its path when the transaction retries but can
-  // inherit a new sequence number and first row ID
+  // inherit a new sequence number and first row ID. Only the metadata the given manifest has is
+  // compared: a manifest that was written but not read back from a snapshot, such as the one
+  // ManifestWriter.toManifestFile() returns, has no sequence numbers or first row ID yet.
   private static boolean inheritsSameMetadata(ManifestFile manifest, ManifestFile current) {
-    return manifest.sequenceNumber() == current.sequenceNumber()
-        && manifest.minSequenceNumber() == current.minSequenceNumber()
-        && Objects.equals(manifest.firstRowId(), current.firstRowId());
+    boolean sameSequenceNumbers =
+        manifest.sequenceNumber() == ManifestWriter.UNASSIGNED_SEQ
+            || (manifest.sequenceNumber() == current.sequenceNumber()
+                && manifest.minSequenceNumber() == current.minSequenceNumber());
+    boolean sameFirstRowId =
+        manifest.firstRowId() == null || manifest.firstRowId().equals(current.firstRowId());
+    return sameSequenceNumbers && sameFirstRowId;
   }
 
   private void validateFilesCounts() {
@@ -371,8 +377,11 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   private WriterWrapper getWriter(Object key, int partitionSpecId) {
+    // the current specs, as a retry can read a manifest of a spec added after this update was
+    // created
     return writers.computeIfAbsent(
-        Pair.of(key, partitionSpecId), k -> new WriterWrapper(specsById.get(partitionSpecId)));
+        Pair.of(key, partitionSpecId),
+        k -> new WriterWrapper(ops().current().specsById().get(partitionSpecId)));
   }
 
   @Override

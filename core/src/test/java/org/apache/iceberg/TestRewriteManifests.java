@@ -23,6 +23,8 @@ import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
@@ -42,6 +44,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 
 public class TestRewriteManifests extends TestBase {
 
@@ -813,6 +816,87 @@ public class TestRewriteManifests extends TestBase {
     if (formatVersion >= 3) {
       assertThat(entryA.file().firstRowId()).isEqualTo(retriedAppend.firstRowId());
     }
+  }
+
+  @Test
+  public void rewriteStagedManifestAfterRetryWithNewPartitionSpec() throws IOException {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    txn.rewriteManifests().clusterBy(file -> "file").commit();
+
+    // a concurrent commit adds a partition spec and appends a file in it, so the rewrite that the
+    // retry performs again reads a manifest of a spec that did not exist when it was created
+    table.updateSpec().addField("id_bucket", Expressions.bucket("id", 4)).commit();
+    DataFile newSpecFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/data-new-spec.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=2/id_bucket=3")
+            .withRecordCount(1)
+            .build();
+    table.newFastAppend().appendFile(newSpecFile).commit();
+    txn.commitTransaction();
+
+    Map<String, Integer> specIdsByFile = Maps.newHashMap();
+    for (ManifestFile manifest : table.currentSnapshot().dataManifests(table.io())) {
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(manifest, table.io(), table.specs())) {
+        for (DataFile file : reader) {
+          specIdsByFile.put(file.location(), manifest.partitionSpecId());
+        }
+      }
+    }
+
+    assertThat(specIdsByFile)
+        .containsOnly(
+            Map.entry(FILE_A.location(), FILE_A.specId()),
+            Map.entry(newSpecFile.location(), newSpecFile.specId()));
+  }
+
+  @Test
+  public void deleteManifestThatComparesByIdentity() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    ManifestFile manifest = table.currentSnapshot().allManifests(table.io()).get(0);
+    ManifestFile replacement =
+        writeManifest(
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(
+                ManifestEntry.Status.EXISTING, table.currentSnapshot().snapshotId(), FILE_A));
+
+    // a ManifestFile that isn't a GenericManifestFile compares by identity, also with the
+    // manifests of the current snapshot
+    ManifestFile byIdentity = mock(ManifestFile.class, delegatesTo(manifest));
+    table.rewriteManifests().deleteManifest(byIdentity).addManifest(replacement).commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+    assertThat(manifests.get(0).path()).isNotEqualTo(manifest.path());
+  }
+
+  @Test
+  public void deleteManifestWrittenButNotReadFromSnapshot() throws IOException {
+    // the manifest the writer returns has no sequence numbers or first row ID, also after the
+    // append that commits it
+    ManifestFile appended =
+        writeManifest(
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
+    table.newFastAppend().appendManifest(appended).commit();
+    ManifestFile committed = table.currentSnapshot().allManifests(table.io()).get(0);
+    assumeThat(committed.path()).isEqualTo(appended.path());
+
+    ManifestFile replacement =
+        writeManifest(
+            manifestFormat().addExtension("manifest-file-2"),
+            manifestEntry(
+                ManifestEntry.Status.EXISTING, table.currentSnapshot().snapshotId(), FILE_A));
+    table.rewriteManifests().deleteManifest(appended).addManifest(replacement).commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+    assertThat(manifests.get(0).path()).isNotEqualTo(appended.path());
   }
 
   @Test
