@@ -55,37 +55,31 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Keeps the primary key index in step with the table by deciding, once per checkpoint, which data
- * files have to be indexed and which ones the index must forget. Runs with a parallelism of one so
- * that a single view of the table drives every shard of the index.
- *
- * <p>The index has to be complete before a delete can resolve against it, so the first checkpoint
- * requests every data file of the branch. From then on only what changed is requested: the
- * coordinator remembers the snapshot the index reflects and inspects the snapshots committed since.
+ * Decides, at every checkpoint, which data files the primary key index has to read and which ones
+ * it has to forget. Runs with a parallelism of one, so that one view of the table drives every
+ * shard of the index.
  *
  * <ul>
- *   <li>Snapshots this sink committed are skipped, since the writer reports the rows it wrote.
- *   <li>Data files another operation removed, typically a compaction, are forgotten, and the files
- *       it added are indexed. That is what keeps compaction from breaking the index.
- *   <li>Data files another writer added are indexed as well, so that later deletes reach their
- *       rows. Deletes this sink resolved before those rows were indexed do not apply to them, which
- *       is logged.
+ *   <li>The first checkpoint requests every data file of the branch.
+ *   <li>Later checkpoints only look at the snapshots committed since the one the index reflects.
+ *       Commits of this sink are skipped, because the writer reports the rows it wrote. Files
+ *       removed by anyone else, typically a compaction, are dropped, and files added by anyone
+ *       else are read.
+ *   <li>When that snapshot is no longer an ancestor of the branch, for instance because it expired,
+ *       the index is rebuilt for a new generation and a {@link DvOnlyRecord.Type#CLEANUP} is
+ *       broadcast on {@link #CLEANUP_STREAM}.
  * </ul>
  *
- * <p>When the snapshot the index reflects is no longer an ancestor of the branch, typically because
- * it expired or the branch was rolled back, the changes since cannot be enumerated. The index is
- * then rebuilt under a new generation: every data file of the branch is read again for it, and a
- * {@link DvOnlyRecord.Type#CLEANUP} broadcast on {@link #CLEANUP_STREAM} drops every file that was
- * not, except the files holding rows of checkpoints this sink has not committed yet.
+ * <p>Commits of this sink are recognized by the sink id rather than the job id, so that another
+ * sink of the same job writing to the same branch is treated like any other writer.
  *
- * <p>The snapshot the index reflects is also reported on {@link #BASELINE_STREAM}, once per
- * checkpoint. The deletes of that checkpoint resolve against the index as of that snapshot, which
- * is what lets {@link IcebergCommitter} tell whether anything committed since invalidates them.
+ * <p>The snapshot the index reflects is reported on {@link #BASELINE_STREAM} at every checkpoint,
+ * so that {@link IcebergCommitter} can tell whether anything committed since invalidates the
+ * deletes resolved against it.
  *
- * <p>Commands are emitted while the checkpoint barrier is handled, or when the input ends, so they
- * reach the index ahead of the deletes resolved at that point. They are idempotent, which is what
- * makes a replay after a failed checkpoint harmless: indexing a file twice yields the same
- * positions and dropping a file twice is a no-op.
+ * <p>Commands are emitted before the barrier is forwarded, or when the input ends, so they reach
+ * the index ahead of the deletes resolved at the same point. They are idempotent, so replaying
+ * them after a failure is harmless.
  */
 class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     implements OneInputStreamOperator<CommittableMessage<SinkWriteResult>, DvOnlyRecord> {
@@ -104,6 +98,7 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
 
   private final TableLoader tableLoader;
   private final String branch;
+  private final String sinkId;
   private final String keyFingerprint;
   private final int workerPoolSize;
 
@@ -122,14 +117,17 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
   /** Last checkpoint of this sink seen committed to the branch. */
   private transient long committedCheckpointId;
 
-  private transient String jobId;
-
   private transient boolean finished;
 
   DvOnlyCoordinator(
-      TableLoader tableLoader, String branch, String keyFingerprint, int workerPoolSize) {
+      TableLoader tableLoader,
+      String branch,
+      String sinkId,
+      String keyFingerprint,
+      int workerPoolSize) {
     this.tableLoader = tableLoader;
     this.branch = branch;
+    this.sinkId = sinkId;
     this.keyFingerprint = keyFingerprint;
     this.workerPoolSize = workerPoolSize;
   }
@@ -166,7 +164,6 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     }
 
     table = tableLoader.loadTable();
-    jobId = getContainingTask().getEnvironment().getJobID().toString();
     workerPool =
         ThreadPools.newFixedThreadPool(
             "iceberg-dv-only-coordinator-pool-" + getRuntimeContext().getOperatorUniqueID(),
@@ -243,7 +240,7 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     generation++;
     committedCheckpointId =
         Math.max(
-            committedCheckpointId, SinkUtil.maxCommittedCheckpointId(table, head, jobId, null));
+            committedCheckpointId, SinkUtil.maxCommittedCheckpointIdBySink(table, head, sinkId));
     output.collect(
         CLEANUP_STREAM,
         new StreamRecord<>(DvOnlyRecord.cleanup(generation, committedCheckpointId)));
@@ -282,7 +279,7 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     Set<String> removed = Sets.newLinkedHashSet();
     Map<String, DataFile> added = Maps.newLinkedHashMap();
     for (Snapshot snapshot : SinkUtil.snapshotsSince(table, head, baselineSnapshotId)) {
-      Long ownCheckpointId = SinkUtil.committedCheckpointId(snapshot, jobId, null);
+      Long ownCheckpointId = SinkUtil.checkpointCommittedBySink(snapshot, sinkId);
       boolean ownCommit = ownCheckpointId != null;
       if (ownCommit) {
         committedCheckpointId = Math.max(committedCheckpointId, ownCheckpointId);

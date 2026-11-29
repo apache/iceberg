@@ -125,20 +125,36 @@ public class SinkUtil {
 
   static long getMaxCommittedCheckpointId(
       Table table, String flinkJobId, String operatorId, String branch) {
-    return maxCommittedCheckpointId(table, table.snapshot(branch), flinkJobId, operatorId);
+    Snapshot snapshot = table.snapshot(branch);
+    long lastCommittedCheckpointId = INITIAL_CHECKPOINT_ID;
+
+    while (snapshot != null) {
+      Map<String, String> summary = snapshot.summary();
+      String snapshotFlinkJobId = summary.get(FLINK_JOB_ID);
+      String snapshotOperatorId = summary.get(OPERATOR_ID);
+      if (flinkJobId.equals(snapshotFlinkJobId)
+          && (snapshotOperatorId == null || snapshotOperatorId.equals(operatorId))) {
+        String value = summary.get(MAX_COMMITTED_CHECKPOINT_ID);
+        if (value != null) {
+          lastCommittedCheckpointId = Long.parseLong(value);
+          break;
+        }
+      }
+      Long parentSnapshotId = snapshot.parentId();
+      snapshot = parentSnapshotId != null ? table.snapshot(parentSnapshotId) : null;
+    }
+
+    return lastCommittedCheckpointId;
   }
 
   /**
-   * Returns the last checkpoint committed by the given job in the history of {@code head}, or -1
+   * Returns the last checkpoint committed by the given sink in the history of {@code head}, or -1
    * when there is none.
-   *
-   * @param operatorId the committing operator, or null to accept any operator of the job
    */
-  static long maxCommittedCheckpointId(
-      Table table, Snapshot head, String flinkJobId, @Nullable String operatorId) {
+  static long maxCommittedCheckpointIdBySink(Table table, Snapshot head, String sinkId) {
     Snapshot snapshot = head;
     while (snapshot != null) {
-      Long checkpointId = committedCheckpointId(snapshot, flinkJobId, operatorId);
+      Long checkpointId = checkpointCommittedBySink(snapshot, sinkId);
       if (checkpointId != null) {
         return checkpointId;
       }
@@ -151,21 +167,12 @@ public class SinkUtil {
   }
 
   /**
-   * Returns the last checkpoint a snapshot committed, or null when the given job did not commit it.
-   *
-   * @param operatorId the committing operator, or null to accept any operator of the job
+   * Returns the last checkpoint the given sink committed in a snapshot, or null when another writer
+   * committed it. Only the sink id is compared, so that other sinks of the same job do not count.
    */
-  static Long committedCheckpointId(
-      Snapshot snapshot, String flinkJobId, @Nullable String operatorId) {
+  static Long checkpointCommittedBySink(Snapshot snapshot, String sinkId) {
     Map<String, String> summary = snapshot.summary();
-    if (!flinkJobId.equals(summary.get(FLINK_JOB_ID))) {
-      return null;
-    }
-
-    String snapshotOperatorId = summary.get(OPERATOR_ID);
-    if (operatorId != null
-        && snapshotOperatorId != null
-        && !snapshotOperatorId.equals(operatorId)) {
+    if (!sinkId.equals(summary.get(SINK_ID))) {
       return null;
     }
 

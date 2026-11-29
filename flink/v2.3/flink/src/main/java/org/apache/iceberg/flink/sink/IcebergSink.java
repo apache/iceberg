@@ -387,7 +387,7 @@ public class IcebergSink
             .transform(
                 coordinatorUid,
                 TypeInformation.of(DvOnlyRecord.class),
-                new DvOnlyCoordinator(tableLoader, branch, keyFingerprint, workerPoolSize))
+                new DvOnlyCoordinator(tableLoader, branch, sinkId, keyFingerprint, workerPoolSize))
             .uid(coordinatorUid)
             .setParallelism(1)
             .setMaxParallelism(1);
