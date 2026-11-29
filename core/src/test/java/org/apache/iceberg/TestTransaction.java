@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -46,6 +47,103 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 public class TestTransaction extends TestBase {
+
+  @Test
+  public void retriedFastAppendKeepsMetadataOfStagedManifest() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    // lists the manifest of FILE_A that the transaction staged
+    txn.newFastAppend().appendFile(FILE_B).commit();
+
+    // a concurrent commit makes the transaction retry, which gives the staged manifest a new
+    // sequence number and first row ID
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    assertInheritsRetriedMetadata(FILE_A);
+  }
+
+  @Test
+  public void retriedMergeAppendKeepsMetadataOfStagedManifest() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2").commit();
+
+    Transaction txn = table.newTransaction();
+    txn.newAppend().appendFile(FILE_A).commit();
+    // merges its new manifest with the manifest of FILE_A that the transaction staged
+    txn.newAppend().appendFile(FILE_B).commit();
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    assertInheritsRetriedMetadata(FILE_A);
+  }
+
+  @Test
+  public void retriedDeleteKeepsMetadataOfStagedManifest() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    // reads the manifest of FILE_A that the transaction staged and keeps it
+    txn.newDelete().deleteFile(FILE_D).commit();
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    assertInheritsRetriedMetadata(FILE_A);
+  }
+
+  @Test
+  public void retriedDeleteKeepsMetadataOfStagedManifestItRewrites() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    // rewrites the manifest of FILE_A and FILE_B that the transaction staged, without FILE_B
+    txn.newDelete().deleteFile(FILE_B).commit();
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    assertInheritsRetriedMetadata(FILE_A);
+  }
+
+  // the first file that a snapshot added must have the sequence number and first row ID of that
+  // snapshot as it was committed, also when it was staged in a transaction that retried
+  private void assertInheritsRetriedMetadata(DataFile file) {
+    Snapshot added = null;
+    for (Snapshot snapshot : table.snapshots()) {
+      for (DataFile addedFile : snapshot.addedDataFiles(table.io())) {
+        if (addedFile.location().equals(file.location())) {
+          added = snapshot;
+        }
+      }
+    }
+    assertThat(added).as("Snapshot that added %s", file.location()).isNotNull();
+
+    ManifestEntry<DataFile> entry = null;
+    for (ManifestFile manifest : table.currentSnapshot().dataManifests(table.io())) {
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(manifest, table.io(), table.specs())) {
+        for (ManifestEntry<DataFile> candidate : reader.liveEntries()) {
+          if (candidate.file().location().equals(file.location())) {
+            entry = candidate.copy();
+          }
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+
+    assertThat(entry).as("Live entry of %s", file.location()).isNotNull();
+    assertThat(entry.dataSequenceNumber()).isEqualTo(added.sequenceNumber());
+    if (formatVersion >= 3) {
+      assertThat(entry.file().firstRowId()).isEqualTo(added.firstRowId());
+    }
+  }
 
   @Test
   public void testEmptyTransaction() {
