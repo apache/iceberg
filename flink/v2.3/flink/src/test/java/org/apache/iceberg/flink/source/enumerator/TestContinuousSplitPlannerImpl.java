@@ -779,6 +779,68 @@ public class TestContinuousSplitPlannerImpl {
         .containsExactly(newBranchFile.location());
   }
 
+  @Test
+  public void incrementalFromSnapshotIdRejectsMainSnapshotForkedFromBranchBase() throws Exception {
+    Snapshot base = appendSnapshot(0L, 2);
+    TABLE_RESOURCE.table().manageSnapshots().createBranch(BRANCH, base.snapshotId()).commit();
+    Snapshot mainOnly = appendSnapshot(1L, 2);
+    commitToBranch(2L);
+
+    assertStartRejected(mainOnly);
+  }
+
+  @Test
+  public void incrementalFromSnapshotIdRejectsMainSnapshotWithParentOffBranch() throws Exception {
+    Snapshot base = appendSnapshot(0L, 2);
+    TABLE_RESOURCE.table().manageSnapshots().createBranch(BRANCH, base.snapshotId()).commit();
+    appendSnapshot(1L, 2);
+    Snapshot mainOnly = appendSnapshot(2L, 2);
+    commitToBranch(3L);
+
+    assertStartRejected(mainOnly);
+  }
+
+  @Test
+  public void incrementalFromSnapshotIdRejectsMissingBranch() throws Exception {
+    Snapshot snapshot = appendSnapshot(0L, 2);
+
+    ScanContext scanContext =
+        ScanContext.builder()
+            .startingStrategy(StreamingStartingStrategy.INCREMENTAL_FROM_SNAPSHOT_ID)
+            .startSnapshotId(snapshot.snapshotId())
+            .useBranch(BRANCH)
+            .build();
+    ContinuousSplitPlannerImpl splitPlanner =
+        new ContinuousSplitPlannerImpl(TABLE_RESOURCE.tableLoader().clone(), scanContext, null);
+
+    assertThatThrownBy(() -> splitPlanner.planSplits(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot find head snapshot of branch %s", BRANCH);
+  }
+
+  private void commitToBranch(long seed) throws IOException {
+    DataFile dataFile =
+        dataAppender.writeFile(null, RandomGenericData.generate(TestFixtures.SCHEMA, 2, seed));
+    TABLE_RESOURCE.table().newAppend().appendFile(dataFile).toBranch(BRANCH).commit();
+  }
+
+  private void assertStartRejected(Snapshot startSnapshot) {
+    ScanContext scanContext =
+        ScanContext.builder()
+            .startingStrategy(StreamingStartingStrategy.INCREMENTAL_FROM_SNAPSHOT_ID)
+            .startSnapshotId(startSnapshot.snapshotId())
+            .useBranch(BRANCH)
+            .build();
+    ContinuousSplitPlannerImpl splitPlanner =
+        new ContinuousSplitPlannerImpl(TABLE_RESOURCE.tableLoader().clone(), scanContext, null);
+
+    assertThatThrownBy(() -> splitPlanner.planSplits(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Start snapshot id %s is not in the history of branch %s",
+            startSnapshot.snapshotId(), BRANCH);
+  }
+
   private void verifyStatCount(IcebergSourceSplit split, int expected) {
     if (expected == 0) {
       split

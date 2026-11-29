@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutorService;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.source.FlinkSplitPlanner;
@@ -240,6 +241,17 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
         Preconditions.checkArgument(
             matchedSnapshotById != null,
             "Start snapshot id not found in history: " + scanContext.startSnapshotId());
+        String streamedBranch =
+            scanContext.branch() != null ? scanContext.branch() : SnapshotRef.MAIN_BRANCH;
+        Snapshot streamedHead = table.snapshot(streamedBranch);
+        Preconditions.checkArgument(
+            streamedHead != null, "Cannot find head snapshot of branch %s", streamedBranch);
+        Preconditions.checkArgument(
+            SnapshotUtil.isAncestorOf(
+                table, streamedHead.snapshotId(), matchedSnapshotById.snapshotId()),
+            "Start snapshot id %s is not in the history of branch %s",
+            matchedSnapshotById.snapshotId(),
+            streamedBranch);
         return Optional.of(matchedSnapshotById);
       case INCREMENTAL_FROM_SNAPSHOT_TIMESTAMP:
         Snapshot matchedSnapshotByTimestamp =
