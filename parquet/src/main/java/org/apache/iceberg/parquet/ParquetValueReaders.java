@@ -37,6 +37,7 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.data.GenericRecord;
@@ -45,6 +46,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.column.ColumnDescriptor;
@@ -312,7 +314,9 @@ public class ParquetValueReaders {
       return null;
     }
 
-    ColumnDescriptor presence = ParquetSchemaUtil.selectPresenceColumn(fileSchema, structPath);
+    ColumnDescriptor presence =
+        ParquetSchemaUtil.selectPresenceColumn(
+            fileSchema, structPath, TypeUtil.getProjectedIds(new Schema(expectedFields)));
     Preconditions.checkState(
         presence != null || !hasInitialDefault(expectedFields),
         "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
