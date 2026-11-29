@@ -2573,8 +2573,47 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
 
     assertThat(catalog().loadTable(committedIdentifier).properties())
         .containsEntry("transaction", "true");
-    assertThat(catalog().loadTable(conflictingIdentifier).schema().findField("transaction_col"))
-        .isNull();
+    Schema schema = catalog().loadTable(conflictingIdentifier).schema();
+    assertThat(schema.findField("concurrent_col")).isNotNull();
+    assertThat(schema.findField("transaction_col")).isNull();
+  }
+
+  @Test
+  void multiTableTransactionReportsConflictAfterRequirementsOnlyChange() {
+    Namespace namespace = Namespace.of("concurrentNamespace");
+    TableIdentifier unchangedIdentifier = TableIdentifier.of(namespace, "unchangedTable");
+    TableIdentifier conflictingIdentifier = TableIdentifier.of(namespace, "conflictingTable");
+
+    if (requiresNamespaceCreate()) {
+      catalog().createNamespace(namespace);
+    }
+
+    TableMetadata unchanged =
+        ((BaseTable) catalog().createTable(unchangedIdentifier, SCHEMA)).operations().current();
+
+    Transaction conflictingTransaction =
+        catalog().buildTable(conflictingIdentifier, SCHEMA).create().newTransaction();
+    conflictingTransaction
+        .updateSchema()
+        .addColumn("transaction_col", Types.LongType.get())
+        .commit();
+
+    RESTCatalog racingCatalog =
+        catalogWithConcurrentCommit(
+            conflictingIdentifier,
+            table ->
+                table.updateSchema().addColumn("concurrent_col", Types.LongType.get()).commit());
+
+    assertThatThrownBy(
+            () ->
+                racingCatalog.commitTransaction(
+                    TableCommit.create(unchangedIdentifier, unchanged, unchanged),
+                    TableCommit.create(
+                        conflictingIdentifier,
+                        ((BaseTransaction) conflictingTransaction).startMetadata(),
+                        ((BaseTransaction) conflictingTransaction).currentMetadata())))
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessageContaining("Requirement failed");
   }
 
   private RESTCatalog catalogWithConcurrentCommit(

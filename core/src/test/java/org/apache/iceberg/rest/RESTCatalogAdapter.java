@@ -590,8 +590,6 @@ public class RESTCatalogAdapter extends BaseHTTPClient {
       UpdateTableRequest tableChange = change.second();
       try {
         CatalogHandlers.commit(change.first(), tableChange);
-      } catch (CommitStateUnknownException e) {
-        throw e;
       } catch (RuntimeException e) {
         if (committed.isEmpty()) {
           throw e;
@@ -601,7 +599,7 @@ public class RESTCatalogAdapter extends BaseHTTPClient {
         // that it can retry or clean up after
         throw new CommitStateUnknownException(
             String.format(
-                "Failed to commit %s after committing %s", tableChange.identifier(), committed),
+                "Error committing %s after committing %s", tableChange.identifier(), committed),
             e);
       }
 
