@@ -43,7 +43,9 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class TableMetadataParser {
 
@@ -129,7 +131,7 @@ public class TableMetadataParser {
     OutputStream stream = overwrite ? outputFile.createOrOverwrite() : outputFile.create();
     try (OutputStream ou = isGzip ? new GZIPOutputStream(stream) : stream;
         OutputStreamWriter writer = new OutputStreamWriter(ou, StandardCharsets.UTF_8);
-        JsonGenerator generator = JsonUtil.factory().createGenerator(writer)) {
+        JsonWriter generator = JsonUtil.newJsonWriter(writer, false)) {
       toJson(metadata, generator);
       generator.flush();
     } catch (IOException e) {
@@ -152,7 +154,7 @@ public class TableMetadataParser {
 
   public static String toJson(TableMetadata metadata) {
     try (StringWriter writer = new StringWriter();
-        JsonGenerator generator = JsonUtil.factory().createGenerator(writer)) {
+        JsonWriter generator = JsonUtil.newJsonWriter(writer, false)) {
       toJson(metadata, generator);
       generator.flush();
       return writer.toString();
@@ -161,8 +163,17 @@ public class TableMetadataParser {
     }
   }
 
-  @SuppressWarnings("checkstyle:CyclomaticComplexity")
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(TableMetadata,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(TableMetadata metadata, JsonGenerator generator) throws IOException {
+    toJson(metadata, JsonUtil.newJsonWriter(generator));
+  }
+
+  @SuppressWarnings("checkstyle:CyclomaticComplexity")
+  public static void toJson(TableMetadata metadata, JsonWriter generator) throws IOException {
     generator.writeStartObject();
 
     generator.writeNumberField(FORMAT_VERSION, metadata.formatVersion());
@@ -282,7 +293,7 @@ public class TableMetadataParser {
     generator.writeEndObject();
   }
 
-  private static void toJson(Map<String, SnapshotRef> refs, JsonGenerator generator)
+  private static void toJson(Map<String, SnapshotRef> refs, JsonWriter generator)
       throws IOException {
     generator.writeObjectFieldStart(REFS);
     for (Map.Entry<String, SnapshotRef> refEntry : refs.entrySet()) {
@@ -300,7 +311,7 @@ public class TableMetadataParser {
     Codec codec = Codec.fromFileName(file.location());
     try (InputStream is =
         codec == Codec.GZIP ? new GZIPInputStream(file.newStream()) : file.newStream()) {
-      return fromJson(file, JsonUtil.mapper().readValue(is, JsonNode.class));
+      return fromJson(file, JsonUtil.parseJson(is));
     } catch (IOException e) {
       throw new RuntimeIOException(e, "Failed to read file: %s", file.location());
     }
@@ -326,19 +337,45 @@ public class TableMetadataParser {
    * @return a TableMetadata object
    */
   public static TableMetadata fromJson(String metadataLocation, String json) {
-    return JsonUtil.parse(json, node -> TableMetadataParser.fromJson(metadataLocation, node));
+    return TableMetadataParser.fromJson(metadataLocation, JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(InputFile, JsonTree)}
+   *     instead.
+   */
+  @Deprecated
   public static TableMetadata fromJson(InputFile file, JsonNode node) {
+    return fromJson(file, JsonUtil.wrap(node));
+  }
+
+  public static TableMetadata fromJson(InputFile file, JsonTree node) {
     return fromJson(file.location(), node);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static TableMetadata fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  public static TableMetadata fromJson(JsonTree node) {
     return fromJson((String) null, node);
   }
 
-  @SuppressWarnings({"checkstyle:CyclomaticComplexity", "checkstyle:MethodLength"})
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(String, JsonTree)}
+   *     instead.
+   */
+  @Deprecated
   public static TableMetadata fromJson(String metadataLocation, JsonNode node) {
+    return fromJson(metadataLocation, JsonUtil.wrap(node));
+  }
+
+  @SuppressWarnings({"checkstyle:CyclomaticComplexity", "checkstyle:MethodLength"})
+  public static TableMetadata fromJson(String metadataLocation, JsonTree node) {
     Preconditions.checkArgument(
         node.isObject(), "Cannot parse metadata from a non-object: %s", node);
 
@@ -366,7 +403,7 @@ public class TableMetadataParser {
     int currentSchemaId;
     Schema schema = null;
 
-    JsonNode schemaArray = node.get(SCHEMAS);
+    JsonTree schemaArray = node.get(SCHEMAS);
     if (schemaArray != null) {
       Preconditions.checkArgument(
           schemaArray.isArray(), "Cannot parse schemas from non-array: %s", schemaArray);
@@ -375,7 +412,7 @@ public class TableMetadataParser {
 
       // parse the schema array
       ImmutableList.Builder<Schema> builder = ImmutableList.builder();
-      for (JsonNode schemaNode : schemaArray) {
+      for (JsonTree schemaNode : schemaArray) {
         Schema current = SchemaParser.fromJson(schemaNode);
         if (current.schemaId() == currentSchemaId) {
           schema = current;
@@ -401,7 +438,7 @@ public class TableMetadataParser {
       schemas = ImmutableList.of(schema);
     }
 
-    JsonNode specArray = node.get(PARTITION_SPECS);
+    JsonTree specArray = node.get(PARTITION_SPECS);
     List<PartitionSpec> specs;
     int defaultSpecId;
     if (specArray != null) {
@@ -412,7 +449,7 @@ public class TableMetadataParser {
 
       // parse the spec array
       ImmutableList.Builder<PartitionSpec> builder = ImmutableList.builder();
-      for (JsonNode spec : specArray) {
+      for (JsonTree spec : specArray) {
         UnboundPartitionSpec unboundSpec = PartitionSpecParser.fromJson(spec);
         if (unboundSpec.specId() == defaultSpecId) {
           builder.add(unboundSpec.bind(schema));
@@ -447,13 +484,13 @@ public class TableMetadataParser {
     }
 
     // parse the sort orders
-    JsonNode sortOrderArray = node.get(SORT_ORDERS);
+    JsonTree sortOrderArray = node.get(SORT_ORDERS);
     List<SortOrder> sortOrders;
     int defaultSortOrderId;
     if (sortOrderArray != null) {
       defaultSortOrderId = JsonUtil.getInt(DEFAULT_SORT_ORDER_ID, node);
       ImmutableList.Builder<SortOrder> sortOrdersBuilder = ImmutableList.builder();
-      for (JsonNode sortOrder : sortOrderArray) {
+      for (JsonTree sortOrder : sortOrderArray) {
         sortOrdersBuilder.add(SortOrderParser.fromJson(schema, sortOrder, defaultSortOrderId));
       }
       sortOrders = sortOrdersBuilder.build();
@@ -509,12 +546,12 @@ public class TableMetadataParser {
 
     List<Snapshot> snapshots;
     if (node.has(SNAPSHOTS)) {
-      JsonNode snapshotArray = JsonUtil.get(SNAPSHOTS, node);
+      JsonTree snapshotArray = JsonUtil.get(SNAPSHOTS, node);
       Preconditions.checkArgument(
           snapshotArray.isArray(), "Cannot parse snapshots from non-array: %s", snapshotArray);
 
       snapshots = Lists.newArrayListWithExpectedSize(snapshotArray.size());
-      Iterator<JsonNode> iterator = snapshotArray.elements();
+      Iterator<JsonTree> iterator = snapshotArray.elements();
       while (iterator.hasNext()) {
         snapshots.add(SnapshotParser.fromJson(iterator.next()));
       }
@@ -538,9 +575,9 @@ public class TableMetadataParser {
 
     ImmutableList.Builder<HistoryEntry> entries = ImmutableList.builder();
     if (node.has(SNAPSHOT_LOG)) {
-      Iterator<JsonNode> logIterator = node.get(SNAPSHOT_LOG).elements();
+      Iterator<JsonTree> logIterator = node.get(SNAPSHOT_LOG).elements();
       while (logIterator.hasNext()) {
-        JsonNode entryNode = logIterator.next();
+        JsonTree entryNode = logIterator.next();
         entries.add(
             new SnapshotLogEntry(
                 JsonUtil.getLong(TIMESTAMP_MS, entryNode),
@@ -550,9 +587,9 @@ public class TableMetadataParser {
 
     ImmutableList.Builder<MetadataLogEntry> metadataEntries = ImmutableList.builder();
     if (node.has(METADATA_LOG)) {
-      Iterator<JsonNode> logIterator = node.get(METADATA_LOG).elements();
+      Iterator<JsonTree> logIterator = node.get(METADATA_LOG).elements();
       while (logIterator.hasNext()) {
-        JsonNode entryNode = logIterator.next();
+        JsonTree entryNode = logIterator.next();
         metadataEntries.add(
             new MetadataLogEntry(
                 JsonUtil.getLong(TIMESTAMP_MS, entryNode),
@@ -589,14 +626,14 @@ public class TableMetadataParser {
         ImmutableList.of() /* no changes from the file */);
   }
 
-  private static Map<String, SnapshotRef> refsFromJson(JsonNode refMap) {
+  private static Map<String, SnapshotRef> refsFromJson(JsonTree refMap) {
     Preconditions.checkArgument(refMap.isObject(), "Cannot parse refs from non-object: %s", refMap);
 
     ImmutableMap.Builder<String, SnapshotRef> refsBuilder = ImmutableMap.builder();
     Iterator<String> refNames = refMap.fieldNames();
     while (refNames.hasNext()) {
       String refName = refNames.next();
-      JsonNode refNode = JsonUtil.get(refName, refMap);
+      JsonTree refNode = JsonUtil.get(refName, refMap);
       Preconditions.checkArgument(
           refNode.isObject(), "Cannot parse ref %s from non-object: %s", refName, refMap);
       SnapshotRef ref = SnapshotRefParser.fromJson(refNode);
@@ -606,28 +643,28 @@ public class TableMetadataParser {
     return refsBuilder.build();
   }
 
-  private static List<StatisticsFile> statisticsFilesFromJson(JsonNode statisticsFilesList) {
+  private static List<StatisticsFile> statisticsFilesFromJson(JsonTree statisticsFilesList) {
     Preconditions.checkArgument(
         statisticsFilesList.isArray(),
         "Cannot parse statistics files from non-array: %s",
         statisticsFilesList);
 
     ImmutableList.Builder<StatisticsFile> statisticsFilesBuilder = ImmutableList.builder();
-    for (JsonNode statisticsFile : statisticsFilesList) {
+    for (JsonTree statisticsFile : statisticsFilesList) {
       statisticsFilesBuilder.add(StatisticsFileParser.fromJson(statisticsFile));
     }
 
     return statisticsFilesBuilder.build();
   }
 
-  private static List<PartitionStatisticsFile> partitionStatsFilesFromJson(JsonNode filesList) {
+  private static List<PartitionStatisticsFile> partitionStatsFilesFromJson(JsonTree filesList) {
     Preconditions.checkArgument(
         filesList.isArray(),
         "Cannot parse partition statistics files from non-array: %s",
         filesList);
 
     ImmutableList.Builder<PartitionStatisticsFile> statsFileBuilder = ImmutableList.builder();
-    for (JsonNode partitionStatsFile : filesList) {
+    for (JsonTree partitionStatsFile : filesList) {
       statsFileBuilder.add(PartitionStatisticsFileParser.fromJson(partitionStatsFile));
     }
 
