@@ -63,8 +63,8 @@ import org.slf4j.LoggerFactory;
  *   <li>The first checkpoint requests every data file of the branch.
  *   <li>Later checkpoints only look at the snapshots committed since the one the index reflects.
  *       Commits of this sink are skipped, because the writer reports the rows it wrote. Files
- *       removed by anyone else, typically a compaction, are dropped, and files added by anyone
- *       else are read.
+ *       removed by anyone else, typically a compaction, are dropped, and files added by anyone else
+ *       are read.
  *   <li>When that snapshot is no longer an ancestor of the branch, for instance because it expired,
  *       the index is rebuilt for a new generation and a {@link DvOnlyRecord.Type#CLEANUP} is
  *       broadcast on {@link #CLEANUP_STREAM}.
@@ -78,8 +78,8 @@ import org.slf4j.LoggerFactory;
  * deletes resolved against it.
  *
  * <p>Commands are emitted before the barrier is forwarded, or when the input ends, so they reach
- * the index ahead of the deletes resolved at the same point. They are idempotent, so replaying
- * them after a failure is harmless.
+ * the index ahead of the deletes resolved at the same point. They are idempotent, so replaying them
+ * after a failure is harmless.
  */
 class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     implements OneInputStreamOperator<CommittableMessage<SinkWriteResult>, DvOnlyRecord> {
