@@ -72,6 +72,28 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
   }
 
   @TestTemplate
+  public void testDistinctFromWithAllNullOrcFile() {
+    sql(
+        "CREATE TABLE %s (id INT, a INT) USING iceberg "
+            + "TBLPROPERTIES ('write.format.default'='orc')",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    sql("INSERT INTO %s VALUES (1, 3), (2, 7)", tableName);
+    sql("INSERT INTO %s VALUES (3, NULL)", tableName);
+
+    assertThat(sql("SELECT id FROM %s ORDER BY id", tableName))
+        .containsExactly(row(1), row(2), row(3));
+
+    assertThat(
+            sql("SELECT id FROM %s WHERE coalesce(a, a) IS DISTINCT FROM 7 ORDER BY id", tableName))
+        .containsExactly(row(1), row(3));
+
+    assertThat(sql("SELECT id FROM %s WHERE a IS DISTINCT FROM 7 ORDER BY id", tableName))
+        .containsExactly(row(1), row(3));
+  }
+
+  @TestTemplate
   public void testFilterPushdownWithDecimalValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DECIMAL(10, 2), dep STRING)"
