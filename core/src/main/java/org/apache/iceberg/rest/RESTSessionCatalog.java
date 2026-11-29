@@ -646,21 +646,19 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         referencedByParam(loadContext, RESTCatalogProperties.REFERENCED_BY_QUERY_PARAMETER);
 
     return () -> {
-      FileIO tableIO =
-          tableFileIO(
-              identifier, context, tableConf, loadContext, credentials, remoteSigningConfig);
       RESTTableOperations ops =
           newTableOps(
               tableClient,
               paths.table(identifier),
               Map::of,
               mutationHeaders,
-              tableIO,
+              tableFileIO(
+                  identifier, context, tableConf, loadContext, credentials, remoteSigningConfig),
               tableMetadata,
               endpoints,
               readQueryParams);
 
-      trackFileIO(ops, tableIO);
+      trackFileIO(ops);
 
       RESTTable table = restTableForScanPlanning(ops, identifier, tableClient, tableConf, labels);
       if (table != null) {
@@ -733,10 +731,10 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     return null;
   }
 
-  private void trackFileIO(RESTTableOperations ops, FileIO tableIO) {
-    // The catalog closes its own FileIO. Compare tableIO because ops.io() wraps it for encrypted
-    // tables.
-    if (io != tableIO) {
+  private void trackFileIO(RESTTableOperations ops) {
+    // The catalog closes its own FileIO. Compare the underlying FileIO because ops.io() wraps it
+    // for encrypted tables.
+    if (io != ops.underlyingIO()) {
       fileIOTracker.track(ops);
     }
   }
@@ -808,26 +806,24 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     Map<String, String> tableConf = response.config();
     AuthSession tableSession = authManager.tableSession(ident, tableConf, contextualSession);
     RESTClient tableClient = client.withAuthSession(tableSession);
-    FileIO tableIO =
-        tableFileIO(
-            ident,
-            context,
-            tableConf,
-            LoadContext.empty(),
-            response.credentials(),
-            response.remoteSigningConfig());
     RESTTableOperations ops =
         newTableOps(
             tableClient,
             paths.table(ident),
             Map::of,
             mutationHeaders,
-            tableIO,
+            tableFileIO(
+                ident,
+                context,
+                tableConf,
+                LoadContext.empty(),
+                response.credentials(),
+                response.remoteSigningConfig()),
             response.tableMetadata(),
             endpoints,
             Map.of());
 
-    trackFileIO(ops, tableIO);
+    trackFileIO(ops);
 
     RESTTable restTable =
         restTableForScanPlanning(ops, ident, tableClient, tableConf, response.labels());
@@ -1124,26 +1120,24 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       Map<String, String> tableConf = response.config();
       AuthSession tableSession = authManager.tableSession(ident, tableConf, contextualSession);
       RESTClient tableClient = client.withAuthSession(tableSession);
-      FileIO tableIO =
-          tableFileIO(
-              ident,
-              context,
-              tableConf,
-              LoadContext.empty(),
-              response.credentials(),
-              response.remoteSigningConfig());
       RESTTableOperations ops =
           newTableOps(
               tableClient,
               paths.table(ident),
               Map::of,
               mutationHeaders,
-              tableIO,
+              tableFileIO(
+                  ident,
+                  context,
+                  tableConf,
+                  LoadContext.empty(),
+                  response.credentials(),
+                  response.remoteSigningConfig()),
               response.tableMetadata(),
               endpoints,
               Map.of());
 
-      trackFileIO(ops, tableIO);
+      trackFileIO(ops);
 
       RESTTable restTable =
           restTableForScanPlanning(ops, ident, tableClient, tableConf, response.labels());
@@ -1170,27 +1164,25 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       TableMetadata meta = response.tableMetadata();
 
       RESTClient tableClient = client.withAuthSession(tableSession);
-      FileIO tableIO =
-          tableFileIO(
-              ident,
-              context,
-              tableConf,
-              LoadContext.empty(),
-              response.credentials(),
-              response.remoteSigningConfig());
       RESTTableOperations ops =
           newTableOps(
               tableClient,
               paths.table(ident),
               Map::of,
               mutationHeaders,
-              tableIO,
+              tableFileIO(
+                  ident,
+                  context,
+                  tableConf,
+                  LoadContext.empty(),
+                  response.credentials(),
+                  response.remoteSigningConfig()),
               RESTTableOperations.UpdateType.CREATE,
               createChanges(meta),
               meta,
               endpoints);
 
-      trackFileIO(ops, tableIO);
+      trackFileIO(ops);
 
       return Transactions.createTableTransaction(
           fullName, ops, meta, metricsReporter(paths.metrics(ident), tableClient));
@@ -1244,27 +1236,25 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       }
 
       RESTClient tableClient = client.withAuthSession(tableSession);
-      FileIO tableIO =
-          tableFileIO(
-              ident,
-              context,
-              tableConf,
-              LoadContext.empty(),
-              response.credentials(),
-              response.remoteSigningConfig());
       RESTTableOperations ops =
           newTableOps(
               tableClient,
               paths.table(ident),
               Map::of,
               mutationHeaders,
-              tableIO,
+              tableFileIO(
+                  ident,
+                  context,
+                  tableConf,
+                  LoadContext.empty(),
+                  response.credentials(),
+                  response.remoteSigningConfig()),
               RESTTableOperations.UpdateType.REPLACE,
               changes.build(),
               base,
               endpoints);
 
-      trackFileIO(ops, tableIO);
+      trackFileIO(ops);
 
       return Transactions.replaceTableTransaction(
           fullName, ops, replacement, metricsReporter(paths.metrics(ident), tableClient));

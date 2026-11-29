@@ -334,6 +334,11 @@ class RESTTableOperations implements TableOperations {
     return encryptingFileIO;
   }
 
+  /** Returns the FileIO this was created with; {@link #io()} wraps it for encrypted tables. */
+  FileIO underlyingIO() {
+    return io;
+  }
+
   @Override
   public EncryptionManager encryption() {
     if (encryptionManager != null) {
