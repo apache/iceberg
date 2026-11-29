@@ -20,25 +20,16 @@ package org.apache.iceberg.io;
 
 import java.io.EOFException;
 import java.io.IOException;
-import java.net.SocketException;
-import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicReference;
-import javax.net.ssl.SSLException;
-import org.apache.hc.client5.http.classic.methods.HttpGet;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
-import org.apache.hc.core5.http.HttpHeaders;
+import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.apache.hc.core5.io.CloseMode;
 import org.apache.iceberg.exceptions.ForbiddenException;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.metrics.Counter;
-import org.apache.iceberg.metrics.MetricsContext;
 import org.apache.iceberg.metrics.MetricsContext.Unit;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.util.Tasks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,26 +42,17 @@ import org.slf4j.LoggerFactory;
  * Positional reads ({@link #readFully}, {@link #readTail}) each issue their own range GET.
  *
  * <p>Transient socket/TLS errors and retryable HTTP responses are retried with exponential backoff
- * up to {@value #MAX_RETRIES} times, so a throttled or briefly unavailable endpoint is not
- * hammered. A missing location ({@code 404}) surfaces as {@link NotFoundException} and a forbidden
- * response ({@code 403}, e.g. an expired pre-signed URL) as {@link ForbiddenException}; both are
- * terminal, as is any other non-retryable status.
+ * up to {@value BaseHttpFile#MAX_RETRIES} times, so a throttled or briefly unavailable endpoint is
+ * not hammered. A missing location ({@code 404}) surfaces as {@link NotFoundException} and a
+ * forbidden response ({@code 403}, e.g. an expired pre-signed URL) as {@link ForbiddenException};
+ * both are terminal, as is any other non-retryable status.
  */
 class HttpInputStream extends SeekableInputStream implements RangeReadable {
   private static final Logger LOG = LoggerFactory.getLogger(HttpInputStream.class);
 
-  private static final int MAX_RETRIES = 3;
-  private static final int MIN_RETRY_WAIT_MS = 100;
-  private static final int MAX_RETRY_WAIT_MS = 5_000;
-  private static final int MAX_RETRY_DURATION_MS = 30_000;
-  private static final double RETRY_SCALE_FACTOR = 2.0;
-
   private final StackTraceElement[] createStack;
-  private final CloseableHttpClient client;
-  private final String location;
-  private final String url;
+  private final BaseHttpFile file;
   private final int chunkSize;
-  private final boolean closeClient;
 
   private final Counter readBytes;
   private final Counter readOperations;
@@ -84,29 +66,11 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
   private long next = 0;
   private boolean closed = false;
 
-  HttpInputStream(
-      CloseableHttpClient client,
-      String location,
-      String url,
-      int chunkSize,
-      MetricsContext metrics) {
-    this(client, location, url, chunkSize, metrics, false);
-  }
-
-  HttpInputStream(
-      CloseableHttpClient client,
-      String location,
-      String url,
-      int chunkSize,
-      MetricsContext metrics,
-      boolean closeClient) {
-    this.client = client;
-    this.location = location;
-    this.url = url;
+  HttpInputStream(BaseHttpFile file, int chunkSize) {
+    this.file = file;
     this.chunkSize = chunkSize;
-    this.closeClient = closeClient;
-    this.readBytes = metrics.counter(FileIOMetricsContext.READ_BYTES, Unit.BYTES);
-    this.readOperations = metrics.counter(FileIOMetricsContext.READ_OPERATIONS);
+    this.readBytes = file.metrics().counter(FileIOMetricsContext.READ_BYTES, Unit.BYTES);
+    this.readOperations = file.metrics().counter(FileIOMetricsContext.READ_OPERATIONS);
     this.createStack = Thread.currentThread().getStackTrace();
   }
 
@@ -166,12 +130,17 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
   public void readFully(long position, byte[] out, int offset, int length) throws IOException {
     Preconditions.checkState(!closed, "Cannot read: already closed");
     Preconditions.checkPositionIndexes(offset, offset + length, out.length);
+    Preconditions.checkArgument(position >= 0, "Invalid position: %s (must be >= 0)", position);
+    if (length == 0) {
+      return;
+    }
+
     String range = String.format(Locale.ROOT, "bytes=%s-%s", position, position + length - 1);
     byte[] data = fetchRange(range);
     if (data.length < length) {
       throw new EOFException(
           "Reached end of "
-              + BaseHttpFile.redact(location)
+              + BaseHttpFile.redact(file.location())
               + " with "
               + (length - data.length)
               + " bytes left to read");
@@ -198,9 +167,6 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
     } finally {
       closed = true;
       buffer = null;
-      if (closeClient) {
-        client.close(CloseMode.GRACEFUL);
-      }
     }
   }
 
@@ -230,73 +196,30 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
     bufferLimit = data.length;
   }
 
-  /**
-   * Fetches a byte range from the URL, retrying transient network and HTTP failures with
-   * exponential backoff so a throttled or briefly unavailable endpoint is not repeatedly hammered.
-   */
   private byte[] fetchRange(String range) throws IOException {
-    AtomicReference<byte[]> result = new AtomicReference<>();
-    Tasks.range(1)
-        .retry(MAX_RETRIES)
-        .exponentialBackoff(
-            MIN_RETRY_WAIT_MS, MAX_RETRY_WAIT_MS, MAX_RETRY_DURATION_MS, RETRY_SCALE_FACTOR)
-        .onlyRetryOn(
-            TransientHttpException.class,
-            SocketException.class,
-            SocketTimeoutException.class,
-            SSLException.class)
-        .run(ignored -> result.set(doFetchRange(range, url)), IOException.class);
-    return result.get();
-  }
-
-  private byte[] doFetchRange(String range, String requestUrl) throws IOException {
-    HttpGet request = new HttpGet(requestUrl);
-    request.setHeader(HttpHeaders.RANGE, range);
-
-    return client.execute(
-        request,
-        response -> {
-          int statusCode = response.getCode();
-          return switch (BaseHttpFile.classifyStatus(statusCode)) {
-            case OK, PARTIAL_CONTENT ->
-                response.getEntity() != null
-                    ? EntityUtils.toByteArray(response.getEntity())
-                    : new byte[0];
-            case RANGE_NOT_SATISFIABLE -> {
-              // Range starts at or past EOF (e.g. a reader probing for more blocks); treat as
-              // empty.
-              EntityUtils.consumeQuietly(response.getEntity());
-              yield new byte[0];
-            }
-            case NOT_FOUND ->
-                throw new NotFoundException(
-                    "Location does not exist: %s", BaseHttpFile.redact(requestUrl));
-            case FORBIDDEN ->
-                throw new ForbiddenException(
-                    "Access forbidden for %s", BaseHttpFile.redact(requestUrl));
-            case RETRYABLE ->
-                throw new TransientHttpException(
-                    String.format(
-                        Locale.ROOT,
-                        "Transient HTTP %d for %s",
-                        statusCode,
-                        BaseHttpFile.redact(requestUrl)));
-            case FAILURE ->
-                throw new IOException(
-                    String.format(
-                        Locale.ROOT,
-                        "Unexpected HTTP %d for %s",
-                        statusCode,
-                        BaseHttpFile.redact(requestUrl)));
-          };
-        });
-  }
-
-  /** Marks an IOException as retryable: throttling or a transient server error. */
-  private static final class TransientHttpException extends IOException {
-    TransientHttpException(String message) {
-      super(message);
-    }
+    return file.rangeGet(
+        range,
+        response ->
+            switch (response.getCode()) {
+              case HttpStatus.SC_PARTIAL_CONTENT ->
+                  response.getEntity() != null
+                      ? EntityUtils.toByteArray(response.getEntity())
+                      : new byte[0];
+              case HttpStatus.SC_OK ->
+                  throw new IOException(
+                      String.format(
+                          Locale.ROOT,
+                          "Server ignored range %s for %s",
+                          range,
+                          BaseHttpFile.redact(file.url())));
+              case HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE -> {
+                // Range starts at or past EOF (e.g. a reader probing for more blocks); treat as
+                // empty.
+                EntityUtils.consumeQuietly(response.getEntity());
+                yield new byte[0];
+              }
+              default -> file.throwForStatus(response.getCode());
+            });
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})

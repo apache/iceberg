@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.UUID;
+import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsIntegTestUtil;
 import org.apache.iceberg.io.IOUtil;
@@ -50,9 +51,8 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequ
 
 /**
  * Live-AWS verification that pre-signed URL reads work end-to-end against real S3: put an object,
- * mint a GET pre-signed URL with {@link S3Presigner}, and read it through {@link
- * S3FileIO#newInputFile(String)} using the URL unchanged as the location, so bytes are fetched over
- * HTTPS without the native S3 client.
+ * mint a GET pre-signed URL with {@link S3Presigner}, and read it through {@link S3FileIO} with
+ * {@link CatalogProperties#IO_HTTP_URL_READS_ENABLED} set, using the URL unchanged as the location.
  *
  * <p>Requires:
  *
@@ -79,7 +79,7 @@ public class TestS3FileIOLivePresignedUrls {
   private static String bucketName;
   private static String prefix;
 
-  private S3FileIO s3FileIO;
+  private S3FileIO io;
 
   @BeforeAll
   public static void beforeClass() {
@@ -103,31 +103,26 @@ public class TestS3FileIOLivePresignedUrls {
 
   @BeforeEach
   void before() {
-    // Native client throws if used: proves the read path is the pre-signed HTTPS URL alone.
-    s3FileIO =
-        new S3FileIO(
-            () -> {
-              throw new AssertionError(
-                  "Native S3 client should not be used for an HTTP(S) file-path");
-            });
-    s3FileIO.initialize(ImmutableMap.of());
+    io = new S3FileIO();
+    io.initialize(ImmutableMap.of(CatalogProperties.IO_HTTP_URL_READS_ENABLED, "true"));
   }
 
   @AfterEach
   void after() {
-    if (s3FileIO != null) {
-      s3FileIO.close();
+    if (io != null) {
+      io.close();
     }
   }
 
   @Test
-  void readFullyViaPresignedUrlOnS3FileIO() throws IOException {
+  void readFullyViaPresignedUrl() throws IOException {
     byte[] expected = randomData(256 * 1024);
     String key = objectKey("read-fully.bin");
     putObject(key, expected);
 
     String url = presignGetUrl(key);
-    InputFile inputFile = s3FileIO.newInputFile(url, expected.length);
+    InputFile inputFile = io.newInputFile(url, expected.length);
+    assertThat(inputFile).isNotInstanceOf(S3InputFile.class);
     assertThat(inputFile.location()).isEqualTo(url);
 
     byte[] actual = new byte[expected.length];
@@ -139,18 +134,18 @@ public class TestS3FileIOLivePresignedUrls {
   }
 
   @Test
-  void seekAndGetLengthViaPresignedUrlOnS3FileIO() throws IOException {
+  void seekAndGetLengthViaPresignedUrl() throws IOException {
     byte[] expected = randomData(1024);
     String key = objectKey("seek-length.bin");
     putObject(key, expected);
 
     String url = presignGetUrl(key);
-    assertThat(s3FileIO.newInputFile(url).getLength()).isEqualTo(expected.length);
+    assertThat(io.newInputFile(url).getLength()).isEqualTo(expected.length);
 
     int offset = 200;
     int length = 300;
     byte[] actual = new byte[length];
-    try (SeekableInputStream stream = s3FileIO.newInputFile(url, expected.length).newStream()) {
+    try (SeekableInputStream stream = io.newInputFile(url, expected.length).newStream()) {
       stream.seek(offset);
       IOUtil.readFully(stream, actual, 0, length);
     }
@@ -159,7 +154,7 @@ public class TestS3FileIOLivePresignedUrls {
   }
 
   @Test
-  void multiChunkReadViaPresignedUrlOnS3FileIO() throws IOException {
+  void multiChunkReadViaPresignedUrl() throws IOException {
     // 10 MB exceeds the 8 MB HttpInputStream chunk size, forcing multiple chunk fetches.
     byte[] expected = randomData(10 * 1024 * 1024);
     String key = objectKey("multi-chunk.bin");
@@ -168,14 +163,12 @@ public class TestS3FileIOLivePresignedUrls {
     String url = presignGetUrl(key);
 
     byte[] actual = new byte[expected.length];
-    try (SeekableInputStream stream = s3FileIO.newInputFile(url, expected.length).newStream()) {
+    try (SeekableInputStream stream = io.newInputFile(url, expected.length).newStream()) {
       IOUtil.readFully(stream, actual, 0, expected.length);
     }
 
     assertThat(actual).isEqualTo(expected);
   }
-
-  // ---- helpers ----
 
   private static String objectKey(String name) {
     return prefix + "/" + name;
