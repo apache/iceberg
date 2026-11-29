@@ -137,15 +137,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     this.ops = ops;
     this.strictCleanup = ops.requireStrictCleanup();
     this.base = ops.current();
-    this.manifestsWithMetadata =
-        Caffeine.newBuilder()
-            .build(
-                file -> {
-                  if (file.snapshotId() != null) {
-                    return file;
-                  }
-                  return addMetadata(ops, file);
-                });
+    this.manifestsWithMetadata = Caffeine.newBuilder().build(file -> addMetadata(ops, file));
     this.targetManifestSizeBytes =
         ops.current()
             .propertyAsLong(MANIFEST_TARGET_SIZE_BYTES, MANIFEST_TARGET_SIZE_BYTES_DEFAULT);
@@ -346,7 +338,15 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
           .stopOnFailure()
           .throwFailureWhenFinished()
           .executeWith(workerPool())
-          .run(index -> manifestFiles[index] = manifestsWithMetadata.get(manifests.get(index)));
+          .run(
+              index -> {
+                // a manifest with a snapshot ID has its metadata from the manifest list it was read
+                // from. It is not cached, as a manifest that a transaction staged keeps its path
+                // when the transaction retries but inherits a new sequence number and first row ID.
+                ManifestFile manifest = manifests.get(index);
+                manifestFiles[index] =
+                    manifest.snapshotId() != null ? manifest : manifestsWithMetadata.get(manifest);
+              });
 
       writer.addAll(Arrays.asList(manifestFiles));
     } catch (IOException e) {
