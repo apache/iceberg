@@ -19,9 +19,13 @@
 package org.apache.iceberg.flink.sink;
 
 import java.io.Serializable;
+import org.apache.flink.annotation.Internal;
 
 /**
  * What {@link DvOnlyCoordinator} keeps across restarts.
+ *
+ * <p>Public so that Flink serializes it as a POJO rather than with Kryo: it is operator state, and
+ * a Kryo encoding could not evolve without a migration once released.
  *
  * @param built whether every data file of the branch was requested for indexing at least once
  * @param baselineSnapshotId snapshot the index reflects, or null while the branch has none
@@ -29,7 +33,8 @@ import java.io.Serializable;
  * @param committedCheckpointId last checkpoint of this sink seen committed to the branch
  * @param keyFingerprint identifies the equality fields the index is keyed by
  */
-record DvOnlyIndexState(
+@Internal
+public record DvOnlyIndexState(
     boolean built,
     Long baselineSnapshotId,
     long generation,

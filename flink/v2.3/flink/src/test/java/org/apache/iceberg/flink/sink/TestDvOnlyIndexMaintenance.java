@@ -68,6 +68,7 @@ class TestDvOnlyIndexMaintenance {
   private static final String FILE_B = "s3://bucket/table/data/file-b.parquet";
 
   private static final int WORKER_POOL_SIZE = 4;
+  private static final String SINK_ID = "dv-only-sink";
 
   @RegisterExtension
   private static final HadoopCatalogExtension CATALOG_EXTENSION =
@@ -182,12 +183,43 @@ class TestDvOnlyIndexMaintenance {
       table
           .newAppend()
           .appendFile(appended)
-          .set(SinkUtil.FLINK_JOB_ID, harness.getEnvironment().getJobID().toString())
+          .set(SinkUtil.SINK_ID, SINK_ID)
           .set(SinkUtil.MAX_COMMITTED_CHECKPOINT_ID, "1")
           .commit();
       harness.prepareSnapshotPreBarrier(2L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
+    }
+  }
+
+  @Test
+  void indexesCommitsOfAnotherSinkOfTheSameJob() throws Exception {
+    appendFile("initial", row(1, "a"));
+
+    try (OneInputStreamOperatorTestHarness<CommittableMessage<SinkWriteResult>, DvOnlyRecord>
+        harness = coordinatorHarness()) {
+      harness.open();
+      harness.prepareSnapshotPreBarrier(1L);
+      harness.getOutput().clear();
+
+      // Same job, other sink: its rows are not reported by this writer, so they have to be read.
+      DataFile appended = writeFile("other-sink", row(3, "c"));
+      table
+          .newAppend()
+          .appendFile(appended)
+          .set(SinkUtil.FLINK_JOB_ID, harness.getEnvironment().getJobID().toString())
+          .set(SinkUtil.SINK_ID, "another-sink")
+          .set(SinkUtil.MAX_COMMITTED_CHECKPOINT_ID, "1")
+          .commit();
+      harness.prepareSnapshotPreBarrier(2L);
+
+      assertThat(harness.extractOutputValues())
+          .singleElement()
+          .satisfies(
+              record -> {
+                assertThat(record.type()).isEqualTo(DvOnlyRecord.Type.READ_FILE);
+                assertThat(record.filePath()).isEqualTo(appended.location());
+              });
     }
   }
 
@@ -250,7 +282,7 @@ class TestDvOnlyIndexMaintenance {
       table
           .newAppend()
           .appendFile(writeFile("appended", row(3, "c")))
-          .set(SinkUtil.FLINK_JOB_ID, harness.getEnvironment().getJobID().toString())
+          .set(SinkUtil.SINK_ID, SINK_ID)
           .set(SinkUtil.MAX_COMMITTED_CHECKPOINT_ID, "3")
           .commit();
       table.expireSnapshots().expireSnapshotId(indexedSnapshotId).cleanExpiredFiles(false).commit();
@@ -538,6 +570,7 @@ class TestDvOnlyIndexMaintenance {
         new DvOnlyCoordinator(
             tableLoader,
             SnapshotRef.MAIN_BRANCH,
+            SINK_ID,
             StructLikeSerializer.keyFingerprint(KEY_SCHEMA.asStruct()),
             WORKER_POOL_SIZE));
   }
