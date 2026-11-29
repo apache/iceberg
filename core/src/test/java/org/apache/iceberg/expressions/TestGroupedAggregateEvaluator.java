@@ -112,6 +112,25 @@ class TestGroupedAggregateEvaluator {
   }
 
   @Test
+  void emptyFileDoesNotCreateGroup() {
+    GroupedAggregateEvaluator evaluator =
+        GroupedAggregateEvaluator.create(
+            SCHEMA, SPECS, ImmutableList.of(2), ImmutableList.of(bind(Expressions.countStar())));
+    evaluator.update(file(CATEGORY_SPEC, Row.of("a"), 10, 1, 20));
+    DataFile emptyFile =
+        DataFiles.builder(CATEGORY_SPEC)
+            .withPath("/path/to/empty.parquet")
+            .withFileSizeInBytes(10)
+            .withPartition(Row.of("b"))
+            .withMetrics(new Metrics(0L, null, ImmutableMap.of(1, 0L), ImmutableMap.of(1, 0L), null))
+            .build();
+    evaluator.update(emptyFile);
+
+    assertThat(evaluator.allAggregatorsValid()).isTrue();
+    assertThat(rows(evaluator)).containsExactly(Arrays.asList("a", 10L));
+  }
+
+  @Test
   void groupByMultipleFields() {
     GroupedAggregateEvaluator evaluator = create(3, 2);
     evaluator.update(file(CATEGORY_AND_REGION_SPEC, Row.of("a", "us"), 10, 1, 20));

@@ -97,7 +97,7 @@ public class GroupedAggregateEvaluator {
    * @param file a data file in one of the specs passed to {@link #create}
    */
   public void update(DataFile file) {
-    if (!canGroup) {
+    if (!canGroup || file.recordCount() == 0) {
       return;
     }
 
