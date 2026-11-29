@@ -18,51 +18,65 @@
  */
 package org.apache.iceberg.io;
 
-import java.net.URI;
-import java.util.Map;
+import java.io.IOException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.SSLException;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.config.ConnectionConfig;
-import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
-import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
-import org.apache.hc.client5.http.io.HttpClientConnectionManager;
+import org.apache.hc.core5.http.ConnectionClosedException;
+import org.apache.hc.core5.http.HttpException;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.NoHttpResponseException;
+import org.apache.hc.core5.http.io.HttpClientResponseHandler;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.iceberg.exceptions.ForbiddenException;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.metrics.MetricsContext;
-import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.util.PropertyUtil;
-import org.apache.iceberg.util.SerializableMap;
+import org.apache.iceberg.util.Tasks;
 
 abstract class BaseHttpFile {
-  static final String CONNECTION_TIMEOUT_MS = "io.http.connection-timeout-ms";
-  static final String SOCKET_TIMEOUT_MS = "io.http.socket-timeout-ms";
-  static final String CONNECTION_ACQUISITION_TIMEOUT_MS =
-      "io.http.connection-acquisition-timeout-ms";
-  static final String MAX_CONNECTIONS = "io.http.max-connections";
-  static final String MAX_CONNECTIONS_PER_ROUTE = "io.http.connections-per-route";
+  static final int MAX_RETRIES = 3;
+  private static final int MIN_RETRY_WAIT_MS = 100;
+  private static final int MAX_RETRY_WAIT_MS = 5_000;
+  private static final int MAX_RETRY_DURATION_MS = 30_000;
+  private static final double RETRY_SCALE_FACTOR = 2.0;
+  private static final int MAX_CONNECTIONS = 100;
+  private static final int MAX_CONNECTIONS_PER_ROUTE = 100;
+  private static final int CONNECT_TIMEOUT_MS = 10_000;
+  private static final int SOCKET_TIMEOUT_MS = 30_000;
+  private static final Set<Integer> RETRYABLE_STATUS_CODES =
+      Set.of(
+          HttpStatus.SC_REQUEST_TIMEOUT,
+          HttpStatus.SC_TOO_MANY_REQUESTS,
+          HttpStatus.SC_INTERNAL_SERVER_ERROR,
+          HttpStatus.SC_BAD_GATEWAY,
+          HttpStatus.SC_SERVICE_UNAVAILABLE,
+          HttpStatus.SC_GATEWAY_TIMEOUT);
 
   private final CloseableHttpClient client;
-  private final SerializableMap<String, String> properties;
-
   private final String location;
   private final String url;
   private final MetricsContext metrics;
 
-  BaseHttpFile(
-      CloseableHttpClient client,
-      String location,
-      String url,
-      Map<String, String> properties,
-      MetricsContext metrics) {
+  BaseHttpFile(CloseableHttpClient client, String location, String url, MetricsContext metrics) {
+    Preconditions.checkNotNull(client, "Invalid http client: null");
     Preconditions.checkNotNull(location, "Invalid location: null");
     Preconditions.checkNotNull(url, "Invalid url: null");
     Preconditions.checkNotNull(metrics, "Invalid metrics context: null");
     this.client = client;
     this.location = location;
     this.url = url;
-    this.properties = SerializableMap.copyOf(properties == null ? Map.of() : properties);
     this.metrics = metrics;
   }
 
@@ -82,122 +96,88 @@ abstract class BaseHttpFile {
     return client;
   }
 
-  protected boolean hasSharedClient() {
-    return client != null;
-  }
-
-  protected CloseableHttpClient newHttpClient() {
-    return newHttpClient(properties);
-  }
-
-  enum Status {
-    OK,
-    PARTIAL_CONTENT,
-    RANGE_NOT_SATISFIABLE,
-    NOT_FOUND,
-    FORBIDDEN,
-    RETRYABLE,
-    FAILURE
-  }
-
-  static Status classifyStatus(int statusCode) {
-    return switch (statusCode) {
-      case HttpStatus.SC_OK -> Status.OK;
-      case HttpStatus.SC_PARTIAL_CONTENT -> Status.PARTIAL_CONTENT;
-      case HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE -> Status.RANGE_NOT_SATISFIABLE;
-      case HttpStatus.SC_NOT_FOUND -> Status.NOT_FOUND;
-      case HttpStatus.SC_FORBIDDEN -> Status.FORBIDDEN;
-      case HttpStatus.SC_TOO_MANY_REQUESTS,
-              HttpStatus.SC_REQUEST_TIMEOUT,
-              HttpStatus.SC_INTERNAL_SERVER_ERROR,
-              HttpStatus.SC_BAD_GATEWAY,
-              HttpStatus.SC_SERVICE_UNAVAILABLE,
-              HttpStatus.SC_GATEWAY_TIMEOUT ->
-          Status.RETRYABLE;
-      default -> Status.FAILURE;
-    };
-  }
-
-  @VisibleForTesting
-  static CloseableHttpClient newHttpClient(Map<String, String> properties) {
-    HttpClientBuilder clientBuilder =
-        HttpClients.custom()
-            .useSystemProperties()
-            // Pre-signed URLs resolve directly to object bytes (200/206); never follow redirects.
-            .disableRedirectHandling()
-            .disableAutomaticRetries()
-            .setConnectionManager(configureConnectionManager(properties));
-
-    RequestConfig requestConfig = configureRequestConfig(properties);
-    if (requestConfig != null) {
-      clientBuilder.setDefaultRequestConfig(requestConfig);
-    }
-
-    return clientBuilder.build();
-  }
-
-  @VisibleForTesting
-  static HttpClientConnectionManager configureConnectionManager(Map<String, String> properties) {
-    Map<String, String> httpProperties = properties == null ? Map.of() : properties;
-    PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder =
-        PoolingHttpClientConnectionManagerBuilder.create().useSystemProperties();
-
-    Integer maxConnections = PropertyUtil.propertyAsNullableInt(httpProperties, MAX_CONNECTIONS);
-    if (maxConnections != null) {
-      connectionManagerBuilder.setMaxConnTotal(maxConnections);
-    }
-
-    Integer maxConnectionsPerRoute =
-        PropertyUtil.propertyAsNullableInt(httpProperties, MAX_CONNECTIONS_PER_ROUTE);
-    if (maxConnectionsPerRoute != null) {
-      connectionManagerBuilder.setMaxConnPerRoute(maxConnectionsPerRoute);
-    }
-
-    ConnectionConfig connectionConfig = configureConnectionConfig(httpProperties);
-    if (connectionConfig != null) {
-      connectionManagerBuilder.setDefaultConnectionConfig(connectionConfig);
-    }
-
-    return connectionManagerBuilder.build();
-  }
-
-  @VisibleForTesting
-  static ConnectionConfig configureConnectionConfig(Map<String, String> properties) {
-    Map<String, String> httpProperties = properties == null ? Map.of() : properties;
-    Long connectionTimeoutMillis =
-        PropertyUtil.propertyAsNullableLong(httpProperties, CONNECTION_TIMEOUT_MS);
-    Integer socketTimeoutMillis =
-        PropertyUtil.propertyAsNullableInt(httpProperties, SOCKET_TIMEOUT_MS);
-
-    if (connectionTimeoutMillis == null && socketTimeoutMillis == null) {
-      return null;
-    }
-
-    ConnectionConfig.Builder connectionConfigBuilder = ConnectionConfig.custom();
-    if (connectionTimeoutMillis != null) {
-      connectionConfigBuilder.setConnectTimeout(connectionTimeoutMillis, TimeUnit.MILLISECONDS);
-    }
-
-    if (socketTimeoutMillis != null) {
-      connectionConfigBuilder.setSocketTimeout(socketTimeoutMillis, TimeUnit.MILLISECONDS);
-    }
-
-    return connectionConfigBuilder.build();
-  }
-
-  @VisibleForTesting
-  static RequestConfig configureRequestConfig(Map<String, String> properties) {
-    Map<String, String> httpProperties = properties == null ? Map.of() : properties;
-    Long acquisitionTimeoutMillis =
-        PropertyUtil.propertyAsNullableLong(httpProperties, CONNECTION_ACQUISITION_TIMEOUT_MS);
-
-    if (acquisitionTimeoutMillis == null) {
-      return null;
-    }
-
-    return RequestConfig.custom()
-        .setConnectionRequestTimeout(acquisitionTimeoutMillis, TimeUnit.MILLISECONDS)
+  static CloseableHttpClient newHttpClient() {
+    return HttpClients.custom()
+        .useSystemProperties()
+        // Pre-signed URLs resolve directly to object bytes (200/206); never follow redirects.
+        .disableRedirectHandling()
+        .disableAutomaticRetries()
+        // Decoding a compressed response would no longer match the requested byte range.
+        .disableContentCompression()
+        .setConnectionManager(
+            PoolingHttpClientConnectionManagerBuilder.create()
+                .useSystemProperties()
+                .setMaxConnTotal(MAX_CONNECTIONS)
+                .setMaxConnPerRoute(MAX_CONNECTIONS_PER_ROUTE)
+                .setDefaultConnectionConfig(
+                    ConnectionConfig.custom()
+                        .setConnectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        .setSocketTimeout(SOCKET_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        .build())
+                .build())
         .build();
+  }
+
+  /**
+   * Sends a range GET for this file, retrying transient failures, and returns the handler's result.
+   *
+   * <p>The handler must fully consume a response entity for the connection to be reused; any entity
+   * it leaves unread is discarded rather than downloaded.
+   */
+  <T> T rangeGet(String range, HttpClientResponseHandler<T> handler) throws IOException {
+    AtomicReference<T> result = new AtomicReference<>();
+    Tasks.range(1)
+        .retry(MAX_RETRIES)
+        .exponentialBackoff(
+            MIN_RETRY_WAIT_MS, MAX_RETRY_WAIT_MS, MAX_RETRY_DURATION_MS, RETRY_SCALE_FACTOR)
+        .onlyRetryOn(
+            TransientHttpException.class,
+            NoHttpResponseException.class,
+            ConnectionClosedException.class,
+            SocketException.class,
+            SocketTimeoutException.class,
+            SSLException.class)
+        .run(ignored -> result.set(rangeGetOnce(range, handler)), IOException.class);
+    return result.get();
+  }
+
+  private <T> T rangeGetOnce(String range, HttpClientResponseHandler<T> handler)
+      throws IOException {
+    HttpGet request = newGet(url);
+    request.setHeader(HttpHeaders.RANGE, range);
+    CloseableHttpResponse response =
+        CloseableHttpResponse.adapt(client.executeOpen(null, request, null));
+    try {
+      return handler.handleResponse(response);
+    } catch (HttpException e) {
+      throw new IOException("Invalid HTTP response for " + redact(url), e);
+    } finally {
+      response.close(CloseMode.IMMEDIATE);
+    }
+  }
+
+  private static HttpGet newGet(String url) {
+    try {
+      return new HttpGet(url);
+    } catch (IllegalArgumentException e) {
+      // the parser's message repeats the full URL, including any signature
+      throw new IllegalArgumentException("Invalid URL: " + redact(url));
+    }
+  }
+
+  /** Throws the exception for an HTTP status the caller does not handle. */
+  <T> T throwForStatus(int statusCode) throws IOException {
+    if (statusCode == HttpStatus.SC_NOT_FOUND) {
+      throw new NotFoundException("Location does not exist: %s", redact(url));
+    } else if (statusCode == HttpStatus.SC_FORBIDDEN) {
+      throw new ForbiddenException("Access forbidden for %s", redact(url));
+    } else if (RETRYABLE_STATUS_CODES.contains(statusCode)) {
+      throw new TransientHttpException(
+          String.format(Locale.ROOT, "Transient HTTP %d for %s", statusCode, redact(url)));
+    } else {
+      throw new IOException(
+          String.format(Locale.ROOT, "Unexpected HTTP %d for %s", statusCode, redact(url)));
+    }
   }
 
   /**
@@ -210,26 +190,38 @@ abstract class BaseHttpFile {
       return "null";
     }
 
-    try {
-      URI uri = URI.create(url);
-      String scheme = uri.getScheme();
-      String host = uri.getHost();
-      if (scheme == null || host == null) {
-        return "<redacted>";
-      }
+    int end = url.length();
+    int query = url.indexOf('?');
+    if (query >= 0) {
+      end = query;
+    }
 
-      StringBuilder sanitized = new StringBuilder(scheme).append("://").append(host);
-      if (uri.getPort() != -1) {
-        sanitized.append(':').append(uri.getPort());
-      }
+    int fragment = url.indexOf('#');
+    if (fragment >= 0 && fragment < end) {
+      end = fragment;
+    }
 
-      if (uri.getRawPath() != null) {
-        sanitized.append(uri.getRawPath());
-      }
-
-      return sanitized.toString();
-    } catch (IllegalArgumentException e) {
+    String withoutQuery = url.substring(0, end);
+    int schemeEnd = withoutQuery.indexOf("://");
+    if (schemeEnd < 0) {
       return "<redacted>";
+    }
+
+    int authorityStart = schemeEnd + "://".length();
+    int pathStart = withoutQuery.indexOf('/', authorityStart);
+    int authorityEnd = pathStart < 0 ? withoutQuery.length() : pathStart;
+    int userInfoEnd = withoutQuery.lastIndexOf('@', authorityEnd - 1);
+    if (userInfoEnd >= authorityStart) {
+      return withoutQuery.substring(0, authorityStart) + withoutQuery.substring(userInfoEnd + 1);
+    }
+
+    return withoutQuery;
+  }
+
+  /** Marks an IOException as retryable: throttling or a transient server error. */
+  private static final class TransientHttpException extends IOException {
+    TransientHttpException(String message) {
+      super(message);
     }
   }
 }
