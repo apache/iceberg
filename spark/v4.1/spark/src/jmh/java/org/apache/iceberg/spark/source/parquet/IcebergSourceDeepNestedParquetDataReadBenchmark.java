@@ -41,7 +41,6 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.openjdk.jmh.annotations.AuxCounters;
 import org.openjdk.jmh.annotations.Benchmark;
-import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
@@ -53,10 +52,13 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Reads single leaves at different depths of a wide nested struct, plus struct selections. Pruning
- * shows up in the bytes read per op: a depth-3 long leaf costs about as much as the top-level long,
- * and orders of magnitude less than the enclosing struct.
+ * shows up in the bytes read per op: a depth-3 long leaf reads about as many bytes as the top-level
+ * long, and orders of magnitude fewer than the enclosing struct.
+ *
+ * <p>Compare arms by bytes, not time, across reader paths: {@code readId} projects a primitive and
+ * uses the vectorized reader, while every {@code person.*} arm projects a struct and uses the row
+ * reader. Bytes per op also include a fixed overhead for table metadata, manifests, and footers.
  */
-@Fork(1)
 public class IcebergSourceDeepNestedParquetDataReadBenchmark extends IcebergSourceBenchmark {
 
   private static final Logger LOG =
@@ -64,7 +66,8 @@ public class IcebergSourceDeepNestedParquetDataReadBenchmark extends IcebergSour
   private static final int NUM_FILES = 10;
   private static final long NUM_ROWS = 100_000L;
   private static final int NUM_WIDE = 8;
-  // the smallest arm reads a compressed long column, which is well above this
+  // catches a counter that observed no reads; metadata and footer reads alone may exceed this, so
+  // it cannot detect a counter that sees those but misses data page reads
   private static final long MIN_BYTES_PER_OP = 64 * 1024;
 
   private boolean countersUnavailable = false;
@@ -152,6 +155,8 @@ public class IcebergSourceDeepNestedParquetDataReadBenchmark extends IcebergSour
     read("readDepth3Leaf", counters, "person.l2.l3.leaf");
   }
 
+  // selecting a child alongside its parent must not narrow the parent; this is also the whole l2
+  // subtree that readDepth3Leaf read before nested struct pruning
   @Benchmark
   @Threads(1)
   public void readStructAndChild(BytesReadCounters counters) {
