@@ -19,21 +19,16 @@
 package org.apache.iceberg.io;
 
 import java.io.IOException;
-import java.net.URI;
-import java.util.Locale;
-import java.util.Map;
-import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHeaders;
-import org.apache.iceberg.exceptions.ForbiddenException;
-import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.metrics.MetricsContext;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.util.PropertyUtil;
 
 /**
  * An {@link InputFile} backed by an HTTP URL, typically a pre-signed object-store URL that encodes
@@ -43,45 +38,22 @@ import org.apache.iceberg.util.PropertyUtil;
  * Range: bytes=0-0} request, which (unlike HEAD) works with pre-signed GET URLs.
  */
 class HttpInputFile extends BaseHttpFile implements InputFile {
-  static final String READ_CHUNK_SIZE_BYTES = "io.http.read.chunk-size-bytes";
-  static final int READ_CHUNK_SIZE_BYTES_DEFAULT = 8 * 1024 * 1024;
+  static final int CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
   static final long UNKNOWN_LENGTH = -1L;
+  private static final String FIRST_BYTE = "bytes=0-0";
 
   private final int chunkSize;
 
   private long length;
 
-  static InputFile fromLocation(
-      String location, Map<String, String> properties, MetricsContext metrics) {
-    return new HttpInputFile(location, location, UNKNOWN_LENGTH, properties, metrics);
+  static HttpInputFile fromLocation(
+      String location, CloseableHttpClient client, MetricsContext metrics) {
+    return fromLocation(location, UNKNOWN_LENGTH, client, metrics);
   }
 
-  static InputFile fromLocation(
-      String location, long length, Map<String, String> properties, MetricsContext metrics) {
-    return new HttpInputFile(location, location, length, properties, metrics);
-  }
-
-  /** Returns {@code true} if {@code location} is an HTTP(S) URL. */
-  static boolean isHttpUrl(String location) {
-    if (location == null) {
-      return false;
-    }
-
-    try {
-      String scheme = URI.create(location).getScheme();
-      return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
-    } catch (IllegalArgumentException e) {
-      return false;
-    }
-  }
-
-  private HttpInputFile(
-      String location,
-      String url,
-      long length,
-      Map<String, String> properties,
-      MetricsContext metrics) {
-    this(null, location, url, length, readChunkSize(properties), properties, metrics);
+  static HttpInputFile fromLocation(
+      String location, long length, CloseableHttpClient client, MetricsContext metrics) {
+    return new HttpInputFile(client, location, location, length, CHUNK_SIZE_BYTES, metrics);
   }
 
   HttpInputFile(
@@ -90,7 +62,7 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
       String url,
       int chunkSize,
       MetricsContext metrics) {
-    this(client, location, url, UNKNOWN_LENGTH, chunkSize, null, metrics);
+    this(client, location, url, UNKNOWN_LENGTH, chunkSize, metrics);
   }
 
   HttpInputFile(
@@ -100,20 +72,8 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
       long length,
       int chunkSize,
       MetricsContext metrics) {
-    this(client, location, url, length, chunkSize, null, metrics);
-  }
-
-  private HttpInputFile(
-      CloseableHttpClient client,
-      String location,
-      String url,
-      long length,
-      int chunkSize,
-      Map<String, String> properties,
-      MetricsContext metrics) {
-    super(client, location, url, properties, metrics);
-    Preconditions.checkArgument(
-        chunkSize > 0, "Invalid %s: %s (must be > 0)", READ_CHUNK_SIZE_BYTES, chunkSize);
+    super(client, location, url, metrics);
+    Preconditions.checkArgument(chunkSize > 0, "Invalid chunk size: %s (must be > 0)", chunkSize);
     this.chunkSize = chunkSize;
     this.length = length;
   }
@@ -135,25 +95,22 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
 
   @Override
   public SeekableInputStream newStream() {
-    if (hasSharedClient()) {
-      return new HttpInputStream(client(), location(), url(), chunkSize, metrics());
-    }
-
-    return new HttpInputStream(newHttpClient(), location(), url(), chunkSize, metrics(), true);
+    return new HttpInputStream(this, chunkSize);
   }
 
   @Override
   public boolean exists() {
-    try (CloseableHttpClient httpClient = hasSharedClient() ? null : newHttpClient()) {
-      HttpGet request = new HttpGet(url());
-      request.setHeader(HttpHeaders.RANGE, "bytes=0-0");
-      CloseableHttpClient requestClient = hasSharedClient() ? client() : httpClient;
-      return requestClient.execute(
-          request,
+    try {
+      return rangeGet(
+          FIRST_BYTE,
           response ->
-              switch (BaseHttpFile.classifyStatus(response.getCode())) {
-                case OK, PARTIAL_CONTENT -> true;
-                case RANGE_NOT_SATISFIABLE, NOT_FOUND, FORBIDDEN, RETRYABLE, FAILURE -> false;
+              switch (response.getCode()) {
+                  // 416 means the object exists but is empty
+                case HttpStatus.SC_PARTIAL_CONTENT, HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE ->
+                    consumed(response, true);
+                case HttpStatus.SC_OK -> true;
+                case HttpStatus.SC_NOT_FOUND -> false;
+                default -> throwForStatus(response.getCode());
               });
     } catch (IOException e) {
       throw new RuntimeIOException(
@@ -166,52 +123,30 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
    * Content-Range} header. Works with pre-signed GET URLs, unlike a {@code HEAD} request.
    */
   private long fetchContentLength() {
-    try (CloseableHttpClient httpClient = hasSharedClient() ? null : newHttpClient()) {
-      HttpGet request = new HttpGet(url());
-      request.setHeader(HttpHeaders.RANGE, "bytes=0-0");
-      CloseableHttpClient requestClient = hasSharedClient() ? client() : httpClient;
-
-      return requestClient.execute(
-          request,
-          response -> {
-            int statusCode = response.getCode();
-            return switch (BaseHttpFile.classifyStatus(statusCode)) {
-              case PARTIAL_CONTENT -> parseTotalFromPartialContent(response);
-              case OK -> parseLengthFrom200(response);
-              case NOT_FOUND ->
-                  throw new NotFoundException(
-                      "Location does not exist: %s", BaseHttpFile.redact(location()));
-              case FORBIDDEN ->
-                  throw new ForbiddenException(
-                      "Access forbidden for %s", BaseHttpFile.redact(location()));
-              case RANGE_NOT_SATISFIABLE, RETRYABLE, FAILURE ->
-                  throw new IOException(
-                      String.format(
-                          Locale.ROOT,
-                          "Unexpected HTTP %d for %s",
-                          statusCode,
-                          BaseHttpFile.redact(url())));
-            };
-          });
+    try {
+      return rangeGet(
+          FIRST_BYTE,
+          response ->
+              switch (response.getCode()) {
+                case HttpStatus.SC_PARTIAL_CONTENT, HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE ->
+                    consumed(response, parseTotalFromContentRange(response));
+                case HttpStatus.SC_OK -> parseLengthFrom200(response);
+                default -> throwForStatus(response.getCode());
+              });
     } catch (IOException e) {
       throw new RuntimeIOException(
           e, "Failed to fetch content length for %s", BaseHttpFile.redact(location()));
     }
   }
 
-  @VisibleForTesting
-  static int readChunkSize(Map<String, String> properties) {
-    Map<String, String> httpProperties = properties == null ? Map.of() : properties;
-    int readChunkSize =
-        PropertyUtil.propertyAsInt(
-            httpProperties, READ_CHUNK_SIZE_BYTES, READ_CHUNK_SIZE_BYTES_DEFAULT);
-    Preconditions.checkArgument(
-        readChunkSize > 0, "Invalid %s: %s (must be > 0)", READ_CHUNK_SIZE_BYTES, readChunkSize);
-    return readChunkSize;
+  /** Reads the rest of a small response body so its connection can be reused. */
+  private static <T> T consumed(ClassicHttpResponse response, T value) throws IOException {
+    EntityUtils.consume(response.getEntity());
+    return value;
   }
 
-  private static long parseTotalFromPartialContent(ClassicHttpResponse response) {
-    Header contentRange = response.getFirstHeader("Content-Range");
+  private static long parseTotalFromContentRange(ClassicHttpResponse response) {
+    Header contentRange = response.getFirstHeader(HttpHeaders.CONTENT_RANGE);
     if (contentRange != null) {
       long total = parseTotalFromContentRange(contentRange.getValue());
       if (total >= 0) {
@@ -229,7 +164,7 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
       return contentLength;
     }
 
-    Header header = response.getFirstHeader("Content-Length");
+    Header header = response.getFirstHeader(HttpHeaders.CONTENT_LENGTH);
     if (header != null) {
       try {
         return Long.parseLong(header.getValue());
