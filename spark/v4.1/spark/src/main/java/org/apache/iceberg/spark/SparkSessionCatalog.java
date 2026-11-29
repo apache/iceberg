@@ -151,7 +151,7 @@ public class SparkSessionCatalog<
   @Override
   public Table loadTable(Identifier ident, LoadContext context) throws NoSuchTableException {
     try {
-      if (asLoadContextCatalog != null) {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
         return asLoadContextCatalog.loadTable(ident, context);
       }
 
@@ -171,7 +171,7 @@ public class SparkSessionCatalog<
   public Table loadTable(Identifier ident, String version, LoadContext context)
       throws NoSuchTableException {
     try {
-      if (asLoadContextCatalog != null) {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
         return asLoadContextCatalog.loadTable(ident, version, context);
       }
 
@@ -191,7 +191,7 @@ public class SparkSessionCatalog<
   public Table loadTable(Identifier ident, long timestamp, LoadContext context)
       throws NoSuchTableException {
     try {
-      if (asLoadContextCatalog != null) {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
         return asLoadContextCatalog.loadTable(ident, timestamp, context);
       }
 
