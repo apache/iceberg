@@ -1536,7 +1536,7 @@ class DataFile(ContentFile):
     column_sizes: CountMap | None = Field(
         None,
         alias='column-sizes',
-        description='Map of column id to total size on disk in bytes of all regions that store the column',
+        description='Map of column id to total size on disk in bytes of all regions that store the column. Does not include bytes necessary to read other columns, like footers. Null for row-oriented formats (Avro)',
     )
     value_counts: CountMap | None = Field(
         None,
