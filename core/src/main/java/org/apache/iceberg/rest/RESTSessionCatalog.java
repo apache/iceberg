@@ -75,7 +75,6 @@ import org.apache.iceberg.metrics.MetricsReporter;
 import org.apache.iceberg.metrics.MetricsReporters;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -129,9 +128,6 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     implements Configurable<Object>, Closeable {
   private static final Logger LOG = LoggerFactory.getLogger(RESTSessionCatalog.class);
   private static final String DEFAULT_FILE_IO_IMPL = "org.apache.iceberg.io.ResolvingFileIO";
-  private static final String ACCESS_DELEGATION_HEADER = "X-Iceberg-Access-Delegation";
-  private static final String NO_ACCESS_DELEGATION = "none";
-  private static final Splitter COMMA_SPLITTER = Splitter.on(',').trimResults().omitEmptyStrings();
 
   // these default endpoints must not be updated in order to maintain backwards compatibility with
   // legacy servers
@@ -243,7 +239,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     if (mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_TYPE)
         || mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_IMPL)) {
       // REST can't delegate KMS access, so storage access must also come from the client
-      checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
+      RESTUtil.checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
       this.keyManagementClient = EncryptionUtil.createKmsClient(mergedProps);
       this.closeables.addCloseable(this.keyManagementClient);
     }
@@ -1543,21 +1539,6 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
                 ErrorHandlers.configErrorHandler());
     configResponse.validate();
     return configResponse;
-  }
-
-  private static void checkNoAccessDelegation(Map<String, String> headers) {
-    for (Map.Entry<String, String> header : headers.entrySet()) {
-      if (ACCESS_DELEGATION_HEADER.equalsIgnoreCase(header.getKey())) {
-        for (String mechanism : COMMA_SPLITTER.split(header.getValue())) {
-          Preconditions.checkArgument(
-              NO_ACCESS_DELEGATION.equalsIgnoreCase(mechanism),
-              "Cannot request access delegation with a client-side KMS: "
-                  + "header.%s=%s (must be none or unset)",
-              header.getKey(),
-              header.getValue());
-        }
-      }
-    }
   }
 
   private void checkIdentifierIsValid(TableIdentifier tableIdentifier) {
