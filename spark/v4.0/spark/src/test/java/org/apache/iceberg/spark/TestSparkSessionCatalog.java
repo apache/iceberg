@@ -163,6 +163,23 @@ public class TestSparkSessionCatalog extends TestBase {
   }
 
   @Test
+  void loadTableWithoutReferencedByUsesCatalogWithoutContextWhenContextSupported()
+      throws NoSuchTableException {
+    Identifier ident = Identifier.of(new String[] {"default"}, "table");
+    TableCatalog icebergCatalog =
+        mock(
+            TableCatalog.class,
+            withSettings().extraInterfaces(ViewCatalog.class, SparkSupportsLoadContext.class));
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(ident, LoadContext.empty());
+
+    verify(icebergCatalog).loadTable(ident);
+    verify((SparkSupportsLoadContext) icebergCatalog, never())
+        .loadTable(any(Identifier.class), any(LoadContext.class));
+  }
+
+  @Test
   void loadViewWithReferencedByDoesNotCheckExistenceWithoutContext() throws NoSuchViewException {
     Identifier ident = Identifier.of(new String[] {"default"}, "view");
     TableCatalog icebergCatalog =

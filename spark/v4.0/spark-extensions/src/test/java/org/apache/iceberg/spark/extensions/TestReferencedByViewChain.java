@@ -82,6 +82,7 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
   private static final String PARQUET_TABLE_NAME = "parquet_table";
   private static final String PARQUET_VIEW_NAME = "parquet_view";
   private static final String SCHEMA_TABLE_NAME = "schema_table";
+  private static final String SUBQUERY_TABLE_NAME = "subquery_table";
 
   @TempDir private static Path warehouse;
 
@@ -209,6 +210,8 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
     spark.sql("DROP VIEW IF EXISTS view_c");
     spark.sql("DROP VIEW IF EXISTS time_travel_view");
     spark.sql("DROP VIEW IF EXISTS cross_view");
+    spark.sql("DROP VIEW IF EXISTS subquery_view");
+    spark.sql(String.format("DROP TABLE IF EXISTS %s", SUBQUERY_TABLE_NAME));
     spark.sql("DROP VIEW IF EXISTS shadow_v");
     spark.sql(String.format("DROP VIEW IF EXISTS %s", VIEW_DEFAULT_VIEW_NAME));
     spark.sql(String.format("DROP TABLE IF EXISTS %s", TABLE_NAME));
@@ -335,6 +338,24 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
     assertCapturedTableChain(
         ContextTrackingCatalog.CAPTURED, TABLE_NAME, "view_c", "view_b", "view_a");
     assertCapturedTableChain(ContextTrackingCatalog.CAPTURED_VIEWS, "view_a", "view_c", "view_b");
+  }
+
+  @Test
+  void tableReadInSubqueryGetsViewChain() {
+    setReferencedByEnabled(true);
+    spark.sql(String.format("CREATE TABLE %s (id INT, data STRING)", SUBQUERY_TABLE_NAME));
+    appendRecords(SUBQUERY_TABLE_NAME);
+    spark.sql(String.format("REFRESH TABLE %s", SUBQUERY_TABLE_NAME));
+    createView(
+        "subquery_view",
+        String.format(
+            "SELECT id FROM %s WHERE id IN (SELECT id FROM %s)", TABLE_NAME, SUBQUERY_TABLE_NAME));
+    ContextTrackingCatalog.clearCaptured();
+
+    assertThat(spark.sql("SELECT * FROM subquery_view").collectAsList()).hasSize(5);
+
+    assertCapturedTableChain(ContextTrackingCatalog.CAPTURED, TABLE_NAME, "subquery_view");
+    assertCapturedTableChain(ContextTrackingCatalog.CAPTURED, SUBQUERY_TABLE_NAME, "subquery_view");
   }
 
   @Test
@@ -587,17 +608,14 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
       Namespace targetNamespace,
       String targetName,
       String... expectedViewNames) {
-    List<ContextTrackingCatalog.CapturedContext> matching =
-        capturedLoadsOf(captures, TableIdentifier.of(targetNamespace, targetName)).stream()
-            .filter(captured -> !captured.referencedBy.isEmpty())
-            .collect(Collectors.toList());
+    TableIdentifier[] expectedChain =
+        Arrays.stream(expectedViewNames)
+            .map(name -> TableIdentifier.of(NAMESPACE, name))
+            .toArray(TableIdentifier[]::new);
 
-    assertThat(matching).isNotEmpty();
-    assertThat(matching.get(0).referencedBy)
-        .containsExactly(
-            Arrays.stream(expectedViewNames)
-                .map(name -> TableIdentifier.of(NAMESPACE, name))
-                .toArray(TableIdentifier[]::new));
+    assertThat(capturedLoadsOf(captures, TableIdentifier.of(targetNamespace, targetName)))
+        .isNotEmpty()
+        .allSatisfy(captured -> assertThat(captured.referencedBy).containsExactly(expectedChain));
   }
 
   private ViewCatalog viewCatalog(String catalogName) {
