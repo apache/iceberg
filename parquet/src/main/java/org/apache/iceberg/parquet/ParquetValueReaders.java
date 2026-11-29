@@ -262,7 +262,12 @@ public class ParquetValueReaders {
     ParquetValueReader<T> reader = newStructReader.apply(readers);
     ColumnDescriptor presence =
         presenceColumn(
-            fileSchema, structPath, constantDefinitionLevel, expectedFields, readersById);
+            fileSchema,
+            structPath,
+            constantDefinitionLevel,
+            expectedFields,
+            readersById,
+            idToConstant);
 
     return presence == null
         ? reader
@@ -295,9 +300,14 @@ public class ParquetValueReaders {
       String[] structPath,
       int structDefinitionLevel,
       List<Types.NestedField> expectedFields,
-      Map<Integer, ParquetValueReader<?>> readersById) {
+      Map<Integer, ParquetValueReader<?>> readersById,
+      Map<Integer, ?> idToConstant) {
     boolean hasRealFieldReader =
-        expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()));
+        expectedFields.stream()
+            .anyMatch(
+                field ->
+                    readersById.containsKey(field.fieldId())
+                        && !idToConstant.containsKey(field.fieldId()));
     if (hasRealFieldReader || structDefinitionLevel <= 0) {
       return null;
     }
