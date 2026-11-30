@@ -67,7 +67,9 @@ import org.apache.spark.sql.api.java.UDF1;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
-import org.apache.spark.sql.connector.iceberg.catalog.ProcedureParameter;
+import org.apache.spark.sql.connector.catalog.procedures.BoundProcedure;
+import org.apache.spark.sql.connector.catalog.procedures.ProcedureParameter;
+import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.expressions.UserDefinedFunction;
 import org.apache.spark.sql.expressions.Window;
 import org.apache.spark.sql.functions;
@@ -75,6 +77,7 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.Metadata;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.unsafe.types.UTF8String;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -104,10 +107,9 @@ import org.slf4j.LoggerFactory;
  */
 class BuildScalarIndexProcedure extends BaseProcedure {
 
-  private static final Logger LOG = LoggerFactory.getLogger(BuildScalarIndexProcedure.class);
+  static final String NAME = "build_scalar_index";
 
-  // Writers write the index type in lower case; readers match it case-insensitively.
-  private static final String INDEX_TYPE = "scalar";
+  private static final Logger LOG = LoggerFactory.getLogger(BuildScalarIndexProcedure.class);
 
   private static final ProcedureParameter TABLE_PARAM =
       requiredInParameter("table", DataTypes.StringType);
@@ -143,17 +145,17 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   }
 
   @Override
+  public BoundProcedure bind(StructType inputType) {
+    return this;
+  }
+
+  @Override
   public ProcedureParameter[] parameters() {
     return PARAMETERS;
   }
 
   @Override
-  public StructType outputType() {
-    return OUTPUT_TYPE;
-  }
-
-  @Override
-  public InternalRow[] call(InternalRow args) {
+  public Iterator<Scan> call(InternalRow args) {
     ProcedureInput input = new ProcedureInput(spark(), tableCatalog(), PARAMETERS, args);
     Identifier tableIdent = input.ident(TABLE_PARAM);
     String[] columns = input.asStringArray(COLUMNS_PARAM);
@@ -171,7 +173,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         table -> {
           BuildResult result =
               buildAndCommit(tableIdent, table, keyColumnNames, transformName, options);
-          return toOutputRows(result);
+          return asScanIterator(OUTPUT_TYPE, toOutputRows(result));
         });
   }
 
@@ -298,7 +300,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         indexIdent,
         table.uuid().toString(),
         table.currentSnapshot().snapshotId(),
-        INDEX_TYPE,
+        "SCALAR",
         upperTransform,
         keyColumnIds(keyFields),
         indexLocation,
@@ -373,7 +375,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
           indexIdent,
           table.uuid().toString(),
           currentTableSnapshotId,
-          INDEX_TYPE,
+          "SCALAR",
           upperTransform,
           keyColumnIds(keyFields),
           existing.location(),
@@ -411,7 +413,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         indexIdent,
         table.uuid().toString(),
         currentTableSnapshotId,
-        INDEX_TYPE,
+        "SCALAR",
         upperTransform,
         keyColumnIds(keyFields),
         existing.location(),
@@ -645,9 +647,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   private InternalRow[] toOutputRows(BuildResult result) {
     InternalRow row =
         newInternalRow(
-            org.apache.spark.unsafe.types.UTF8String.fromString(result.indexLocation),
-            result.leafFileCount,
-            result.recordCount);
+            UTF8String.fromString(result.indexLocation), result.leafFileCount, result.recordCount);
     return new InternalRow[] {row};
   }
 
@@ -686,6 +686,11 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       this.leafFileCount = leafFileCount;
       this.recordCount = recordCount;
     }
+  }
+
+  @Override
+  public String name() {
+    return NAME;
   }
 
   @Override
