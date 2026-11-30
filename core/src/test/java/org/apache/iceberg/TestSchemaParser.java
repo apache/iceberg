@@ -160,45 +160,41 @@ public class TestSchemaParser extends DataTestBase {
 
   private static Stream<Arguments> nonFiniteDefaults() {
     return Stream.of(
-        Arguments.of(Types.FloatType.get(), "NaN", Float.NaN, "Infinity", Float.POSITIVE_INFINITY),
+        Arguments.of(
+            Types.FloatType.get(), Literal.of(Float.NaN), Literal.of(Float.POSITIVE_INFINITY)),
         Arguments.of(
             Types.FloatType.get(),
-            "Infinity",
-            Float.POSITIVE_INFINITY,
-            "-Infinity",
-            Float.NEGATIVE_INFINITY),
-        Arguments.of(Types.FloatType.get(), "-Infinity", Float.NEGATIVE_INFINITY, "NaN", Float.NaN),
+            Literal.of(Float.POSITIVE_INFINITY),
+            Literal.of(Float.NEGATIVE_INFINITY)),
         Arguments.of(
-            Types.DoubleType.get(), "NaN", Double.NaN, "Infinity", Double.POSITIVE_INFINITY),
+            Types.FloatType.get(), Literal.of(Float.NEGATIVE_INFINITY), Literal.of(Float.NaN)),
+        Arguments.of(
+            Types.DoubleType.get(), Literal.of(Double.NaN), Literal.of(Double.POSITIVE_INFINITY)),
         Arguments.of(
             Types.DoubleType.get(),
-            "Infinity",
-            Double.POSITIVE_INFINITY,
-            "-Infinity",
-            Double.NEGATIVE_INFINITY),
+            Literal.of(Double.POSITIVE_INFINITY),
+            Literal.of(Double.NEGATIVE_INFINITY)),
         Arguments.of(
-            Types.DoubleType.get(), "-Infinity", Double.NEGATIVE_INFINITY, "NaN", Double.NaN));
+            Types.DoubleType.get(), Literal.of(Double.NEGATIVE_INFINITY), Literal.of(Double.NaN)));
   }
 
   @ParameterizedTest
   @MethodSource("nonFiniteDefaults")
   public void nonFiniteDefaultValues(
-      Type.PrimitiveType type,
-      String initialDefaultJson,
-      Object initialDefault,
-      String writeDefaultJson,
-      Object writeDefault) {
-    String json =
-        schemaJsonWithDefaults(
-            type,
-            String.format(
-                "\"initial-default\":\"%s\",\"write-default\":\"%s\"",
-                initialDefaultJson, writeDefaultJson));
+      Type.PrimitiveType type, Literal<?> initialDefault, Literal<?> writeDefault) {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional("col")
+                .withId(1)
+                .ofType(type)
+                .withInitialDefault(initialDefault)
+                .withWriteDefault(writeDefault)
+                .build());
 
-    Types.NestedField parsed = SchemaParser.fromJson(json).findField("col");
+    Types.NestedField parsed = SchemaParser.fromJson(SchemaParser.toJson(schema)).findField("col");
     assertThat(parsed.type()).isEqualTo(type);
-    assertThat(parsed.initialDefault()).isEqualTo(initialDefault);
-    assertThat(parsed.writeDefault()).isEqualTo(writeDefault);
+    assertThat(parsed.initialDefault()).isEqualTo(initialDefault.value());
+    assertThat(parsed.writeDefault()).isEqualTo(writeDefault.value());
   }
 
   @ParameterizedTest
