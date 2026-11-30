@@ -278,9 +278,6 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
           viewChain,
           options,
           isStreaming)
-      case t @ RelationTimeTravel(u @ UnresolvedRelation(parts, _, _), _, _) =>
-        t.copy(relation = u.copy(multipartIdentifier =
-          ViewUtil.qualifyParts(parts, catalogAndNamespace, isCatalog)))
       case u @ UnresolvedRelation(Seq(table), _, _) =>
         u.copy(multipartIdentifier = catalogAndNamespace :+ table)
       case u @ UnresolvedRelation(parts, _, _) if !isCatalog(parts.head) =>

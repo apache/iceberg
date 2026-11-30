@@ -488,7 +488,9 @@ public class SparkSessionCatalog<
 
   @Override
   public View loadView(Identifier ident, LoadContext context) throws NoSuchViewException {
-    if (null != asViewCatalog && null != asLoadContextCatalog) {
+    if (null != asViewCatalog
+        && null != asLoadContextCatalog
+        && !context.referencedBy().isEmpty()) {
       try {
         return asLoadContextCatalog.loadView(ident, context);
       } catch (NoSuchViewException ignored) {
