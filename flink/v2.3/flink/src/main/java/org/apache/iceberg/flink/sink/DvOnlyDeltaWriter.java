@@ -77,7 +77,7 @@ class DvOnlyDeltaWriter extends BaseTaskWriter<RowData> {
 
   private final Map<StructLike, RowPosition> insertedRows;
 
-  private final Set<SerializedEqualityValues> deleteKeys = Sets.newLinkedHashSet();
+  private final Set<SerializedEqualityValues> deleteKeys = Sets.newHashSet();
 
   private final PositionDelete<RowData> positionDelete = PositionDelete.create();
 

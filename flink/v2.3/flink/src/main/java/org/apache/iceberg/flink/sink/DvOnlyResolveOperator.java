@@ -79,7 +79,7 @@ class DvOnlyResolveOperator extends AbstractStreamOperator<DVPosition>
     DvOnlyExecution.checkStreaming(
         getOperatorConfig(), getRuntimeContext().getUserCodeClassLoader());
     livePositions = getRuntimeContext().getMapState(LIVE_POSITIONS_DESCRIPTOR);
-    pending = Maps.newLinkedHashMap();
+    pending = Maps.newHashMap();
   }
 
   @Override
