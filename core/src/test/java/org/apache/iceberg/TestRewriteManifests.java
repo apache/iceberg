@@ -41,13 +41,11 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteManifests extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsAppendedDirectly() throws IOException {
     Table table = load();
 
@@ -72,7 +70,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(0), ids(appendId), files(FILE_A), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithScanExecutor() throws IOException {
     Table table = load();
 
@@ -109,7 +107,7 @@ public class TestRewriteManifests extends TestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsGeneratedAndAppendedDirectly() throws IOException {
     Table table = load();
 
@@ -154,7 +152,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsSeparate() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -176,7 +174,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendId), files(FILE_B), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsConsolidate() throws IOException {
     Table table = load();
 
@@ -215,7 +213,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsWithFilter() throws IOException {
     Table table = load();
 
@@ -272,7 +270,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdA), files(FILE_A), statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsMaxSize() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -296,7 +294,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendId), files(FILE_B), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentRewriteManifest() throws IOException {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -353,7 +351,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendDuringRewriteManifest() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -385,7 +383,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdB), files(FILE_B), statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestDuringAppend() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -415,7 +413,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdA), files(FILE_A), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testBasicManifestReplacement() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -477,7 +475,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testBasicManifestReplacementWithSnapshotIdInheritance() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -539,7 +537,7 @@ public class TestRewriteManifests extends TestBase {
     table.newDelete().deleteFromRowFilter(Expressions.alwaysTrue()).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testWithMultiplePartitionSpec() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -605,7 +603,7 @@ public class TestRewriteManifests extends TestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestSizeWithMultiplePartitionSpec() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -669,7 +667,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(manifestFiles.get(3).existingFilesCount()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentAppend() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -726,7 +724,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -786,7 +784,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentConflictingDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -821,7 +819,7 @@ public class TestRewriteManifests extends TestBase {
                 firstSnapshotManifest.path(), table.currentSnapshot().snapshotId()));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementCombinedWithRewrite() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -882,7 +880,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementCombinedWithRewriteConcurrentDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -942,7 +940,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidUsage() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -995,7 +993,7 @@ public class TestRewriteManifests extends TestBase {
             "Replaced and created manifests must have the same number of active files");
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementFailure() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -1035,7 +1033,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(new File(newManifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementFailureWithSnapshotIdInheritance() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -1077,7 +1075,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(new File(newManifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsOnBranchUnsupported() {
 
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -1090,7 +1088,7 @@ public class TestRewriteManifests extends TestBase {
             "Cannot commit to branch someBranch: org.apache.iceberg.BaseRewriteManifests does not support branch commits");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataManifestsPreservesDeletes() {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1152,7 +1150,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDeleteManifestsOnly() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1238,7 +1236,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDataAndDeleteManifests() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1357,7 +1355,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConcurrentAppend() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1460,7 +1458,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConcurrentDeleteFileRemoval() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1568,7 +1566,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConflictingDeleteFileRemoval() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1622,7 +1620,7 @@ public class TestRewriteManifests extends TestBase {
                 originalDeleteManifest.path(), table.currentSnapshot().snapshotId()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementFailure() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 

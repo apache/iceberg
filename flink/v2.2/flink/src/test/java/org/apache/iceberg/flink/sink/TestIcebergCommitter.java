@@ -75,9 +75,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestWriter;
 import org.apache.iceberg.Metrics;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -98,11 +95,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion={0} isStreaming={1}, branch={2}")
 class TestIcebergCommitter extends TestBase {
   public static final String OPERATOR_ID = "flink-sink";
   private static final String SINK_ID = "sinkId";
@@ -114,10 +112,10 @@ class TestIcebergCommitter extends TestBase {
 
   private TableLoader tableLoader;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private Boolean isStreamingMode;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private String branch;
 
   private final String jobId = "jobId";
@@ -159,7 +157,6 @@ class TestIcebergCommitter extends TestBase {
           .build();
 
   @SuppressWarnings("checkstyle:NestedForDepth")
-  @Parameters(name = "formatVersion={0} isStreaming={1}, branch={2}")
   protected static List<Object> parameters() {
     List<Object> parameters = Lists.newArrayList();
     for (Boolean isStreamingMode : new Boolean[] {true, false}) {
@@ -192,7 +189,7 @@ class TestIcebergCommitter extends TestBase {
     tableLoader = TableLoader.fromHadoopTable(tableLocation);
   }
 
-  @TestTemplate
+  @Test
   void closesAggregatorCatalogOnShutdown() throws Exception {
     try (HadoopCatalog catalog =
         spy(new HadoopCatalog(new Configuration(), temporaryFolder.toURI().toString()))) {
@@ -214,7 +211,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxnWithoutDataFiles() throws Exception {
     IcebergCommitter committer = getCommitter();
     SimpleDataUtil.assertTableRows(table, Lists.newArrayList(), branch);
@@ -230,7 +227,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMxContinuousEmptyCommits() throws Exception {
     table.updateProperties().set(IcebergCommitter.MAX_CONTINUOUS_EMPTY_COMMITS, "3").commit();
     IcebergCommitter committer = getCommitter();
@@ -243,7 +240,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxn() throws Exception {
     IcebergCommitter committer = getCommitter();
     assertSnapshotSize(0);
@@ -270,7 +267,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxnAfterStatelessRestart() throws Exception {
     RowData rowFromPreviousRun = SimpleDataUtil.createRowData(0, "hello0");
     DataFile dataFileFromPreviousRun =
@@ -308,7 +305,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxnSkipsAlreadyCommittedCheckpointAfterRestore() throws Exception {
     RowData rowFromPreviousRun = SimpleDataUtil.createRowData(1, "hello1");
     commitCheckpoint(getCommitter(), 5, "data-previous-run", rowFromPreviousRun);
@@ -321,7 +318,7 @@ class TestIcebergCommitter extends TestBase {
     SimpleDataUtil.assertTableRows(table, ImmutableList.of(rowFromPreviousRun), branch);
   }
 
-  @TestTemplate
+  @Test
   public void testSkipsAlreadyCommittedOlderCommittable() throws Exception {
     RowData rowFromPreviousRun = SimpleDataUtil.createRowData(1, "hello1");
     appendLegacySnapshot("data-previous-run", rowFromPreviousRun, 5);
@@ -335,7 +332,7 @@ class TestIcebergCommitter extends TestBase {
     SimpleDataUtil.assertTableRows(table, ImmutableList.of(rowFromPreviousRun), branch);
   }
 
-  @TestTemplate
+  @Test
   void staleCommitterDoesNotCommitCheckpointTwice() throws Exception {
     // Two committers for the same sink read the table at construction. The first one commits
     // checkpoint 1, so the second one holds a stale pre-commit view and would otherwise commit
@@ -372,7 +369,7 @@ class TestIcebergCommitter extends TestBase {
             checkpointId));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitsWithNewSinkIdAfterUpgrade() throws Exception {
     RowData rowFromPreviousRun = SimpleDataUtil.createRowData(1, "hello1");
     appendLegacySnapshot("data-previous-run", rowFromPreviousRun, 5);
@@ -390,7 +387,7 @@ class TestIcebergCommitter extends TestBase {
         table, ImmutableList.of(rowFromPreviousRun, rowAfterRestart), branch);
   }
 
-  @TestTemplate
+  @Test
   public void testOrderedEventsBetweenCheckpoints() throws Exception {
     // It's possible that two checkpoints happen in the following orders:
     //   1. snapshotState for checkpoint#1;
@@ -442,7 +439,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDisorderedEventsBetweenCheckpoints() throws Exception {
     // It's possible that two checkpoints happen in the following orders:
     //   1. snapshotState for checkpoint#1;
@@ -493,7 +490,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSingleCommit() throws Exception {
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<IcebergCommittable>, CommittableMessage<IcebergCommittable>>
@@ -534,7 +531,7 @@ class TestIcebergCommitter extends TestBase {
   }
 
   /** The data was not committed in the previous job. */
-  @TestTemplate
+  @Test
   public void testStateRestoreFromPreJobWithUncommitted() throws Exception {
     String jobId1 = "jobId1";
     OperatorSubtaskState snapshot;
@@ -623,7 +620,7 @@ class TestIcebergCommitter extends TestBase {
   }
 
   /** The data was committed in the previous job. */
-  @TestTemplate
+  @Test
   public void testStateRestoreFromPreJobWithCommitted() throws Exception {
     String jobId1 = "jobId1";
     OperatorSubtaskState snapshot;
@@ -715,7 +712,7 @@ class TestIcebergCommitter extends TestBase {
         .containsEntry("flink.job-id", jobId2);
   }
 
-  @TestTemplate
+  @Test
   public void testStateRestoreFromCurrJob() throws Exception {
     String jobId1 = "jobId1";
     CommittableSummary<IcebergCommittable> committableSummary;
@@ -794,7 +791,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRecoveryFromSnapshotWithoutCompletedNotification() throws Exception {
     // We've two steps in checkpoint: 1. snapshotState(ckp); 2. notifyCheckpointComplete(ckp).
     // The Flink job should be able to restore from a checkpoint with only step#1 finished.
@@ -907,7 +904,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testStartAnotherJobToWriteSameTable() throws Exception {
     long checkpointId = 1;
     long timestamp = 0;
@@ -978,7 +975,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleJobsWriteSameTable() throws Exception {
     long timestamp = 0;
     List<RowData> tableRows = Lists.newArrayList();
@@ -1021,7 +1018,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleSinksRecoveryFromValidSnapshot() throws Exception {
 
     // We cannot test a different checkpoint thant 0 because when using the OperatorTestHarness
@@ -1140,7 +1137,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testFlinkManifests() throws Exception {
     long timestamp = 0;
     long checkpoint = 1;
@@ -1188,7 +1185,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testHandleEndInput() throws Exception {
     assumeThat(isStreamingMode).as("Only support batch mode").isFalse();
 
@@ -1219,7 +1216,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFiles() throws Exception {
 
     assumeThat(formatVersion).as("Only support delete in format v2").isGreaterThanOrEqualTo(2);
@@ -1309,7 +1306,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitterSubtaskZeroCommits() throws Exception {
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<IcebergCommittable>, CommittableMessage<IcebergCommittable>>
@@ -1330,7 +1327,7 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitOnNonZeroSubtaskFailsFast() throws Exception {
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<IcebergCommittable>, CommittableMessage<IcebergCommittable>>

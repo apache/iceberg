@@ -30,10 +30,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestUpdatePartitionSpec extends TestBase {
   private static final Schema SCHEMA =
       new Schema(
@@ -50,7 +48,7 @@ public class TestUpdatePartitionSpec extends TestBase {
           .bucket("id", 16, "shard")
           .build();
 
-  @TestTemplate
+  @Test
   public void testAddIdentityByName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField("category").apply();
@@ -60,7 +58,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddIdentityByTerm() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField(ref("category")).apply();
@@ -70,7 +68,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddYear() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField(year("ts")).apply();
@@ -80,7 +78,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddMonth() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField(month("ts")).apply();
@@ -90,7 +88,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddDay() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField(day("ts")).apply();
@@ -100,7 +98,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddHour() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED).addField(hour("ts")).apply();
@@ -110,7 +108,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddBucket() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -124,7 +122,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddTruncate() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -138,7 +136,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddNamedPartition() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -150,7 +148,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddToExisting() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -168,7 +166,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleAdds() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -189,7 +187,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddHourToDay() {
     // multiple partitions for the same source with different time granularity is not allowed by the
     // builder, but is
@@ -206,7 +204,7 @@ public class TestUpdatePartitionSpec extends TestBase {
             new PartitionField(2, 1001, "ts_hour", Transforms.hour()));
   }
 
-  @TestTemplate
+  @Test
   public void testAddMultipleBuckets() {
     PartitionSpec bucket16 =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -225,7 +223,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(bucket8).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveIdentityByName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).removeField("category").apply();
@@ -248,7 +246,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveBucketByName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).removeField("shard").apply();
@@ -271,7 +269,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveIdentityByEquivalent() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -296,7 +294,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveDayByEquivalent() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).removeField(day("ts")).apply();
@@ -319,7 +317,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveBucketByEquivalent() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -341,7 +339,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRename() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -354,7 +352,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleChanges() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -383,7 +381,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testAddDeletedName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -405,7 +403,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveNewlyAddedFieldByName() {
     assertThatThrownBy(
             () ->
@@ -416,7 +414,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot delete newly added field");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveNewlyAddedFieldByTransform() {
     assertThatThrownBy(
             () ->
@@ -427,7 +425,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot delete newly added field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddAlreadyAddedFieldByTransform() {
     assertThatThrownBy(
             () ->
@@ -438,7 +436,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddAlreadyAddedFieldByName() {
     assertThatThrownBy(
             () ->
@@ -449,7 +447,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddRedundantTimePartition() {
     assertThatThrownBy(
             () ->
@@ -468,7 +466,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add redundant partition");
   }
 
-  @TestTemplate
+  @Test
   public void testNoEffectAddDeletedSameFieldWithSameName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -484,7 +482,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated).isEqualTo(PARTITIONED);
   }
 
-  @TestTemplate
+  @Test
   public void testGenerateNewSpecAddDeletedSameFieldWithDifferentName() {
     PartitionSpec updated =
         new BaseUpdatePartitionSpec(formatVersion, PARTITIONED)
@@ -500,7 +498,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     assertThat(updated.fields().get(2).transform()).asString().isEqualTo("bucket[16]");
   }
 
-  @TestTemplate
+  @Test
   public void testAddDuplicateByName() {
     assertThatThrownBy(
             () -> new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).addField("category"))
@@ -508,7 +506,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddDuplicateByRef() {
     assertThatThrownBy(
             () -> new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).addField(ref("category")))
@@ -516,7 +514,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddDuplicateTransform() {
     assertThatThrownBy(
             () ->
@@ -525,7 +523,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testAddNamedDuplicate() {
     assertThatThrownBy(
             () ->
@@ -535,7 +533,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot add duplicate partition field");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveUnknownFieldByName() {
     assertThatThrownBy(
             () -> new BaseUpdatePartitionSpec(formatVersion, PARTITIONED).removeField("moon"))
@@ -543,7 +541,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot find partition field to remove");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveUnknownFieldByEquivalent() {
     assertThatThrownBy(
             () ->
@@ -554,7 +552,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessageStartingWith("Cannot find partition field to remove");
   }
 
-  @TestTemplate
+  @Test
   public void testRenameUnknownField() {
     assertThatThrownBy(
             () ->
@@ -564,7 +562,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessage("Cannot find partition field to rename: shake");
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAfterAdd() {
     assertThatThrownBy(
             () ->
@@ -575,7 +573,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessage("Cannot rename newly added partition field: data_trunc");
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAndDelete() {
     assertThatThrownBy(
             () ->
@@ -586,7 +584,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessage("Cannot rename and delete partition field: shard");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteAndRename() {
     assertThatThrownBy(
             () ->
@@ -597,7 +595,7 @@ public class TestUpdatePartitionSpec extends TestBase {
         .hasMessage("Cannot delete and rename partition field: shard");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveAndAddMultiTimes() {
     PartitionSpec addFirstTime =
         new BaseUpdatePartitionSpec(formatVersion, UNPARTITIONED)
@@ -635,7 +633,7 @@ public class TestUpdatePartitionSpec extends TestBase {
     V2Assert.assertEquals("Should match expected spec", v2Expected, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveAndUpdateWithDifferentTransformation() {
     PartitionSpec expected = PartitionSpec.builderFor(SCHEMA).month("ts", "ts_transformed").build();
     PartitionSpec updated =

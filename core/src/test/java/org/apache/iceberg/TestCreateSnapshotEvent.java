@@ -24,7 +24,7 @@ import org.apache.iceberg.events.CreateSnapshotEvent;
 import org.apache.iceberg.events.Listener;
 import org.apache.iceberg.events.Listeners;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestCreateSnapshotEvent extends TestBase {
 
@@ -35,7 +35,7 @@ public class TestCreateSnapshotEvent extends TestBase {
     Listeners.register(new MyListener(), CreateSnapshotEvent.class);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendCommitEvent() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -56,7 +56,7 @@ public class TestCreateSnapshotEvent extends TestBase {
         .containsEntry("total-data-files", "2");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendAndDeleteCommitEvent() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
