@@ -582,6 +582,86 @@ public class TestPlanTableScanResponseParser {
   }
 
   @Test
+  public void invalidDeleteFileReferences() {
+    String negativeRefWithoutDeleteFilesJson =
+        "{\"status\":\"completed\","
+            + "\"file-scan-tasks\":["
+            + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+            + "\"file-path\":\"/path/to/data-a.parquet\","
+            + "\"file-format\":\"parquet\",\"partition\":[0],"
+            + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+            + "\"delete-file-references\":[-1]}]"
+            + "}";
+
+    assertThatThrownBy(
+            () ->
+                PlanTableScanResponseParser.fromJson(
+                    negativeRefWithoutDeleteFilesJson, PARTITION_SPECS_BY_ID, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid delete file references: [-1], expected 0 <= indices < 0");
+
+    String negativeRefWithDeleteFilesJson =
+        "{\"status\":\"completed\","
+            + "\"delete-files\":[{\"spec-id\":0,\"content\":\"position-deletes\","
+            + "\"file-path\":\"/path/to/data-a-deletes.parquet\",\"file-format\":\"parquet\","
+            + "\"partition\":[0],\"file-size-in-bytes\":10,\"record-count\":1}],"
+            + "\"file-scan-tasks\":["
+            + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+            + "\"file-path\":\"/path/to/data-a.parquet\","
+            + "\"file-format\":\"parquet\",\"partition\":[0],"
+            + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+            + "\"delete-file-references\":[-1]}]"
+            + "}";
+
+    assertThatThrownBy(
+            () ->
+                PlanTableScanResponseParser.fromJson(
+                    negativeRefWithDeleteFilesJson, PARTITION_SPECS_BY_ID, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid delete file references: [-1], expected 0 <= indices < 1");
+
+    String mixedNegativeRefJson =
+        "{\"status\":\"completed\","
+            + "\"delete-files\":[{\"spec-id\":0,\"content\":\"position-deletes\","
+            + "\"file-path\":\"/path/to/data-a-deletes.parquet\",\"file-format\":\"parquet\","
+            + "\"partition\":[0],\"file-size-in-bytes\":10,\"record-count\":1}],"
+            + "\"file-scan-tasks\":["
+            + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+            + "\"file-path\":\"/path/to/data-a.parquet\","
+            + "\"file-format\":\"parquet\",\"partition\":[0],"
+            + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+            + "\"delete-file-references\":[0, -1]}]"
+            + "}";
+
+    assertThatThrownBy(
+            () ->
+                PlanTableScanResponseParser.fromJson(
+                    mixedNegativeRefJson, PARTITION_SPECS_BY_ID, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid delete file references: [0, -1], expected 0 <= indices < 1");
+
+    String outOfBoundsRefJson =
+        "{\"status\":\"completed\","
+            + "\"delete-files\":[{\"spec-id\":0,\"content\":\"position-deletes\","
+            + "\"file-path\":\"/path/to/data-a-deletes.parquet\",\"file-format\":\"parquet\","
+            + "\"partition\":[0],\"file-size-in-bytes\":10,\"record-count\":1}],"
+            + "\"file-scan-tasks\":["
+            + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+            + "\"file-path\":\"/path/to/data-a.parquet\","
+            + "\"file-format\":\"parquet\",\"partition\":[0],"
+            + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+            + "\"delete-file-references\":[1]}]"
+            + "}";
+
+    assertThatThrownBy(
+            () ->
+                PlanTableScanResponseParser.fromJson(
+                    outOfBoundsRefJson, PARTITION_SPECS_BY_ID, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid delete file references: [1], expected 0 <= indices < 1");
+  }
+
+  @Test
   public void emptyOrInvalidCredentials() {
     assertThat(
             PlanTableScanResponseParser.fromJson(
