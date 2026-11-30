@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.RuntimeIOException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
@@ -216,6 +217,113 @@ class TestMetadataLogEntriesTableProperties {
   }
 
   @Test
+  void skipsHistoricalPropertiesWhenFilteredToCurrentFile() throws IOException {
+    TableMetadata current = table.operations().current();
+    TableMetadata.MetadataLogEntry previous = Iterables.getOnlyElement(current.previousFiles());
+    FileIO io = spy(table.io());
+
+    TableScan scan =
+        metadataLogEntriesTable(current, io)
+            .newScan()
+            .select("file", "properties")
+            .filter(Expressions.equal("file", current.metadataFileLocation()));
+
+    assertThat(filePropertyPairs(scan))
+        .containsExactly(Pair.of(current.metadataFileLocation(), updatedProperties));
+    verify(io, never()).newInputFile(previous.file());
+    verify(io, times(1)).newInputFile(current.metadataFileLocation());
+  }
+
+  @Test
+  void skipsNonMatchingHistoricalPropertiesWhenFilteredByTimestamp() throws IOException {
+    long beforeSecondUpdate = table.operations().current().lastUpdatedMillis();
+    TestHelpers.waitUntilAfter(beforeSecondUpdate);
+    table.updateProperties().set(PROPERTY, "v2").commit();
+    Map<String, String> secondUpdateProperties = ImmutableMap.copyOf(table.properties());
+    long secondUpdateTimestamp = table.operations().current().lastUpdatedMillis();
+    TestHelpers.waitUntilAfter(secondUpdateTimestamp);
+    table.updateProperties().set(PROPERTY, "v3").commit();
+    Map<String, String> latestProperties = ImmutableMap.copyOf(table.properties());
+
+    TableMetadata current = table.operations().current();
+    TableMetadata.MetadataLogEntry firstPrevious = current.previousFiles().get(0);
+    TableMetadata.MetadataLogEntry secondPrevious = current.previousFiles().get(1);
+    TableMetadata.MetadataLogEntry matchingHistorical = current.previousFiles().get(2);
+    FileIO io = spy(table.io());
+
+    TableScan scan =
+        metadataLogEntriesTable(current, io)
+            .newScan()
+            .select("file", "properties")
+            .filter(Expressions.greaterThan("timestamp", beforeSecondUpdate * 1000));
+
+    assertThat(filePropertyPairs(scan))
+        .containsExactly(
+            Pair.of(matchingHistorical.file(), secondUpdateProperties),
+            Pair.of(current.metadataFileLocation(), latestProperties));
+    verify(io, never()).newInputFile(firstPrevious.file());
+    verify(io, never()).newInputFile(secondPrevious.file());
+    verify(io).newInputFile(matchingHistorical.file());
+    verify(io, times(1)).newInputFile(current.metadataFileLocation());
+  }
+
+  @Test
+  void retainsHistoricalEntriesWhenOrFilterIncludesNonEntryColumn() throws IOException {
+    TableMetadata current = table.operations().current();
+    TableMetadata.MetadataLogEntry previous = Iterables.getOnlyElement(current.previousFiles());
+    FileIO io = spy(table.io());
+
+    TableScan scan =
+        metadataLogEntriesTable(current, io)
+            .newScan()
+            .select("file", "properties")
+            .filter(
+                Expressions.or(
+                    Expressions.equal("file", current.metadataFileLocation()),
+                    Expressions.isNull("latest_snapshot_id")));
+
+    assertThat(filePropertyPairs(scan))
+        .containsExactly(
+            Pair.of(previous.file(), initialProperties),
+            Pair.of(current.metadataFileLocation(), updatedProperties));
+    verify(io).newInputFile(previous.file());
+  }
+
+  @Test
+  void filtersEntriesWithCaseInsensitivePredicate() throws IOException {
+    TableMetadata current = table.operations().current();
+    TableMetadata.MetadataLogEntry previous = Iterables.getOnlyElement(current.previousFiles());
+    FileIO io = spy(table.io());
+
+    TableScan scan =
+        metadataLogEntriesTable(current, io)
+            .newScan()
+            .caseSensitive(false)
+            .select("file", "properties")
+            .filter(Expressions.equal("FILE", current.metadataFileLocation()));
+
+    assertThat(filePropertyPairs(scan))
+        .containsExactly(Pair.of(current.metadataFileLocation(), updatedProperties));
+    verify(io, never()).newInputFile(previous.file());
+  }
+
+  @Test
+  void returnsEmptyRowsWhenFilterMatchesNoEntries() throws IOException {
+    TableMetadata current = table.operations().current();
+    TableMetadata.MetadataLogEntry previous = Iterables.getOnlyElement(current.previousFiles());
+    FileIO io = spy(table.io());
+
+    TableScan scan =
+        metadataLogEntriesTable(current, io)
+            .newScan()
+            .select("file", "properties")
+            .filter(Expressions.equal("file", "nonexistent.metadata.json"));
+
+    assertThat(filePropertyPairs(scan)).isEmpty();
+    verify(io, never()).newInputFile(previous.file());
+  }
+
+  @Test
   public void returnsNullForMissingHistoricalMetadata() throws IOException {
     TableMetadata current = table.operations().current();
     TableMetadata.MetadataLogEntry previous = Iterables.getOnlyElement(current.previousFiles());
@@ -260,6 +368,23 @@ class TestMetadataLogEntriesTableProperties {
     try (CloseableIterable<StructLike> rows = task.rows()) {
       for (StructLike row : rows) {
         values.add(row.get(0, Object.class));
+      }
+    }
+
+    return values;
+  }
+
+  private static List<Pair<String, Object>> filePropertyPairs(TableScan scan) throws IOException {
+    Schema projectedSchema = scan.schema();
+    Accessor<StructLike> fileAccessor =
+        projectedSchema.accessorForField(projectedSchema.findField("file").fieldId());
+    Accessor<StructLike> propertiesAccessor =
+        projectedSchema.accessorForField(projectedSchema.findField("properties").fieldId());
+    DataTask task = planTask(scan);
+    List<Pair<String, Object>> values = Lists.newArrayList();
+    try (CloseableIterable<StructLike> rows = task.rows()) {
+      for (StructLike row : rows) {
+        values.add(Pair.of((String) fileAccessor.get(row), propertiesAccessor.get(row)));
       }
     }
 

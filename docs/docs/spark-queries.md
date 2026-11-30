@@ -375,7 +375,7 @@ SELECT * from prod.db.table.metadata_log_entries;
 | 2022-07-28 10:43:58.25 | s3://.../table/metadata/00002-2cc2837a-02dc-4687-acc1-b4d86ea486f4.metadata.json | 958906493976709774 | 0 | 2 | {key1 -> value1, owner -> spark, key2 -> value2, write.parquet.compression-codec -> zstd} |
 
 !!! note
-    Queries that select or filter on `properties` read each retained historical metadata file.
+    Queries that select or filter on `properties` read each retained historical metadata file that matches any `file` or `timestamp` filter.
     Queries that do not reference `properties` avoid these additional reads.
 
     If a historical metadata file is missing, `properties` is `NULL` for its log entry.

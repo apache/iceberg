@@ -22,6 +22,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.iceberg.expressions.Evaluator;
+import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.ExpressionUtil;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -38,14 +42,18 @@ import org.slf4j.LoggerFactory;
  * <p>Each row represents a historical or current metadata file and includes the snapshot details
  * and table properties recorded in that file. The current metadata is included as the latest row.
  *
- * <p>Queries that reference {@code properties} read each retained historical metadata file. These
- * additional reads are skipped when {@code properties} is not referenced, and the already loaded
- * current metadata is reused.
+ * <p>Queries that reference {@code properties} read each retained historical metadata file that
+ * matches any {@code file} or {@code timestamp} filter. These additional reads are skipped when
+ * {@code properties} is not referenced, and the already loaded current metadata is reused.
  */
 public class MetadataLogEntriesTable extends BaseMetadataTable {
 
   private static final Logger LOG = LoggerFactory.getLogger(MetadataLogEntriesTable.class);
 
+  private static final Types.NestedField TIMESTAMP =
+      Types.NestedField.required(1, "timestamp", Types.TimestampType.withZone());
+  private static final Types.NestedField FILE =
+      Types.NestedField.required(2, "file", Types.StringType.get());
   private static final Types.NestedField PROPERTIES =
       Types.NestedField.optional(
           6,
@@ -54,12 +62,15 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
 
   private static final Schema METADATA_LOG_ENTRIES_SCHEMA =
       new Schema(
-          Types.NestedField.required(1, "timestamp", Types.TimestampType.withZone()),
-          Types.NestedField.required(2, "file", Types.StringType.get()),
+          TIMESTAMP,
+          FILE,
           Types.NestedField.optional(3, "latest_snapshot_id", Types.LongType.get()),
           Types.NestedField.optional(4, "latest_schema_id", Types.IntegerType.get()),
           Types.NestedField.optional(5, "latest_sequence_number", Types.LongType.get()),
           PROPERTIES);
+
+  // Reused subset struct for pre-filtering entries without rebuilding it per task.
+  private static final Types.StructType ENTRY_STRUCT = Types.StructType.of(TIMESTAMP, FILE);
 
   MetadataLogEntriesTable(Table table) {
     this(table, table.name() + ".metadata_log_entries");
@@ -91,27 +102,49 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
     metadataLogEntries.add(
         new TableMetadata.MetadataLogEntry(
             current.lastUpdatedMillis(), current.metadataFileLocation()));
+
+    // Pre-filter log entries using file and timestamp predicates before loading properties.
+    Expression entryFilter =
+        ExpressionUtil.extractByIdInclusive(
+            scan.filter(), schema(), scan.isCaseSensitive(), TIMESTAMP.fieldId(), FILE.fieldId());
+    if (entryFilter != Expressions.alwaysTrue()) {
+      Evaluator evaluator = new Evaluator(ENTRY_STRUCT, entryFilter, scan.isCaseSensitive());
+      metadataLogEntries.removeIf(
+          entry ->
+              !evaluator.eval(StaticDataTask.Row.of(entry.timestampMillis() * 1000, entry.file())));
+    }
+
     FileIO io = table().io();
     Schema projectedSchema = scan.schema();
     boolean shouldLoadProperties = projectedSchema.findField(PROPERTIES.fieldId()) != null;
     ConcurrentMap<String, Map<String, String>> propertiesByMetadataFile = Maps.newConcurrentMap();
 
-    if (shouldLoadProperties) {
+    // Reuse current metadata properties and load only matching historical files.
+    if (shouldLoadProperties && !metadataLogEntries.isEmpty()) {
       propertiesByMetadataFile.put(current.metadataFileLocation(), current.properties());
 
-      Tasks.Builder<TableMetadata.MetadataLogEntry> propertyLoadTasks =
-          Tasks.foreach(current.previousFiles()).stopOnFailure();
-      if (scan.shouldPlanWithExecutor()) {
-        propertyLoadTasks.executeWith(scan.planExecutor());
+      List<TableMetadata.MetadataLogEntry> historicalEntries = Lists.newArrayList();
+      for (TableMetadata.MetadataLogEntry entry : metadataLogEntries) {
+        if (!current.metadataFileLocation().equals(entry.file())) {
+          historicalEntries.add(entry);
+        }
       }
 
-      propertyLoadTasks.run(
-          metadataLogEntry -> {
-            Map<String, String> properties = loadTableProperties(metadataLogEntry, io);
-            if (properties != null) {
-              propertiesByMetadataFile.put(metadataLogEntry.file(), properties);
-            }
-          });
+      if (!historicalEntries.isEmpty()) {
+        Tasks.Builder<TableMetadata.MetadataLogEntry> propertyLoadTasks =
+            Tasks.foreach(historicalEntries).stopOnFailure();
+        if (scan.shouldPlanWithExecutor()) {
+          propertyLoadTasks.executeWith(scan.planExecutor());
+        }
+
+        propertyLoadTasks.run(
+            metadataLogEntry -> {
+              Map<String, String> properties = loadTableProperties(metadataLogEntry, io);
+              if (properties != null) {
+                propertiesByMetadataFile.put(metadataLogEntry.file(), properties);
+              }
+            });
+      }
     }
 
     return StaticDataTask.of(
