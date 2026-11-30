@@ -409,7 +409,6 @@ Any `string` field may have a collation, including nested fields, except map key
 Other parts of the format compare UTF-8 bytes, because collation order differs between implementations and versions:
 
 * A collated field must not be a source field of a partition field or a sort field, an identifier field, or a field of a `unique` or `primary-key` constraint. A collation must not be added to a field that is used in one of these ways in the table's current partition spec, default sort order, schema, or constraints.
-* Map keys must not have a collation.
 * Bounds of the collated field itself use UTF-8 byte order.
 
 SQL comparison, equality, ordering, grouping, and distinctness are the engine's responsibility.
@@ -468,9 +467,7 @@ For example, for a field `city` with id `5` and collation `icu.de_DE` (`expr` in
 
 Bounds a writer stores for a collated field itself must use UTF-8 byte order. Writers should store them, so readers without collation support can still prune. A writer that supports the collation should also write `collation-value` bounds for its version and code-point bounds, and adds these stats-only fields when they do not exist. It must not add a second `collation-value` field with the same `source-id`, `collation`, and `version`, and must not write `collation-value` bounds for a version it does not support.
 
-A reader that evaluates predicates under a field's collation must not use byte-order bounds to prune comparison, equality, or prefix predicates on that field. It may prune with `collation-value` bounds when their collation is the field's collation and their version is the reader's version. It may also use bounds from another version of the same collation when both versions order the file's code-point range the same way. Otherwise it scans the file.
-
-Collation bounds prune comparison and equality predicates. They do not prune prefix predicates such as `STARTS_WITH` or `LIKE 'x%'`, because collation order does not preserve prefixes.
+A reader that evaluates predicates under a field's collation must not use byte-order bounds to prune them. It may use `collation-value` bounds only when their collation is the field's collation and their version is the reader's version, or when both versions order the file's code-point range the same way. Which predicates the bounds can prune is up to the engine. Otherwise it scans the file.
 
 A `collation-value` field that is no longer written can be removed. Files with stats for it lose that pruning.
 
