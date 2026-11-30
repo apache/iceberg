@@ -109,6 +109,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
 
   static final String NAME = "build_scalar_index";
 
+  private static final String INDEX_TYPE = "scalar";
   private static final Logger LOG = LoggerFactory.getLogger(BuildScalarIndexProcedure.class);
 
   private static final ProcedureParameter TABLE_PARAM =
@@ -300,7 +301,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         indexIdent,
         table.uuid().toString(),
         table.currentSnapshot().snapshotId(),
-        "SCALAR",
+        INDEX_TYPE,
         upperTransform,
         keyColumnIds(keyFields),
         indexLocation,
@@ -375,7 +376,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
           indexIdent,
           table.uuid().toString(),
           currentTableSnapshotId,
-          "SCALAR",
+          INDEX_TYPE,
           upperTransform,
           keyColumnIds(keyFields),
           existing.location(),
@@ -413,7 +414,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         indexIdent,
         table.uuid().toString(),
         currentTableSnapshotId,
-        "SCALAR",
+        INDEX_TYPE,
         upperTransform,
         keyColumnIds(keyFields),
         existing.location(),
