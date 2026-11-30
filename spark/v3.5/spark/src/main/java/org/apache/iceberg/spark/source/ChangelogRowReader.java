@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -39,6 +38,7 @@ import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -88,7 +88,7 @@ class ChangelogRowReader extends BaseRowReader<ChangelogScanTask>
     Schema joinedSchema =
         ChangelogUtil.changelogSchema(ChangelogUtil.dropChangelogMetadata(expectedSchema));
 
-    List<Expression> expressions = new ArrayList<>();
+    List<Expression> expressions = Lists.newArrayList();
 
     for (Types.NestedField field : expectedSchema.columns()) {
       int position = -1;
