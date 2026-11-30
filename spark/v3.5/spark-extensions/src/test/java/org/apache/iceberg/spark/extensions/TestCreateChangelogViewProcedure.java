@@ -260,10 +260,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         "CALL %s.system.create_changelog_view("
             + "table => '%s', changelog_view => 'nonempty_window', "
             + "options => map('%s', '%s'))",
-        catalogName,
-        tableName,
-        SparkReadOptions.START_TIMESTAMP,
-        timestamp - 1000);
+        catalogName, tableName, SparkReadOptions.START_TIMESTAMP, timestamp - 1000);
 
     try {
       assertEquals(
@@ -286,6 +283,66 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     } finally {
       sql("DROP VIEW IF EXISTS empty_window");
       sql("DROP VIEW IF EXISTS nonempty_window");
+    }
+  }
+
+  @TestTemplate
+  public void testDifferentNonemptyChangelogWindows() {
+    sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot first = table.currentSnapshot();
+    waitUntilAfter(first.timestampMillis());
+
+    sql("INSERT INTO %s VALUES (2)", tableName);
+
+    try {
+      sql(
+          "CALL %s.system.create_changelog_view("
+              + "table => '%s', changelog_view => 'first_window', "
+              + "options => map('%s', '%s'))",
+          catalogName, tableName, SparkReadOptions.END_TIMESTAMP, first.timestampMillis());
+
+      sql(
+          "CALL %s.system.create_changelog_view("
+              + "table => '%s', changelog_view => 'second_window', "
+              + "options => map('%s', '%s'))",
+          catalogName, tableName, SparkReadOptions.START_TIMESTAMP, first.timestampMillis());
+
+      assertEquals(
+          "First window should contain the first insert",
+          ImmutableList.of(row(1)),
+          sql("SELECT id FROM first_window"));
+
+      assertEquals(
+          "Second window should contain the second insert",
+          ImmutableList.of(row(2)),
+          sql("SELECT id FROM second_window"));
+
+      assertEquals(
+          "Different nonempty windows must remain distinct",
+          ImmutableList.of(row(1, 1), row(2, 2)),
+          sql(
+              "SELECT 1 AS w, id FROM first_window UNION ALL "
+                  + "SELECT 2 AS w, id FROM second_window ORDER BY w"));
+
+      sql(
+          "CALL %s.system.create_changelog_view("
+              + "table => '%s', changelog_view => 'snapshot_window', "
+              + "options => map('%s', '%s'))",
+          catalogName, tableName, SparkReadOptions.START_SNAPSHOT_ID, first.snapshotId());
+
+      assertEquals(
+          "Snapshot and timestamp windows should return equivalent rows",
+          ImmutableList.of(row(1, 2), row(2, 2)),
+          sql(
+              "SELECT 1 AS w, id FROM second_window UNION ALL "
+                  + "SELECT 2 AS w, id FROM snapshot_window ORDER BY w"));
+    } finally {
+      sql("DROP VIEW IF EXISTS first_window");
+      sql("DROP VIEW IF EXISTS second_window");
+      sql("DROP VIEW IF EXISTS snapshot_window");
     }
   }
 
