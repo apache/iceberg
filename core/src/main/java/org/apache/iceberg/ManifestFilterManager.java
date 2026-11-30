@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -91,10 +90,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
   private Set<String> removedDataFilePaths = Sets.newHashSet();
 
   // cache filtered manifests to avoid extra work when commits fail.
-  private final Map<ManifestFile, ManifestFile> filteredManifests = Maps.newConcurrentMap();
-
-  // the manifests that filteredManifests was filled from, by path, with the metadata they inherited
-  private final Map<String, ManifestFile> filteredSources = Maps.newConcurrentMap();
+  private final Map<ManifestCacheKey, ManifestFile> filteredManifests = Maps.newConcurrentMap();
 
   // tracking where files were deleted to validate retries quickly
   private final Map<ManifestFile, Pair<Set<F>, Integer>> filteredManifestResults =
@@ -219,6 +215,8 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
       return ImmutableList.of();
     }
 
+    dropChangedManifests(manifests);
+
     boolean trustManifestReferences = canTrustManifestReferences(manifests);
     ManifestFile[] filtered = new ManifestFile[manifests.size()];
     // open all of the manifest files in parallel, use index to avoid reordering
@@ -341,26 +339,49 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    */
   void cleanUncommitted(Set<String> committed) {
     // iterate over a copy of entries to avoid concurrent modification
-    List<Map.Entry<ManifestFile, ManifestFile>> filterEntries =
+    List<Map.Entry<ManifestCacheKey, ManifestFile>> filterEntries =
         Lists.newArrayList(filteredManifests.entrySet());
 
-    for (Map.Entry<ManifestFile, ManifestFile> entry : filterEntries) {
+    for (Map.Entry<ManifestCacheKey, ManifestFile> entry : filterEntries) {
       // remove any new filtered manifests that aren't in the committed list
-      ManifestFile manifest = entry.getKey();
-      ManifestFile filtered = entry.getValue();
-      if (!committed.contains(filtered.path())) {
-        // only delete if the filtered copy was created (manifest was replaced)
-        if (!manifest.equals(filtered)) {
-          deleteFile(filtered.path());
-          replacedManifestsCount.decrementAndGet();
-        }
-
-        // remove the entry from the cache
-        filteredManifests.remove(manifest);
-        filteredSources.remove(manifest.path());
-        filteredManifestResults.remove(filtered);
+      if (!committed.contains(entry.getValue().path())) {
+        removeFromCache(entry.getKey(), entry.getValue());
       }
     }
+  }
+
+  // A manifest that a transaction staged keeps its location when the transaction retries but
+  // inherits a new sequence number and first row ID, so what an earlier attempt cached for it is
+  // not valid anymore. Drop it, so that a filtered copy of it is not counted as replaced twice.
+  private void dropChangedManifests(List<ManifestFile> manifests) {
+    if (filteredManifests.isEmpty()) {
+      return;
+    }
+
+    Map<String, ManifestCacheKey> keysByLocation = Maps.newHashMap();
+    for (ManifestFile manifest : manifests) {
+      keysByLocation.put(manifest.path(), ManifestCacheKey.of(manifest));
+    }
+
+    for (Map.Entry<ManifestCacheKey, ManifestFile> entry :
+        Lists.newArrayList(filteredManifests.entrySet())) {
+      ManifestCacheKey key = entry.getKey();
+      ManifestCacheKey current = keysByLocation.get(key.location());
+      if (current != null && !current.equals(key)) {
+        removeFromCache(key, entry.getValue());
+      }
+    }
+  }
+
+  private void removeFromCache(ManifestCacheKey key, ManifestFile filtered) {
+    // only delete if the filtered copy was created (manifest was replaced)
+    if (!key.location().equals(filtered.path())) {
+      deleteFile(filtered.path());
+      replacedManifestsCount.decrementAndGet();
+    }
+
+    filteredManifests.remove(key);
+    filteredManifestResults.remove(filtered);
   }
 
   private void invalidateFilteredCache() {
@@ -373,21 +394,14 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    */
   private ManifestFile filterManifest(
       Schema tableSchema, ManifestFile manifest, boolean trustManifestReferences) {
-    ManifestFile cached = filteredManifests.get(manifest);
+    ManifestCacheKey key = ManifestCacheKey.of(manifest);
+    ManifestFile cached = filteredManifests.get(key);
     if (cached != null) {
-      ManifestFile source = filteredSources.get(manifest.path());
-      if (source == null || inheritsSameMetadata(source, manifest)) {
-        return cached;
-      }
-
-      // a manifest that a transaction staged keeps its path when the transaction retries but
-      // inherits a new sequence number and first row ID, which the manifest filtered from it in an
-      // earlier attempt doesn't have, so filter it again
-      evict(manifest, cached);
+      return cached;
     }
 
     if (!canContainDeletedFiles(manifest, trustManifestReferences)) {
-      cache(manifest, manifest);
+      filteredManifests.put(key, manifest);
       return manifest;
     }
 
@@ -403,35 +417,12 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
         replacedManifestsCount.incrementAndGet();
         return filtered;
       } else {
-        cache(manifest, manifest);
+        filteredManifests.put(key, manifest);
         return manifest;
       }
     } catch (IOException e) {
       throw new RuntimeIOException(e, "Failed to close manifest: %s", manifest);
     }
-  }
-
-  private void cache(ManifestFile manifest, ManifestFile filtered) {
-    filteredSources.put(manifest.path(), manifest);
-    filteredManifests.put(manifest, filtered);
-  }
-
-  private void evict(ManifestFile manifest, ManifestFile filtered) {
-    if (!manifest.equals(filtered)) {
-      // the filtered copy was created in the earlier attempt
-      deleteFile(filtered.path());
-      replacedManifestsCount.decrementAndGet();
-      filteredManifestResults.remove(filtered);
-    }
-
-    filteredManifests.remove(manifest);
-    filteredSources.remove(manifest.path());
-  }
-
-  private static boolean inheritsSameMetadata(ManifestFile manifest, ManifestFile other) {
-    return manifest.sequenceNumber() == other.sequenceNumber()
-        && manifest.minSequenceNumber() == other.minSequenceNumber()
-        && Objects.equals(manifest.firstRowId(), other.firstRowId());
   }
 
   private boolean canContainDeletedFiles(ManifestFile manifest, boolean trustManifestReferences) {
@@ -603,7 +594,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
       ManifestFile filtered = writer.toManifestFile();
 
       // update caches
-      cache(manifest, filtered);
+      filteredManifests.put(ManifestCacheKey.of(manifest), filtered);
       filteredManifestResults.put(filtered, Pair.of(deletedFiles, duplicateDeleteCount.get()));
 
       return filtered;

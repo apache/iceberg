@@ -31,8 +31,8 @@ import static org.apache.iceberg.TableProperties.MANIFEST_TARGET_SIZE_BYTES_DEFA
 import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED;
 import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED_DEFAULT;
 
+import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.LoadingCache;
 import java.io.IOException;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -104,7 +104,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
       };
 
   /** Cache used to enrich ManifestFile instances that are written to a ManifestListWriter. */
-  private final LoadingCache<ManifestFile, ManifestFile> manifestsWithMetadata;
+  private final Cache<ManifestCacheKey, ManifestFile> manifestsWithMetadata;
 
   private final TableOperations ops;
   private final boolean strictCleanup;
@@ -137,7 +137,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     this.ops = ops;
     this.strictCleanup = ops.requireStrictCleanup();
     this.base = ops.current();
-    this.manifestsWithMetadata = Caffeine.newBuilder().build(file -> addMetadata(ops, file));
+    this.manifestsWithMetadata = Caffeine.newBuilder().build();
     this.targetManifestSizeBytes =
         ops.current()
             .propertyAsLong(MANIFEST_TARGET_SIZE_BYTES, MANIFEST_TARGET_SIZE_BYTES_DEFAULT);
@@ -340,12 +340,12 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
           .executeWith(workerPool())
           .run(
               index -> {
-                // a manifest with a snapshot ID has its metadata from the manifest list it was read
-                // from. It is not cached, as a manifest that a transaction staged keeps its path
-                // when the transaction retries but inherits a new sequence number and first row ID.
                 ManifestFile manifest = manifests.get(index);
                 manifestFiles[index] =
-                    manifest.snapshotId() != null ? manifest : manifestsWithMetadata.get(manifest);
+                    manifestsWithMetadata.get(
+                        ManifestCacheKey.of(manifest),
+                        key ->
+                            manifest.snapshotId() != null ? manifest : addMetadata(ops, manifest));
               });
 
       writer.addAll(Arrays.asList(manifestFiles));

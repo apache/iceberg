@@ -82,6 +82,28 @@ public class TestTransaction extends TestBase {
   }
 
   @Test
+  public void retriedDeleteKeepsMetadataOfStagedManifestsItMerges() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2").commit();
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    txn.newFastAppend().appendFile(FILE_B).commit();
+    // merges the two manifests that the transaction staged, with no new manifest of its own
+    txn.newDelete().deleteFile(FILE_D).commit();
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    assertInheritsRetriedMetadata(FILE_A);
+    assertInheritsRetriedMetadata(FILE_B);
+    // the retry merges the two staged manifests and the concurrent commit's, and doesn't count
+    // the two that the first attempt merged again
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "3");
+  }
+
+  @Test
   public void retriedDeleteKeepsMetadataOfStagedManifest() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
@@ -109,6 +131,9 @@ public class TestTransaction extends TestBase {
     txn.commitTransaction();
 
     assertInheritsRetriedMetadata(FILE_A);
+    // the manifest the first attempt filtered is not counted again
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
   // the first file that a snapshot added must have the sequence number and first row ID of that
