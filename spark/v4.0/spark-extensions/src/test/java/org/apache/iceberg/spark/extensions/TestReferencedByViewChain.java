@@ -81,7 +81,6 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
   private static final String SESSION_CATALOG_NAME = "spark_catalog";
   private static final String PARQUET_TABLE_NAME = "parquet_table";
   private static final String PARQUET_VIEW_NAME = "parquet_view";
-  private static final String SCHEMA_TABLE_NAME = "schema_table";
   private static final String SUBQUERY_TABLE_NAME = "subquery_table";
 
   @TempDir private static Path warehouse;
@@ -215,7 +214,6 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
     spark.sql("DROP VIEW IF EXISTS shadow_v");
     spark.sql(String.format("DROP VIEW IF EXISTS %s", VIEW_DEFAULT_VIEW_NAME));
     spark.sql(String.format("DROP TABLE IF EXISTS %s", TABLE_NAME));
-    spark.sql(String.format("DROP TABLE IF EXISTS %s", SCHEMA_TABLE_NAME));
     spark.sql(
         String.format(
             "DROP TABLE IF EXISTS %s.%s", VIEW_DEFAULT_NAMESPACE, VIEW_DEFAULT_TABLE_NAME));

@@ -195,7 +195,7 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   @Override
   public Table loadTable(Identifier ident, String version, LoadContext context)
       throws NoSuchTableException {
-    Table table = loadTable(ident, context);
+    Table table = context.referencedBy().isEmpty() ? loadTable(ident) : loadTable(ident, context);
 
     if (table instanceof SparkTable) {
       SparkTable sparkTable = (SparkTable) table;
@@ -236,7 +236,7 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   @Override
   public Table loadTable(Identifier ident, long timestamp, LoadContext context)
       throws NoSuchTableException {
-    Table table = loadTable(ident, context);
+    Table table = context.referencedBy().isEmpty() ? loadTable(ident) : loadTable(ident, context);
 
     if (table instanceof SparkTable) {
       SparkTable sparkTable = (SparkTable) table;
