@@ -191,11 +191,12 @@ public class TestHTTPClient {
   }
 
   @Test
-  public void testUserAgentRejectsInvisibleCharacters() {
-    assertThatThrownBy(() -> HTTPClient.userAgent("Custom/1.0\u0001", null))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Invalid rest.client.user-agent: only visible ASCII characters and spaces are allowed");
+  public void testUserAgentOverrideIsSentAsIs() {
+    assertThat(HTTPClient.userAgent("café/1\t", null)).isEqualTo("café/1\t");
+  }
+
+  @Test
+  public void testUserAgentPrefixRejectsInvisibleCharacters() {
     assertThatThrownBy(() -> HTTPClient.userAgent(null, "MyApp/1.0 café"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
