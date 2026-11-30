@@ -157,7 +157,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitionAfterRename() {
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -191,7 +191,7 @@ public class TestReplacePartitions extends TestBase {
         .containsExactly(replacement.location().toString());
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentAppendConflictAfterPartitionRename() {
     commit(table, table.newFastAppend().appendFile(FILE_B), branch);
 
@@ -224,7 +224,7 @@ public class TestReplacePartitions extends TestBase {
         .hasMessageContaining("Found conflicting files");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceAndMergeOnePartition() {
     // ensure the overwrite results in a merge
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();

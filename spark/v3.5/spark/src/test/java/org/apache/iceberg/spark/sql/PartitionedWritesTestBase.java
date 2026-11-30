@@ -72,6 +72,21 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
   }
 
   @Test
+  public void testDynamicOverwriteAfterPartitionRename() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateSpec().renameField("id_trunc", "renamed_trunc").commit();
+
+    sql("REFRESH TABLE %s", tableName);
+
+    sql("INSERT OVERWRITE %s VALUES (4, 'd'), (5, 'e')", commitTarget());
+
+    assertEquals(
+        "Overwrite should replace data written under the original partition name",
+        ImmutableList.of(row(1L, "a"), row(2L, "b"), row(4L, "d"), row(5L, "e")),
+        sql("SELECT * FROM %s ORDER BY id", selectTarget()));
+  }
+
+  @Test
   public void testInsertOverwrite() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Rows before overwrite")
