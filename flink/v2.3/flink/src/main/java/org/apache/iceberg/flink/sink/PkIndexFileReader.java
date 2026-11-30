@@ -28,10 +28,11 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.BaseDeleteLoader;
+import org.apache.iceberg.data.DeleteLoader;
 import org.apache.iceberg.deletes.PositionDeleteIndex;
 import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.flink.maintenance.operator.DVPosition;
-import org.apache.iceberg.flink.maintenance.operator.DeletionVectorHelper;
 import org.apache.iceberg.flink.maintenance.operator.EqualityKeyReader;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.ContentFileUtil;
@@ -47,16 +48,13 @@ class PkIndexFileReader {
 
   private final Table table;
   private final EqualityKeyReader keyReader;
-  private final DeletionVectorHelper deletionVectorHelper;
+  private final DeleteLoader deleteLoader;
 
   PkIndexFileReader(Table table, Set<Integer> equalityFieldIds) {
     this.table = table;
-    this.keyReader =
-        new EqualityKeyReader(
-            EncryptingFileIO.combine(table.io(), table.encryption()),
-            table.schema(),
-            equalityFieldIds);
-    this.deletionVectorHelper = new DeletionVectorHelper(table);
+    EncryptingFileIO encryptingIO = EncryptingFileIO.combine(table.io(), table.encryption());
+    this.keyReader = new EqualityKeyReader(encryptingIO, table.schema(), equalityFieldIds);
+    this.deleteLoader = new BaseDeleteLoader(deleteFile -> encryptingIO.newInputFile(deleteFile));
   }
 
   /**
@@ -111,7 +109,7 @@ class PkIndexFileReader {
       }
     }
 
-    return deletionVectorHelper.load(file.location(), attached);
+    return attached.isEmpty() ? null : deleteLoader.loadPositionDeletes(attached, file.location());
   }
 
   private PartitionSpec spec(int specId) {
