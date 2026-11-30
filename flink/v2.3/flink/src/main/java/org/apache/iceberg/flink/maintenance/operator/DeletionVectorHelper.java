@@ -50,8 +50,8 @@ import org.apache.iceberg.util.Tasks;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 /**
- * Finds, reads and writes the deletion vectors of a table, for operators that turn resolved row
- * positions into deletion vectors.
+ * Finds and writes the deletion vectors of a table, for operators that turn resolved row positions
+ * into deletion vectors.
  *
  * <p>A data file may carry at most one deletion vector, so new positions always have to be merged
  * with the vector the file already carries, and that vector has to be replaced in the same commit.
@@ -142,29 +142,13 @@ public class DeletionVectorHelper {
     return writer.result();
   }
 
-  /** Reads the positions a deletion vector removes from the data file it references. */
-  public PositionDeleteIndex load(DeleteFile deletionVector) {
-    return deleteLoader.loadPositionDeletes(
-        ImmutableList.of(deletionVector), deletionVector.referencedDataFile());
-  }
-
-  /**
-   * Reads the positions the given deletion vectors remove from a data file.
-   *
-   * @return the deleted positions, or null when {@code deletionVectors} is empty
-   */
-  public PositionDeleteIndex load(String dataFilePath, List<DeleteFile> deletionVectors) {
-    if (deletionVectors.isEmpty()) {
-      return null;
-    }
-
-    return deleteLoader.loadPositionDeletes(deletionVectors, dataFilePath);
-  }
-
   private PositionDeleteIndex loadAttached(
       String dataFilePath, Map<String, DeleteFile> attachedVectors) {
     DeleteFile deletionVector = attachedVectors.get(dataFilePath);
-    return deletionVector != null ? load(deletionVector) : null;
+    return deletionVector != null
+        ? deleteLoader.loadPositionDeletes(
+            ImmutableList.of(deletionVector), deletionVector.referencedDataFile())
+        : null;
   }
 
   private PartitionSet affectedPartitions(Map<String, FilePositions> files) {

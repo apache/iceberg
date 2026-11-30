@@ -32,6 +32,8 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.BaseDeleteLoader;
+import org.apache.iceberg.data.DeleteLoader;
 import org.apache.iceberg.deletes.PositionDeleteIndex;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -62,7 +64,7 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
 
   private transient Table table;
   private transient EqualityKeyReader keyReader;
-  private transient DeletionVectorHelper deletionVectorHelper;
+  private transient DeleteLoader deleteLoader;
 
   public EqualityConvertReader(
       TableLoader tableLoader, Set<Integer> eqFieldIds, boolean stagingOnTargetBranch) {
@@ -83,7 +85,7 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     table = tableLoader.loadTable();
     // Equality fields resolve against the current schema at build time, so it covers all ids.
     keyReader = new EqualityKeyReader(table.io(), table.schema(), eqFieldIds);
-    deletionVectorHelper = new DeletionVectorHelper(table);
+    deleteLoader = new BaseDeleteLoader(deleteFile -> table.io().newInputFile(deleteFile));
   }
 
   @Override
@@ -215,6 +217,10 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
       }
     }
 
-    return deletionVectorHelper.load(dataFilePath, dvs);
+    if (dvs.isEmpty()) {
+      return null;
+    }
+
+    return deleteLoader.loadPositionDeletes(dvs, dataFilePath);
   }
 }

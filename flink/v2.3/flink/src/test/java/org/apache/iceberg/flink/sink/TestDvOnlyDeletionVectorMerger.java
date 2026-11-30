@@ -43,6 +43,7 @@ import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableUtil;
+import org.apache.iceberg.data.BaseDeleteLoader;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.flink.SimpleDataUtil;
@@ -52,6 +53,7 @@ import org.apache.iceberg.flink.maintenance.operator.DeletionVectorHelper.FilePo
 import org.apache.iceberg.io.DeleteWriteResult;
 import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.io.WriteResult;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -728,7 +730,9 @@ class TestDvOnlyDeletionVectorMerger {
   private void assertVector(DeleteFile vector, DataFile file, long... positions) {
     assertThat(vector.referencedDataFile()).isEqualTo(file.location());
     Set<Long> actual = Sets.newHashSet();
-    deletionVectorHelper.load(vector).forEach(actual::add);
+    new BaseDeleteLoader(deleteFile -> table.io().newInputFile(deleteFile))
+        .loadPositionDeletes(ImmutableList.of(vector), vector.referencedDataFile())
+        .forEach(actual::add);
     Set<Long> expected = Sets.newHashSet();
     for (long position : positions) {
       expected.add(position);

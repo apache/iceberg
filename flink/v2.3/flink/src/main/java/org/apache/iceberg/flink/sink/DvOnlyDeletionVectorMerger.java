@@ -37,6 +37,8 @@ import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.BaseDeleteLoader;
+import org.apache.iceberg.data.DeleteLoader;
 import org.apache.iceberg.deletes.PositionDeleteIndex;
 import org.apache.iceberg.flink.maintenance.operator.DeletionVectorHelper;
 import org.apache.iceberg.flink.maintenance.operator.DeletionVectorHelper.FilePositions;
@@ -68,6 +70,7 @@ class DvOnlyDeletionVectorMerger {
   private final String branch;
   private final Set<Integer> equalityFieldIds;
   private final DeletionVectorHelper deletionVectorHelper;
+  private final DeleteLoader deleteLoader;
   private final OutputFileFactory fileFactory;
   private final ExecutorService workerPool;
 
@@ -81,6 +84,7 @@ class DvOnlyDeletionVectorMerger {
     this.branch = branch;
     this.equalityFieldIds = equalityFieldIds;
     this.deletionVectorHelper = new DeletionVectorHelper(table);
+    this.deleteLoader = new BaseDeleteLoader(deleteFile -> table.io().newInputFile(deleteFile));
     this.fileFactory = fileFactory;
     this.workerPool = workerPool;
   }
@@ -246,11 +250,9 @@ class DvOnlyDeletionVectorMerger {
 
   // The positions the checkpoint adds: the vector it wrote minus the one it replaces.
   private FilePositions addedPositions(DeleteFile vector, DeleteFile previous) {
-    PositionDeleteIndex previousPositions =
-        previous != null ? deletionVectorHelper.load(previous) : null;
+    PositionDeleteIndex previousPositions = previous != null ? loadVector(previous) : null;
     FilePositions file = FilePositions.forPartition(vector.specId(), vector.partition());
-    deletionVectorHelper
-        .load(vector)
+    loadVector(vector)
         .forEach(
             position -> {
               if (previousPositions == null || !previousPositions.isDeleted(position)) {
@@ -258,6 +260,10 @@ class DvOnlyDeletionVectorMerger {
               }
             });
     return file;
+  }
+
+  private PositionDeleteIndex loadVector(DeleteFile vector) {
+    return deleteLoader.loadPositionDeletes(ImmutableList.of(vector), vector.referencedDataFile());
   }
 
   private Rewrites rewritesSince(Long baselineSnapshotId, Snapshot head) {
