@@ -170,6 +170,39 @@ class TestRepairTableAction extends TestBase {
   }
 
   @Test
+  void repairSumsTotalsAcrossManifests() throws IOException {
+    Table table = createTable(PartitionSpec.unpartitioned());
+    List<DataFile> originals = Lists.newArrayList();
+    // two entries per manifest are summed within a write task, and the manifests are spread over
+    // the write tasks by hash, so they are also summed across tasks
+    for (int manifest = 0; manifest < 6; manifest++) {
+      DataFile first = writeDataFile(table);
+      DataFile second = writeDataFile(table);
+      originals.add(first);
+      originals.add(second);
+      table
+          .newFastAppend()
+          .appendFile(corruptCounts(table, first))
+          .appendFile(corruptCounts(table, second))
+          .commit();
+    }
+
+    RepairTable.Result result = SparkActions.get().repairTable(table).repairFileMetrics().execute();
+
+    assertThat(result.repairedManifests()).hasSize(6);
+    assertThat(result.repairedEntryCount()).isEqualTo(12);
+    table.refresh();
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(
+            SnapshotSummary.TOTAL_RECORDS_PROP,
+            String.valueOf(originals.stream().mapToLong(DataFile::recordCount).sum()))
+        .containsEntry(
+            SnapshotSummary.TOTAL_FILE_SIZE_PROP,
+            String.valueOf(originals.stream().mapToLong(DataFile::fileSizeInBytes).sum()))
+        .containsEntry(SnapshotSummary.TOTAL_DATA_FILES_PROP, "12");
+  }
+
+  @Test
   void repairPreservesEntryLineage() throws IOException {
     Table table = createTable(PartitionSpec.unpartitioned(), 3, DEFAULT_FILE_FORMAT);
     table.newFastAppend().appendFile(corruptCounts(table, writeDataFile(table))).commit();
