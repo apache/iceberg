@@ -314,7 +314,7 @@ class DvOnlyDeletionVectorMerger {
                 keysByRemoved.put(
                     path, collectKeys(rewrites.removedFile(path), positionsByRemoved.get(path))));
 
-    Map<String, DataFile> replacements = Maps.newLinkedHashMap();
+    Map<String, DataFile> replacements = Maps.newHashMap();
     Map<String, Set<SerializedEqualityValues>> keysByReplacement = Maps.newHashMap();
     long keyCount = 0;
     for (String path : removedTargets) {

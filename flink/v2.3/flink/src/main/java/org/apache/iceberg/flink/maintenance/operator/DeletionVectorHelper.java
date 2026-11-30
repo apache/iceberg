@@ -69,7 +69,7 @@ public class DeletionVectorHelper {
   public DeletionVectorHelper(Table table) {
     this.table = table;
     EncryptingFileIO encryptingIO = EncryptingFileIO.combine(table.io(), table.encryption());
-    this.deleteLoader = new BaseDeleteLoader(deleteFile -> encryptingIO.newInputFile(deleteFile));
+    this.deleteLoader = new BaseDeleteLoader(encryptingIO::newInputFile);
   }
 
   /**

@@ -60,8 +60,7 @@ public class EqualityKeyReader {
   // representation (e.g. days for DATE, micros for TIMESTAMP).
   private final InternalRecordWrapper keyWrapper;
 
-  public EqualityKeyReader(
-      EncryptingFileIO io, Schema tableSchema, Set<Integer> equalityFieldIds) {
+  public EqualityKeyReader(EncryptingFileIO io, Schema tableSchema, Set<Integer> equalityFieldIds) {
     Preconditions.checkArgument(
         equalityFieldIds != null && !equalityFieldIds.isEmpty(),
         "Equality field IDs must not be null or empty");

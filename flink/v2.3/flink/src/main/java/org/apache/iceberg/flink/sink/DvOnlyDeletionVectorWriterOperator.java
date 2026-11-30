@@ -90,7 +90,7 @@ class DvOnlyDeletionVectorWriterOperator
     int attemptId = getRuntimeContext().getTaskInfo().getAttemptNumber();
     fileFactory =
         OutputFileFactory.builderFor(table, subtaskId, attemptId).format(FileFormat.PUFFIN).build();
-    buffered = Maps.newLinkedHashMap();
+    buffered = Maps.newHashMap();
   }
 
   @Override

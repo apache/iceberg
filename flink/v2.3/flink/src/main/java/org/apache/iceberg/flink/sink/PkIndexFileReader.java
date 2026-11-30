@@ -54,7 +54,7 @@ class PkIndexFileReader {
     this.table = table;
     EncryptingFileIO encryptingIO = EncryptingFileIO.combine(table.io(), table.encryption());
     this.keyReader = new EqualityKeyReader(encryptingIO, table.schema(), equalityFieldIds);
-    this.deleteLoader = new BaseDeleteLoader(deleteFile -> encryptingIO.newInputFile(deleteFile));
+    this.deleteLoader = new BaseDeleteLoader(encryptingIO::newInputFile);
   }
 
   /**

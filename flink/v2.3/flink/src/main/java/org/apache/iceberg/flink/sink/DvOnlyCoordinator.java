@@ -275,8 +275,8 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
   }
 
   private void indexChanges(Snapshot head) {
-    Set<String> removed = Sets.newLinkedHashSet();
-    Map<String, DataFile> added = Maps.newLinkedHashMap();
+    Set<String> removed = Sets.newHashSet();
+    Map<String, DataFile> added = Maps.newHashMap();
     for (Snapshot snapshot : SinkUtil.snapshotsSince(table, head, baselineSnapshotId)) {
       Long ownCheckpointId = SinkUtil.checkpointCommittedBySink(snapshot, sinkId);
       boolean ownCommit = ownCheckpointId != null;
