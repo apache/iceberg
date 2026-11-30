@@ -24,7 +24,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.LocationProviders;
 import org.apache.iceberg.MetadataUpdate;
 import org.apache.iceberg.SnapshotRef;
@@ -33,25 +32,20 @@ import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.UpdateRequirement;
 import org.apache.iceberg.UpdateRequirements;
-import org.apache.iceberg.encryption.EncryptedKey;
-import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.encryption.EncryptionUtil;
 import org.apache.iceberg.encryption.KeyManagementClient;
-import org.apache.iceberg.encryption.PlaintextEncryptionManager;
+import org.apache.iceberg.encryption.TableEncryptionState;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.requests.UpdateTableRequest;
 import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.util.LocationUtil;
-import org.apache.iceberg.util.PropertyUtil;
 
 class RESTTableOperations implements TableOperations {
   private static final String METADATA_FOLDER_NAME = "metadata";
@@ -67,20 +61,13 @@ class RESTTableOperations implements TableOperations {
   private final Supplier<Map<String, String>> readHeaders;
   private final Supplier<Map<String, String>> mutationHeaders;
   private final FileIO io;
-  private final KeyManagementClient keyManagementClient;
+  private final TableEncryptionState tableEncryption;
   private final List<MetadataUpdate> createChanges;
   private final TableMetadata replaceBase;
   private final Set<Endpoint> endpoints;
   private final Map<String, String> readQueryParams;
   private UpdateType updateType;
   private TableMetadata current;
-
-  private EncryptionManager encryptionManager;
-  private EncryptingFileIO encryptingFileIO;
-  private String tableKeyId;
-  private int encryptionDekLength;
-
-  private List<EncryptedKey> encryptedKeys = List.of();
 
   RESTTableOperations(
       RESTClient client,
@@ -169,7 +156,7 @@ class RESTTableOperations implements TableOperations {
     this.readHeaders = readHeaders;
     this.mutationHeaders = mutationHeaders;
     this.io = io;
-    this.keyManagementClient = keyManagementClient;
+    this.tableEncryption = new TableEncryptionState(io, keyManagementClient);
     this.updateType = updateType;
     this.createChanges = createChanges;
     this.replaceBase = current;
@@ -186,10 +173,7 @@ class RESTTableOperations implements TableOperations {
 
     // Set up encryption here rather than on first use, so a missing KMS client or invalid
     // encryption settings fail before the table is used.
-    if (tableKeyId != null) {
-      this.encryptionManager = newEncryptionManager();
-      this.encryptingFileIO = EncryptingFileIO.combine(io, encryptionManager);
-    }
+    tableEncryption.io();
   }
 
   @Override
@@ -253,23 +237,13 @@ class RESTTableOperations implements TableOperations {
     }
 
     if (base != null) {
-      boolean encryptionKeyRemoved =
-          base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
-              && !metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY);
-      Preconditions.checkArgument(
-          !encryptionKeyRemoved, "Cannot remove key ID from an encrypted table");
-
-      boolean encryptionKeyUnchanged =
-          Objects.equals(
-              base.properties().get(TableProperties.ENCRYPTION_TABLE_KEY),
-              metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY));
-      Preconditions.checkArgument(
-          encryptionKeyUnchanged, "Cannot modify key ID of an encrypted table");
+      EncryptionUtil.validateKeyIdUnchanged(base, metadata);
     } else {
-      // a create transaction writes its files with tableKeyId, read from the staged table
+      // a create transaction writes its files with the key ID of the staged table
       Preconditions.checkArgument(
           Objects.equals(
-              tableKeyId, metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY)),
+              tableEncryption.tableKeyId(),
+              metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY)),
           "Cannot change key ID in a create transaction");
     }
 
@@ -324,15 +298,7 @@ class RESTTableOperations implements TableOperations {
   // https://github.com/apache/iceberg/issues/19198
   @Override
   public FileIO io() {
-    if (tableKeyId == null) {
-      return io;
-    }
-
-    if (encryptingFileIO == null) {
-      encryptingFileIO = EncryptingFileIO.combine(io, encryption());
-    }
-
-    return encryptingFileIO;
+    return tableEncryption.io();
   }
 
   /** Returns the FileIO this was created with; {@link #io()} wraps it for encrypted tables. */
@@ -342,35 +308,7 @@ class RESTTableOperations implements TableOperations {
 
   @Override
   public EncryptionManager encryption() {
-    if (encryptionManager != null) {
-      return encryptionManager;
-    }
-
-    if (tableKeyId != null) {
-      encryptionManager = newEncryptionManager();
-    } else {
-      return PlaintextEncryptionManager.instance();
-    }
-
-    return encryptionManager;
-  }
-
-  private EncryptionManager newEncryptionManager() {
-    Preconditions.checkArgument(
-        keyManagementClient != null,
-        "Cannot create encryption manager without a key management client. Consider setting the '%s' or '%s' catalog property",
-        CatalogProperties.ENCRYPTION_KMS_TYPE,
-        CatalogProperties.ENCRYPTION_KMS_IMPL);
-
-    Map<String, String> encryptionProperties =
-        ImmutableMap.of(
-            TableProperties.ENCRYPTION_TABLE_KEY,
-            tableKeyId,
-            TableProperties.ENCRYPTION_DEK_LENGTH,
-            String.valueOf(encryptionDekLength));
-
-    return EncryptionUtil.createEncryptionManager(
-        encryptedKeys, encryptionProperties, keyManagementClient);
+    return tableEncryption.encryption();
   }
 
   private static Long expectedSnapshotIdIfSnapshotAddOnly(List<MetadataUpdate> updates) {
@@ -415,32 +353,17 @@ class RESTTableOperations implements TableOperations {
       return;
     }
 
-    // Refresh encryption-related properties and keys on new/refreshed metadata
+    // the REST server's response is the catalog's record of the table key ID
     Map<String, String> tableProperties = metadata.properties();
-    tableKeyId = tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY);
-
+    String tableKeyId = tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY);
     if (tableKeyId != null) {
-      encryptionDekLength =
-          PropertyUtil.propertyAsInt(
-              tableProperties,
-              TableProperties.ENCRYPTION_DEK_LENGTH,
-              TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT);
-
-      // Open transactions may still need keys that are not in committed metadata. After an
-      // earlier refresh discarded the manager, those keys are only in encryptedKeys.
-      Iterable<EncryptedKey> knownKeys =
-          encryptionManager != null
-              ? EncryptionUtil.encryptionKeys(encryptionManager).values()
-              : encryptedKeys;
-      Map<String, EncryptedKey> keysById = Maps.newLinkedHashMap();
-      metadata.encryptionKeys().forEach(key -> keysById.put(key.keyId(), key));
-      knownKeys.forEach(key -> keysById.putIfAbsent(key.keyId(), key));
-      encryptedKeys = List.copyOf(keysById.values());
+      tableEncryption.useCatalogKeyId(
+          tableKeyId,
+          tableProperties.get(TableProperties.ENCRYPTION_DEK_LENGTH),
+          metadata.encryptionKeys());
+    } else {
+      tableEncryption.clearKeyId();
     }
-
-    // Force re-creation of encryption manager with updated keys
-    encryptingFileIO = null;
-    encryptionManager = null;
   }
 
   private TableMetadata updateCurrentMetadata(LoadTableResponse response) {
