@@ -411,7 +411,7 @@ Other parts of the format compare UTF-8 bytes, because collation order differs b
 * A collated field must not be a source field of a partition field or a sort field, an identifier field, or a field of a `unique` or `primary-key` constraint. A collation must not be added to a field that is used in one of these ways in the table's current partition spec, default sort order, schema, or constraints.
 * Bounds of the collated field itself use UTF-8 byte order.
 
-SQL comparison, equality, ordering, grouping, and distinctness are the engine's responsibility.
+SQL comparison, equality, ordering, grouping, and distinctness are the engine's responsibility. Iceberg expressions compare collated fields by UTF-8 bytes. An engine must not store a predicate it evaluates under a collation as an Iceberg expression.
 
 ##### Collation Names
 
@@ -421,15 +421,18 @@ A collation name has the form `<provider>.<name>`, for example `icu.en_US-ci`. T
 specifier  = icu-spec | utf8-spec
 icu-spec   = "icu" "." locale [ "-" case-mod ] [ "-" accent-mod ] [ "-" trim-mod ]
 utf8-spec  = "utf8" [ "-" trim-mod ]
-locale     = language [ "_" region ]       ; e.g. en, de, en_US, de_DE
-language   = 2*3LOWER                       ; ISO 639 language code, lowercase
+locale     = language [ "_" script ] [ "_" region ]   ; e.g. en, de_DE, sr_Latn
+language   = 2*3LOWER                       ; ISO 639 language code, lowercase; `und` is the root collation
+script     = UPPER 3LOWER                   ; ISO 15924 script code
 region     = 2UPPER                         ; ISO 3166-1 alpha-2 region code, uppercase
 case-mod   = "ci"                           ; case-insensitive (default is case-sensitive)
 accent-mod = "ai"                           ; accent-insensitive (default is accent-sensitive)
 trim-mod   = "ltrim" | "rtrim" | "trim"     ; trim leading / trailing / both spaces (U+0020)
+LOWER      = %x61-7A                        ; a-z
+UPPER      = %x41-5A                        ; A-Z
 ```
 
-Modifier order and case, and the case of the locale, are fixed, and defaults have no modifier, so each collation has exactly one name. Case- and accent-insensitive collations require a locale: `ł` and `l` are equal under `icu.en-ai` but not under `icu.pl-ai`.
+Modifier order and case, and the case of the locale, are fixed, and defaults have no modifier, so each collation has exactly one name. `und` is the root collation, without language-specific rules. `ł` and `l` are equal under `icu.und-ai` and `icu.en-ai` but not under `icu.pl-ai`.
 
 Without a trim modifier, leading and trailing spaces are significant. A trim modifier removes leading, trailing, or both leading and trailing spaces (U+0020) before values are compared, for example `icu.en_US-ci-rtrim`.
 
