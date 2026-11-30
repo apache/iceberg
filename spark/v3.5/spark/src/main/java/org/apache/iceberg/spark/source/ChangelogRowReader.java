@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.spark.source;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -38,16 +39,23 @@ import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.spark.SparkSchemaUtil;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.rdd.InputFileBlockHolder;
 import org.apache.spark.sql.catalyst.InternalRow;
+import org.apache.spark.sql.catalyst.expressions.BoundReference;
+import org.apache.spark.sql.catalyst.expressions.Expression;
 import org.apache.spark.sql.catalyst.expressions.GenericInternalRow;
 import org.apache.spark.sql.catalyst.expressions.JoinedRow;
+import org.apache.spark.sql.catalyst.expressions.UnsafeProjection;
 import org.apache.spark.sql.connector.read.PartitionReader;
 import org.apache.spark.unsafe.types.UTF8String;
+import scala.collection.JavaConverters;
 
 class ChangelogRowReader extends BaseRowReader<ChangelogScanTask>
     implements PartitionReader<InternalRow> {
+  private final UnsafeProjection projection;
 
   ChangelogRowReader(SparkInputPartition partition) {
     this(
@@ -76,6 +84,30 @@ class ChangelogRowReader extends BaseRowReader<ChangelogScanTask>
         ChangelogUtil.dropChangelogMetadata(expectedSchema),
         caseSensitive,
         cacheDeleteFilesOnExecutors);
+
+    Schema joinedSchema =
+        ChangelogUtil.changelogSchema(ChangelogUtil.dropChangelogMetadata(expectedSchema));
+
+    List<Expression> expressions = new ArrayList<>();
+
+    for (Types.NestedField field : expectedSchema.columns()) {
+      int position = -1;
+      for (int i = 0; i < joinedSchema.columns().size(); i++) {
+        if (joinedSchema.columns().get(i).fieldId() == field.fieldId()) {
+          position = i;
+          break;
+        }
+      }
+
+      Preconditions.checkArgument(position >= 0, "Cannot find projected field: %s", field);
+
+      expressions.add(
+          new BoundReference(position, SparkSchemaUtil.convert(field.type()), field.isOptional()));
+    }
+
+    this.projection =
+        UnsafeProjection.create(
+            JavaConverters.asScalaBufferConverter(expressions).asScala().toSeq());
   }
 
   @Override
@@ -85,7 +117,8 @@ class ChangelogRowReader extends BaseRowReader<ChangelogScanTask>
     cdcRow.withRight(changelogMetadata(task));
 
     CloseableIterable<InternalRow> rows = openChangelogScanTask(task);
-    CloseableIterable<InternalRow> cdcRows = CloseableIterable.transform(rows, cdcRow::withLeft);
+    CloseableIterable<InternalRow> cdcRows =
+        CloseableIterable.transform(rows, row -> projection.apply(cdcRow.withLeft(row)));
 
     return cdcRows.iterator();
   }
