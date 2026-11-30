@@ -111,6 +111,112 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
   }
 
   @TestTemplate
+  public void addDataUnpartitionedToBranch() {
+    createUnpartitionedFileTable("parquet");
+    createIcebergTable("id Integer, name String, dept String, subdept String");
+
+    sql("ALTER TABLE %s CREATE BRANCH audit", tableName);
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
+            catalogName, tableName, fileTableDir.getAbsolutePath());
+
+    assertOutput(result, 2L, 1L);
+
+    assertThat(sql("SELECT id FROM %s ORDER BY id", tableName)).isEmpty();
+
+    assertEquals(
+        "Imported files must be visible only on the audit branch",
+        sql("SELECT * FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT * FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @TestTemplate
+  public void addDataPartitionedToBranch() {
+    createPartitionedFileTable("parquet");
+
+    createIcebergTable(
+        "id Integer, name String, dept String, subdept String", "PARTITIONED BY (id)");
+
+    sql("ALTER TABLE %s CREATE BRANCH audit", tableName);
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
+            catalogName, tableName, fileTableDir.getAbsolutePath());
+
+    assertOutput(result, 8L, 4L);
+
+    assertThat(sql("SELECT * FROM %s", tableName)).isEmpty();
+
+    assertEquals(
+        "Partitioned imports must remain on the destination branch",
+        sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT id, name, dept, subdept FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @TestTemplate
+  public void addDataUnpartitionedHiveToBranch() {
+    createUnpartitionedHiveTable();
+
+    createIcebergTable("id Integer, name String, dept String, subdept String");
+
+    sql("ALTER TABLE %s CREATE BRANCH audit", tableName);
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.add_files('%s.branch_audit', '%s')",
+            catalogName, tableName, sourceTableName);
+
+    assertOutput(result, 2L, 1L);
+
+    assertThat(sql("SELECT * FROM %s", tableName)).isEmpty();
+
+    assertEquals(
+        "Catalog imports must remain on the destination branch",
+        sql("SELECT * FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT * FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @TestTemplate
+  public void addFilesDuplicateDetectionAcrossBranches() {
+    createUnpartitionedFileTable("parquet");
+
+    createIcebergTable("id Integer, name String, dept String, subdept String");
+
+    sql("ALTER TABLE %s CREATE BRANCH audit", tableName);
+
+    sql(
+        "CALL %s.system.add_files('%s', '`parquet`.`%s`')",
+        catalogName, tableName, fileTableDir.getAbsolutePath());
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
+            catalogName, tableName, fileTableDir.getAbsolutePath());
+
+    assertOutput(result, 2L, 1L);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
+                    catalogName, tableName, fileTableDir.getAbsolutePath()))
+        .hasMessageContaining("already");
+
+    assertEquals(
+        "Main must contain only its original imported records",
+        sql("SELECT * FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+
+    assertEquals(
+        "Duplicate imports must not modify the destination branch",
+        sql("SELECT * FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT * FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @TestTemplate
   public void addDataUnpartitioned() {
     createUnpartitionedFileTable("parquet");
 
