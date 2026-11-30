@@ -4183,6 +4183,43 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
   }
 
   @Test
+  void clientKmsAllowsAccessDelegationWhenEnabled() {
+    assertThatCode(
+            () ->
+                catalogWithConfig(
+                        ConfigResponse.builder().build(),
+                        ImmutableMap.of(
+                            CatalogProperties.ENCRYPTION_KMS_IMPL,
+                            UnitestKMS.class.getName(),
+                            "header.X-Iceberg-Access-Delegation",
+                            "vended-credentials",
+                            RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
+                            "true"))
+                    .close())
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void clientKmsIgnoresAccessDelegationEnabledFromServerConfig() {
+    assertThatThrownBy(
+            () ->
+                catalogWithConfig(
+                    ConfigResponse.builder()
+                        .withOverride(
+                            RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED, "true")
+                        .build(),
+                    ImmutableMap.of(
+                        CatalogProperties.ENCRYPTION_KMS_IMPL,
+                        UnitestKMS.class.getName(),
+                        "header.X-Iceberg-Access-Delegation",
+                        "vended-credentials")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot request access delegation with a client-side KMS: "
+                + "header.X-Iceberg-Access-Delegation=vended-credentials (must be none or unset)");
+  }
+
+  @Test
   void accessDelegationAllowedWithoutClientKms() {
     assertThatCode(
             () ->

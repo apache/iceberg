@@ -238,8 +238,17 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
     if (mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_TYPE)
         || mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_IMPL)) {
-      // REST can't delegate KMS access, so storage access must also come from the client
-      RESTUtil.checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
+      // REST can't delegate KMS access, so storage access must also come from the client unless
+      // the client opts in; the opt-in is read from client properties so the server can't set it
+      boolean allowAccessDelegation =
+          PropertyUtil.propertyAsBoolean(
+              props,
+              RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
+              RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED_DEFAULT);
+      if (!allowAccessDelegation) {
+        RESTUtil.checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
+      }
+
       this.keyManagementClient = EncryptionUtil.createKmsClient(mergedProps);
       this.closeables.addCloseable(this.keyManagementClient);
     }
