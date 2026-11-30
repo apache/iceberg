@@ -30,9 +30,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.TestBase;
@@ -43,10 +40,11 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, FileFormat = {1}")
 public class TestBaseTaskWriter extends TestBase {
   private static final int FORMAT_V2 = 2;
 
@@ -55,10 +53,9 @@ public class TestBaseTaskWriter extends TestBase {
   private OutputFileFactory fileFactory = null;
   private FileWriterFactory<Record> fileWriterFactory = null;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected FileFormat format;
 
-  @Parameters(name = "formatVersion = {0}, FileFormat = {1}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {FORMAT_V2, FileFormat.AVRO},
@@ -89,7 +86,7 @@ public class TestBaseTaskWriter extends TestBase {
     return gRecord.copy("id", id, "data", data);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteZeroRecord() throws IOException {
     try (TestTaskWriter writer = createTaskWriter(128 * 1024 * 1024)) {
       writer.close();
@@ -105,7 +102,7 @@ public class TestBaseTaskWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testAbort() throws IOException {
     List<Record> records = Lists.newArrayList();
     for (int i = 0; i < 2000; i++) {
@@ -138,7 +135,7 @@ public class TestBaseTaskWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRollIfExceedTargetFileSize() throws IOException {
     List<Record> records = Lists.newArrayListWithCapacity(8000);
     for (int i = 0; i < 2000; i++) {
