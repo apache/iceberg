@@ -270,6 +270,34 @@ public class TestChangelogTable extends ExtensionsTestBase {
   }
 
   @Test
+  public void testChangelogProjectionWithFileMetadata() {
+    createTable();
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+
+    List<Object[]> rows =
+        sql("SELECT id, _change_type, _file FROM %s.changes ORDER BY id", tableName);
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0)[0]).isEqualTo(1);
+    assertThat(rows.get(0)[1]).isEqualTo("INSERT");
+    assertThat(rows.get(0)[2].toString()).startsWith("file:/");
+  }
+
+  @Test
+  public void testChangelogProjectionSnapshotId() {
+    createTable();
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    long snapshotId = table.currentSnapshot().snapshotId();
+
+    assertEquals(
+        "Selected commit snapshot ID must match the snapshot",
+        ImmutableList.of(row(1, snapshotId)),
+        sql("SELECT id, _commit_snapshot_id FROM %s.changes ORDER BY id", tableName));
+  }
+
+  @Test
   public void testMetadataColumns() {
     createTableWithDefaultRows();
     List<Object[]> rows =
