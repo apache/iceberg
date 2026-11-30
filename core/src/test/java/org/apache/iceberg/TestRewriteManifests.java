@@ -43,8 +43,8 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.Test;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.junit.jupiter.api.Test;
 
 public class TestRewriteManifests extends TestBase {
 
@@ -897,6 +897,58 @@ public class TestRewriteManifests extends TestBase {
     List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
     assertThat(manifests).hasSize(1);
     assertThat(manifests.get(0).path()).isNotEqualTo(appended.path());
+  }
+
+  @Test
+  public void replaceWrittenManifestAfterTransactionRetry() throws IOException {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    // the manifest the writer returns has no sequence numbers or first row ID, also after the
+    // append that stages it
+    ManifestFile written =
+        writeManifest(
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendManifest(written).commit();
+    Snapshot stagedAppend = txn.table().currentSnapshot();
+    ManifestFile stagedManifest = stagedAppend.allManifests(table.io()).get(0);
+    assumeThat(stagedManifest.path()).isEqualTo(written.path());
+
+    // copy the staged manifest's entries with the metadata they inherit in this attempt
+    File replacementFile = temp.resolve(manifestFormat().addExtension("replacement")).toFile();
+    ManifestWriter<DataFile> writer =
+        ManifestFiles.write(
+            formatVersion,
+            table.spec(),
+            table.io().newOutputFile(replacementFile.getCanonicalPath()),
+            null);
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(stagedManifest, table.io(), table.specs())) {
+      for (ManifestEntry<DataFile> entry : reader.entries()) {
+        writer.existing(
+            entry.file(),
+            entry.snapshotId(),
+            entry.dataSequenceNumber(),
+            entry.fileSequenceNumber());
+      }
+    } finally {
+      writer.close();
+    }
+
+    // replace the staged manifest through the object the writer returned
+    txn.rewriteManifests().deleteManifest(written).addManifest(writer.toManifestFile()).commit();
+
+    // a concurrent commit forces the transaction to retry, which reuses the staged manifest
+    // but assigns it a new sequence number and first row ID
+    table.newFastAppend().appendFile(FILE_B).commit();
+    Snapshot concurrentAppend = table.currentSnapshot();
+
+    assertThatThrownBy(txn::commitTransaction)
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining(
+            String.format("Deleted manifest %s changed in the latest snapshot", written.path()));
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(concurrentAppend.snapshotId());
   }
 
   @Test

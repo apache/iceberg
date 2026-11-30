@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,6 +54,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   private final long manifestTargetSizeBytes;
 
   private final Set<ManifestFile> deletedManifests = Sets.newHashSet();
+  // each deleted manifest as the first attempt found it in the current snapshot, by path
+  private final Map<String, ManifestFile> resolvedDeletedManifests = Maps.newHashMap();
   private final List<ManifestFile> addedManifests = Lists.newArrayList();
   private final List<ManifestFile> rewrittenAddedManifests = Lists.newArrayList();
 
@@ -305,35 +308,32 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
           manifest.path(),
           currentSnapshotID);
 
-      // a replacement written from the entries of a manifest that inherits other metadata now would
-      // not have it
+      // a replacement written from the entries the manifest had in the first attempt doesn't have
+      // the metadata it inherits now. The first attempt's manifest is compared, not the given one,
+      // which may not have its metadata, such as one from ManifestWriter.toManifestFile().
+      ManifestFile resolved =
+          resolvedDeletedManifests.computeIfAbsent(manifest.path(), path -> current);
       ValidationException.check(
-          inheritsSameMetadata(manifest, current),
+          inheritsSameMetadata(resolved, current),
           "Deleted manifest %s changed in the latest snapshot %d: "
               + "sequence number %s -> %s, min sequence number %s -> %s, first row ID %s -> %s",
           manifest.path(),
           currentSnapshotID,
-          manifest.sequenceNumber(),
+          resolved.sequenceNumber(),
           current.sequenceNumber(),
-          manifest.minSequenceNumber(),
+          resolved.minSequenceNumber(),
           current.minSequenceNumber(),
-          manifest.firstRowId(),
+          resolved.firstRowId(),
           current.firstRowId());
     }
   }
 
   // a manifest staged earlier in a transaction keeps its path when the transaction retries but can
-  // inherit a new sequence number and first row ID. Only the metadata the given manifest has is
-  // compared: a manifest that was written but not read back from a snapshot, such as the one
-  // ManifestWriter.toManifestFile() returns, has no sequence numbers or first row ID yet.
+  // inherit a new sequence number and first row ID
   private static boolean inheritsSameMetadata(ManifestFile manifest, ManifestFile current) {
-    boolean sameSequenceNumbers =
-        manifest.sequenceNumber() == ManifestWriter.UNASSIGNED_SEQ
-            || (manifest.sequenceNumber() == current.sequenceNumber()
-                && manifest.minSequenceNumber() == current.minSequenceNumber());
-    boolean sameFirstRowId =
-        manifest.firstRowId() == null || manifest.firstRowId().equals(current.firstRowId());
-    return sameSequenceNumbers && sameFirstRowId;
+    return manifest.sequenceNumber() == current.sequenceNumber()
+        && manifest.minSequenceNumber() == current.minSequenceNumber()
+        && Objects.equals(manifest.firstRowId(), current.firstRowId());
   }
 
   private void validateFilesCounts() {
