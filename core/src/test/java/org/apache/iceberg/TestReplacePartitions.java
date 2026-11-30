@@ -157,7 +157,74 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @Test
+  @TestTemplate
+  public void testReplacePartitionAfterRename() {
+    commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    int originalSpecId = table.spec().specId();
+    long baseId = latestSnapshot(table, branch).snapshotId();
+
+    table.updateSpec().renameField("data_bucket", "renamed_bucket").commit();
+    table.refresh();
+
+    assertThat(table.spec().specId()).isNotEqualTo(originalSpecId);
+
+    DataFile replacement =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/renamed-replacement.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("renamed_bucket=0")
+            .withRecordCount(1)
+            .build();
+
+    commit(table, table.newReplacePartitions().addFile(replacement), branch);
+
+    Snapshot snapshot = latestSnapshot(table, branch);
+    assertThat(snapshot.snapshotId()).isNotEqualTo(baseId);
+
+    assertThat(snapshot.removedDataFiles(table.io()))
+        .extracting(file -> file.location().toString())
+        .containsExactly(FILE_A.location().toString());
+
+    assertThat(snapshot.addedDataFiles(table.io()))
+        .extracting(file -> file.location().toString())
+        .containsExactly(replacement.location().toString());
+  }
+
+  @TestTemplate
+  public void testConcurrentAppendConflictAfterPartitionRename() {
+    commit(table, table.newFastAppend().appendFile(FILE_B), branch);
+
+    long baseId = latestSnapshot(table, branch).snapshotId();
+
+    table.updateSpec().renameField("data_bucket", "renamed_bucket").commit();
+    table.refresh();
+
+    DataFile replacement =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/renamed-replacement.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("renamed_bucket=0")
+            .withRecordCount(1)
+            .build();
+
+    commit(table, table.newFastAppend().appendFile(FILE_A), branch);
+
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newReplacePartitions()
+                        .validateFromSnapshot(baseId)
+                        .validateNoConflictingData()
+                        .addFile(replacement),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting files");
+  }
+
+  @TestTemplate
   public void testReplaceAndMergeOnePartition() {
     // ensure the overwrite results in a merge
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
