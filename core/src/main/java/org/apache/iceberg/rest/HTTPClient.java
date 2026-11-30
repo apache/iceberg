@@ -173,11 +173,6 @@ public class HTTPClient extends BaseHTTPClient {
   @VisibleForTesting
   static String userAgent(String override, String prefix) {
     if (override != null) {
-      // the HTTP client silently replaces characters outside visible ASCII with '?'
-      Preconditions.checkArgument(
-          override.chars().allMatch(c -> c >= 0x20 && c <= 0x7E),
-          "Invalid %s: only visible ASCII characters and spaces are allowed",
-          REST_USER_AGENT);
       return override;
     }
 
@@ -189,6 +184,7 @@ public class HTTPClient extends BaseHTTPClient {
       return userAgent;
     }
 
+    // the HTTP client silently replaces characters outside visible ASCII with '?'
     Preconditions.checkArgument(
         prefix.chars().allMatch(c -> c >= 0x20 && c <= 0x7E),
         "Invalid %s: only visible ASCII characters and spaces are allowed",
