@@ -111,6 +111,30 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
   }
 
   @TestTemplate
+  public void addDataUnpartitionedToBranch() {
+    createUnpartitionedFileTable("parquet");
+    createIcebergTable("id Integer, name String, dept String, subdept String");
+
+    sql("ALTER TABLE %s CREATE BRANCH audit", tableName);
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
+            catalogName,
+            tableName,
+            fileTableDir.getAbsolutePath());
+
+    assertOutput(result, 2L, 1L);
+
+    assertThat(sql("SELECT id FROM %s ORDER BY id", tableName)).isEmpty();
+
+    assertEquals(
+        "Imported files must be visible only on the audit branch",
+        sql("SELECT * FROM %s ORDER BY id", sourceTableName),
+        sql("SELECT * FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @TestTemplate
   public void addDataUnpartitioned() {
     createUnpartitionedFileTable("parquet");
 
