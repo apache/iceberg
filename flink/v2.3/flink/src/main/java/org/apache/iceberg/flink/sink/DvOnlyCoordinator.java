@@ -20,7 +20,6 @@ package org.apache.iceberg.flink.sink;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -38,7 +37,6 @@ import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.util.OutputTag;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataOperations;
-import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
@@ -257,7 +255,8 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     try (CloseableIterable<FileScanTask> tasks =
         table.newScan().useSnapshot(head.snapshotId()).planWith(workerPool).planFiles()) {
       for (FileScanTask task : tasks) {
-        requestRead(task.file(), task.deletes());
+        output.collect(
+            new StreamRecord<>(DvOnlyRecord.readFile(task.file(), task.deletes(), generation)));
         files++;
       }
     } catch (IOException e) {
@@ -296,7 +295,13 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
     removed.forEach(path -> output.collect(new StreamRecord<>(DvOnlyRecord.dropFile(path))));
     // The deletion vectors of the added files are not read along: a row indexed although it is
     // deleted only makes a later delete of its key mark it deleted again.
-    added.values().forEach(file -> requestRead(file, ImmutableList.of()));
+    added
+        .values()
+        .forEach(
+            file ->
+                output.collect(
+                    new StreamRecord<>(
+                        DvOnlyRecord.readFile(file, ImmutableList.of(), generation))));
 
     if (!removed.isEmpty() || !added.isEmpty()) {
       LOG.info(
@@ -335,10 +340,6 @@ class DvOnlyCoordinator extends AbstractStreamOperator<DvOnlyRecord>
           table.name(),
           addedBySnapshot);
     }
-  }
-
-  private void requestRead(DataFile file, List<DeleteFile> deletes) {
-    output.collect(new StreamRecord<>(DvOnlyRecord.readFile(file, deletes, generation)));
   }
 
   @Override
