@@ -172,6 +172,11 @@ public class HTTPClient extends BaseHTTPClient {
 
   @VisibleForTesting
   static String userAgent(String override, String prefix) {
+    Preconditions.checkArgument(
+        override == null || prefix == null,
+        "Cannot set both %s and %s",
+        REST_USER_AGENT,
+        REST_USER_AGENT_PREFIX);
     if (override != null) {
       return override;
     }
