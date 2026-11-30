@@ -206,15 +206,12 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
   @TestTemplate
   public void testRTASWithWapBranch() {
     sql(
-        "CREATE TABLE %s (id int) USING iceberg "
-            + "TBLPROPERTIES ('write.wap.enabled'='true')",
+        "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
         tableName);
     sql("INSERT INTO %s VALUES (5)", tableName);
 
     Table table = validationCatalog.loadTable(tableIdent);
-    assertThat(table.currentSnapshot())
-        .as("Main snapshot must exist before RTAS")
-        .isNotNull();
+    assertThat(table.currentSnapshot()).as("Main snapshot must exist before RTAS").isNotNull();
 
     long mainSnapshotId = table.currentSnapshot().snapshotId();
 
@@ -252,15 +249,12 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
   @TestTemplate
   public void testRTASWithWapId() {
     sql(
-        "CREATE TABLE %s (id int) USING iceberg "
-            + "TBLPROPERTIES ('write.wap.enabled'='true')",
+        "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
         tableName);
     sql("INSERT INTO %s VALUES (5)", tableName);
 
     Table table = validationCatalog.loadTable(tableIdent);
-    assertThat(table.currentSnapshot())
-        .as("Main snapshot must exist before RTAS")
-        .isNotNull();
+    assertThat(table.currentSnapshot()).as("Main snapshot must exist before RTAS").isNotNull();
 
     long mainSnapshotId = table.currentSnapshot().snapshotId();
 
