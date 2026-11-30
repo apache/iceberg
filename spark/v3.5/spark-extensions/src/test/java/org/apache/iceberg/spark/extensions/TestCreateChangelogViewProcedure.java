@@ -238,6 +238,58 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @TestTemplate
+  public void testDifferentChangelogTimestampWindows() {
+    sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    long timestamp = table.currentSnapshot().timestampMillis();
+
+    sql(
+        "CALL %s.system.create_changelog_view("
+            + "table => '%s', changelog_view => 'empty_window', "
+            + "options => map('%s', '%s', '%s', '%s'))",
+        catalogName,
+        tableName,
+        SparkReadOptions.START_TIMESTAMP,
+        timestamp - 2000,
+        SparkReadOptions.END_TIMESTAMP,
+        timestamp - 1000);
+
+    sql(
+        "CALL %s.system.create_changelog_view("
+            + "table => '%s', changelog_view => 'nonempty_window', "
+            + "options => map('%s', '%s'))",
+        catalogName,
+        tableName,
+        SparkReadOptions.START_TIMESTAMP,
+        timestamp - 1000);
+
+    try {
+      assertEquals(
+          "Empty window should contain no rows",
+          ImmutableList.of(row(0L)),
+          sql("SELECT count(*) FROM empty_window"));
+
+      assertEquals(
+          "Nonempty window should contain the inserted row",
+          ImmutableList.of(row(1L)),
+          sql("SELECT count(*) FROM nonempty_window"));
+
+      assertEquals(
+          "Different changelog windows must remain distinct",
+          ImmutableList.of(row(0L, 1L)),
+          sql(
+              "SELECT count_if(w = 1), count_if(w = 2) FROM ("
+                  + "SELECT 1 AS w FROM empty_window UNION ALL "
+                  + "SELECT 2 AS w FROM nonempty_window)"));
+    } finally {
+      sql("DROP VIEW IF EXISTS empty_window");
+      sql("DROP VIEW IF EXISTS nonempty_window");
+    }
+  }
+
+  @TestTemplate
   public void testTimestampsBasedQuery() {
     createTableWithTwoColumns();
     long beginning = System.currentTimeMillis();
