@@ -118,9 +118,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     List<Object[]> result =
         sql(
             "CALL %s.system.add_files('%s.branch_audit', '`parquet`.`%s`')",
-            catalogName,
-            tableName,
-            fileTableDir.getAbsolutePath());
+            catalogName, tableName, fileTableDir.getAbsolutePath());
 
     assertOutput(result, 2L, 1L);
 
