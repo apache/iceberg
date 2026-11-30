@@ -33,7 +33,7 @@ Two parameters are required to activate encryption of a table:
 
 With the REST catalog, a client that configures a KMS can't request access delegation: catalog initialization fails if `header.X-Iceberg-Access-Delegation` (in the catalog properties or the server's config response) requests any [access delegation](rest-protocol.md#storage-access-delegation) mechanism other than `none`.
 
-When the REST server plans scans ([server-side scan planning](rest-protocol.md#server-side-scan-planning)), it reads encrypted manifest lists and manifests, so it needs access to the table's master key in the KMS. With Iceberg's standard encryption, a file scan task's `key-metadata` contains the file's decryption key, so return these tasks only to clients authorized to read the underlying files or trusted to enforce the applicable read restrictions.
+When the REST server plans scans ([server-side scan planning](rest-protocol.md#server-side-scan-planning)), it reads encrypted manifest lists and manifests, so it needs access to the table's master key in the KMS. The file scan tasks it returns include each file's encryption key in `key-metadata`, so a client that receives a task can decrypt that file without calling the KMS.
 
 For more details on table encryption, see the "Appendix: Internals Overview" [subsection](#appendix-internals-overview).
 
