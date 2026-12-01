@@ -41,7 +41,7 @@ import org.junit.jupiter.params.ParameterizedClass;
 
 @Timeout(60)
 @ParameterizedClass(
-    name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, formatVersion={4} ")
+    name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, formatVersion={4}")
 public class TestFlinkUpsert extends CatalogTestBase {
 
   @Parameter(2)

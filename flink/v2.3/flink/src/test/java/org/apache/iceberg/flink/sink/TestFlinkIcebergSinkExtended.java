@@ -48,7 +48,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * This class tests the more extended features of Flink sink. Extract them separately since it is
@@ -59,10 +59,6 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
   private final boolean partitioned = true;
   private final int parallelism = 2;
   private final FileFormat format = FileFormat.PARQUET;
-
-  private static Object[][] parameters() {
-    return new Object[][] {{true}, {false}};
-  }
 
   @BeforeEach
   public void before() throws IOException {
@@ -88,7 +84,7 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
   }
 
   @ParameterizedTest(name = "isTableSchema={0}")
-  @MethodSource("parameters")
+  @ValueSource(booleans = {true, false})
   public void testTwoSinksInDisjointedDAG(boolean isTableSchema) throws Exception {
     Map<String, String> props = ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format.name());
 
@@ -193,7 +189,7 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
   }
 
   @ParameterizedTest(name = "isTableSchema={0}")
-  @MethodSource("parameters")
+  @ValueSource(booleans = {true, false})
   public void testOverrideWriteConfigWithUnknownFileFormat(boolean isTableSchema) {
     Map<String, String> newProps = Maps.newHashMap();
     newProps.put(FlinkWriteOptions.WRITE_FORMAT.key(), "UNRECOGNIZED");
