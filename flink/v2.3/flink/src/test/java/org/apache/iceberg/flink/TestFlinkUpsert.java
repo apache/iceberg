@@ -27,8 +27,6 @@ import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -36,26 +34,28 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
 @Timeout(60)
+@ParameterizedClass(
+    name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, formatVersion={4} ")
 public class TestFlinkUpsert extends CatalogTestBase {
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private FileFormat format;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean isStreamingJob;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private int formatVersion;
 
   private final Map<String, String> tableUpsertProps = Maps.newHashMap();
   private TableEnvironment tEnv;
 
-  @Parameters(
-      name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, formatVersion={4} ")
   public static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
@@ -115,7 +115,7 @@ public class TestFlinkUpsert extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertAndQuery() {
     String tableName = "test_upsert_query";
     LocalDate dt20220301 = LocalDate.of(2022, 3, 1);
@@ -159,7 +159,7 @@ public class TestFlinkUpsert extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOptions() {
     String tableName = "test_upsert_options";
     LocalDate dt20220301 = LocalDate.of(2022, 3, 1);
@@ -205,7 +205,7 @@ public class TestFlinkUpsert extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPrimaryKeyEqualToPartitionKey() {
     // This is an SQL based reproduction of TestFlinkIcebergSinkV2#testUpsertOnDataKey
     String tableName = "upsert_on_id_key";
@@ -238,7 +238,7 @@ public class TestFlinkUpsert extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPrimaryKeyFieldsAtBeginningOfSchema() {
     String tableName = "upsert_on_pk_at_schema_start";
     LocalDate dt = LocalDate.of(2022, 3, 1);
@@ -287,7 +287,7 @@ public class TestFlinkUpsert extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPrimaryKeyFieldsAtEndOfTableSchema() {
     // This is the same test case as testPrimaryKeyFieldsAtBeginningOfSchema, but the primary key
     // fields

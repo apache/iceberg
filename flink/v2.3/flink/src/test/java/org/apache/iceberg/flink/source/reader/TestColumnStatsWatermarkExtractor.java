@@ -34,9 +34,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
@@ -48,12 +45,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "columnName = {0}")
+@MethodSource("data")
 public class TestColumnStatsWatermarkExtractor {
   public static final Schema SCHEMA =
       new Schema(
@@ -82,7 +81,7 @@ public class TestColumnStatsWatermarkExtractor {
   private static final HadoopTableExtension SOURCE_TABLE_EXTENSION =
       new HadoopTableExtension(DATABASE, TestFixtures.TABLE, SCHEMA);
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private String columnName;
 
   @BeforeAll
@@ -103,7 +102,6 @@ public class TestColumnStatsWatermarkExtractor {
     }
   }
 
-  @Parameters(name = "columnName = {0}")
   public static Collection<Object[]> data() {
     return ImmutableList.of(
         new Object[] {"timestamp_column"},
@@ -111,7 +109,7 @@ public class TestColumnStatsWatermarkExtractor {
         new Object[] {"long_column"});
   }
 
-  @TestTemplate
+  @Test
   public void testSingle() throws IOException {
     ColumnStatsWatermarkExtractor extractor =
         new ColumnStatsWatermarkExtractor(SCHEMA, columnName, TimeUnit.MILLISECONDS);
@@ -120,7 +118,7 @@ public class TestColumnStatsWatermarkExtractor {
         .isEqualTo(MIN_VALUES.get(0).get(columnName).longValue());
   }
 
-  @TestTemplate
+  @Test
   public void testTimeUnit() throws IOException {
     assumeThat(columnName).isEqualTo("long_column");
     ColumnStatsWatermarkExtractor extractor =
@@ -130,7 +128,7 @@ public class TestColumnStatsWatermarkExtractor {
         .isEqualTo(MIN_VALUES.get(0).get(columnName) / 1000L);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleFiles() throws IOException {
     assumeThat(columnName).isEqualTo("timestamp_column");
     IcebergSourceSplit combinedSplit =
@@ -149,7 +147,7 @@ public class TestColumnStatsWatermarkExtractor {
         .isEqualTo(Math.min(MIN_VALUES.get(0).get(columnName), MIN_VALUES.get(1).get(columnName)));
   }
 
-  @TestTemplate
+  @Test
   public void testWrongColumn() {
     assumeThat(columnName).isEqualTo("string_column");
     assertThatThrownBy(() -> new ColumnStatsWatermarkExtractor(SCHEMA, columnName, null))
@@ -160,12 +158,16 @@ public class TestColumnStatsWatermarkExtractor {
 
   @Test
   public void testMissingColumn() {
+    assumeThat(columnName)
+        .as("Missing column validation does not depend on the watermark column")
+        .isEqualTo("timestamp_column");
+
     assertThatThrownBy(() -> new ColumnStatsWatermarkExtractor(SCHEMA, "missing_column", null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find watermark column: missing_column");
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampNanoAccepted() {
     // Run the precondition check exactly once across the parameterized matrix.
     assumeThat(columnName).isEqualTo("timestamp_column");
@@ -175,7 +177,7 @@ public class TestColumnStatsWatermarkExtractor {
     new ColumnStatsWatermarkExtractor(NANO_SCHEMA, "timestamptz_ns_column", null);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyStatistics() throws IOException {
     assumeThat(columnName).isEqualTo("timestamp_column");
 

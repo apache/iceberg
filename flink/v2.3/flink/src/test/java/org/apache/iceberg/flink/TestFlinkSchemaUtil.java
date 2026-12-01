@@ -20,6 +20,7 @@ package org.apache.iceberg.flink;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.Collections;
 import java.util.List;
@@ -38,29 +39,27 @@ import org.apache.flink.table.types.logical.TimeType;
 import org.apache.flink.table.types.logical.TimestampType;
 import org.apache.flink.table.types.logical.VarBinaryType;
 import org.apache.flink.table.types.logical.VarCharType;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "isTableSchema={0}")
+@MethodSource("parameters")
 public class TestFlinkSchemaUtil {
 
   @Parameter private boolean isTableSchema;
 
-  @Parameters(name = "isTableSchema={0}")
   private static Object[][] parameters() {
     return new Object[][] {{true}, {false}};
   }
 
-  @TestTemplate
+  @Test
   public void testConvertFlinkSchemaToIcebergSchema() {
     ResolvedSchema flinkSchema =
         ResolvedSchema.of(
@@ -137,7 +136,7 @@ public class TestFlinkSchemaUtil {
     checkSchema(flinkSchema, icebergSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMapField() {
     ResolvedSchema flinkSchema =
         ResolvedSchema.of(
@@ -206,7 +205,7 @@ public class TestFlinkSchemaUtil {
     checkSchema(flinkSchema, icebergSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testStructField() {
     ResolvedSchema flinkSchema =
         ResolvedSchema.of(
@@ -264,7 +263,7 @@ public class TestFlinkSchemaUtil {
     checkSchema(flinkSchema, icebergSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testListField() {
     ResolvedSchema flinkSchema =
         ResolvedSchema.of(
@@ -350,6 +349,8 @@ public class TestFlinkSchemaUtil {
 
   @Test
   public void testInconsistentTypes() {
+    assumeThat(isTableSchema).as("Type conversion does not depend on the schema kind").isFalse();
+
     checkInconsistentType(
         Types.UUIDType.get(), new BinaryType(16), new BinaryType(16), Types.FixedType.ofLength(16));
     checkInconsistentType(
@@ -390,7 +391,7 @@ public class TestFlinkSchemaUtil {
         .isEqualTo(Types.StructType.of(Types.NestedField.optional(0, "f0", icebergExpectedType)));
   }
 
-  @TestTemplate
+  @Test
   public void testConvertFlinkSchemaBaseOnIcebergSchema() {
     Schema baseSchema =
         new Schema(
@@ -423,7 +424,7 @@ public class TestFlinkSchemaUtil {
     assertThat(convertedSchema.identifierFieldIds()).containsExactly(101);
   }
 
-  @TestTemplate
+  @Test
   public void testConvertFlinkSchemaWithPrimaryKeys() {
     Schema icebergSchema =
         new Schema(
@@ -447,7 +448,7 @@ public class TestFlinkSchemaUtil {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testConvertFlinkSchemaWithNestedColumnInPrimaryKeys() {
     Schema icebergSchema =
         new Schema(

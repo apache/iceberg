@@ -24,9 +24,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.TableProperties;
@@ -36,22 +33,22 @@ import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name =
+        "FileFormat={0}, Parallelism={1}, Partitioned={2}, WriteDistributionMode={3}, IsTableSchema={4}, Branch={5}")
 public class TestFlinkIcebergSinkV2Branch extends TestFlinkIcebergSinkV2Base {
   @RegisterExtension
   static final HadoopCatalogExtension CATALOG_EXTENSION =
       new HadoopCatalogExtension(DATABASE, TestFixtures.TABLE);
 
-  @Parameter(index = 5)
+  @Parameter(5)
   protected String branch;
 
-  @Parameters(
-      name =
-          "FileFormat={0}, Parallelism={1}, Partitioned={2}, WriteDistributionMode={3}, IsTableSchema={4}, Branch={5}")
   public static Object[][] parameters() {
     return new Object[][] {
       // Remove after the deprecation of TableSchema - BEGIN
@@ -103,37 +100,37 @@ public class TestFlinkIcebergSinkV2Branch extends TestFlinkIcebergSinkV2Base {
     tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdKey() throws Exception {
     testChangeLogOnIdKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnDataKey() throws Exception {
     testChangeLogOnDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdDataKey() throws Exception {
     testChangeLogOnIdDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdKey() throws Exception {
     testUpsertOnIdKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnDataKey() throws Exception {
     testUpsertOnDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdDataKey() throws Exception {
     testUpsertOnIdDataKey(branch);
     verifyOtherBranchUnmodified();

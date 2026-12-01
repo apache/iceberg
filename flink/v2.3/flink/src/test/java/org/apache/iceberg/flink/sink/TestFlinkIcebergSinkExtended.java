@@ -32,9 +32,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -50,23 +47,19 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * This class tests the more extended features of Flink sink. Extract them separately since it is
  * unnecessary to test all the parameters combinations in {@link TestFlinkIcebergSink}. Each test
  * method in {@link TestFlinkIcebergSink} runs 12 combinations, which are expensive and slow.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
   private final boolean partitioned = true;
   private final int parallelism = 2;
   private final FileFormat format = FileFormat.PARQUET;
 
-  @Parameter private boolean isTableSchema;
-
-  @Parameters(name = "isTableSchema={0}")
   private static Object[][] parameters() {
     return new Object[][] {{true}, {false}};
   }
@@ -94,8 +87,9 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
     this.tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
-  public void testTwoSinksInDisjointedDAG() throws Exception {
+  @ParameterizedTest(name = "isTableSchema={0}")
+  @MethodSource("parameters")
+  public void testTwoSinksInDisjointedDAG(boolean isTableSchema) throws Exception {
     Map<String, String> props = ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format.name());
 
     Table leftTable =
@@ -198,8 +192,9 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
         .containsEntry("direction", "rightTable");
   }
 
-  @TestTemplate
-  public void testOverrideWriteConfigWithUnknownFileFormat() {
+  @ParameterizedTest(name = "isTableSchema={0}")
+  @MethodSource("parameters")
+  public void testOverrideWriteConfigWithUnknownFileFormat(boolean isTableSchema) {
     Map<String, String> newProps = Maps.newHashMap();
     newProps.put(FlinkWriteOptions.WRITE_FORMAT.key(), "UNRECOGNIZED");
 
