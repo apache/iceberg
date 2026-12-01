@@ -317,6 +317,22 @@ class TestInclusiveStatsEvaluator extends TestInclusiveMetricsEvaluator<TrackedF
   }
 
   @Test
+  void notNaNForFieldsUnderAbsentStruct() {
+    // location is null in every row, so its fields have no values and no NaN values
+    TrackedFile file =
+        trackedFile(
+            "absent_parent.avro",
+            5,
+            contentStats(
+                LOCATION_STATS_TYPE,
+                fieldStats(LOCATION_STATS_TYPE, 2, null, null, 0L, null, 0L),
+                fieldStats(LOCATION_STATS_TYPE, 3, null, null, 0L, 0L, 0L)));
+    assertThat(shouldRead(LOCATION_SCHEMA, notNaN("location.lat"), file)).isTrue();
+    assertThat(shouldRead(LOCATION_SCHEMA, notNaN("location.lon"), file)).isTrue();
+    assertThat(shouldRead(LOCATION_SCHEMA, not(isNaN("location.lat")), file)).isTrue();
+  }
+
+  @Test
   void fileWithoutContentStats() {
     TrackedFile file = trackedFile("file.avro", 50, null);
 
