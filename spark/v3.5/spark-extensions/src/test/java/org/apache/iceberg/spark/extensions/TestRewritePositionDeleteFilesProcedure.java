@@ -85,6 +85,45 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
   }
 
   @TestTemplate
+  public void testRewriteToDeletionVectorsPreservesUnselectedDeletes() {
+    sql(
+        "CREATE TABLE %s (id BIGINT, p INT) USING iceberg PARTITIONED BY (p) "
+            + "TBLPROPERTIES ('format-version'='2', "
+            + "'write.delete.mode'='merge-on-read', "
+            + "'write.delete.granularity'='partition')",
+        tableName);
+
+    sql("INSERT INTO %s SELECT id, 1 FROM range(0, 2000, 1, 1)", tableName);
+
+    sql("DELETE FROM %s WHERE id = 1", tableName);
+    sql("DELETE FROM %s WHERE id = 2", tableName);
+    sql("DELETE FROM %s WHERE id >= 1000", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(TestHelpers.deleteFiles(table)).hasSize(3);
+
+    assertThat(sql("SELECT count(*) FROM %s", tableName)).containsExactly(row(998L));
+
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('format-version'='3')", tableName);
+
+    assertThat(sql("SELECT count(*) FROM %s", tableName)).containsExactly(row(998L));
+
+    sql(
+        "CALL %s.system.rewrite_position_delete_files("
+            + "table => '%s', options => map("
+            + "'min-input-files', '2', "
+            + "'min-file-size-bytes', '2500', "
+            + "'max-file-size-bytes', '1000000', "
+            + "'target-file-size-bytes', '100000'))",
+        catalogName, tableIdent);
+
+    assertThat(sql("SELECT count(*) FROM %s", tableName)).containsExactly(row(998L));
+
+    assertThat(sql("SELECT count(*) FROM %s WHERE id IN (1, 2) OR id >= 1000", tableName))
+        .containsExactly(row(0L));
+  }
+
+  @TestTemplate
   public void testExpireDeleteFilesAll() throws Exception {
     createTable();
 

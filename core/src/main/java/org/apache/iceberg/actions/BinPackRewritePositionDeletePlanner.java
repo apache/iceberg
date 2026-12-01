@@ -35,6 +35,7 @@ import org.apache.iceberg.RewriteJobOrder;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.actions.RewritePositionDeleteFiles.FileGroupInfo;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -166,7 +167,16 @@ public class BinPackRewritePositionDeletePlanner
       StructLikeMap<List<PositionDeletesScanTask>> fileTasksByPartition =
           groupByPartition(partitionType, fileTasks);
       return fileTasksByPartition.transformValues(
-          tasks -> ImmutableList.copyOf(planFileGroups(tasks)));
+          tasks -> {
+            if (TableUtil.formatVersion(table()) >= 3) {
+              // A deletion vector must contain all applicable position deletes.
+              // Size-based filtering can leave deletes behind that are ignored
+              // once a deletion vector exists for the same data file.
+              return ImmutableList.of(ImmutableList.copyOf(tasks));
+            }
+
+            return ImmutableList.copyOf(planFileGroups(tasks));
+          });
     } finally {
       try {
         fileTasks.close();
