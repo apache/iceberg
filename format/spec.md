@@ -1602,7 +1602,7 @@ Partition statistics file must be registered in the table metadata file to be co
 
 ##### Partition Statistics File
 
-Statistics information for each unique partition tuple is stored as a row in any of the data file format of the table (for example, Parquet or ORC).
+Statistics information for each unique partition tuple is stored as a row in any data file format supported for writing by the table's format version (for example, Parquet, or ORC in v1-v3).
 These rows must be sorted (in ascending manner with NULL FIRST) by `partition` field to optimize filtering rows while scanning.
 
 The schema of the partition statistics file is as follows:
