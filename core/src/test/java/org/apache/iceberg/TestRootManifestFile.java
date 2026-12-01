@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.junit.jupiter.api.Test;
@@ -185,6 +186,21 @@ class TestRootManifestFile {
     assertThat(root.snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(root.sequenceNumber()).isEqualTo(SEQUENCE_NUMBER);
     assertThat(root.firstRowId()).isEqualTo(FIRST_ROW_ID);
+  }
+
+  @Test
+  void fromConvertsSnapshotTimestampToMicros() {
+    Snapshot snapshot = Mockito.mock(Snapshot.class);
+    Mockito.when(snapshot.rootManifestLocation()).thenReturn(LOCATION);
+    Mockito.when(snapshot.timestampMillis())
+        .thenReturn(TimeUnit.MICROSECONDS.toMillis(SNAPSHOT_TIMESTAMP_MICROS));
+
+    FileIO io = Mockito.mock(FileIO.class);
+    Mockito.when(io.newInputFile(LOCATION)).thenReturn(Mockito.mock(InputFile.class));
+
+    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table", io);
+
+    assertThat(root.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
   }
 
   @Test

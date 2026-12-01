@@ -137,6 +137,8 @@ class TestTrackingBuilder {
         .isNotEqualTo(999L);
     // only the modified snapshot id advances to the commit snapshot
     assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
   }
 
   @Test
@@ -314,6 +316,22 @@ class TestTrackingBuilder {
         .isNotEqualTo(999L);
     assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
     assertThat(modified.deletedPositions()).isEqualTo(deletedBytes);
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+  }
+
+  @Test
+  void manifestReplacedPositionsProduceModified() {
+    ByteBuffer replacedBytes = ByteBuffer.wrap(new byte[] {1, 2});
+
+    Tracking modified =
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).replacedPositions(replacedBytes).build();
+
+    assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
+    assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(modified.replacedPositions()).isEqualTo(replacedBytes);
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
   }
 
   @Test

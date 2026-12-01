@@ -184,7 +184,7 @@ public interface ContentFile<F> {
   }
 
   /**
-   * Returns the microsecond timestamp of the snapshot that added or changed this file.
+   * Returns the microsecond timestamp of the snapshot that added or last modified the file's data.
    *
    * <p>The value is the snapshot's {@code timestamp-ms} converted to microseconds and is assigned
    * at commit.
