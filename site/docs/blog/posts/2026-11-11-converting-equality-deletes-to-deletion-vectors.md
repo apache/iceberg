@@ -184,7 +184,7 @@ For other writers, run the task in its own Flink job with the `TableMaintenance`
 
 ## What to look out for
 
-ConvertEqualityDeletes is a new feature, first released in Iceberg 1.12.0. Since that release, we have fixed several bugs, and Iceberg 1.12.1 will include the fixes. Iceberg 1.13.0 will also add incremental re-indexing, which matters most when converting in place.
+ConvertEqualityDeletes is a new feature, first released in Iceberg 1.12.0. Since that release, we have fixed several bugs, and Iceberg 1.12.1 will include the fixes. Iceberg 1.13.0 will also add incremental re-indexing, which matters most when converting in place. The task keeps its index in Flink state, which can increase the memory consumption of the job, see [Recommendations](#recommendations).
 
 #### Requirements
 
