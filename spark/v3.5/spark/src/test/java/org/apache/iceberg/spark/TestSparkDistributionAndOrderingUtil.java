@@ -32,7 +32,6 @@ import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.UPD
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.spark.sql.connector.distributions.Distribution;
@@ -43,10 +42,8 @@ import org.apache.spark.sql.connector.expressions.SortDirection;
 import org.apache.spark.sql.connector.expressions.SortOrder;
 import org.apache.spark.sql.connector.write.RowLevelOperation.Command;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
 
   private static final Distribution UNSPECIFIED_DISTRIBUTION = Distributions.unspecified();
@@ -144,7 +141,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // write mode is HASH -> CLUSTER BY date + LOCALLY ORDER BY date, id
   // write mode is RANGE -> ORDER BY date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultWriteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -153,7 +150,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashWriteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -164,7 +161,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeWriteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -175,7 +172,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultWriteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -194,7 +191,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashWriteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -213,7 +210,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeWriteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -234,7 +231,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultWritePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -263,7 +260,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashWritePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -294,7 +291,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeWritePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -323,7 +320,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultWritePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -346,7 +343,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashWritePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -374,7 +371,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkWriteDistributionAndOrdering(table, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeWritePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -439,7 +436,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // delete mode is HASH -> CLUSTER BY date + LOCALLY ORDER BY date, id
   // delete mode is RANGE -> ORDER BY date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteDeleteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -449,7 +446,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteDeleteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -461,7 +458,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteDeleteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -473,7 +470,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteDeleteUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -486,7 +483,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteDeleteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -504,7 +501,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteDeleteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -524,7 +521,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteDeleteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -544,7 +541,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteDeleteUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -565,7 +562,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteDeletePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -594,7 +591,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteDeletePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -623,7 +620,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteDeletePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -654,7 +651,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteDeletePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -683,7 +680,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteDeletePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -707,7 +704,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteDeletePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -731,7 +728,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteDeletePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -759,7 +756,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, DELETE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteDeletePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -820,7 +817,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // update mode is HASH -> CLUSTER BY date + LOCALLY ORDER BY date, id
   // update mode is RANGE -> ORDER BY date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -830,7 +827,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -842,7 +839,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -854,7 +851,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -867,7 +864,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -885,7 +882,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -905,7 +902,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -925,7 +922,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -946,7 +943,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -975,7 +972,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1004,7 +1001,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1035,7 +1032,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1064,7 +1061,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1088,7 +1085,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1112,7 +1109,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1140,7 +1137,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1201,7 +1198,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // merge mode is HASH -> CLUSTER BY date + LOCALLY ORDER BY date, id
   // merge mode is RANGE -> ORDERED BY date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1210,7 +1207,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1221,7 +1218,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1232,7 +1229,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1243,7 +1240,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1262,7 +1259,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1282,7 +1279,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1302,7 +1299,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1323,7 +1320,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1352,7 +1349,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1380,7 +1377,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1411,7 +1408,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1440,7 +1437,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultCopyOnWriteMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1464,7 +1461,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneCopyOnWriteMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1488,7 +1485,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashCopyOnWriteMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1516,7 +1513,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkCopyOnWriteDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeCopyOnWriteMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1576,7 +1573,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   //                         LOCALLY ORDERED BY _spec_id, _partition, _file, _pos
   // delete mode is RANGE (fanout) -> RANGE DISTRIBUTE BY _spec_id, _partition + empty ordering
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaDeleteUnpartitionedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1596,7 +1593,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaDeleteUnpartitionedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1615,7 +1612,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaDeleteUnpartitionedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1637,7 +1634,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaDeleteUnpartitionedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1657,7 +1654,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, DELETE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaDeletePartitionedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1681,7 +1678,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, SPEC_ID_PARTITION_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaDeletePartitionedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1704,7 +1701,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaDeletePartitionedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1730,7 +1727,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, DELETE, SPEC_ID_PARTITION_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaDeletePartitionedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -1817,7 +1814,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // update mode is RANGE -> RANGE DISTRIBUTE BY _spec_id, _partition, date, id +
   //                         LOCALLY ORDERED BY _spec_id, _partition, _file, _pos, date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1837,7 +1834,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1856,7 +1853,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1878,7 +1875,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaUpdateUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1898,7 +1895,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1924,7 +1921,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1952,7 +1949,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -1980,7 +1977,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, SPEC_ID_PARTITION_FILE_CLUSTERED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaUpdateUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2021,7 +2018,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2064,7 +2061,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2101,7 +2098,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2146,7 +2143,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaUpdatePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2193,7 +2190,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, UPDATE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2233,7 +2230,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2266,7 +2263,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2308,7 +2305,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, UPDATE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaUpdatePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2417,7 +2414,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // merge mode is RANGE -> RANGE DISTRIBUTE BY _spec_id, _partition, date, id
   //                        LOCALLY ORDERED BY _spec_id, _partition, _file, _pos, date, id
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2441,7 +2438,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2460,7 +2457,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2486,7 +2483,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaMergeUnpartitionedUnsortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2515,7 +2512,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2548,7 +2545,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2576,7 +2573,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2611,7 +2608,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaMergeUnpartitionedSortedTable() {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
 
@@ -2651,7 +2648,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2693,7 +2690,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2730,7 +2727,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2774,7 +2771,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaMergePartitionedUnsortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2820,7 +2817,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, EMPTY_ORDERING);
   }
 
-  @TestTemplate
+  @Test
   public void testNonePositionDeltaMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2852,7 +2849,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         table, MERGE, UNSPECIFIED_DISTRIBUTION, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPositionDeltaMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2891,7 +2888,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testHashPositionDeltaMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -2932,7 +2929,7 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     checkPositionDeltaDistributionAndOrdering(table, MERGE, expectedDistribution, expectedOrdering);
   }
 
-  @TestTemplate
+  @Test
   public void testRangePositionDeltaMergePartitionedSortedTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
