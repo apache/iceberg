@@ -66,7 +66,7 @@ These numbers are a lower bound. Things could be a lot worse on remote file stor
 
 *Benchmark: `IcebergSourceUpsertDeleteBenchmark`, Spark 4.2.0 in local mode, Java 17 with a 12 GB heap, on a 10-core laptop. Each number is the mean of 3 runs in separate Java virtual machines with 5 measured scans each. At 1,000 commits, 8 s of the 23 s are garbage collection pauses. Without them, the slowdown is about 13x.*
 
-We've learned that a deletion vector avoids comparing rows with delete keys. The reader skips the deleted rows with a bitmap lookup. So why doesn't the writer produce deletion vectors in the first place? To do that, it has to find the file and row of `id = 42` for every upsert, which means reading data files while ingesting. That's too slow for a streaming job.
+A deletion vector avoids comparing rows with delete keys. The reader skips the deleted rows with a bitmap lookup. So why doesn't the writer produce deletion vectors in the first place? To do that, it has to find the file and row of `id = 42` for every upsert, which means reading data files while ingesting. That's too slow for a streaming job.
 
 There are workarounds, but they all come with costs. Copy-on-write rewrites data files on every update. Frequent compaction rewrites unchanged data. Batch upserts, for example by using a raw table plus a periodic `MERGE`, add considerable latency.
 
