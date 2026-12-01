@@ -372,6 +372,13 @@ public abstract class S3V4RestSignerClient
     }
   }
 
+  /**
+   * The key of the signed component cache. Besides the request itself, it includes the properties
+   * of the signer client, since they determine how the request is signed: signing endpoint,
+   * authentication, and remote signing configuration. The request properties are included as well,
+   * since they do not necessarily derive from the client properties when {@link
+   * S3V4RestSignerClient#requestPropertiesSupplier()} is overridden.
+   */
   @Value.Immutable
   interface Key {
     String method();
@@ -380,14 +387,17 @@ public abstract class S3V4RestSignerClient
 
     String uri();
 
-    Map<String, String> properties();
+    Map<String, String> requestProperties();
 
-    static Key from(RemoteSignRequest request, Map<String, String> properties) {
+    Map<String, String> clientProperties();
+
+    static Key from(RemoteSignRequest request, Map<String, String> clientProperties) {
       return ImmutableKey.builder()
           .method(request.method())
           .region(request.region())
           .uri(request.uri().toString())
-          .properties(properties)
+          .requestProperties(request.properties())
+          .clientProperties(clientProperties)
           .build();
     }
   }

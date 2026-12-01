@@ -30,8 +30,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.rest.ImmutableRemoteSigningConfig;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.RESTClient;
+import org.apache.iceberg.rest.RemoteSigningConfigParser;
 import org.apache.iceberg.rest.auth.AuthProperties;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.auth.OAuth2Properties;
@@ -266,6 +268,7 @@ class TestS3V4RestSignerClient {
             "token"));
   }
 
+  @SuppressWarnings("deprecation")
   @Test
   void doesNotReuseSignedComponentAcrossSignerClients() throws Exception {
     Map<String, String> properties1 =
@@ -285,14 +288,15 @@ class TestS3V4RestSignerClient {
             OAuth2Properties.TOKEN,
             "token2");
 
-    URI requestUri = URI.create("https://bucket.s3.us-west-2.amazonaws.com/object-key");
+    String objectKey = UUID.randomUUID().toString();
+    URI requestUri = URI.create("https://bucket.s3.us-west-2.amazonaws.com/" + objectKey);
     SdkHttpFullRequest request =
         SdkHttpFullRequest.builder()
             .method(SdkHttpMethod.GET)
             .uri(requestUri)
             .protocol("https")
             .host("bucket.s3.us-west-2.amazonaws.com")
-            .encodedPath("/object-key")
+            .encodedPath("/" + objectKey)
             .build();
 
     ExecutionAttributes executionAttributes = new ExecutionAttributes();
@@ -365,5 +369,92 @@ class TestS3V4RestSignerClient {
             .isEqualTo(2);
       }
     }
+  }
+
+  @Test
+  void signedComponentCacheKeyIncludesRemoteSigningConfig() throws Exception {
+    URI uri = URI.create("https://bucket.s3.us-west-2.amazonaws.com/" + UUID.randomUUID());
+    AtomicInteger signRequests = mockSigningServer(uri);
+    SdkHttpFullRequest request =
+        SdkHttpFullRequest.builder().uri(uri).method(SdkHttpMethod.GET).build();
+
+    try (S3V4RestSignerClient client1 = signerClient("https://signer.com", "value-1");
+        S3V4RestSignerClient client2 = signerClient("https://signer.com", "value-2")) {
+      client1.sign(request, executionAttributes());
+      client2.sign(request, executionAttributes());
+    }
+
+    assertThat(signRequests.get())
+        .as("requests with different remote signing configs should be signed separately")
+        .isEqualTo(2);
+  }
+
+  @Test
+  void signedComponentCacheKeyIncludesSigningEndpoint() throws Exception {
+    URI uri = URI.create("https://bucket.s3.us-west-2.amazonaws.com/" + UUID.randomUUID());
+    AtomicInteger signRequests = mockSigningServer(uri);
+    SdkHttpFullRequest request =
+        SdkHttpFullRequest.builder().uri(uri).method(SdkHttpMethod.GET).build();
+
+    try (S3V4RestSignerClient client1 = signerClient("https://signer-1.com", "value");
+        S3V4RestSignerClient client2 = signerClient("https://signer-2.com", "value")) {
+      client1.sign(request, executionAttributes());
+      client2.sign(request, executionAttributes());
+    }
+
+    assertThat(signRequests.get())
+        .as("requests to different signing endpoints should be signed separately")
+        .isEqualTo(2);
+  }
+
+  private static AtomicInteger mockSigningServer(URI uri) {
+    AtomicInteger signRequests = new AtomicInteger();
+    when(S3V4RestSignerClient.httpClient.post(
+            Mockito.anyString(),
+            Mockito.any(),
+            Mockito.eq(RemoteSignResponse.class),
+            Mockito.anyMap(),
+            Mockito.any(),
+            Mockito.any()))
+        .thenAnswer(
+            invocation -> {
+              signRequests.incrementAndGet();
+              Consumer<Map<String, String>> responseHeaders = invocation.getArgument(5);
+              responseHeaders.accept(Map.of("Cache-Control", "private"));
+              return ImmutableRemoteSignResponse.builder()
+                  .uri(uri)
+                  .headers(Map.of("Authorization", List.of("AWS4-HMAC-SHA256 Credential=key")))
+                  .build();
+            });
+    return signRequests;
+  }
+
+  @SuppressWarnings("deprecation")
+  private static ExecutionAttributes executionAttributes() {
+    return ExecutionAttributes.builder()
+        .put(
+            AwsSignerExecutionAttribute.AWS_CREDENTIALS,
+            AwsBasicCredentials.create("accessKeyId", "secretAccessKey"))
+        .put(AwsSignerExecutionAttribute.SIGNING_REGION, Region.US_WEST_2)
+        .put(AwsSignerExecutionAttribute.SERVICE_SIGNING_NAME, "s3")
+        .build();
+  }
+
+  private static S3V4RestSignerClient signerClient(String signerUri, String propertyValue) {
+    return ImmutableS3V4RestSignerClient.builder()
+        .properties(
+            Map.of(
+                CatalogProperties.URI,
+                signerUri,
+                RESTCatalogProperties.REMOTE_SIGNING_ENDPOINT,
+                "v1/namespaces/ns1/tables/t1/sign",
+                RESTCatalogProperties.REMOTE_SIGNING_CONFIG,
+                RemoteSigningConfigParser.toJson(
+                    ImmutableRemoteSigningConfig.builder()
+                        .putProperties("property", propertyValue)
+                        .build()),
+                OAuth2Properties.TOKEN,
+                "token"))
+        .build();
   }
 }
