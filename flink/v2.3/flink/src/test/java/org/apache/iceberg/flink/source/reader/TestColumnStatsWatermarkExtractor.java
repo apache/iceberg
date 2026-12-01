@@ -159,7 +159,7 @@ public class TestColumnStatsWatermarkExtractor {
   @Test
   public void testMissingColumn() {
     assumeThat(columnName)
-        .as("Missing column validation does not depend on the watermark column")
+        .as("Run with a single watermark column only")
         .isEqualTo("timestamp_column");
 
     assertThatThrownBy(() -> new ColumnStatsWatermarkExtractor(SCHEMA, "missing_column", null))

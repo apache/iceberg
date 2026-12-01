@@ -349,7 +349,7 @@ public class TestFlinkSchemaUtil {
 
   @Test
   public void testInconsistentTypes() {
-    assumeThat(isTableSchema).as("Type conversion does not depend on the schema kind").isFalse();
+    assumeThat(isTableSchema).as("Run with a single schema kind only").isFalse();
 
     checkInconsistentType(
         Types.UUIDType.get(), new BinaryType(16), new BinaryType(16), Types.FixedType.ofLength(16));
