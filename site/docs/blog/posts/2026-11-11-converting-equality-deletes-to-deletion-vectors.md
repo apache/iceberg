@@ -56,12 +56,6 @@ An equality delete applies to every older data file in its partition. To read `f
 
 To measure this, we modeled a Flink upsert job on a table with 10 million rows. Each commit replaces 500 random keys and adds an equality delete file. We compared full Spark scans of this table with scans of the same table with the deletes stored as deletion vectors, which is what `ConvertEqualityDeletes` produces:
 
-<!--
-  TODO: update the numbers, the commit, and the benchmark link with a 3-fork rerun on the upstream
-  benchmark. The chart is from the 3-fork sweep. The bucketed and planning numbers are from
-  single-fork runs.
--->
-
 <figure markdown="span">![Line chart of full table scan time over upsert commits. With equality deletes, a scan takes 0.4 seconds at 0 commits and 23.3 seconds at 1,000 commits. With deletion vectors, it takes 0.3 and 1.1 seconds.](../../assets/images/2026-11-11-convert-eq-deletes-scan-time.png){ width="750" }<figcaption>Full table scan time of the same table with equality deletes and with deletion vectors.</figcaption></figure>
 
 Up to 100 commits, the difference is within run-to-run noise. After that, scans with equality deletes slow down quickly. Every commit adds a data file and a delete file that applies to all older data files. The number of data files and the number of delete files per data file both grow with the commits, so the work grows with the square of the number of commits. After 1,000 commits, which are 17 hours of upserts with one-minute checkpoints, only 4.8% of the rows are replaced, yet a scan is 20x slower than with deletion vectors. With deletion vectors, every data file has at most one, and scan time grows slowly, from 0.3 s to 1.1 s.
