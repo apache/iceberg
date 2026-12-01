@@ -25,7 +25,8 @@ import java.util.List;
  * version of the table master key.
  *
  * <p>Only the keys reachable from the current snapshot are rotated. Older snapshots keep depending
- * on the previous keys until they are expired.
+ * on the previous keys until they are expired. Snapshots committed afterwards use the new key
+ * encryption key.
  *
  * <p>{@link #apply()} returns the manifests that the current snapshot references once the keys are
  * rotated.
@@ -42,10 +43,16 @@ public interface RotateEncryptionKeys extends PendingUpdate<List<ManifestFile>> 
     KEY_ENCRYPTION_KEY,
     /**
      * Regenerate the encryption key used for the snapshot and the keys above it, committing a new
-     * snapshot.
+     * snapshot without rewriting any manifest other than a root manifest.
      */
     SNAPSHOT_KEY,
-    /** Regenerate the manifest keys and the keys above them, rewriting every manifest (default). */
+    /**
+     * Regenerate the manifest keys and the keys above them, replacing every manifest (default).
+     *
+     * <p>This operation rewrites the manifests itself unless the caller supplies the replacements
+     * with {@link RotateEncryptionKeys#deleteManifest(ManifestFile)} and {@link
+     * RotateEncryptionKeys#addManifest(ManifestFile)}.
+     */
     MANIFEST_KEY
   }
 
@@ -61,6 +68,8 @@ public interface RotateEncryptionKeys extends PendingUpdate<List<ManifestFile>> 
    * Deletes a {@link ManifestFile manifest file} from the table.
    *
    * <p>Only allowed when the lowest key to regenerate is {@link KeyRegenerationLevel#MANIFEST_KEY}.
+   * When manifests are deleted, the commit fails unless every manifest of the current snapshot is
+   * deleted.
    *
    * @param manifest a manifest to delete
    * @return this for method chaining
