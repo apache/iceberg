@@ -321,7 +321,7 @@ class MetastoreLock implements HiveLock {
                   }
 
                   throw new LockException(
-                      "Failed to find lock for table %s.%s", databaseName, tableName);
+                      te, "Failed to find lock for table %s.%s", databaseName, tableName);
                 } catch (InterruptedException e) {
                   Thread.currentThread().interrupt();
                   interrupted.set(true);
@@ -372,8 +372,13 @@ class MetastoreLock implements HiveLock {
     } catch (TException e) {
       throw new LockException(e, "Failed to find lock for table %s.%s", databaseName, tableName);
     }
+
+    if (response == null || response.getLocks() == null) {
+      return null;
+    }
+
     for (ShowLocksResponseElement lock : response.getLocks()) {
-      if (lock.getAgentInfo().equals(agentInfo)) {
+      if (agentInfo.equals(lock.getAgentInfo())) {
         // We found our lock
         return new LockInfo(lock.getLockid(), lock.getState());
       }
