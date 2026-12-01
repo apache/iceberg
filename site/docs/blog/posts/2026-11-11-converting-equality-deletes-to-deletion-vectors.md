@@ -125,7 +125,7 @@ In Iceberg 1.12.0, ConvertEqualityDeletes rebuilds the index after every commit 
 
 A compaction typically rewrites only a small part of the table, which makes it possible to update the index without a full rebuild. For example, a Spark job rewrites `file-A` and `file-B` into `file-C`. The live row of `id = 42` is now in `file-C`, but the index still points to `file-B`, which is no longer part of the table. We can simply remove the entries for `file-A` and `file-B`, and index `file-C`.
 
-Incremental re-indexing, available in Iceberg 1.13.0 ([#18717](https://github.com/apache/iceberg/pull/18717)), applies only the changes to the index. At the start of each cycle, the task looks for commits by other writers since it last updated the index. It reads the key columns of the data files that these commits added and removed, adds the keys of the added files to the index, and removes the keys of the removed files:
+Incremental re-indexing, which is coming in Iceberg 1.13.0 ([#18717](https://github.com/apache/iceberg/pull/18717)), applies only the changes to the index. At the start of each cycle, the task looks for commits by other writers since it last updated the index. It reads the key columns of the data files that these commits added and removed, adds the keys of the added files to the index, and removes the keys of the removed files:
 
 | What changed on the target branch | What the cycle reads | What happens to the index |
 |---|---|---|
