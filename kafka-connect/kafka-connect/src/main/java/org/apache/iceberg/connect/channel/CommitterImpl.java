@@ -188,11 +188,19 @@ public class CommitterImpl implements Committer {
 
   @Override
   public void save(Collection<SinkRecord> sinkRecords) {
-    if (sinkRecords != null && !sinkRecords.isEmpty()) {
+    if (ownsPartitions()) {
       startWorker();
-      worker.save(sinkRecords);
+
+      if (sinkRecords != null && !sinkRecords.isEmpty()) {
+        worker.save(sinkRecords);
+      }
     }
+
     processControlEvents();
+  }
+
+  private boolean ownsPartitions() {
+    return isInitialized.get() && !context.assignment().isEmpty();
   }
 
   private void processControlEvents() {
