@@ -29,7 +29,7 @@ Equality deletes allow low-latency row-level deletes in streaming applications, 
 
 When equality deletes were first introduced, they looked like an elegant solution for streaming writes with deletes because they defer the work of resolving deletes to the readers. Yet, their long term costs for readers were underestimated, which caused major pain to many Iceberg users.
 
-To solve this, we built `ConvertEqualityDeletes`, a Flink table maintenance task that converts equality deletes to deletion vectors in the background. The task can be used seamlessly with existing writers, without changing their existing write patterns. In table format v3, this enables converting equality deletes into deletion vectors which allows for efficient reads. For table format v4 and beyond, we believe that this work forms the basis for stopping to write equality deletes altogether.
+To solve this, we built `ConvertEqualityDeletes`, a Flink table maintenance task that converts equality deletes to deletion vectors in the background. The task can be used seamlessly with existing writers, without changing their existing write patterns. In table format v3, this enables converting equality deletes into deletion vectors which allows for efficient reads. For table format v4 and beyond, we believe that this work forms the basis for no longer writing equality deletes altogether.
 
 <!-- more -->
 
