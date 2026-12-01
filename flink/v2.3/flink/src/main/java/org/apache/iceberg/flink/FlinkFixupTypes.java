@@ -24,19 +24,38 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 
-/**
- * The uuid and fixed are converted to the same Flink type. Conversion back can produce only one,
- * which may not be correct.
- */
+/** Restores Iceberg UUID types and field metadata after a Flink schema round trip. */
 class FlinkFixupTypes extends FixupTypes {
+  private final Schema referenceSchema;
 
   private FlinkFixupTypes(Schema referenceSchema) {
     super(referenceSchema);
+    this.referenceSchema = referenceSchema;
   }
 
   static Schema fixup(Schema schema, Schema referenceSchema) {
     return new Schema(
         TypeUtil.visit(schema, new FlinkFixupTypes(referenceSchema)).asStructType().fields());
+  }
+
+  @Override
+  public Type struct(Types.StructType struct, Iterable<Type> fieldTypes) {
+    Types.StructType fixedStruct = super.struct(struct, fieldTypes).asStructType();
+    return Types.StructType.of(
+        fixedStruct.fields().stream().map(this::restoreFieldMetadata).toList());
+  }
+
+  private Types.NestedField restoreFieldMetadata(Types.NestedField field) {
+    Types.NestedField referenceField = referenceSchema.findField(field.fieldId());
+    Types.NestedField.Builder builder = Types.NestedField.from(field).withDoc(referenceField.doc());
+    if (field.type().isPrimitiveType()
+        && TypeUtil.isPromotionAllowed(referenceField.type(), field.type().asPrimitiveType())) {
+      builder
+          .withInitialDefault(referenceField.initialDefaultLiteral())
+          .withWriteDefault(referenceField.writeDefaultLiteral());
+    }
+
+    return builder.build();
   }
 
   @Override
