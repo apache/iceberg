@@ -198,6 +198,21 @@ public class ParquetSchemaUtil {
     return selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
   }
 
+  static ColumnDescriptor selectPresenceColumn(
+      MessageType fileSchema, String[] path, Set<Integer> projectedIds) {
+    List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
+    List<ColumnDescriptor> projectedLeaves = Lists.newArrayList();
+
+    for (ColumnDescriptor leaf : leaves) {
+      if (projectedIds.contains(leafId(leaf))) {
+        projectedLeaves.add(leaf);
+      }
+    }
+
+    return selectPresenceColumn(
+        fileSchema, path, projectedLeaves.isEmpty() ? leaves : projectedLeaves);
+  }
+
   private static ColumnDescriptor selectPresenceColumn(
       MessageType fileSchema, String[] path, List<ColumnDescriptor> leaves) {
     if (fileSchema.getMaxDefinitionLevel(path) <= 0) {

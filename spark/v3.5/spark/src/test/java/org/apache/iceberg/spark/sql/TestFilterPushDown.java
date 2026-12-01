@@ -72,6 +72,30 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
   }
 
   @TestTemplate
+  public void testNullStructWithPartitionFieldProjection() {
+    sql(
+        "CREATE TABLE %s "
+            + "(id INT, s STRUCT<a: INT, b: STRING>) "
+            + "USING iceberg PARTITIONED BY (s.a) "
+            + "TBLPROPERTIES ('write.format.default'='parquet')",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    sql(
+        "INSERT INTO %s VALUES "
+            + "(1, named_struct('a', 1, 'b', 'x')), (2, NULL), "
+            + "(3, named_struct('a', CAST(NULL AS INT), "
+            + "'b', CAST(NULL AS STRING)))",
+        tableName);
+
+    assertThat(sql("SELECT id, s.a, s IS NULL FROM %s ORDER BY id", tableName))
+        .containsExactly(row(1, 1, false), row(2, null, true), row(3, null, false));
+
+    assertThat(sql("SELECT id FROM %s WHERE s IS NULL ORDER BY id", tableName))
+        .containsExactly(row(2));
+  }
+
+  @TestTemplate
   public void testFilterPushdownWithDecimalValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DECIMAL(10, 2), dep STRING)"
