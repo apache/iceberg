@@ -1020,8 +1020,6 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
         - `tracking.snapshot_id`, `tracking.sequence_number`, and `tracking.file_sequence_number` are required for all tracked files in the root manifest. `tracking.first_row_id` is also required for data files, data manifests, and v4 leaf manifests in the root manifest.
         - Writers should not write a null `tracking.snapshot_id`.
         - `tracking.deleted_positions` and `tracking.replaced_positions` may only be set if the tracked file is a manifest.
-    - `file_format`:
-        - Entries with `tracking.status` of `ADDED` must not have `file_format` set to `orc`; existing ORC files added prior to v4 remain valid in upgraded tables.
     - `spec_id`:
         - For manifests, `spec_id` must be set to the `spec_id` of the manifest's entries if all entries have the same `spec_id`, and must be null otherwise.
     - `manifest_info`:
@@ -1602,7 +1600,7 @@ Partition statistics file must be registered in the table metadata file to be co
 
 ##### Partition Statistics File
 
-Statistics information for each unique partition tuple is stored as a row in any data file format supported for writing by the table's format version (for example, Parquet, or ORC in v1-v3).
+Statistics information for each unique partition tuple is stored as a row in any of the data file format of the table (for example, Parquet or ORC).
 These rows must be sorted (in ascending manner with NULL FIRST) by `partition` field to optimize filtering rows while scanning.
 
 The schema of the partition statistics file is as follows:
