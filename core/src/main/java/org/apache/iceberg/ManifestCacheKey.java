@@ -24,9 +24,9 @@ import java.util.Objects;
  * Identifies a manifest in a cache by its location and the metadata it inherits from the manifest
  * list it was read from.
  *
- * <p>A manifest that a transaction staged keeps its location when the transaction retries, but
- * inherits a new sequence number and first row ID, so a result that an earlier attempt cached for
- * it is not valid anymore.
+ * <p>A manifest written by a transaction that has not been committed keeps its location when the
+ * transaction retries, but inherits a new sequence number and first row ID, so a result that an
+ * earlier attempt cached for it is not valid anymore.
  */
 final class ManifestCacheKey {
   private final String location;
