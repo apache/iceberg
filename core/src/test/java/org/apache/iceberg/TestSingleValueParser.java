@@ -114,6 +114,25 @@ public class TestSingleValueParser {
   }
 
   @Test
+  public void testIntegralNumericDefaultsForFloatingPointTypes() {
+    assertThat(SingleValueParser.fromJson(Types.FloatType.get(), "1")).isEqualTo(1.0f);
+    assertThat(SingleValueParser.fromJson(Types.FloatType.get(), "-2")).isEqualTo(-2.0f);
+    assertThat(SingleValueParser.fromJson(Types.DoubleType.get(), "1")).isEqualTo(1.0d);
+    assertThat(SingleValueParser.fromJson(Types.DoubleType.get(), "1234567890123"))
+        .isEqualTo(1234567890123.0d);
+  }
+
+  @Test
+  public void testNonNumericDefaultsForFloatingPointTypes() {
+    assertThatThrownBy(() -> SingleValueParser.fromJson(Types.FloatType.get(), "\"1\""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("Cannot parse default as a float value");
+    assertThatThrownBy(() -> SingleValueParser.fromJson(Types.DoubleType.get(), "true"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("Cannot parse default as a double value");
+  }
+
+  @Test
   public void testInvalidFixed() {
     Type expectedType = Types.FixedType.ofLength(2);
     String defaultJson = "\"111ff\"";
