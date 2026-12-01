@@ -2520,7 +2520,6 @@ public class TestRowDelta extends TestBase {
 
   @Test
   public void testCopiedEqualityDeletes() {
-    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     commit(table, table.newRowDelta().addRows(FILE_A), branch);
 
     DeleteFile copy =

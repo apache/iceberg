@@ -105,10 +105,7 @@ public class FileMetadata {
         this.partitionData = DataFiles.copyPartitionData(spec, toCopy.partition(), partitionData);
       }
       this.content = toCopy.content();
-      this.equalityFieldIds =
-          toCopy.equalityFieldIds() == null
-              ? null
-              : ArrayUtil.toIntArray(toCopy.equalityFieldIds());
+      this.equalityFieldIds = ArrayUtil.toIntArray(toCopy.equalityFieldIds());
       this.filePath = toCopy.location();
       this.format = toCopy.format();
       this.recordCount = toCopy.recordCount();
