@@ -45,9 +45,6 @@ import org.apache.hadoop.fs.RemoteIterator;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -65,23 +62,25 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, partitioned = {1}")
+@MethodSource("parameters")
 public class TestIcebergStreamWriter {
   @TempDir protected java.nio.file.Path temporaryFolder;
 
   private Table table;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean partitioned;
 
-  @Parameters(name = "format = {0}, partitioned = {1}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.AVRO, true},
@@ -101,7 +100,7 @@ public class TestIcebergStreamWriter {
     table = SimpleDataUtil.createTable(folder.getAbsolutePath(), props, partitioned);
   }
 
-  @TestTemplate
+  @Test
   public void testWritingTable() throws Exception {
     long checkpointId = 1L;
     try (OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
@@ -148,7 +147,7 @@ public class TestIcebergStreamWriter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotTwice() throws Exception {
     long checkpointId = 1;
     long timestamp = 1;
@@ -178,7 +177,7 @@ public class TestIcebergStreamWriter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithoutSnapshot() throws Exception {
     try (OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
         createIcebergStreamWriter()) {
@@ -218,7 +217,7 @@ public class TestIcebergStreamWriter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testBoundedStreamCloseWithEmittingDataFiles() throws Exception {
     try (OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
         createIcebergStreamWriter()) {
@@ -244,7 +243,7 @@ public class TestIcebergStreamWriter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testBoundedStreamTriggeredEndInputBeforeTriggeringCheckpoint() throws Exception {
     try (OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
         createIcebergStreamWriter()) {
@@ -270,7 +269,7 @@ public class TestIcebergStreamWriter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithTargetFileSize() throws Exception {
     // Adjust the target-file-size in table properties.
     table
@@ -315,7 +314,7 @@ public class TestIcebergStreamWriter {
     SimpleDataUtil.assertTableRecords(table, records);
   }
 
-  @TestTemplate
+  @Test
   public void testPromotedFlinkDataType() throws Exception {
     Schema iSchema =
         new Schema(
