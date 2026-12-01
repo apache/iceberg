@@ -938,6 +938,72 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
   }
 
   @Test
+  public void testNamespaceExistsIsCaseSensitiveOnSqlite() {
+    Namespace childNs = Namespace.of("sales", "eu");
+    catalog.createNamespace(childNs);
+    assertThat(catalog.namespaceExists(childNs)).isTrue();
+    assertThat(catalog.namespaceExists(Namespace.of("sales"))).isTrue();
+    assertThat(catalog.namespaceExists(Namespace.of("SALES"))).isFalse();
+    assertThat(catalog.namespaceExists(Namespace.of("Sales"))).isFalse();
+    assertThat(catalog.namespaceExists(Namespace.of("SALES", "eu"))).isFalse();
+
+    // Verify when child namespace exists only via iceberg_tables (non-strict mode)
+    try (JdbcCatalog nonStrictCatalog = initCatalog("non_strict_case_catalog", ImmutableMap.of())) {
+      TableIdentifier childTable = TableIdentifier.of("sales_v2", "eu", "orders");
+      nonStrictCatalog.createTable(childTable, SCHEMA, PARTITION_SPEC);
+
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("sales_v2"))).isTrue();
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("SALES_v2"))).isFalse();
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("sales_v2", "EU"))).isFalse();
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("SALES_V2"))).isFalse();
+      assertThatThrownBy(() -> nonStrictCatalog.listNamespaces(Namespace.of("SALES_v2")))
+          .isInstanceOf(NoSuchNamespaceException.class)
+          .hasMessage("Namespace does not exist: SALES_v2");
+    }
+  }
+
+  @Test
+  public void testCreateTableInNonExistingParentCaseStrictMode() throws IOException {
+    java.nio.file.Path dbFile = this.tableDir.resolve("case_strict.db");
+    String dbUri = "jdbc:sqlite:" + dbFile.toAbsolutePath();
+    Map<String, String> nonStrictProps =
+        ImmutableMap.of(
+            CatalogUtil.ICEBERG_CATALOG_TYPE,
+            CatalogUtil.ICEBERG_CATALOG_TYPE_JDBC,
+            CatalogProperties.URI,
+            dbUri,
+            JdbcCatalog.PROPERTY_PREFIX + "username",
+            "user",
+            JdbcCatalog.PROPERTY_PREFIX + "password",
+            "password",
+            CatalogProperties.WAREHOUSE_LOCATION,
+            this.tableDir.toAbsolutePath().toString());
+    try (JdbcCatalog nonStrictCatalog =
+        (JdbcCatalog) CatalogUtil.buildIcebergCatalog("case_strict_cat", nonStrictProps, conf)) {
+      nonStrictCatalog.createTable(
+          TableIdentifier.of("sales", "eu", "orders"), SCHEMA, PARTITION_SPEC);
+    }
+
+    Map<String, String> strictProps =
+        ImmutableMap.<String, String>builder()
+            .putAll(nonStrictProps)
+            .put(JdbcUtil.STRICT_MODE_PROPERTY, "true")
+            .buildOrThrow();
+    try (JdbcCatalog strictCatalog =
+        (JdbcCatalog) CatalogUtil.buildIcebergCatalog("case_strict_cat", strictProps, conf)) {
+      assertThat(strictCatalog.namespaceExists(Namespace.of("sales"))).isTrue();
+      assertThat(strictCatalog.namespaceExists(Namespace.of("SALES"))).isFalse();
+      assertThatThrownBy(
+              () ->
+                  strictCatalog.createTable(
+                      TableIdentifier.of("SALES", "orders"), SCHEMA, PARTITION_SPEC))
+          .isInstanceOf(NoSuchNamespaceException.class)
+          .hasMessage(
+              "Cannot create table SALES.orders in catalog case_strict_cat. Namespace SALES does not exist");
+    }
+  }
+
+  @Test
   public void testCreateTableInNonExistingNamespace() {
     try (JdbcCatalog jdbcCatalog = initCatalog("non_strict_jdbc_catalog", ImmutableMap.of())) {
       Namespace namespace = Namespace.of("test\\D_b%", "ns1", "ns2");

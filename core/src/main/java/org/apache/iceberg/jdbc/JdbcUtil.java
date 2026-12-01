@@ -355,12 +355,13 @@ final class JdbcUtil {
           + CATALOG_TABLE_VIEW_NAME
           + " WHERE "
           + CATALOG_NAME
-          + " = ? AND "
-          + " ("
+          + " = ? AND ("
           + TABLE_NAMESPACE
-          + " = ? OR "
+          + " = ? OR ("
           + TABLE_NAMESPACE
-          + " LIKE ? ESCAPE '!')"
+          + " LIKE ? ESCAPE '!' AND SUBSTR("
+          + TABLE_NAMESPACE
+          + ", 1, ?) = ?))"
           + " LIMIT 1";
   static final String LIST_NAMESPACES_SQL =
       "SELECT DISTINCT "
@@ -446,13 +447,13 @@ final class JdbcUtil {
           + NAMESPACE_PROPERTIES_TABLE_NAME
           + " WHERE "
           + CATALOG_NAME
-          + " = ? AND "
-          + " ( "
+          + " = ? AND ("
           + NAMESPACE_NAME
-          + " = ? OR "
+          + " = ? OR ("
           + NAMESPACE_NAME
-          + " LIKE ? ESCAPE '!' "
-          + " ) ";
+          + " LIKE ? ESCAPE '!' AND SUBSTR("
+          + NAMESPACE_NAME
+          + ", 1, ?) = ?))";
   static final String INSERT_NAMESPACE_PROPERTIES_SQL =
       "INSERT INTO "
           + NAMESPACE_PROPERTIES_TABLE_NAME
@@ -825,10 +826,21 @@ final class JdbcUtil {
 
     String namespaceEquals = JdbcUtil.namespaceToString(namespace);
     // when namespace has sub-namespace then additionally checking it with LIKE statement.
-    // catalog.db can exists as: catalog.db.ns1 or catalog.db.ns1.ns2
+    // catalog.db can exists as: catalog.db.ns1 or catalog.db.ns1.ns2.
+    // Also verify the exact prefix with SUBSTR + '=' so databases with case-insensitive LIKE
+    // (such as SQLite) still follow the column's equality collation.
+    String namespacePrefix = namespaceEquals + ".";
+    int namespacePrefixLength = namespacePrefix.codePointCount(0, namespacePrefix.length());
     String namespaceStartsWith =
         namespaceEquals.replace("!", "!!").replace("_", "!_").replace("%", "!%") + ".%";
-    if (exists(connections, GET_NAMESPACE_SQL, catalogName, namespaceEquals, namespaceStartsWith)) {
+    if (exists(
+        connections,
+        GET_NAMESPACE_SQL,
+        catalogName,
+        namespaceEquals,
+        namespaceStartsWith,
+        namespacePrefixLength,
+        namespacePrefix)) {
       return true;
     }
 
@@ -837,17 +849,23 @@ final class JdbcUtil {
         JdbcUtil.GET_NAMESPACE_PROPERTIES_SQL,
         catalogName,
         namespaceEquals,
-        namespaceStartsWith);
+        namespaceStartsWith,
+        namespacePrefixLength,
+        namespacePrefix);
   }
 
   @SuppressWarnings("checkstyle:NestedTryDepth")
-  private static boolean exists(JdbcClientPool connections, String sql, String... args) {
+  private static boolean exists(JdbcClientPool connections, String sql, Object... args) {
     try {
       return connections.run(
           conn -> {
             try (PreparedStatement preparedStatement = conn.prepareStatement(sql)) {
               for (int pos = 0; pos < args.length; pos += 1) {
-                preparedStatement.setString(pos + 1, args[pos]);
+                if (args[pos] instanceof Integer) {
+                  preparedStatement.setInt(pos + 1, (Integer) args[pos]);
+                } else {
+                  preparedStatement.setString(pos + 1, (String) args[pos]);
+                }
               }
 
               try (ResultSet rs = preparedStatement.executeQuery()) {
