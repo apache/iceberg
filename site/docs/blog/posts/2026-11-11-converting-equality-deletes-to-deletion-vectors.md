@@ -186,17 +186,17 @@ For other writers, run the task in its own Flink job with the `TableMaintenance`
 
 ConvertEqualityDeletes is a new feature, first released in Iceberg 1.12.0. Since that release, we have fixed several bugs, and Iceberg 1.12.1 will include the fixes. Iceberg 1.13.0 will also add incremental re-indexing, which matters most when converting in place. The task keeps its index in Flink state, which can increase the memory consumption of the job, see [Recommendations](#recommendations).
 
-#### Requirements
+### Requirements
 
 - The table must use format version 3, the first version with support for deletion vectors.
 
-#### Recommendations
+### Recommendations
 
 - Use Flink's RocksDB state backend. The index grows with the number of live rows of the table, and RocksDB keeps it on local disk instead of the Java heap.
 - Avoid continuous writers other than the sink on the branch the task commits to. Occasional commits, like a backfill, are fine. With a staging branch, run compaction on the target branch, not on the staging branch.
 - When you run the task on its own, its equality columns must match the ones the writer uses. The `IcebergSink` sets them automatically.
 
-#### Limitations (subject to change)
+### Limitations (subject to change)
 
 - Row lineage isn't supported yet.
 - Each cycle converts one commit, and by default at most one cycle starts per minute (`flink-maintenance.rate-limit-seconds`). If the sink commits more often and every commit contains deletes, increase the checkpoint interval or lower the rate limit.
