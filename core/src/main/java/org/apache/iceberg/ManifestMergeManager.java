@@ -81,12 +81,12 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
   }
 
   Iterable<ManifestFile> mergeManifests(Iterable<ManifestFile> manifests) {
+    // count only the manifests that this attempt replaces, including merges reused from a retry
+    replacedManifestsCount.set(0);
     Iterator<ManifestFile> manifestIter = manifests.iterator();
     if (!mergeEnabled || !manifestIter.hasNext()) {
       return manifests;
     }
-
-    dropChangedManifests(manifests);
 
     ManifestFile first = manifestIter.next();
 
@@ -118,44 +118,13 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
 
     for (Map.Entry<List<ManifestCacheKey>, Pair<ManifestFile, Integer>> entry : entries) {
       // delete any new merged manifests that aren't in the committed list
-      if (!committed.contains(entry.getValue().first().path())) {
-        removeFromCache(entry.getKey(), entry.getValue());
+      ManifestFile merged = entry.getValue().first();
+      if (!committed.contains(merged.path())) {
+        deleteFile(merged.path());
+        mergedManifests.remove(entry.getKey());
+        replacedManifestsCount.addAndGet(-entry.getValue().second());
       }
     }
-  }
-
-  // A manifest that a transaction staged keeps its location when the transaction retries but
-  // inherits a new sequence number and first row ID, so a manifest that an earlier attempt merged
-  // from it is not valid anymore. Drop it, so that its manifests are not counted as replaced twice.
-  private void dropChangedManifests(Iterable<ManifestFile> manifests) {
-    if (mergedManifests.isEmpty()) {
-      return;
-    }
-
-    Map<String, ManifestCacheKey> keysByLocation = Maps.newHashMap();
-    for (ManifestFile manifest : manifests) {
-      keysByLocation.put(manifest.path(), ManifestCacheKey.of(manifest));
-    }
-
-    for (Map.Entry<List<ManifestCacheKey>, Pair<ManifestFile, Integer>> entry :
-        Lists.newArrayList(mergedManifests.entrySet())) {
-      boolean changed =
-          entry.getKey().stream()
-              .anyMatch(
-                  key -> {
-                    ManifestCacheKey current = keysByLocation.get(key.location());
-                    return current != null && !current.equals(key);
-                  });
-      if (changed) {
-        removeFromCache(entry.getKey(), entry.getValue());
-      }
-    }
-  }
-
-  private void removeFromCache(List<ManifestCacheKey> bin, Pair<ManifestFile, Integer> merged) {
-    deleteFile(merged.first().path());
-    mergedManifests.remove(bin);
-    replacedManifestsCount.addAndGet(-merged.second());
   }
 
   private ListMultimap<Integer, ManifestFile> groupBySpec(
@@ -224,6 +193,7 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
         bin.stream().map(ManifestCacheKey::of).collect(Collectors.toList());
     Pair<ManifestFile, Integer> cached = mergedManifests.get(binKey);
     if (cached != null) {
+      replacedManifestsCount.addAndGet(cached.second());
       return cached.first();
     }
 

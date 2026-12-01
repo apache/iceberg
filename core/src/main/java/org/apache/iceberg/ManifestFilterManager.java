@@ -210,12 +210,12 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    * @return an array of filtered manifests
    */
   List<ManifestFile> filterManifests(Schema tableSchema, List<ManifestFile> manifests) {
+    // count only the manifests that this attempt replaces, including copies reused from a retry
+    replacedManifestsCount.set(0);
     if (manifests == null || manifests.isEmpty()) {
       validateRequiredDeletes();
       return ImmutableList.of();
     }
-
-    dropChangedManifests(manifests);
 
     boolean trustManifestReferences = canTrustManifestReferences(manifests);
     ManifestFile[] filtered = new ManifestFile[manifests.size()];
@@ -344,44 +344,20 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
 
     for (Map.Entry<ManifestCacheKey, ManifestFile> entry : filterEntries) {
       // remove any new filtered manifests that aren't in the committed list
-      if (!committed.contains(entry.getValue().path())) {
-        removeFromCache(entry.getKey(), entry.getValue());
-      }
-    }
-  }
-
-  // A manifest that a transaction staged keeps its location when the transaction retries but
-  // inherits a new sequence number and first row ID, so what an earlier attempt cached for it is
-  // not valid anymore. Drop it, so that a filtered copy of it is not counted as replaced twice.
-  private void dropChangedManifests(List<ManifestFile> manifests) {
-    if (filteredManifests.isEmpty()) {
-      return;
-    }
-
-    Map<String, ManifestCacheKey> keysByLocation = Maps.newHashMap();
-    for (ManifestFile manifest : manifests) {
-      keysByLocation.put(manifest.path(), ManifestCacheKey.of(manifest));
-    }
-
-    for (Map.Entry<ManifestCacheKey, ManifestFile> entry :
-        Lists.newArrayList(filteredManifests.entrySet())) {
       ManifestCacheKey key = entry.getKey();
-      ManifestCacheKey current = keysByLocation.get(key.location());
-      if (current != null && !current.equals(key)) {
-        removeFromCache(key, entry.getValue());
+      ManifestFile filtered = entry.getValue();
+      if (!committed.contains(filtered.path())) {
+        // only delete if the filtered copy was created (manifest was replaced)
+        if (!key.location().equals(filtered.path())) {
+          deleteFile(filtered.path());
+          replacedManifestsCount.decrementAndGet();
+        }
+
+        // remove the entry from the cache
+        filteredManifests.remove(key);
+        filteredManifestResults.remove(filtered);
       }
     }
-  }
-
-  private void removeFromCache(ManifestCacheKey key, ManifestFile filtered) {
-    // only delete if the filtered copy was created (manifest was replaced)
-    if (!key.location().equals(filtered.path())) {
-      deleteFile(filtered.path());
-      replacedManifestsCount.decrementAndGet();
-    }
-
-    filteredManifests.remove(key);
-    filteredManifestResults.remove(filtered);
   }
 
   private void invalidateFilteredCache() {
@@ -397,6 +373,10 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     ManifestCacheKey key = ManifestCacheKey.of(manifest);
     ManifestFile cached = filteredManifests.get(key);
     if (cached != null) {
+      if (!cached.path().equals(manifest.path())) {
+        replacedManifestsCount.incrementAndGet();
+      }
+
       return cached;
     }
 
