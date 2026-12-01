@@ -48,7 +48,7 @@ Take a `users` table with the primary key `id`. A Flink job upserts the row with
 
 <figure markdown="span">![An equality delete, delete where id = 42, is compared with every row of file-A. A deletion vector for file-A points at row 17 only.](../../assets/images/2026-11-11-convert-eq-deletes-encodings.png){ width="750" }<figcaption>The same delete as an equality delete and as a deletion vector.</figcaption></figure>
 
-Semantically, both describe the same delete. However, equality deletes are cheap to write while producing deletion vectors require the writer to keep track of row positions across data files. On the other hand, equality deletes push the work to resolve the deletes to the readers while deletion vectors are an efficient format for the readers to perform merge-on-read.
+Semantically, both describe the same delete. However, equality deletes are cheap to write while producing deletion vectors requires the writer to keep track of row positions across data files. On the other hand, equality deletes push the work to resolve the deletes to the readers while deletion vectors are an efficient format for the readers to perform merge-on-read.
 
 ## Why equality deletes slow down reads
 
