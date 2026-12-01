@@ -19,6 +19,7 @@
 package org.apache.iceberg.flink.source;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import org.apache.flink.configuration.CoreOptions;
@@ -46,8 +47,15 @@ class TestFlinkInitialDefaults extends SqlBase {
   }
 
   @ParameterizedTest
-  @CsvSource({"false, parquet", "true, parquet", "false, avro", "true, avro"})
-  void readsInitialDefaultAfterSchemaEvolution(boolean useFlip27Source, String fileFormat)
+  @CsvSource({
+    "false, parquet",
+    "true, parquet",
+    "false, avro",
+    "true, avro",
+    "false, orc",
+    "true, orc"
+  })
+  void handlesInitialDefaultAfterSchemaEvolution(boolean useFlip27Source, String fileFormat)
       throws Exception {
     tableEnv = TableEnvironment.create(EnvironmentSettings.inBatchMode());
     tableEnv
@@ -77,10 +85,17 @@ class TestFlinkInitialDefaults extends SqlBase {
           .commit();
       exec("INSERT INTO t VALUES (2, CAST(NULL AS INT))").await();
 
-      assertThat(sql("SELECT added, id FROM t"))
-          .containsExactlyInAnyOrder(Row.of(initialDefault, 1), Row.of(null, 2));
-      assertThat(sql("SELECT id FROM t WHERE added = %s", initialDefault))
-          .containsExactly(Row.of(1));
+      if (fileFormat.equals("orc")) {
+        assertThatThrownBy(() -> sql("SELECT added, id FROM t"))
+            .rootCause()
+            .isInstanceOf(UnsupportedOperationException.class)
+            .hasMessage("ORC cannot read default value for field added (int): %s", initialDefault);
+      } else {
+        assertThat(sql("SELECT added, id FROM t"))
+            .containsExactlyInAnyOrder(Row.of(initialDefault, 1), Row.of(null, 2));
+        assertThat(sql("SELECT id FROM t WHERE added = %s", initialDefault))
+            .containsExactly(Row.of(1));
+      }
     } finally {
       dropCatalog("ice", true);
     }

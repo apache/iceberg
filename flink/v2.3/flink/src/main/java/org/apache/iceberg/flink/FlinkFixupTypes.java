@@ -40,14 +40,17 @@ class FlinkFixupTypes extends FixupTypes {
 
   @Override
   public Type struct(Types.StructType struct, Iterable<Type> fieldTypes) {
+    // The parent returns either the original struct or a rebuilt struct.
     Types.StructType fixedStruct = super.struct(struct, fieldTypes).asStructType();
     return Types.StructType.of(
         fixedStruct.fields().stream().map(this::restoreFieldMetadata).toList());
   }
 
   private Types.NestedField restoreFieldMetadata(Types.NestedField field) {
+    // FlinkSchemaUtil reassigns field IDs from the reference schema before fixup.
     Types.NestedField referenceField = referenceSchema.findField(field.fieldId());
     Types.NestedField.Builder builder = Types.NestedField.from(field).withDoc(referenceField.doc());
+    // Nested types reject non-null default literals.
     if (field.type().isPrimitiveType()
         && TypeUtil.isPromotionAllowed(referenceField.type(), field.type().asPrimitiveType())) {
       builder

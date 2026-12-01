@@ -439,7 +439,10 @@ public class TestFlinkSchemaUtil {
     Schema baseSchema =
         new Schema(Types.NestedField.required(101, "record", Types.StructType.of(uuid)));
 
-    ResolvedSchema projected = FlinkSchemaUtil.toResolvedSchema(baseSchema);
+    ResolvedSchema projected =
+        ResolvedSchema.of(
+            Column.physical(
+                "record", DataTypes.ROW(DataTypes.FIELD("uuid", DataTypes.BINARY(16))).notNull()));
     Schema converted =
         isTableSchema
             ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
@@ -448,9 +451,10 @@ public class TestFlinkSchemaUtil {
     assertThat(converted.findField("record.uuid"))
         .extracting(
             Types.NestedField::type,
+            Types.NestedField::doc,
             Types.NestedField::initialDefault,
             Types.NestedField::writeDefault)
-        .containsExactly(uuid.type(), uuid.initialDefault(), uuid.writeDefault());
+        .containsExactly(uuid.type(), uuid.doc(), uuid.initialDefault(), uuid.writeDefault());
   }
 
   @Test
