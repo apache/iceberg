@@ -20,14 +20,11 @@ package org.apache.iceberg.spark.sql;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestUnpartitionedWritesToBranch extends UnpartitionedWritesTestBase {
 
   private static final String BRANCH = "test";
@@ -51,7 +48,7 @@ public class TestUnpartitionedWritesToBranch extends UnpartitionedWritesTestBase
     return String.format("%s VERSION AS OF '%s'", tableName, BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertIntoNonExistingBranchFails() {
     assertThatThrownBy(
             () -> sql("INSERT INTO %s.branch_not_exist VALUES (4, 'd'), (5, 'e')", tableName))
