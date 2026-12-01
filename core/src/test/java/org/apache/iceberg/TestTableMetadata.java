@@ -2342,4 +2342,32 @@ public class TestTableMetadata {
     assertThat(updated.currentSnapshot().timestampMillis()).isEqualTo(snapshotTs);
     assertThat(updated.lastUpdatedMillis()).isLessThan(snapshotTs);
   }
+
+  @Test
+  public void testConfigurableClockSkewTolerance() throws Exception {
+    String json =
+        readTableMetadataInputFile("TableMetadataV2Valid.json")
+            .replace(
+                "\"metadata-log\": []",
+                "\"metadata-log\": [{\"timestamp-ms\": 1602638693590, "
+                    + "\"metadata-file\": \"file:/metadata.json\"}]");
+
+    assertThatThrownBy(() -> TableMetadataParser.fromJson(json))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Invalid update timestamp");
+
+    System.setProperty(
+        SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey(),
+        String.valueOf(TimeUnit.MINUTES.toMillis(5)));
+    SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.reset();
+
+    try {
+      TableMetadata metadata = TableMetadataParser.fromJson(json);
+      assertThat(metadata.lastUpdatedMillis()).isEqualTo(1602638573590L);
+      assertThat(metadata.previousFiles()).hasSize(1);
+    } finally {
+      System.clearProperty(SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey());
+      SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.reset();
+    }
+  }
 }

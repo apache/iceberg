@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,6 +82,17 @@ public class SystemConfigs {
           Integer::parseUnsignedInt);
 
   /**
+   * Maximum allowed clock skew, in milliseconds, between the local clock and metadata timestamps.
+   * Metadata timestamps more than this far in the future are rejected.
+   */
+  public static final ConfigEntry<Long> COMMIT_ALLOWED_CLOCK_SKEW_MS =
+      new ConfigEntry<>(
+          "iceberg.commit.allowed-clock-skew-ms",
+          "ICEBERG_COMMIT_ALLOWED_CLOCK_SKEW_MS",
+          TimeUnit.MINUTES.toMillis(1),
+          Long::parseLong);
+
+  /**
    * @deprecated will be removed in 2.0.0; use name mapping instead
    */
   @Deprecated
@@ -128,6 +140,10 @@ public class SystemConfigs {
       }
 
       return lazyValue;
+    }
+
+    void reset() {
+      lazyValue = null;
     }
 
     private T produceValue() {

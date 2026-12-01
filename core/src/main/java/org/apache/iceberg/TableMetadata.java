@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -64,8 +63,6 @@ public class TableMetadata implements Serializable {
   static final int INITIAL_SORT_ORDER_ID = 1;
   static final int INITIAL_SCHEMA_ID = 0;
   static final int INITIAL_ROW_ID = 0;
-
-  private static final long ONE_MINUTE = TimeUnit.MINUTES.toMillis(1);
 
   public static TableMetadata newTableMetadata(
       Schema schema,
@@ -370,11 +367,13 @@ public class TableMetadata implements Serializable {
     // row lineage
     this.nextRowId = nextRowId;
 
+    long allowedClockSkewMillis = SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.value();
+
     HistoryEntry last = null;
     for (HistoryEntry logEntry : snapshotLog) {
       if (last != null) {
         Preconditions.checkArgument(
-            (logEntry.timestampMillis() - last.timestampMillis()) >= -ONE_MINUTE,
+            (logEntry.timestampMillis() - last.timestampMillis()) >= -allowedClockSkewMillis,
             "[BUG] Expected sorted snapshot log entries.");
       }
       last = logEntry;
@@ -386,7 +385,8 @@ public class TableMetadata implements Serializable {
         Preconditions.checkArgument(
             // commits can happen concurrently from different machines.
             // A tolerance helps us avoid failure for small clock skew
-            (metadataEntry.timestampMillis() - previous.timestampMillis()) >= -ONE_MINUTE,
+            (metadataEntry.timestampMillis() - previous.timestampMillis())
+                >= -allowedClockSkewMillis,
             "[BUG] Expected sorted previous metadata log entries.");
       }
       previous = metadataEntry;
@@ -396,7 +396,7 @@ public class TableMetadata implements Serializable {
       Preconditions.checkArgument(
           // commits can happen concurrently from different machines.
           // A tolerance helps us avoid failure for small clock skew
-          lastUpdatedMillis - previous.timestampMillis >= -ONE_MINUTE,
+          lastUpdatedMillis - previous.timestampMillis >= -allowedClockSkewMillis,
           "Invalid update timestamp %s: before the latest metadata log entry timestamp %s",
           lastUpdatedMillis,
           previous.timestampMillis);
