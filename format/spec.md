@@ -1947,7 +1947,7 @@ When reading an `unknown` column, any corresponding column must be ignored and r
 
 ### ORC
 
-Writing new ORC files is **prohibited** in v4. Writers must not write or add new ORC files to v4 tables. Existing ORC files added in v1-v3 remain valid and readable in tables upgraded to v4, and v1-v3 tables may continue to write ORC files.
+ORC files must not be written or added to v4 tables. Existing ORC files added in v1-v3 remain valid and readable in upgraded v4 tables, and v1-v3 tables may continue to write ORC files.
 
 **Data Type Mappings**
 
