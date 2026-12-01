@@ -49,6 +49,8 @@ import org.junit.jupiter.api.Test;
 public class TestInclusiveMetricsEvaluatorWithPartitionSpec {
   private static final Schema SCHEMA =
       new Schema(required(1, "id", IntegerType.get()), optional(2, "data", Types.StringType.get()));
+  private static final Schema TWO_ID_SCHEMA =
+      new Schema(required(1, "id", IntegerType.get()), required(3, "other_id", IntegerType.get()));
   private static final int BUCKETS = 16;
   private static final Function<Integer, Integer> BUCKET =
       Transforms.<Integer>bucket(BUCKETS).bind(IntegerType.get());
@@ -351,5 +353,77 @@ public class TestInclusiveMetricsEvaluatorWithPartitionSpec {
     assertThat(partitionAware(spec, in("data", ownValue, foreignValues.get(0)), file))
         .as("Should read: a literal from the file's bucket is inside the bounds")
         .isTrue();
+  }
+
+  @Test
+  public void testEqualInLiteralSetsWithOneColumnBucketed() {
+    PartitionSpec spec = PartitionSpec.builderFor(TWO_ID_SCHEMA).bucket("id", BUCKETS).build();
+    BucketCase bucketCase = bucketCase();
+    int own = bucketCase.ownValue();
+    int foreign = bucketCase.foreignValue();
+    DataFile file = fileWithIdAndOtherIdBounds(Row.of(bucketCase.bucket()), own, foreign);
+
+    // other_id is not partitioned, so it must keep both literals, including the foreign one
+    Expression expr = and(in("id", own, foreign), in("other_id", own, foreign));
+    assertThat(InclusiveMetricsEvaluator.forRowFilter(expr, spec, true).eval(file))
+        .as("Should read: id matches its bucket's literal and other_id matches its own bounds")
+        .isTrue();
+  }
+
+  @Test
+  public void testEqualInLiteralSetsWithBothColumnsBucketed() {
+    PartitionSpec spec =
+        PartitionSpec.builderFor(TWO_ID_SCHEMA)
+            .bucket("id", BUCKETS)
+            .bucket("other_id", BUCKETS)
+            .build();
+    BucketCase bucketCase = bucketCase();
+    int own = bucketCase.ownValue();
+    int foreign = bucketCase.foreignValue();
+    DataFile file =
+        fileWithIdAndOtherIdBounds(Row.of(BUCKET.apply(own), BUCKET.apply(foreign)), own, foreign);
+
+    // each predicate must be narrowed by its own column's bucket, not the other column's
+    Expression expr = and(in("id", own, foreign), in("other_id", own, foreign));
+    assertThat(InclusiveMetricsEvaluator.forRowFilter(expr, spec, true).eval(file))
+        .as("Should read: each column matches the literal from its own bucket")
+        .isTrue();
+  }
+
+  @Test
+  public void testInOnTransformTermUsesAllLiterals() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).bucket("id", BUCKETS).build();
+    // bucket numbers that do not hash to the file's bucket, so rehashing them would drop the file
+    int bucket = 0;
+    while (BUCKET.apply(bucket) == bucket) {
+      bucket += 1;
+    }
+    int otherBucket = bucket + 1;
+    while (BUCKET.apply(otherBucket) == bucket) {
+      otherBucket += 1;
+    }
+    assertThat(otherBucket).isLessThan(BUCKETS);
+
+    // the literals are already bucket numbers, so the file's partition value is one of them
+    DataFile file = fileWithIdBounds(Row.of(bucket), 0, 1000);
+    Expression expr = in(Expressions.bucket("id", BUCKETS), bucket, otherBucket);
+    assertThat(schemaOnly(expr, file)).isTrue();
+    assertThat(partitionAware(spec, expr, file))
+        .as("Should read: the partition value is the IN literal")
+        .isTrue();
+  }
+
+  private static DataFile fileWithIdAndOtherIdBounds(StructLike partition, int id, int otherId) {
+    return new TestDataFile(
+        "file.parquet",
+        partition,
+        10,
+        ImmutableMap.of(1, 10L, 3, 10L),
+        ImmutableMap.of(1, 0L, 3, 0L),
+        null,
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), id), 3, toByteBuffer(IntegerType.get(), otherId)),
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), id), 3, toByteBuffer(IntegerType.get(), otherId)));
   }
 }

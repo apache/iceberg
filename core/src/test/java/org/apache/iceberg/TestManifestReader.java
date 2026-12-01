@@ -94,6 +94,67 @@ public class TestManifestReader extends TestBase {
   }
 
   @Test
+  public void testReaderKeepsMatchingFileWhenSelectOmitsPartition() throws IOException {
+    assertReaderKeepsMatchingFileWithSelect(ImmutableList.of("file_path"));
+  }
+
+  @Test
+  public void testReaderKeepsMatchingFileWhenSelectProjectsPartialPartition() throws IOException {
+    assumeThat(formatVersion)
+        .as("Only format version 1 keeps the removed data_bucket field as a void transform")
+        .isEqualTo(1);
+    assertReaderKeepsMatchingFileWithSelect(ImmutableList.of("file_path", "partition.data_bucket"));
+  }
+
+  private void assertReaderKeepsMatchingFileWithSelect(List<String> columns) throws IOException {
+    BucketInCase bucketCase = bucketInCase(1);
+    PartitionSpec spec = evolveSpecToIdBucket();
+    int idFieldId = spec.schema().findField("id").fieldId();
+    int dataFieldId = spec.schema().findField("data").fieldId();
+    int own = bucketCase.ownValueOutsideBounds();
+    DataFile actualMatch =
+        DataFiles.builder(spec)
+            .withPath("/path/to/actual-match.parquet")
+            .withFileSizeInBytes(10)
+            .withPartition(partitionWithIdBucket(spec, bucketCase.partition()))
+            .withMetrics(
+                new Metrics(
+                    5L,
+                    null,
+                    ImmutableMap.of(idFieldId, 5L, dataFieldId, 5L),
+                    ImmutableMap.of(idFieldId, 0L, dataFieldId, 0L),
+                    null,
+                    ImmutableMap.of(
+                        idFieldId,
+                        Conversions.toByteBuffer(Types.IntegerType.get(), own),
+                        dataFieldId,
+                        Conversions.toByteBuffer(Types.StringType.get(), "a")),
+                    ImmutableMap.of(
+                        idFieldId,
+                        Conversions.toByteBuffer(Types.IntegerType.get(), own),
+                        dataFieldId,
+                        Conversions.toByteBuffer(Types.StringType.get(), "b"))))
+            .build();
+    ManifestFile manifest = writeManifest(1000L, actualMatch);
+    // data is not partitioned, so the partition filter is always true and only metrics decide.
+    Expression filter =
+        Expressions.or(
+            Expressions.in("id", bucketCase.queryValues()), Expressions.equal("data", "z"));
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifest, FILE_IO, table.specs()).filterRows(filter)) {
+      assertThat(Streams.stream(reader).map(DataFile::location))
+          .containsExactly(actualMatch.location());
+    }
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifest, FILE_IO, table.specs()).select(columns).filterRows(filter)) {
+      assertThat(Streams.stream(reader).map(DataFile::location))
+          .containsExactly(actualMatch.location());
+    }
+  }
+
+  @Test
   public void testDeleteReaderUsesBucketSpecificMetricsForFileFiltering() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2 or higher")

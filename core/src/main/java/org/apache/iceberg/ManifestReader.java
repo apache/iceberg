@@ -267,14 +267,14 @@ public class ManifestReader<F extends ContentFile<F>> extends CloseableGroup
   private CloseableIterable<ManifestEntry<F>> entries(boolean onlyLive) {
     if (hasRowFilter() || hasPartitionFilter() || partitionSet != null) {
       Evaluator evaluator = evaluator();
-      InclusiveMetricsEvaluator metricsEvaluator = metricsEvaluator();
 
       // ensure stats columns are present for metrics evaluation
       boolean requireStatsProjection = requireStatsProjection(rowFilter, columns);
       Collection<String> projectColumns =
           requireStatsProjection ? withStatsColumns(columns) : columns;
-      CloseableIterable<ManifestEntry<F>> entries =
-          open(projection(fileSchema, fileProjection, projectColumns, caseSensitive));
+      Schema projection = projection(fileSchema, fileProjection, projectColumns, caseSensitive);
+      InclusiveMetricsEvaluator metricsEvaluator = metricsEvaluator(projection);
+      CloseableIterable<ManifestEntry<F>> entries = open(projection);
 
       return CloseableIterable.filter(
           content == FileType.DATA_FILES
@@ -397,10 +397,13 @@ public class ManifestReader<F extends ContentFile<F>> extends CloseableGroup
     return lazyEvaluator;
   }
 
-  private InclusiveMetricsEvaluator metricsEvaluator() {
+  private InclusiveMetricsEvaluator metricsEvaluator(Schema projection) {
     if (lazyMetricsEvaluator == null) {
+      // partition-aware pruning reads the file's partition, so it needs the full struct
       this.lazyMetricsEvaluator =
-          InclusiveMetricsEvaluator.forRowFilter(rowFilter, spec, caseSensitive);
+          spec.rawPartitionType().equals(projection.findType(DataFile.PARTITION_ID))
+              ? InclusiveMetricsEvaluator.forRowFilter(rowFilter, spec, caseSensitive)
+              : new InclusiveMetricsEvaluator(spec.schema(), rowFilter, caseSensitive);
     }
     return lazyMetricsEvaluator;
   }
