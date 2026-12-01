@@ -33,17 +33,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSchemaAndMappingUpdate extends TestBase {
   private static final Types.StructType LOCATION_TYPE =
       Types.StructType.of(
           Types.NestedField.optional(1, "lat", Types.DoubleType.get()),
           Types.NestedField.optional(2, "long", Types.DoubleType.get()));
 
-  @TestTemplate
+  @Test
   public void testAddPrimitiveColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -63,7 +61,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updated.find("count").nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAddStructColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -100,7 +98,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updated.find("location.long").nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -124,7 +122,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .isEqualTo(MappedField.of(idColumnId, ImmutableList.of("id", "object_id")));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -140,7 +138,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     validateUnchanged(mapping, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testModificationWithMetricsMetrics() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -176,7 +174,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "bloop");
   }
 
-  @TestTemplate
+  @Test
   public void testRenameStructWithNestedColumnProperties() {
     table.updateSchema().addColumn("location", LOCATION_TYPE).commit();
     table
@@ -191,7 +189,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteStructWithNestedColumnProperties() {
     table.updateSchema().addColumn("location", LOCATION_TYPE).commit();
     table
@@ -208,7 +206,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat");
   }
 
-  @TestTemplate
+  @Test
   void renameAndDeleteListWithElementColumnProperties() {
     table
         .updateSchema()
@@ -229,7 +227,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "pts.element.lat");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteAndAddColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -265,7 +263,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteAndRenameColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -302,7 +300,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAndAddColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -347,7 +345,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAndRenameColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);

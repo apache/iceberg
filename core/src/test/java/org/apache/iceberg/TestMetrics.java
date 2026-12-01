@@ -62,13 +62,17 @@ import org.apache.iceberg.types.Types.TimeType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Tests for Metrics. */
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public abstract class TestMetrics {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return ALL_VERSIONS;
   }
@@ -150,7 +154,7 @@ public abstract class TestMetrics {
 
   protected abstract OutputFile createOutputFile() throws IOException;
 
-  @TestTemplate
+  @Test
   public void testMetricsForRepeatedValues() throws IOException {
     Record record = GenericRecord.create(SIMPLE_SCHEMA);
     record.setField("booleanCol", true);
@@ -184,7 +188,7 @@ public abstract class TestMetrics {
     assertCounts(13, 2L, 0L, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForTopLevelFields() throws IOException {
     Record firstRecord = GenericRecord.create(SIMPLE_SCHEMA);
     firstRecord.setField("booleanCol", true);
@@ -259,7 +263,7 @@ public abstract class TestMetrics {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForGeospatialTypes() throws IOException {
     // Geometry and geography are only written by the Parquet path; other formats do not support
     // the geo types yet.
@@ -297,7 +301,7 @@ public abstract class TestMetrics {
     assertBounds(3, Types.GeographyType.crs84(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForDecimals() throws IOException {
     Schema schema =
         new Schema(
@@ -320,7 +324,7 @@ public abstract class TestMetrics {
     assertBounds(3, DecimalType.of(22, 2), new BigDecimal("5.80"), new BigDecimal("5.80"), metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNestedStructFields() throws IOException {
     Metrics metrics = getMetrics(NESTED_SCHEMA, buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
@@ -341,7 +345,7 @@ public abstract class TestMetrics {
     assertBounds(7, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForFieldsUnderNullStruct() throws IOException {
     StructType innerType = StructType.of(optional(4, "leafLongCol", LongType.get()));
     StructType outerType =
@@ -379,7 +383,7 @@ public abstract class TestMetrics {
     assertBounds(4, LongType.get(), 30L, 30L, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsModeForNestedStructFields() throws IOException {
     Map<String, String> properties =
         ImmutableMap.of(
@@ -411,7 +415,7 @@ public abstract class TestMetrics {
     return record;
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForListAndMapElements() throws IOException {
     StructType structType =
         StructType.of(
@@ -444,7 +448,7 @@ public abstract class TestMetrics {
     assertBounds(7, structType, null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNullColumns() throws IOException {
     Schema schema = new Schema(optional(1, "intCol", IntegerType.get()));
     Record firstRecord = GenericRecord.create(schema);
@@ -458,7 +462,7 @@ public abstract class TestMetrics {
     assertBounds(1, IntegerType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNaNColumns() throws IOException {
     Metrics metrics = getMetrics(FLOAT_DOUBLE_ONLY_SCHEMA, NAN_ONLY_RECORD, NAN_ONLY_RECORD);
     assertThat(metrics.recordCount()).isEqualTo(2L);
@@ -469,7 +473,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueAtFront() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -485,7 +489,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueInMiddle() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -501,7 +505,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueAtEnd() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -517,7 +521,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForTopLevelWithMultipleRowGroup() throws Exception {
     assumeThat(supportsSmallRowGroups())
         .as("Skip test for formats that do not support small row groups")
@@ -572,7 +576,7 @@ public abstract class TestMetrics {
         6, Types.DecimalType.of(10, 2), new BigDecimal("2.00"), new BigDecimal("201.00"), metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNestedStructFieldsWithMultipleRowGroup() throws IOException {
     assumeThat(supportsSmallRowGroups())
         .as("Skip test for formats that do not support small row groups")
@@ -624,7 +628,7 @@ public abstract class TestMetrics {
     assertBounds(7, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -646,7 +650,7 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testCountsMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -669,7 +673,7 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testFullMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -697,7 +701,7 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateStringMetricsMode() throws IOException {
     String colName = "str_to_truncate";
     Schema singleStringColSchema = new Schema(required(1, colName, Types.StringType.get()));
@@ -723,7 +727,7 @@ public abstract class TestMetrics {
     assertBounds(1, Types.StringType.get(), expectedMinBound, expectedMaxBound, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateBinaryMetricsMode() throws IOException {
     String colName = "bin_to_truncate";
     Schema singleBinaryColSchema = new Schema(required(1, colName, Types.BinaryType.get()));
@@ -749,7 +753,7 @@ public abstract class TestMetrics {
     assertBounds(1, Types.BinaryType.get(), expectedMinBounds, expectedMaxBounds, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testSortedColumnMetrics() throws IOException {
     SortOrder sortOrder =
         SortOrder.builderFor(SIMPLE_SCHEMA)
@@ -809,7 +813,7 @@ public abstract class TestMetrics {
     assertBounds(8, DateType.get(), 1500, 3000, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForSortedNestedStructFields() throws IOException {
     SortOrder sortOrder =
         SortOrder.builderFor(NESTED_SCHEMA)

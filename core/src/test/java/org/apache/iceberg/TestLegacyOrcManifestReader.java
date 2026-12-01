@@ -30,10 +30,10 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestLegacyOrcManifestReader extends TestBase {
-  @TestTemplate
+  @Test
   public void testPreviouslyWrittenOrcManifestRemainsReadable() throws IOException {
     Schema schema =
         new Schema(
