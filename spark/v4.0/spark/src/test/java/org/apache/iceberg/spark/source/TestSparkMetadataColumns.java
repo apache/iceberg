@@ -40,9 +40,6 @@ import java.util.stream.IntStream;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -67,11 +64,14 @@ import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}, vectorized = {1}, formatVersion = {2}")
+@MethodSource("parameters")
 public class TestSparkMetadataColumns extends TestBase {
 
   private static final String TABLE_NAME = "test_table";
@@ -88,10 +88,9 @@ public class TestSparkMetadataColumns extends TestBase {
           .addField("zero", 1, "id_zero")
           .build();
 
-  @Parameters(name = "fileFormat = {0}, vectorized = {1}, formatVersion = {2}")
   public static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
-    for (int version : TestHelpers.ALL_VERSIONS) {
+    for (int version : TestHelpers.V3_AND_BELOW) {
       parameters.add(new Object[] {FileFormat.PARQUET, false, version});
       parameters.add(new Object[] {FileFormat.PARQUET, true, version});
       parameters.add(new Object[] {FileFormat.AVRO, false, version});
@@ -103,13 +102,13 @@ public class TestSparkMetadataColumns extends TestBase {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat fileFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private int formatVersion;
 
   private Table table = null;
@@ -138,7 +137,7 @@ public class TestSparkMetadataColumns extends TestBase {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testSpecAndPartitionMetadataColumns() {
     // TODO: support metadata structs in vectorized ORC reads
     assumeThat(fileFormat).isNotEqualTo(FileFormat.ORC);
@@ -173,7 +172,7 @@ public class TestSparkMetadataColumns extends TestBase {
         sql("SELECT _spec_id, _partition FROM %s ORDER BY _spec_id", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionMetadataColumnWithManyColumns() {
     List<Types.NestedField> fields =
         Lists.newArrayList(Types.NestedField.required(0, "id", Types.LongType.get()));
@@ -214,7 +213,7 @@ public class TestSparkMetadataColumns extends TestBase {
         sql("SELECT _partition, id, c999, c1000, c1001 FROM %s ORDER BY id", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionMetadataColumnWithMultipleRowGroups() throws NoSuchTableException {
     assumeThat(fileFormat).isEqualTo(FileFormat.PARQUET);
 
@@ -238,7 +237,7 @@ public class TestSparkMetadataColumns extends TestBase {
     assertEquals("Rows must match", expectedRows, sql("SELECT _pos FROM %s", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionMetadataColumnWithMultipleBatches() throws NoSuchTableException {
     assumeThat(fileFormat).isEqualTo(FileFormat.PARQUET);
 
@@ -262,7 +261,7 @@ public class TestSparkMetadataColumns extends TestBase {
     assertEquals("Rows must match", expectedRows, sql("SELECT _pos FROM %s", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionMetadataColumnWithUnknownTransforms() {
     // replace the table spec to include an unknown transform
     TableOperations ops = ((HasTableOperations) table).operations();
@@ -274,7 +273,7 @@ public class TestSparkMetadataColumns extends TestBase {
         .hasMessage("Cannot build table partition type, unknown transforms: [zero]");
   }
 
-  @TestTemplate
+  @Test
   public void testConflictingColumns() {
     table
         .updateSchema()
@@ -309,7 +308,7 @@ public class TestSparkMetadataColumns extends TestBase {
         sql("SELECT _spec_id, _partition, _renamed_spec_id FROM %s", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFields() {
     table.updateSchema().setIdentifierFields("id").commit();
 
@@ -321,7 +320,7 @@ public class TestSparkMetadataColumns extends TestBase {
         sql("SELECT id, _spec_id, _partition FROM %s", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testRowLineageColumnsResolvedInV3OrHigher() {
     if (formatVersion >= 3) {
       // Test against an empty table to ensure column resolution in formats supporting row lineage

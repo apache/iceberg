@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.atIndex;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.spark.Spark3Util;
@@ -32,10 +31,8 @@ import org.apache.spark.sql.functions;
 import org.apache.spark.sql.types.DataTypes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRegisterTableProcedure extends ExtensionsTestBase {
 
   private String targetName;
@@ -51,7 +48,7 @@ public class TestRegisterTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", targetName);
   }
 
-  @TestTemplate
+  @Test
   public void testRegisterTable() throws NoSuchTableException, ParseException {
     long numRows = 1000;
 

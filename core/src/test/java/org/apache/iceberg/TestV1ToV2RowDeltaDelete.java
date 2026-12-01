@@ -25,11 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestV1ToV2RowDeltaDelete extends TestBase {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(1);
   }
@@ -58,7 +57,7 @@ public class TestV1ToV2RowDeltaDelete extends TestBase {
     assertThat(minSequenceNum).isEqualTo(mf.minSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithPartitionEqDeletes() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
 
@@ -123,7 +122,7 @@ public class TestV1ToV2RowDeltaDelete extends TestBase {
         .satisfies(fileScanTask -> assertThat(fileScanTask.deletes()).hasSize(1));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithUnrelatedPartitionDeletes() {
     table.newAppend().appendFile(FILE_B).appendFile(FILE_C).appendFile(FILE_D).commit();
 
@@ -156,7 +155,7 @@ public class TestV1ToV2RowDeltaDelete extends TestBase {
         .satisfies(fileScanTask -> assertThat(fileScanTask.deletes()).isEmpty());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithExistingDeleteFile() {
     table.updateProperties().set(TableProperties.MANIFEST_MERGE_ENABLED, "false").commit();
 
@@ -206,7 +205,7 @@ public class TestV1ToV2RowDeltaDelete extends TestBase {
     assertThat(task.deletes().get(1).location()).isEqualTo(FILE_A_POS_1.location());
   }
 
-  @TestTemplate
+  @Test
   public void testSequenceNumbersInUpgradedTables() {
     // add initial data
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
