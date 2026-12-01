@@ -132,7 +132,7 @@ Incremental re-indexing, which is coming in Iceberg 1.13.0 ([#18717](https://git
 | A Spark job compacts `file-A` and `file-B` into `file-C` | The key columns of `file-A`, `file-B`, and `file-C` | The entries of `file-A` and `file-B` are removed and the entries of `file-C` are added. `id = 42` now points to `file-C`. |
 | A backfill adds `file-D` | The key column of `file-D` | The entries of `file-D` are added. |
 | A commit adds or removes no data files, for example a manifest rewrite | Nothing | The index stays as it is. |
-| First cycle, a rollback, snapshot expiration, or a failed cycle | The key column of every data file | The index is cleared and built again (full rebuild). |
+| A start without a checkpoint, a rollback, expiration of the indexed snapshot, or a failed cycle | The key column of every data file | The index is cleared and built again (full rebuild). |
 
 The task still rebuilds the index when the table history no longer leads back to the indexed snapshot, for example after a rollback or when snapshot expiration removes it. It also rebuilds when a failed cycle might have left the index incomplete, or when reading the changes would cost more than reading the whole table. For that last check, the task compares the row counts of the commits with the row count of the current table. The [nightly documentation](https://iceberg.apache.org/docs/nightly/flink-maintenance/#convertequalitydeletes) lists all cases.
 
