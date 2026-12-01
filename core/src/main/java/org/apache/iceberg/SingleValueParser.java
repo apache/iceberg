@@ -30,9 +30,9 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.io.BaseEncoding;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
@@ -217,7 +217,7 @@ public class SingleValueParser {
     Preconditions.checkArgument(
         keys.size() == values.size(), "Cannot parse default as a %s value: %s", type, defaultValue);
 
-    ImmutableMap.Builder<Object, Object> mapBuilder = ImmutableMap.builder();
+    Map<Object, Object> map = Maps.newLinkedHashMapWithExpectedSize(keys.size());
 
     Iterator<JsonNode> keyIter = keys.iterator();
     Type keyType = type.asMapType().keyType();
@@ -225,10 +225,13 @@ public class SingleValueParser {
     Type valueType = type.asMapType().valueType();
 
     while (keyIter.hasNext()) {
-      mapBuilder.put(fromJson(keyType, keyIter.next()), fromJson(valueType, valueIter.next()));
+      Object key = fromJson(keyType, keyIter.next());
+      Preconditions.checkArgument(
+          !map.containsKey(key), "Cannot parse default as a %s value: duplicate key %s", type, key);
+      map.put(key, fromJson(valueType, valueIter.next()));
     }
 
-    return mapBuilder.build();
+    return map;
   }
 
   private static List<Object> listFromJson(Type type, JsonNode defaultValue) {

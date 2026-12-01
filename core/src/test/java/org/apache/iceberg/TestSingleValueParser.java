@@ -24,7 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
@@ -111,6 +113,18 @@ public class TestSingleValueParser {
       jsonStringEquals(
           defaultValue.toLowerCase(Locale.ROOT), roundTripDefaultValue.toLowerCase(Locale.ROOT));
     }
+  }
+
+  @Test
+  public void testOptionalNullMapValues() {
+    Types.MapType type =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    Map<String, Integer> value = new HashMap<>();
+    value.put("a", null);
+
+    String json = SingleValueParser.toJson(type, value);
+
+    assertThat(SingleValueParser.fromJson(type, json)).isEqualTo(value);
   }
 
   @Test
