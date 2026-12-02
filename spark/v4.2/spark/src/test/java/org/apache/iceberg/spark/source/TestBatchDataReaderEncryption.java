@@ -23,7 +23,6 @@ import java.util.Iterator;
 import java.util.List;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.EncryptedTableReadTestBase;
 import org.apache.iceberg.io.CloseableIterable;
@@ -36,7 +35,6 @@ import org.apache.spark.sql.types.StructType;
 
 class TestBatchDataReaderEncryption extends EncryptedTableReadTestBase {
 
-  @Parameters(name = "format = {0}, formatVersion = {1}")
   protected static List<Object[]> parameters() {
     return List.of(new Object[] {FileFormat.PARQUET, 2}, new Object[] {FileFormat.PARQUET, 3});
   }

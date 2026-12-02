@@ -29,9 +29,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -45,28 +42,30 @@ import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Tests that a reader decrypts the data and delete files of an encrypted table. */
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, formatVersion = {1}")
+@MethodSource("parameters")
 public abstract class EncryptedTableReadTestBase {
   private static final Schema SCHEMA =
       new Schema(
           required(1, "id", Types.LongType.get()), optional(2, "data", Types.StringType.get()));
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected int formatVersion;
 
   @TempDir private File tableDir;
 
   protected Table table;
 
-  @Parameters(name = "format = {0}, formatVersion = {1}")
   protected static List<Object[]> parameters() {
     return List.of(
         new Object[] {FileFormat.PARQUET, 2},
@@ -104,7 +103,7 @@ public abstract class EncryptedTableReadTestBase {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   void readEncryptedDataFiles() throws Exception {
     Record first = record(1L, "a");
     Record second = record(2L, "b");
@@ -120,7 +119,7 @@ public abstract class EncryptedTableReadTestBase {
     assertThat(read(table)).isEqualTo(rowSet(first, second, third));
   }
 
-  @TestTemplate
+  @Test
   protected void readMixedPlaintextAndEncryptedDataFiles() throws Exception {
     // This table is needed so that we can create a plain text data file through the helper.
     Table plaintextTable =
@@ -147,7 +146,7 @@ public abstract class EncryptedTableReadTestBase {
     assertThat(read(table)).isEqualTo(rowSet(first, second, third));
   }
 
-  @TestTemplate
+  @Test
   void readEncryptedDataFilesWithPositionDeletes() throws Exception {
     assumeThat(supportsDeletes()).isTrue();
 
@@ -176,7 +175,7 @@ public abstract class EncryptedTableReadTestBase {
     assertThat(read(table)).isEqualTo(rowSet(second, third));
   }
 
-  @TestTemplate
+  @Test
   void readEncryptedDataFilesWithEqualityDeletes() throws Exception {
     assumeThat(supportsDeletes()).isTrue();
 
