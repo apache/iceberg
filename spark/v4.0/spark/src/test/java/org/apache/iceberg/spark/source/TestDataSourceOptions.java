@@ -31,7 +31,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -61,10 +60,8 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestDataSourceOptions extends TestBaseWithCatalog {
 
   private static final Configuration CONF = new Configuration();
@@ -85,7 +82,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     currentSpark.stop();
   }
 
-  @TestTemplate
+  @Test
   public void testWriteFormatOptionOverridesTableProperties() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -115,7 +112,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testNoWriteFormatOption() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -140,7 +137,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testHadoopOptions() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
     Configuration sparkHadoopConf = spark.sessionState().newHadoopConf();
@@ -182,7 +179,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSplitOptionsOverridesTableProperties() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -225,7 +222,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalScanOptions() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -331,7 +328,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     assertThat(row2.getInt(1)).as("max value should match").isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataSplitSizeOptionOverrideTableProperties() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -371,7 +368,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     assertThat(entriesDf.javaRDD().getNumPartitions()).as("Num partitions must match").isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultMetadataSplitSize() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -405,7 +402,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
     assertThat(partitionNum).as("Spark partitions should match").isEqualTo(expectedSplits);
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadata() throws IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
     HadoopTables tables = new HadoopTables(CONF);
@@ -430,7 +427,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
         .containsEntry("another-key", "anotherValue");
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadataWithSQL() throws InterruptedException, IOException {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
     HadoopTables tables = new HadoopTables(CONF);
@@ -475,7 +472,7 @@ public class TestDataSourceOptions extends TestBaseWithCatalog {
         .containsEntry("another-key", "anotherValue");
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadataWithDelete()
       throws InterruptedException, NoSuchTableException {
     spark.sessionState().conf().setConfString("spark.sql.shuffle.partitions", "1");

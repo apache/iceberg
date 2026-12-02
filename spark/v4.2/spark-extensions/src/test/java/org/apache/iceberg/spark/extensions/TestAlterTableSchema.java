@@ -21,13 +21,10 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestAlterTableSchema extends ExtensionsTestBase {
 
   @AfterEach
@@ -35,7 +32,7 @@ public class TestAlterTableSchema extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSetIdentifierFields() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, "
@@ -66,7 +63,7 @@ public class TestAlterTableSchema extends ExtensionsTestBase {
         .containsExactly(table.schema().findField("location.lon").fieldId());
   }
 
-  @TestTemplate
+  @Test
   public void testSetInvalidIdentifierFields() {
     sql("CREATE TABLE %s (id bigint NOT NULL, id2 bigint) USING iceberg", tableName);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -82,7 +79,7 @@ public class TestAlterTableSchema extends ExtensionsTestBase {
         .hasMessageEndingWith("not a required field");
   }
 
-  @TestTemplate
+  @Test
   public void testDropIdentifierFields() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, "
@@ -120,7 +117,7 @@ public class TestAlterTableSchema extends ExtensionsTestBase {
     assertThat(table.schema().identifierFieldIds()).as("Should have no identifier field").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDropInvalidIdentifierFields() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string NOT NULL, "
