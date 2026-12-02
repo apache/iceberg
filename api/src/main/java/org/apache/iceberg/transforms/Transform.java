@@ -111,7 +111,8 @@ public interface Transform<S, T> extends Serializable {
    *
    * @param name the field name for partition values
    * @param predicate a predicate for source values
-   * @return an inclusive predicate on partition values
+   * @return an inclusive predicate on partition values, or null if the projection cannot be
+   *     represented as a single predicate
    */
   UnboundPredicate<T> project(String name, BoundPredicate<S> predicate);
 
@@ -124,7 +125,8 @@ public interface Transform<S, T> extends Serializable {
    *
    * @param name the field name for partition values
    * @param predicate a predicate for source values
-   * @return an inclusive predicate on partition values
+   * @return a strict predicate on partition values, or null if the projection cannot be represented
+   *     as a single predicate
    */
   UnboundPredicate<T> projectStrict(String name, BoundPredicate<S> predicate);
 
