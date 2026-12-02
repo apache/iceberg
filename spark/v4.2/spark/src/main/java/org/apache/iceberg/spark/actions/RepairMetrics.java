@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.actions;
 import static org.apache.iceberg.TableProperties.DEFAULT_NAME_MAPPING;
 
 import java.nio.ByteBuffer;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -169,22 +168,11 @@ class RepairMetrics {
           .build();
     }
 
-    DeleteFile delete = (DeleteFile) file;
-    FileMetadata.Builder builder =
-        FileMetadata.deleteFileBuilder(spec)
-            .copy(delete)
-            .withMetrics(metrics)
-            .withFileSizeInBytes(fileSizeInBytes);
-    List<Integer> equalityFieldIds = delete.equalityFieldIds();
-    if (delete.content() == FileContent.EQUALITY_DELETES
-        && equalityFieldIds != null
-        && !equalityFieldIds.isEmpty()) {
-      // copy(DeleteFile) drops the equality field ids, and an equality delete without them fails
-      // when it is applied
-      builder.ofEqualityDeletes(equalityFieldIds.stream().mapToInt(Integer::intValue).toArray());
-    }
-
-    return builder.build();
+    return FileMetadata.deleteFileBuilder(spec)
+        .copy((DeleteFile) file)
+        .withMetrics(metrics)
+        .withFileSizeInBytes(fileSizeInBytes)
+        .build();
   }
 
   static Metrics recordCountOnly(ContentFile<?> file, Metrics recomputed) {
