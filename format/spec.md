@@ -318,6 +318,7 @@ E must be one of the following vector element types:
 
 | Element type  | Element values                 | Value type |
 |---------------|--------------------------------|------------|
+| **`int8`**    | 8-bit signed integers          | `int`      |
 | **`int`**     | 32-bit signed integers         | `int`      |
 | **`long`**    | 64-bit signed integers         | `long`     |
 | **`float16`** | 16-bit IEEE 754 floating point | `float`    |
@@ -325,6 +326,8 @@ E must be one of the following vector element types:
 | **`double`**  | 64-bit IEEE 754 floating point | `double`   |
 
 Vector element types are valid only inside a `vector`; `float16` is not a primitive type and cannot be used as the type of a field. Element values follow the rules of the value type, including JSON single-value serialization. Vector equality is element-wise, using the equality rules of the value type. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
+
+`int8` is not a primitive type and cannot be used as the type of a field. Element values must be in the range [-128, 127], including when stored or serialized using the `int` value type; writers must not produce other values and readers must reject them.
 
 `float16` element values must be IEEE 754 binary16 values. When stored or serialized using the `float` value type, the value must be exactly representable as binary16; writers must not produce other values and readers must reject them.
 
@@ -1971,6 +1974,7 @@ Vector elements must be written to Parquet using the following types:
 
 | Element type  | Parquet physical type     | Logical type |
 |---------------|---------------------------|--------------|
+| **`int8`**    | `int32`                   | `INT(8, true)` |
 | **`int`**     | `int32`                   |              |
 | **`long`**    | `int64`                   |              |
 | **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16`    |
