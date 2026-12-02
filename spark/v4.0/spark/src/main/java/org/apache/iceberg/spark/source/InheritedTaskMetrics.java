@@ -28,6 +28,9 @@ import org.apache.spark.sql.connector.metric.CustomTaskMetric;
  * <p>When a task reads several input partitions, Spark opens one reader per partition and passes
  * the previous reader's metrics to the next through {@code initMetricsValues}. Spark keeps only the
  * last reader's values, so each reader must add the inherited values to its own.
+ *
+ * <p>Spark calls {@code initMetricsValues} only from 4.0.3 on (SPARK-55302). On 4.0.0 to 4.0.2,
+ * each task still reports only its last reader's metrics.
  */
 class InheritedTaskMetrics {
   private final Map<String, Long> values = Maps.newHashMap();
