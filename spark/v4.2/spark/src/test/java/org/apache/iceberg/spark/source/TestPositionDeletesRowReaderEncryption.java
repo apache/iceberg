@@ -73,7 +73,7 @@ class TestPositionDeletesRowReaderEncryption {
 
   private Table table;
 
-  static List<Integer> parameters() {
+  private static List<Integer> parameters() {
     return List.of(2, 3);
   }
 
