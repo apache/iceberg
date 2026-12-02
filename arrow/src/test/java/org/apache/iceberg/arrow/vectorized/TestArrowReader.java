@@ -86,7 +86,9 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.mapping.MappedField;
 import org.apache.iceberg.mapping.MappingUtil;
+import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.parquet.ParquetUtil;
@@ -124,6 +126,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 public class TestArrowReader {
 
   private static final int NUM_ROWS_PER_MONTH = 20;
+  private static final int NAME_MAPPING_ROW_COUNT = 100;
+  private static final int NAME_MAPPING_BATCH_SIZE = 1024;
   private static final ImmutableList<String> ALL_COLUMNS =
       ImmutableList.of(
           "timestamp",
@@ -471,75 +475,148 @@ public class TestArrowReader {
   }
 
   @Test
-  void readFileWithoutFieldIdsUsingNameMapping() throws Exception {
+  void readResolvesColumnsOfFileWithoutFieldIdsByName() throws Exception {
     tables = new HadoopTables();
-    Schema schema =
-        new Schema(
-            Types.NestedField.required(1, "a", Types.StringType.get()),
-            Types.NestedField.required(2, "b", Types.StringType.get()));
-    Table table = tables.create(schema, tableLocation);
+    Table table = tables.create(optionalStringSchema("a", "b"), tableLocation);
+    setNameMapping(table, MappingUtil.create(table.schema()));
+    table.newAppend().appendFile(writeFileWithoutFieldIds("b", "a")).commit();
+
+    assertThat(readColumn(table.newScan(), 0)).isEqualTo(expectedColumn("a"));
+    assertThat(readColumn(table.newScan(), 1)).isEqualTo(expectedColumn("b"));
+  }
+
+  @Test
+  void readIgnoresNameMappingForFileWithFieldIds() throws Exception {
+    tables = new HadoopTables();
+    Table table = tables.create(optionalStringSchema("a", "b"), tableLocation);
+    setNameMapping(table, NameMapping.of(MappedField.of(2, "a"), MappedField.of(1, "b")));
+    table.newAppend().appendFile(writeFileWithFieldIds(table.schema())).commit();
+
+    assertThat(readColumn(table.newScan(), 0)).isEqualTo(expectedColumn("a"));
+    assertThat(readColumn(table.newScan(), 1)).isEqualTo(expectedColumn("b"));
+  }
+
+  @Test
+  void readKeepsRowGroupsMatchingFilterOnMappedColumn() throws Exception {
+    tables = new HadoopTables();
+    Table table = tables.create(optionalStringSchema("a", "b"), tableLocation);
+    setNameMapping(table, MappingUtil.create(table.schema()));
+    table.newAppend().appendFile(writeFileWithoutFieldIds("b", "a")).commit();
+
+    TableScan scan = table.newScan().filter(Expressions.equal("a", cellValue("a", 0)));
+
+    assertThat(readColumn(scan, 0)).isEqualTo(expectedColumn("a"));
+  }
+
+  @Test
+  void constructorRejectsMalformedNameMapping() {
+    tables = new HadoopTables();
+    Table table = tables.create(optionalStringSchema("a"), tableLocation);
+    table.updateProperties().set(TableProperties.DEFAULT_NAME_MAPPING, "{}").commit();
+
+    assertThatThrownBy(() -> new ArrowReader(table.newScan(), NAME_MAPPING_BATCH_SIZE, false))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot parse non-array mapping fields");
+  }
+
+  private static Schema optionalStringSchema(String... names) {
+    List<Types.NestedField> fields = Lists.newArrayList();
+    for (int i = 0; i < names.length; i += 1) {
+      fields.add(Types.NestedField.optional(i + 1, names[i], Types.StringType.get()));
+    }
+
+    return new Schema(fields);
+  }
+
+  private static void setNameMapping(Table table, NameMapping mapping) {
     table
         .updateProperties()
-        .set(
-            TableProperties.DEFAULT_NAME_MAPPING,
-            NameMappingParser.toJson(MappingUtil.create(table.schema())))
+        .set(TableProperties.DEFAULT_NAME_MAPPING, NameMappingParser.toJson(mapping))
         .commit();
+  }
 
-    // the file has no field IDs and stores its columns in the reverse order of the table schema
-    File testFile = new File(tempDir, "no-field-ids.parquet");
-    MessageType parquetSchema =
-        new MessageType(
-            "test",
-            primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
-                .as(LogicalTypeAnnotation.stringType())
-                .named("b"),
-            primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
-                .as(LogicalTypeAnnotation.stringType())
-                .named("a"));
+  private static String cellValue(String column, int row) {
+    return column + (row % 2);
+  }
 
-    int rowCount = 100;
-    List<String> expectedA = Lists.newArrayList();
-    List<String> expectedB = Lists.newArrayList();
-    try (ParquetWriter<Group> writer =
-        ExampleParquetWriter.builder(new Path(testFile.toURI())).withType(parquetSchema).build()) {
-      SimpleGroupFactory factory = new SimpleGroupFactory(parquetSchema);
-      for (int i = 0; i < rowCount; i += 1) {
-        String valueA = "a" + (i % 2);
-        String valueB = "b" + (i % 2);
-        Group group = factory.newGroup();
-        group.add("b", valueB);
-        group.add("a", valueA);
-        writer.write(group);
-        expectedA.add(valueA);
-        expectedB.add(valueB);
+  private static List<String> expectedColumn(String column) {
+    List<String> values = Lists.newArrayList();
+    for (int i = 0; i < NAME_MAPPING_ROW_COUNT; i += 1) {
+      values.add(cellValue(column, i));
+    }
+
+    return values;
+  }
+
+  private DataFile writeFileWithFieldIds(Schema schema) throws IOException {
+    File file = new File(tempDir, "with-field-ids.parquet");
+    FileAppender<GenericRecord> appender =
+        Parquet.write(Files.localOutput(file))
+            .schema(schema)
+            .createWriterFunc(GenericParquetWriter::create)
+            .build();
+    try (appender) {
+      for (int i = 0; i < NAME_MAPPING_ROW_COUNT; i += 1) {
+        GenericRecord record = GenericRecord.create(schema);
+        for (Types.NestedField field : schema.columns()) {
+          record.setField(field.name(), cellValue(field.name(), i));
+        }
+
+        appender.add(record);
       }
     }
 
-    table
-        .newAppend()
-        .appendFile(
-            DataFiles.builder(PartitionSpec.unpartitioned())
-                .withPath(testFile.getAbsolutePath())
-                .withFileSizeInBytes(testFile.length())
-                .withFormat(FileFormat.PARQUET)
-                .withRecordCount(rowCount)
-                .build())
-        .commit();
+    return DataFiles.builder(PartitionSpec.unpartitioned())
+        .withInputFile(localInput(file))
+        .withMetrics(appender.metrics())
+        .withFormat(FileFormat.PARQUET)
+        .build();
+  }
 
-    List<String> actualA = Lists.newArrayList();
-    List<String> actualB = Lists.newArrayList();
-    try (VectorizedTableScanIterable vectorizedReader =
-        new VectorizedTableScanIterable(table.newScan(), 1024, false)) {
-      for (ColumnarBatch batch : vectorizedReader) {
+  private DataFile writeFileWithoutFieldIds(String... columns) throws IOException {
+    List<Type> fields = Lists.newArrayList();
+    for (String column : columns) {
+      fields.add(
+          primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.OPTIONAL)
+              .as(LogicalTypeAnnotation.stringType())
+              .named(column));
+    }
+
+    File file = new File(tempDir, "without-field-ids.parquet");
+    MessageType parquetSchema = new MessageType("test", fields);
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(new Path(file.toURI())).withType(parquetSchema).build()) {
+      SimpleGroupFactory factory = new SimpleGroupFactory(parquetSchema);
+      for (int i = 0; i < NAME_MAPPING_ROW_COUNT; i += 1) {
+        Group group = factory.newGroup();
+        for (String column : columns) {
+          group.add(column, cellValue(column, i));
+        }
+
+        writer.write(group);
+      }
+    }
+
+    return DataFiles.builder(PartitionSpec.unpartitioned())
+        .withPath(file.getAbsolutePath())
+        .withFileSizeInBytes(file.length())
+        .withFormat(FileFormat.PARQUET)
+        .withRecordCount(NAME_MAPPING_ROW_COUNT)
+        .build();
+  }
+
+  private static List<String> readColumn(TableScan scan, int column) throws Exception {
+    List<String> values = Lists.newArrayList();
+    try (VectorizedTableScanIterable reader =
+        new VectorizedTableScanIterable(scan, NAME_MAPPING_BATCH_SIZE, false)) {
+      for (ColumnarBatch batch : reader) {
         for (int i = 0; i < batch.numRows(); i += 1) {
-          actualA.add(batch.column(0).getString(i));
-          actualB.add(batch.column(1).getString(i));
+          values.add(batch.column(column).getString(i));
         }
       }
     }
 
-    assertThat(actualA).isEqualTo(expectedA);
-    assertThat(actualB).isEqualTo(expectedB);
+    return values;
   }
 
   /**
