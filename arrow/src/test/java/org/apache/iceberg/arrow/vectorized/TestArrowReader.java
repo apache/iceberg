@@ -86,6 +86,8 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.mapping.MappingUtil;
+import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.parquet.ParquetUtil;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -466,6 +468,78 @@ public class TestArrowReader {
     }
 
     assertThat(actualMicros).isEqualTo(expectedMicros);
+  }
+
+  @Test
+  void readFileWithoutFieldIdsUsingNameMapping() throws Exception {
+    tables = new HadoopTables();
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "a", Types.StringType.get()),
+            Types.NestedField.required(2, "b", Types.StringType.get()));
+    Table table = tables.create(schema, tableLocation);
+    table
+        .updateProperties()
+        .set(
+            TableProperties.DEFAULT_NAME_MAPPING,
+            NameMappingParser.toJson(MappingUtil.create(table.schema())))
+        .commit();
+
+    // the file has no field IDs and stores its columns in the reverse order of the table schema
+    File testFile = new File(tempDir, "no-field-ids.parquet");
+    MessageType parquetSchema =
+        new MessageType(
+            "test",
+            primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
+                .as(LogicalTypeAnnotation.stringType())
+                .named("b"),
+            primitive(PrimitiveType.PrimitiveTypeName.BINARY, Type.Repetition.REQUIRED)
+                .as(LogicalTypeAnnotation.stringType())
+                .named("a"));
+
+    int rowCount = 100;
+    List<String> expectedA = Lists.newArrayList();
+    List<String> expectedB = Lists.newArrayList();
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(new Path(testFile.toURI())).withType(parquetSchema).build()) {
+      SimpleGroupFactory factory = new SimpleGroupFactory(parquetSchema);
+      for (int i = 0; i < rowCount; i += 1) {
+        String valueA = "a" + (i % 2);
+        String valueB = "b" + (i % 2);
+        Group group = factory.newGroup();
+        group.add("b", valueB);
+        group.add("a", valueA);
+        writer.write(group);
+        expectedA.add(valueA);
+        expectedB.add(valueB);
+      }
+    }
+
+    table
+        .newAppend()
+        .appendFile(
+            DataFiles.builder(PartitionSpec.unpartitioned())
+                .withPath(testFile.getAbsolutePath())
+                .withFileSizeInBytes(testFile.length())
+                .withFormat(FileFormat.PARQUET)
+                .withRecordCount(rowCount)
+                .build())
+        .commit();
+
+    List<String> actualA = Lists.newArrayList();
+    List<String> actualB = Lists.newArrayList();
+    try (VectorizedTableScanIterable vectorizedReader =
+        new VectorizedTableScanIterable(table.newScan(), 1024, false)) {
+      for (ColumnarBatch batch : vectorizedReader) {
+        for (int i = 0; i < batch.numRows(); i += 1) {
+          actualA.add(batch.column(0).getString(i));
+          actualB.add(batch.column(1).getString(i));
+        }
+      }
+    }
+
+    assertThat(actualA).isEqualTo(expectedA);
+    assertThat(actualB).isEqualTo(expectedB);
   }
 
   /**

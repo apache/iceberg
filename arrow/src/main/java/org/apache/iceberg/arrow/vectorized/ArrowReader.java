@@ -35,6 +35,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.encryption.EncryptedFiles;
 import org.apache.iceberg.encryption.EncryptedInputFile;
@@ -119,13 +120,15 @@ public class ArrowReader extends CloseableGroup {
           TypeID.TIMESTAMP_NANO);
 
   private final Schema schema;
+  private final String nameMapping;
   private final FileIO io;
   private final EncryptionManager encryption;
   private final int batchSize;
   private final boolean reuseContainers;
 
   /**
-   * Create a new instance of the reader.
+   * Create a new instance of the reader. Data files without field IDs are read using the table's
+   * default name mapping, if one is set.
    *
    * @param scan the table scan object.
    * @param batchSize the maximum number of rows per Arrow batch.
@@ -139,6 +142,7 @@ public class ArrowReader extends CloseableGroup {
    */
   public ArrowReader(TableScan scan, int batchSize, boolean reuseContainers) {
     this.schema = scan.schema();
+    this.nameMapping = scan.table().properties().get(TableProperties.DEFAULT_NAME_MAPPING);
     this.io = scan.table().io();
     this.encryption = scan.table().encryption();
     this.batchSize = batchSize;
@@ -175,7 +179,7 @@ public class ArrowReader extends CloseableGroup {
   public CloseableIterator<ColumnarBatch> open(CloseableIterable<CombinedScanTask> tasks) {
     CloseableIterator<ColumnarBatch> itr =
         new VectorizedCombinedScanIterator(
-            tasks, schema, null, io, encryption, true, batchSize, reuseContainers);
+            tasks, schema, nameMapping, io, encryption, true, batchSize, reuseContainers);
     addCloseable(itr);
     return itr;
   }
