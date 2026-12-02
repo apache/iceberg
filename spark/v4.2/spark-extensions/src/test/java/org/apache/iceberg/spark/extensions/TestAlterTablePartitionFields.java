@@ -19,6 +19,7 @@
 package org.apache.iceberg.spark.extensions;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -657,5 +658,15 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     sql("INSERT INTO %s (id, category, data) VALUES (1, 'books', 'a')", tableName);
     assertThat(sql("SELECT id, category, data FROM %s ORDER BY id", tableName))
         .containsExactly(row(1L, "books", "a"));
+  }
+
+  @Test
+  public void testAddPartitionFieldWithNameDifferingOnlyInCase() {
+    sql("CREATE TABLE %s (id INT, v STRING) USING iceberg", tableName);
+    sql("ALTER TABLE %s ADD PARTITION FIELD id AS K", tableName);
+
+    assertThatThrownBy(() -> sql("ALTER TABLE %s ADD PARTITION FIELD v AS k", tableName))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("differs only in case");
   }
 }
