@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.iceberg.Snapshot;
@@ -32,6 +33,9 @@ import org.apache.iceberg.flink.source.FlinkSplitPlanner;
 import org.apache.iceberg.flink.source.ScanContext;
 import org.apache.iceberg.flink.source.StreamingStartingStrategy;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
+import org.apache.iceberg.metrics.MetricsReporter;
+import org.apache.iceberg.metrics.ScanMetricsResult;
+import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -48,6 +52,13 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
   private final boolean isSharedPool;
   private final ExecutorService workerPool;
   private final TableLoader tableLoader;
+  private final AtomicReference<ScanMetricsResult> lastScanMetricsRef = new AtomicReference<>();
+  private final MetricsReporter metricsReporter =
+      report -> {
+        if (report instanceof ScanReport) {
+          lastScanMetricsRef.set(((ScanReport) report).scanMetrics());
+        }
+      };
 
   /**
    * @param tableLoader A cloned tableLoader.
@@ -66,6 +77,11 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
             ? ThreadPools.getWorkerPool()
             : ThreadPools.newFixedThreadPool(
                 "iceberg-plan-worker-pool-" + threadName, scanContext.planParallelism());
+  }
+
+  @Override
+  public Optional<ScanMetricsResult> lastScanMetrics() {
+    return Optional.ofNullable(lastScanMetricsRef.get());
   }
 
   @Override
@@ -132,7 +148,8 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
           scanContext.copyWithAppendsBetween(
               lastPosition.snapshotId(), toSnapshotInclusive.snapshotId());
       List<IcebergSourceSplit> splits =
-          FlinkSplitPlanner.planIcebergSourceSplits(table, incrementalScan, workerPool);
+          FlinkSplitPlanner.planIcebergSourceSplits(
+              table, incrementalScan, workerPool, metricsReporter);
       LOG.info(
           "Discovered {} splits from incremental scan: "
               + "from snapshot (exclusive) is {}, to snapshot (inclusive) is {}",
@@ -172,7 +189,10 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
       // do a batch table scan first
       splits =
           FlinkSplitPlanner.planIcebergSourceSplits(
-              table, scanContext.copyWithSnapshotId(startSnapshot.snapshotId()), workerPool);
+              table,
+              scanContext.copyWithSnapshotId(startSnapshot.snapshotId()),
+              workerPool,
+              metricsReporter);
       LOG.info(
           "Discovered {} splits from initial batch table scan with snapshot Id {}",
           splits.size(),
