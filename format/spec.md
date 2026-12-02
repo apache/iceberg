@@ -531,7 +531,7 @@ When an existing row is moved to a different data file for any reason, writers s
 
 Engines may model operations as deleting/inserting rows or as modifications to rows that preserve row ids.
 
-Note that when updating the rows of a data file with column files, `_last_updated_sequence_number` must also be updated to reflect the changes by writing `null` for any row that is modified by the column files and copying the current value for other rows (see [Tracking Column File Changes](#tracking-column-file-changes)).
+When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other row that is not deleted (see [Tracking Column File Changes](#tracking-column-file-changes)).
 
 ##### Row lineage example
 
@@ -1206,7 +1206,7 @@ Values for `snapshot_id`, `sequence_number`, and `file_sequence_number` are inhe
 
 Manifests track the sequence number when a data or delete file was added to the table.
 
-The `sequence_number` field represents the data sequence number. It is set when a file is added to the dataset or when a column file modifies its rows, and must not change otherwise. The data sequence number is inherited to the row level as `_last_updated_sequence_number`. A data file's sequence number is also used to determine which delete files apply to a data file.
+The `sequence_number` field represents the data sequence number. It is set when a file is added to the dataset or when a column file modifies the rows of a data file, and must not change otherwise. The data sequence number is inherited to the row level as `_last_updated_sequence_number`. A data file's sequence number is also used to determine which delete files apply to a data file.
 The `file_sequence_number` field represents the sequence number of the snapshot that added the file and must also remain unchanged upon assigning at commit. The file sequence number can't be used for pruning delete files as the data within the file may have an older data sequence number.
 
 When adding a new file to a leaf manifest, its data and file sequence numbers are set to `null` because the snapshot's sequence number is not assigned until the snapshot is successfully committed. When reading, sequence numbers are inherited by replacing `null` with the manifest's sequence number from the snapshot root file.
@@ -1437,12 +1437,12 @@ When expiring snapshots, retention policies in table and snapshot references are
 
 #### Deleting Files
 
-A file may be deleted from the file system when the snapshot in which it was deleted is garbage collected, assuming that the file is not live in any remaining snapshot [1], [2].
+A file may be deleted from the file system when the snapshot in which it was deleted is garbage collected, assuming that the file is not live in any remaining snapshot [1], [2]. A Puffin file that stores deletion vectors is live while any of its deletion vectors is live.
 
 Notes:
 
 1. Technically, data files can be deleted when the last snapshot that contains the file as "live" data is garbage collected. But this is harder to detect and requires finding the diff of multiple snapshots. When all snapshots are ancestors of a single branch, it is easier to track what files are deleted in a snapshot and delete them when that snapshot expires.  It is not recommended to add a deleted file back to a table. Adding a deleted file can lead to edge cases where incremental deletes can break table snapshots.
-2. Column files and deletion vectors are tracked by data file metadata are not removed using a DELETED manifest entry. These files may be deleted when referenced by a REPLACED entry and not its corresponding MODIFIED entry.
+2. Column files and deletion vector files are referenced from data file and leaf manifest metadata and are not tracked by their own manifest entries. Such a file is live in a snapshot if a live entry in that snapshot references it, including through a leaf manifest's column files. It may be deleted when it is not live in any remaining snapshot.
 
 ### Table Metadata
 
@@ -1838,7 +1838,7 @@ Readers must read each field from the file responsible for it, which is the firs
 2. The file responsible for the field's parent.
 3. The base file.
 
-Readers must ignore all other fields in a column file. Null values in a column file may represent deleted rows.
+Readers must ignore fields in a column file that it is not responsible for. Null values in a column file may represent deleted rows.
 
 A data file and its column files are read using [Column Projection](#column-projection).
 
@@ -1855,12 +1855,12 @@ When adding column files to a data file or a leaf manifest, the created entry mu
 - `tracking`:
     - `status` must be MODIFIED.
     - `modified_snapshot_id` must be the ID of the snapshot that adds the column files.
-    - For a data file, `sequence_number` must be `null`, so that it is inherited from the commit.
+    - For a data file whose rows are changed by the added column files, `sequence_number` must be `null`, so that it is inherited from the commit.
 - `deletion_vector`:
     - For a data file, every delete that applied to it before the column files were added must be written into the MODIFIED entry's `deletion_vector`.
 - `column_files`:
     - Each field listed in an added column file must be removed from the `field_ids` of the existing column files. A column file with no remaining `field_ids` must be removed.
-    - For a data file, one of the added column files must have the `_last_updated_sequence_number` ID in its `field_ids`. In that column file:
+    - For a data file whose rows are changed by the added column files, one of the added column files must have the `_last_updated_sequence_number` ID in its `field_ids`. In that column file:
         - If the added column files change the row, `_last_updated_sequence_number` must be set to `null` (so that the sequence number of the snapshot that added the column files replaces the current value).
         - If the added column files do not change the row and the row is not deleted, the new column file must store the row's current `_last_updated_sequence_number`, with null replaced by the data sequence number a reader of the previous entry would assign.
 
