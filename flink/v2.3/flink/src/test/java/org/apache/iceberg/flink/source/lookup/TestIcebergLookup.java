@@ -216,6 +216,24 @@ class TestIcebergLookup {
   }
 
   @Test
+  void lookupReaderRejectsRangeStartingAtExpiredSnapshot() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    table.expireSnapshots().expireSnapshotId(firstSnapshot).commit();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(table.snapshot(firstSnapshot)).isNull();
+    assertThat(reader.isAppendOnlyRange(firstSnapshot, secondSnapshot))
+        .as("A range that starts at an expired snapshot cannot be applied to a loaded cache")
+        .isFalse();
+  }
+
+  @Test
   void lookupReaderAcceptsCompactionRange() throws Exception {
     Table table = createTableWithRecords();
     long firstSnapshot = table.currentSnapshot().snapshotId();

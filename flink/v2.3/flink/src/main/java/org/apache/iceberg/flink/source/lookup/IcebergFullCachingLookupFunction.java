@@ -90,6 +90,8 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
 
   private transient Counter missCounter;
   private transient Counter loadCounter;
+  private transient Counter fullLoadCounter;
+  private transient Counter incrementalLoadCounter;
   private transient Counter loadFailuresCounter;
   private transient Counter incrementalLoadFailuresCounter;
   private transient volatile long currentSnapshotId;
@@ -124,6 +126,8 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     MetricGroup metricGroup = context.getMetricGroup().addGroup(METRIC_GROUP);
     this.missCounter = metricGroup.counter("missCount");
     this.loadCounter = metricGroup.counter("loadCount");
+    this.fullLoadCounter = metricGroup.counter("fullLoadCount");
+    this.incrementalLoadCounter = metricGroup.counter("incrementalLoadCount");
     this.loadFailuresCounter = metricGroup.counter("numLoadFailures");
     this.incrementalLoadFailuresCounter = metricGroup.counter("numIncrementalLoadFailures");
     this.currentSnapshotId = IcebergLookupReader.NO_SNAPSHOT_ID;
@@ -309,6 +313,11 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     this.currentSnapshotId = snapshotId;
     this.latestLoadTimeMs = loadTimeMs;
     loadCounter.inc();
+    if (incremental) {
+      incrementalLoadCounter.inc();
+    } else {
+      fullLoadCounter.inc();
+    }
 
     LOG.info(
         "IcebergFullCachingLookupFunction {} loading finished, snapshot={}, rows={}, cost={} ms",
