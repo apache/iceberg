@@ -23,6 +23,11 @@ import static org.apache.iceberg.CatalogUtil.ICEBERG_CATALOG_TYPE_HIVE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.PrivilegedAction;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -36,9 +41,14 @@ import org.apache.iceberg.hive.CachedClientPool.Key;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestCachedClientPool {
   private static final long EVICTION_INTERVAL = TimeUnit.SECONDS.toMillis(10);
+  private static final Map<String, String> POOL_PROPERTIES =
+      Map.of(
+          CatalogProperties.CLIENT_POOL_CACHE_EVICTION_INTERVAL_MS,
+          String.valueOf(EVICTION_INTERVAL));
   private static final String DB_NAME = "hivedb";
 
   @RegisterExtension
@@ -48,11 +58,7 @@ public class TestCachedClientPool {
   @Test
   public void testClientPoolCleaner() throws InterruptedException {
     CachedClientPool clientPool =
-        new CachedClientPool(
-            HIVE_METASTORE_EXTENSION.hiveConf(),
-            ImmutableMap.of(
-                CatalogProperties.CLIENT_POOL_CACHE_EVICTION_INTERVAL_MS,
-                String.valueOf(EVICTION_INTERVAL)));
+        new CachedClientPool(HIVE_METASTORE_EXTENSION.hiveConf(), POOL_PROPERTIES);
     HiveClientPool clientPool1 = clientPool.clientPool();
     assertThat(clientPool1)
         .isSameAs(
@@ -145,6 +151,184 @@ public class TestCachedClientPool {
             "Duplicate conf key elements should result in an error")
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining("Conf key element k1 already specified");
+  }
+
+  @Test
+  void cacheKeyUsesMetastoreUri() {
+    Configuration legacy = new Configuration(false);
+    legacy.set("hive.metastore.uris", "thrift://first:9083");
+    Configuration canonical = new Configuration(legacy);
+    canonical.set("metastore.thrift.uris", "thrift://second:9083");
+    Configuration sameEndpoint = new Configuration(false);
+    sameEndpoint.set("metastore.thrift.uris", "thrift://first:9083");
+
+    Key legacyKey = CachedClientPool.extractKey(null, legacy);
+    assertThat(CachedClientPool.extractKey(null, canonical)).isNotEqualTo(legacyKey);
+    assertThat(CachedClientPool.extractKey(null, sameEndpoint)).isEqualTo(legacyKey);
+  }
+
+  @Test
+  void emptyCanonicalUriUsesEmbeddedMetastore() {
+    Configuration conf = new Configuration(false);
+    conf.set("hive.metastore.uris", "thrift://remote:9083");
+    conf.set("metastore.thrift.uris", "");
+
+    assertThat(CachedClientPool.extractKey(null, conf))
+        .isEqualTo(CachedClientPool.extractKey(null, new Configuration(false)));
+  }
+
+  @Test
+  void differentEndpointsFromHiveSiteAndCatalogUseDifferentPools(@TempDir Path temp)
+      throws IOException {
+    String siteUri = "thrift://from-site.example:9083";
+    String catalogUri = "thrift://from-catalog.example:9083";
+    String effectiveSiteUri = System.getProperty("hive.metastore.uris", catalogUri) + "," + siteUri;
+    Configuration site = new Configuration(false);
+    site.set("metastore.thrift.uris", "${hive.metastore.uris}," + siteUri);
+    URL previousHiveSite = HiveConf.getHiveSiteLocation();
+    HiveConf.setHiveSiteLocation(writeHiveSite(site, temp));
+    try {
+      Configuration legacy = new Configuration(false);
+      legacy.set("hive.metastore.uris", catalogUri);
+      Configuration canonical = new Configuration(false);
+      canonical.set("metastore.thrift.uris", catalogUri);
+      Map<String, String> properties = Map.of(ICEBERG_CATALOG_TYPE, ICEBERG_CATALOG_TYPE_HIVE);
+      try (HiveCatalog first =
+              (HiveCatalog) CatalogUtil.buildIcebergCatalog("first", properties, legacy);
+          HiveCatalog second =
+              (HiveCatalog) CatalogUtil.buildIcebergCatalog("second", properties, canonical)) {
+        HiveClientPool firstPool = ((CachedClientPool) first.clientPool()).clientPool();
+        HiveClientPool secondPool = ((CachedClientPool) second.clientPool()).clientPool();
+
+        assertThat(secondPool).isNotSameAs(firstPool);
+        assertThat(firstPool.hiveConf().get("metastore.thrift.uris")).isEqualTo(effectiveSiteUri);
+        assertThat(firstPool.hiveConf().get("hive.metastore.uris")).isEqualTo(effectiveSiteUri);
+        assertThat(secondPool.hiveConf().get("hive.metastore.uris")).isEqualTo(catalogUri);
+      }
+    } finally {
+      HiveConf.setHiveSiteLocation(previousHiveSite);
+    }
+  }
+
+  @Test
+  void differentCatalogsOnSameMetastoreUseDifferentPools(@TempDir Path temp) throws IOException {
+    String uri = "thrift://shared.example:9083";
+    Configuration site = new Configuration(false);
+    site.set("metastore.thrift.uris", uri);
+    site.set(HiveCatalog.HIVE_CONF_CATALOG, "analytics");
+    URL previousHiveSite = HiveConf.getHiveSiteLocation();
+    HiveConf.setHiveSiteLocation(writeHiveSite(site, temp));
+    try {
+      Configuration inherited = new Configuration(false);
+      inherited.set("hive.metastore.uris", "thrift://legacy.example:9083");
+      Configuration explicit = new Configuration(false);
+      explicit.set("metastore.thrift.uris", uri);
+      explicit.set(HiveCatalog.HIVE_CONF_CATALOG, "hive");
+
+      HiveClientPool inheritedPool = new CachedClientPool(inherited, Map.of()).clientPool();
+      HiveClientPool explicitPool = new CachedClientPool(explicit, Map.of()).clientPool();
+
+      assertThat(explicitPool).isNotSameAs(inheritedPool);
+      assertThat(inheritedPool.hiveConf().get("metastore.thrift.uris")).isEqualTo(uri);
+      assertThat(explicitPool.hiveConf().get("metastore.thrift.uris")).isEqualTo(uri);
+      assertThat(inheritedPool.hiveConf().get(HiveCatalog.HIVE_CONF_CATALOG))
+          .isEqualTo("analytics");
+      assertThat(explicitPool.hiveConf().get(HiveCatalog.HIVE_CONF_CATALOG)).isEqualTo("hive");
+    } finally {
+      HiveConf.setHiveSiteLocation(previousHiveSite);
+    }
+  }
+
+  @Test
+  void canonicalUriCanReferenceLegacyUriFromHiveSite(@TempDir Path temp) throws IOException {
+    String legacyKey = "hive.metastore.uris";
+    String siteUri = "thrift://from-site.example:9083";
+    String fallbackUri = "thrift://fallback.example:9083";
+    Configuration site = new Configuration(false);
+    site.set(legacyKey, siteUri);
+    Configuration configuration = new Configuration(false);
+    configuration.set("metastore.thrift.uris", "${hive.metastore.uris}," + fallbackUri);
+
+    URL previousHiveSite = HiveConf.getHiveSiteLocation();
+    HiveConf.setHiveSiteLocation(writeHiveSite(site, temp));
+    String previousUri = System.clearProperty(legacyKey);
+    try (HiveCatalog catalog = new HiveCatalog()) {
+      catalog.setConf(configuration);
+      catalog.initialize("hive", POOL_PROPERTIES);
+      HiveClientPool pool = ((CachedClientPool) catalog.clientPool()).clientPool();
+      assertThat(pool.hiveConf().get("metastore.thrift.uris"))
+          .isEqualTo(siteUri + "," + fallbackUri);
+    } finally {
+      HiveConf.setHiveSiteLocation(previousHiveSite);
+      if (previousUri != null) {
+        System.setProperty(legacyKey, previousUri);
+      }
+    }
+  }
+
+  @Test
+  void canonicalUriReferenceSelectsRemoteMetastore(@TempDir Path temp) throws IOException {
+    String uri = "thrift://remote.example:9083";
+    Configuration site = new Configuration(false);
+    site.set("test.remote.uri", uri);
+    Configuration conf = new Configuration(false);
+    conf.set("metastore.thrift.uris", "${test.remote.uri}");
+
+    URL previousHiveSite = HiveConf.getHiveSiteLocation();
+    boolean previousLoadMetastoreConfig = HiveConf.isLoadMetastoreConfig();
+    HiveConf.setHiveSiteLocation(writeHiveSite(site, temp));
+    HiveConf.setLoadMetastoreConfig(false);
+    try {
+      HiveConf resolved = HiveCatalog.resolvedHiveConf(conf);
+
+      assertThat(resolved.get("hive.metastore.uris")).isEqualTo(uri);
+      assertThat(HiveConf.isLoadMetastoreConfig()).isFalse();
+    } finally {
+      HiveConf.setHiveSiteLocation(previousHiveSite);
+      HiveConf.setLoadMetastoreConfig(previousLoadMetastoreConfig);
+    }
+  }
+
+  @Test
+  void customPoolKeysUseValuesFromHiveSite(@TempDir Path temp) throws IOException {
+    String uri = "thrift://timeouts.example:9083";
+    String timeout = "metastore.client.socket.timeout";
+    Configuration site = new Configuration(false);
+    site.set("metastore.thrift.uris", uri);
+    site.set(timeout, "${test.client.timeout}");
+    Configuration first = new Configuration(false);
+    first.set("hive.metastore.uris", "thrift://legacy.example:9083");
+    first.set("test.client.timeout", "30s");
+    Configuration second = new Configuration(false);
+    second.set("metastore.thrift.uris", uri);
+    second.set("test.client.timeout", "90s");
+    Map<String, String> properties =
+        ImmutableMap.<String, String>builder()
+            .putAll(POOL_PROPERTIES)
+            .put(CatalogProperties.CLIENT_POOL_CACHE_KEYS, "conf:" + timeout)
+            .buildOrThrow();
+
+    URL previousHiveSite = HiveConf.getHiveSiteLocation();
+    HiveConf.setHiveSiteLocation(writeHiveSite(site, temp));
+    try {
+      HiveClientPool firstPool = new CachedClientPool(first, properties).clientPool();
+      HiveClientPool secondPool = new CachedClientPool(second, properties).clientPool();
+
+      assertThat(secondPool).isNotSameAs(firstPool);
+      assertThat(firstPool.hiveConf().get(timeout)).isEqualTo("30s");
+      assertThat(secondPool.hiveConf().get(timeout)).isEqualTo("90s");
+    } finally {
+      HiveConf.setHiveSiteLocation(previousHiveSite);
+    }
+  }
+
+  private static URL writeHiveSite(Configuration site, Path temp) throws IOException {
+    Path hiveSite = temp.resolve("hive-site.xml");
+    try (OutputStream out = Files.newOutputStream(hiveSite)) {
+      site.writeXml(out);
+    }
+
+    return hiveSite.toUri().toURL();
   }
 
   @Test

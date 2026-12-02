@@ -58,8 +58,8 @@ import org.immutables.value.Value;
  *   <li>user_name - similar to UGI but only includes the user's name determined by
  *       UserGroupInformation#getUserName.
  *   <li>conf - name of an arbitrary configuration. The value of the configuration will be extracted
- *       from catalog properties and added to the cache key. A conf element should start with a
- *       "conf:" prefix which is followed by the configuration name. E.g. specifying "conf:a.b.c"
+ *       from the client configuration and added to the cache key. A conf element should start with
+ *       a "conf:" prefix which is followed by the configuration name. E.g. specifying "conf:a.b.c"
  *       will add "a.b.c" to the key, and so that configurations with different default catalog
  *       wouldn't share the same client pool. Multiple conf elements can be specified.
  * </ul>
@@ -70,13 +70,17 @@ public class CachedClientPool implements ClientPool<IMetaStoreClient, TException
 
   private static Cache<Key, HiveClientPool> clientPoolCache;
 
-  private final Configuration conf;
+  private final HiveConf hiveConf;
   private final int clientPoolSize;
   private final long evictionInterval;
   private final Key key;
 
   CachedClientPool(Configuration conf, Map<String, String> properties) {
-    this.conf = conf;
+    this(properties, HiveCatalog.resolvedHiveConf(conf));
+  }
+
+  CachedClientPool(Map<String, String> properties, HiveConf hiveConf) {
+    this.hiveConf = hiveConf;
     this.clientPoolSize =
         PropertyUtil.propertyAsInt(
             properties,
@@ -87,13 +91,13 @@ public class CachedClientPool implements ClientPool<IMetaStoreClient, TException
             properties,
             CatalogProperties.CLIENT_POOL_CACHE_EVICTION_INTERVAL_MS,
             CatalogProperties.CLIENT_POOL_CACHE_EVICTION_INTERVAL_MS_DEFAULT);
-    this.key = extractKey(properties.get(CatalogProperties.CLIENT_POOL_CACHE_KEYS), conf);
+    this.key = extractKey(properties.get(CatalogProperties.CLIENT_POOL_CACHE_KEYS), hiveConf);
     init();
   }
 
   @VisibleForTesting
   HiveClientPool clientPool() {
-    return clientPoolCache.get(key, k -> new HiveClientPool(clientPoolSize, conf));
+    return clientPoolCache.get(key, k -> new HiveClientPool(hiveConf, clientPoolSize));
   }
 
   private synchronized void init() {
@@ -132,7 +136,7 @@ public class CachedClientPool implements ClientPool<IMetaStoreClient, TException
   static Key extractKey(String cacheKeys, Configuration conf) {
     // generate key elements in a certain order, so that the Key instances are comparable
     List<Object> elements = Lists.newArrayList();
-    elements.add(conf.get(HiveConf.ConfVars.METASTOREURIS.varname, ""));
+    elements.add(HiveCatalog.metastoreUri(conf));
     elements.add(conf.get(HiveCatalog.HIVE_CONF_CATALOG, "hive"));
     if (cacheKeys == null || cacheKeys.isEmpty()) {
       return Key.of(elements);

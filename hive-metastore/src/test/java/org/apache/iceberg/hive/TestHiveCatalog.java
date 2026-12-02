@@ -294,16 +294,125 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
 
   @Test
   public void testInitializeCatalogWithProperties() {
+    Configuration conf = new Configuration(false);
+    conf.set("metastore.thrift.uris", "thrift://configured:9083");
+    conf.set("hive.metastore.uris", "thrift://legacy:9083");
+    conf.set("metastore.warehouse.dir", "/configured/warehouse");
+    conf.set("hive.metastore.warehouse.dir", "/legacy/warehouse");
     Map<String, String> properties = Maps.newHashMap();
     properties.put("uri", "thrift://examplehost:9083");
     properties.put("warehouse", "/user/hive/testwarehouse");
     HiveCatalog hiveCatalog = new HiveCatalog();
+    hiveCatalog.setConf(conf);
     hiveCatalog.initialize("hive", properties);
 
+    assertThat(hiveCatalog.toString()).contains("uri=thrift://examplehost:9083");
     assertThat(hiveCatalog.getConf().get("hive.metastore.uris"))
         .isEqualTo("thrift://examplehost:9083");
     assertThat(hiveCatalog.getConf().get("hive.metastore.warehouse.dir"))
         .isEqualTo("/user/hive/testwarehouse");
+    Database database = hiveCatalog.convertToDatabase(Namespace.of("database"), ImmutableMap.of());
+    assertThat(database.getLocationUri()).isEqualTo("/user/hive/testwarehouse/database.db");
+  }
+
+  @Test
+  void explicitUriDoesNotEvaluateConfiguredUri() throws IOException {
+    Configuration conf = new Configuration(false);
+    conf.set("metastore.thrift.uris", "${uri.0}");
+    for (int i = 0; i < 21; i++) {
+      conf.set("uri." + i, "${uri." + (i + 1) + "}");
+    }
+    conf.set("uri.21", "thrift://configured.example:9083");
+
+    String explicitUri = "thrift://examplehost:9083";
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize("hive", Map.of(CatalogProperties.URI, explicitUri));
+
+      assertThat(hiveCatalog.toString()).contains("uri=" + explicitUri);
+    }
+  }
+
+  @Test
+  void explicitUriCanReferenceConfiguredUri() throws IOException {
+    Configuration conf = new Configuration(false);
+    String primaryUri = "thrift://primary.example:9083";
+    String fallbackUri = "thrift://fallback.example:9083";
+    conf.set("metastore.thrift.uris", primaryUri);
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize(
+          "hive", Map.of(CatalogProperties.URI, "${metastore.thrift.uris}," + fallbackUri));
+
+      HiveClientPool pool = ((CachedClientPool) hiveCatalog.clientPool()).clientPool();
+      assertThat(pool.hiveConf().get("hive.metastore.uris"))
+          .isEqualTo(primaryUri + "," + fallbackUri);
+    }
+  }
+
+  @Test
+  void explicitWarehouseCanReferenceConfiguredWarehouse() throws IOException {
+    Configuration conf = new Configuration(false);
+    String warehouse = "file:/warehouse";
+    conf.set("metastore.warehouse.dir", warehouse);
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize(
+          "hive",
+          Map.of(CatalogProperties.WAREHOUSE_LOCATION, "${metastore.warehouse.dir}/iceberg"));
+
+      Database database = hiveCatalog.convertToDatabase(Namespace.of("events"), Map.of());
+      assertThat(database.getLocationUri()).isEqualTo(warehouse + "/iceberg/events.db");
+    }
+  }
+
+  @Test
+  void configuredWarehouseTakesPrecedenceOverSystemProperty() throws IOException {
+    String warehouseKey = "hive.metastore.warehouse.dir";
+    String warehouse = "file:/catalog-warehouse";
+    Configuration conf = new Configuration(false);
+    conf.set(warehouseKey, warehouse);
+    String previousWarehouse = System.setProperty(warehouseKey, "file:/system-warehouse");
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize("hive", Map.of());
+
+      Database database = hiveCatalog.convertToDatabase(Namespace.of("events"), Map.of());
+      assertThat(database.getLocationUri()).isEqualTo(warehouse + "/events.db");
+    } finally {
+      if (previousWarehouse != null) {
+        System.setProperty(warehouseKey, previousWarehouse);
+      } else {
+        System.clearProperty(warehouseKey);
+      }
+    }
+  }
+
+  @Test
+  void namespaceRequiresConfiguredWarehouse() throws IOException {
+    Configuration conf = new Configuration(false);
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize("hive", Map.of());
+
+      assertThatThrownBy(() -> hiveCatalog.convertToDatabase(Namespace.of("events"), Map.of()))
+          .isInstanceOf(NullPointerException.class)
+          .hasMessageContaining("Warehouse location is not set");
+    }
+  }
+
+  @Test
+  void canonicalWarehouseCanReferenceLegacyWarehouse() throws IOException {
+    Configuration conf = new Configuration(false);
+    conf.set("hive.metastore.warehouse.dir", "file:/warehouse");
+    conf.set("metastore.warehouse.dir", "${hive.metastore.warehouse.dir}/iceberg");
+    try (HiveCatalog hiveCatalog = new HiveCatalog()) {
+      hiveCatalog.setConf(conf);
+      hiveCatalog.initialize("hive", Map.of());
+
+      Database database = hiveCatalog.convertToDatabase(Namespace.of("events"), Map.of());
+      assertThat(database.getLocationUri()).isEqualTo("file:/warehouse/iceberg/events.db");
+    }
   }
 
   @Test
@@ -1261,11 +1370,12 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
     }
   }
 
-  @Test
-  public void testDatabaseLocationWithSlashInWarehouseDir() {
-    Configuration conf = new Configuration();
-    // With a trailing slash
-    conf.set("hive.metastore.warehouse.dir", "s3://bucket/");
+  @ParameterizedTest
+  @ValueSource(strings = {"hive.metastore.warehouse.dir", "metastore.warehouse.dir"})
+  void databaseLocationWithSlashInWarehouseDir(String warehouseKey) {
+    Configuration conf = new Configuration(false);
+    conf.set("hive.metastore.warehouse.dir", "s3://legacy/");
+    conf.set(warehouseKey, "s3://bucket/");
 
     HiveCatalog hiveCatalog = new HiveCatalog();
     hiveCatalog.setConf(conf);

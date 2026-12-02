@@ -19,6 +19,7 @@
 package org.apache.iceberg.hive;
 
 import java.io.IOException;
+import java.net.URL;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -89,6 +90,10 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
 
   // MetastoreConf is not available with current Hive version
   static final String HIVE_CONF_CATALOG = "metastore.catalog.default";
+  private static final String METASTORE_URIS = "metastore.thrift.uris";
+  private static final String LEGACY_METASTORE_URIS = "hive.metastore.uris";
+  private static final String METASTORE_WAREHOUSE = "metastore.warehouse.dir";
+  private static final String LEGACY_METASTORE_WAREHOUSE = "hive.metastore.warehouse.dir";
 
   private static final Logger LOG = LoggerFactory.getLogger(HiveCatalog.class);
 
@@ -113,14 +118,23 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
       this.conf = new Configuration();
     }
 
-    if (properties.containsKey(CatalogProperties.URI)) {
-      this.conf.set(HiveConf.ConfVars.METASTOREURIS.varname, properties.get(CatalogProperties.URI));
+    // Keep the canonical keys available for substitution in explicit catalog properties.
+    String uri = properties.get(CatalogProperties.URI);
+    if (uri != null) {
+      conf.set(LEGACY_METASTORE_URIS, uri);
     }
 
-    if (properties.containsKey(CatalogProperties.WAREHOUSE_LOCATION)) {
-      this.conf.set(
-          HiveConf.ConfVars.METASTOREWAREHOUSE.varname,
-          LocationUtil.stripTrailingSlash(properties.get(CatalogProperties.WAREHOUSE_LOCATION)));
+    String warehouse = properties.get(CatalogProperties.WAREHOUSE_LOCATION);
+    if (warehouse != null) {
+      conf.set(LEGACY_METASTORE_WAREHOUSE, LocationUtil.stripTrailingSlash(warehouse));
+    }
+
+    HiveConf clientConf = resolvedHiveConf(conf, uri != null, warehouse != null);
+    setMetastoreUri(conf, metastoreUri(clientConf));
+    String resolvedWarehouse = warehouseLocation(clientConf);
+    if (resolvedWarehouse != null
+        && (hasConfiguredWarehouse(conf) || hasConfiguredWarehouse(withHiveSite(conf)))) {
+      setWarehouseLocation(conf, resolvedWarehouse);
     }
 
     this.listAllTables =
@@ -143,7 +157,7 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
             CatalogProperties.UNIQUE_TABLE_LOCATION,
             CatalogProperties.UNIQUE_TABLE_LOCATION_DEFAULT);
 
-    this.clients = new CachedClientPool(conf, properties);
+    this.clients = new CachedClientPool(properties, clientConf);
 
     this.closeableGroup = new CloseableGroup();
     closeableGroup.addCloseable(fileIO);
@@ -786,7 +800,7 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
   }
 
   private String databaseLocation(String databaseName) {
-    String warehouseLocation = conf.get(HiveConf.ConfVars.METASTOREWAREHOUSE.varname);
+    String warehouseLocation = warehouseLocation(conf);
     Preconditions.checkNotNull(
         warehouseLocation, "Warehouse location is not set: hive.metastore.warehouse.dir=null");
     warehouseLocation = LocationUtil.stripTrailingSlash(warehouseLocation);
@@ -854,8 +868,101 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
   public String toString() {
     return MoreObjects.toStringHelper(this)
         .add("name", name)
-        .add("uri", this.conf == null ? "" : this.conf.get(HiveConf.ConfVars.METASTOREURIS.varname))
+        .add("uri", conf == null ? "" : metastoreUri(conf))
         .toString();
+  }
+
+  static String metastoreUri(Configuration conf) {
+    String uri = conf.get(METASTORE_URIS);
+    return uri != null ? uri : conf.get(LEGACY_METASTORE_URIS, "");
+  }
+
+  private static void setMetastoreUri(Configuration conf, String uri) {
+    // Older Hive clients read only the legacy key.
+    conf.set(METASTORE_URIS, uri);
+    conf.set(LEGACY_METASTORE_URIS, uri);
+  }
+
+  private static String warehouseLocation(Configuration conf) {
+    String location = conf.get(METASTORE_WAREHOUSE);
+    return location != null ? location : conf.get(LEGACY_METASTORE_WAREHOUSE);
+  }
+
+  private static void setWarehouseLocation(Configuration conf, String location) {
+    conf.set(METASTORE_WAREHOUSE, location);
+    conf.set(LEGACY_METASTORE_WAREHOUSE, location);
+  }
+
+  private static boolean hasConfiguredWarehouse(Configuration conf) {
+    return conf.getRaw(METASTORE_WAREHOUSE) != null
+        || conf.getRaw(LEGACY_METASTORE_WAREHOUSE) != null;
+  }
+
+  static HiveConf resolvedHiveConf(Configuration conf) {
+    return resolvedHiveConf(conf, false, false);
+  }
+
+  private static HiveConf resolvedHiveConf(
+      Configuration conf, boolean hasUriOverride, boolean hasWarehouseOverride) {
+    Configuration bootstrapConf = conf;
+    String configuredUri = hasUriOverride ? null : canonicalUriForBootstrap(conf);
+    if (configuredUri != null) {
+      // HiveConf checks the legacy URI to decide whether to load embedded metastore resources.
+      bootstrapConf = new Configuration(conf);
+      setMetastoreUri(bootstrapConf, configuredUri);
+    }
+
+    HiveConf clientConf = HiveClientPool.createHiveConf(bootstrapConf);
+    // HiveConf can replace these keys with system properties during construction.
+    if (hasUriOverride) {
+      clientConf.set(LEGACY_METASTORE_URIS, conf.getRaw(LEGACY_METASTORE_URIS));
+    }
+
+    String legacyWarehouse = conf.getRaw(LEGACY_METASTORE_WAREHOUSE);
+    if (legacyWarehouse != null) {
+      clientConf.set(LEGACY_METASTORE_WAREHOUSE, legacyWarehouse);
+    }
+
+    String canonicalWarehouse = conf.getRaw(METASTORE_WAREHOUSE);
+    if (canonicalWarehouse != null) {
+      clientConf.set(METASTORE_WAREHOUSE, canonicalWarehouse);
+    }
+
+    String uri =
+        hasUriOverride ? clientConf.get(LEGACY_METASTORE_URIS, "") : metastoreUri(clientConf);
+    String warehouse =
+        hasWarehouseOverride
+            ? clientConf.get(LEGACY_METASTORE_WAREHOUSE)
+            : warehouseLocation(clientConf);
+    setMetastoreUri(clientConf, uri);
+    if (warehouse != null) {
+      setWarehouseLocation(clientConf, warehouse);
+    }
+
+    return clientConf;
+  }
+
+  private static String canonicalUriForBootstrap(Configuration conf) {
+    String uri = conf.get(METASTORE_URIS);
+    if (uri != null && !uri.contains("${")) {
+      return uri;
+    }
+
+    uri = withHiveSite(conf).get(METASTORE_URIS);
+    return uri != null && !uri.contains("${") ? uri : null;
+  }
+
+  private static Configuration withHiveSite(Configuration conf) {
+    URL hiveSite = HiveConf.getHiveSiteLocation();
+    if (hiveSite == null) {
+      return conf;
+    }
+
+    // Load the site properties without HiveConf's defaults or embedded metastore detection.
+    Configuration withHiveSite = new Configuration(conf);
+    withHiveSite.addResource(hiveSite);
+    withHiveSite.addResource(conf);
+    return withHiveSite;
   }
 
   @Override
