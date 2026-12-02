@@ -27,6 +27,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.google.api.services.bigquery.model.DatasetReference;
 import java.io.File;
@@ -219,6 +220,32 @@ public class TestBigQueryCatalog extends CatalogTests<BigQueryMetastoreCatalog> 
   @Test
   public void removePropertiesLoadsNamespaceOnce() {
     FakeBigQueryMetastoreClient fakeClient = spy(new FakeBigQueryMetastoreClient());
+    BigQueryMetastoreCatalog bigQueryCatalog = catalogWith(fakeClient);
+
+    Namespace namespace = Namespace.of("ns");
+    bigQueryCatalog.createNamespace(namespace, ImmutableMap.of("key1", "value1"));
+    clearInvocations(fakeClient);
+
+    assertThat(bigQueryCatalog.removeProperties(namespace, Set.of("key1"))).isTrue();
+
+    verify(fakeClient, times(1)).load(any(DatasetReference.class));
+  }
+
+  @Test
+  public void removeEmptyPropertiesAvoidsClientRequest() {
+    FakeBigQueryMetastoreClient fakeClient = spy(new FakeBigQueryMetastoreClient());
+    BigQueryMetastoreCatalog bigQueryCatalog = catalogWith(fakeClient);
+
+    Namespace namespace = Namespace.of("ns");
+    bigQueryCatalog.createNamespace(namespace);
+    clearInvocations(fakeClient);
+
+    assertThat(bigQueryCatalog.removeProperties(namespace, Set.of())).isFalse();
+
+    verifyNoInteractions(fakeClient);
+  }
+
+  private BigQueryMetastoreCatalog catalogWith(FakeBigQueryMetastoreClient fakeClient) {
     BigQueryMetastoreCatalog bigQueryCatalog = new BigQueryMetastoreCatalog();
     bigQueryCatalog.initialize(
         "catalog-name",
@@ -232,13 +259,6 @@ public class TestBigQueryCatalog extends CatalogTests<BigQueryMetastoreCatalog> 
         "project-id",
         "us-central1",
         fakeClient);
-
-    Namespace namespace = Namespace.of("ns");
-    bigQueryCatalog.createNamespace(namespace, ImmutableMap.of("key1", "value1"));
-    clearInvocations(fakeClient);
-
-    assertThat(bigQueryCatalog.removeProperties(namespace, Set.of("key1"))).isTrue();
-
-    verify(fakeClient, times(1)).load(any(DatasetReference.class));
+    return bigQueryCatalog;
   }
 }
