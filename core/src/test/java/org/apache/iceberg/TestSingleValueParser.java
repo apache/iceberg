@@ -41,7 +41,11 @@ public class TestSingleValueParser {
           {Types.IntegerType.get(), "1"},
           {Types.LongType.get(), "9999999"},
           {Types.FloatType.get(), "1.23"},
+          {Types.FloatType.get(), "0", "0.0"},
+          {Types.FloatType.get(), "-1", "-1.0"},
           {Types.DoubleType.get(), "123.456"},
+          {Types.DoubleType.get(), "0", "0.0"},
+          {Types.DoubleType.get(), "-1", "-1.0"},
           {Types.DateType.get(), "\"2007-12-03\""},
           {Types.TimeType.get(), "\"10:15:30\""},
           {Types.TimestampType.withoutZone(), "\"2007-12-03T10:15:30\""},
@@ -106,10 +110,13 @@ public class TestSingleValueParser {
     for (Object[] typeWithDefault : typesWithDefaults) {
       Type type = (Type) typeWithDefault[0];
       String defaultValue = (String) typeWithDefault[1];
+      String expectedDefaultValue =
+          typeWithDefault.length > 2 ? (String) typeWithDefault[2] : defaultValue;
 
       String roundTripDefaultValue = defaultValueParseAndUnParseRoundTrip(type, defaultValue);
       jsonStringEquals(
-          defaultValue.toLowerCase(Locale.ROOT), roundTripDefaultValue.toLowerCase(Locale.ROOT));
+          expectedDefaultValue.toLowerCase(Locale.ROOT),
+          roundTripDefaultValue.toLowerCase(Locale.ROOT));
     }
   }
 
