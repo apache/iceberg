@@ -2235,6 +2235,58 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  public void testRenameNestedIdentifierFields() {
+    Schema baseSchema =
+        new Schema(
+            Types.NestedField.required(
+                1,
+                "s",
+                Types.StructType.of(Types.NestedField.required(2, "id", Types.IntegerType.get()))),
+            Types.NestedField.required(3, "x", Types.IntegerType.get()));
+    Schema schemaWithNestedId = new SchemaUpdate(baseSchema, 3).setIdentifierFields("s.id").apply();
+
+    // Rename nested identifier field leaf
+    Schema renamedLeaf =
+        new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s.id", "id2").apply();
+    assertThat(renamedLeaf.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedLeaf.identifierFieldNames()).containsExactly("s.id2");
+
+    // Rename parent struct of nested identifier field
+    Schema renamedParent = new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s", "r").apply();
+    assertThat(renamedParent.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedParent.identifierFieldNames()).containsExactly("r.id");
+
+    // Rename nested identifier field to match a top-level column name
+    Schema renamedToTopLevel =
+        new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s.id", "x").apply();
+    assertThat(renamedToTopLevel.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedToTopLevel.identifierFieldNames()).containsExactly("s.x");
+
+    // Rename both parent struct and nested leaf in the same UpdateSchema
+    Schema renamedBoth =
+        new SchemaUpdate(schemaWithNestedId, 3)
+            .renameColumn("s", "r")
+            .renameColumn("s.id", "id2")
+            .apply();
+    assertThat(renamedBoth.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedBoth.identifierFieldNames()).containsExactly("r.id2");
+
+    // Case-insensitive rename and explicit setIdentifierFields + rename in same UpdateSchema
+    Schema renamedCaseInsensitive =
+        new SchemaUpdate(schemaWithNestedId, 3)
+            .caseSensitive(false)
+            .renameColumn("S.ID", "id2")
+            .apply();
+    assertThat(renamedCaseInsensitive.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedCaseInsensitive.identifierFieldNames()).containsExactly("s.id2");
+
+    Schema setAndRename =
+        new SchemaUpdate(baseSchema, 3).setIdentifierFields("s.id").renameColumn("s", "r").apply();
+    assertThat(setAndRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setAndRename.identifierFieldNames()).containsExactly("r.id");
+  }
+
+  @Test
   public void testMoveIdentifierFields() {
     Schema schemaWithIdentifierFields =
         new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID).setIdentifierFields("id").apply();
