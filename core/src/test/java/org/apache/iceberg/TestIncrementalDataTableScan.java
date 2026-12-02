@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -31,6 +32,7 @@ import org.apache.iceberg.events.Listener;
 import org.apache.iceberg.events.Listeners;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -323,5 +325,28 @@ public class TestIncrementalDataTableScan extends TestBase {
     Collections.sort(expected);
     Collections.sort(actual);
     assertThat(actual).isEqualTo(expected);
+  }
+
+  @Test
+  public void testScanReportsMetrics() throws IOException {
+    ScanPlanningAndReportingTestBase.TestMetricsReporter reporter =
+        new ScanPlanningAndReportingTestBase.TestMetricsReporter();
+
+    add(table.newAppend(), files("A")); // 1
+    add(table.newAppend(), files("B")); // 2
+
+    IncrementalAppendScan scan =
+        table.newIncrementalAppendScan().fromSnapshotExclusive(1L).metricsReporter(reporter);
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+      tasks.forEach(task -> {});
+    }
+
+    ScanReport report = reporter.lastReport();
+    assertThat(report).isNotNull();
+    assertThat(report.snapshotId()).isEqualTo(2L);
+    assertThat(report.scanMetrics().totalPlanningDuration().totalDuration())
+        .isGreaterThan(Duration.ZERO);
+    assertThat(report.scanMetrics().resultDataFiles().value()).isEqualTo(1);
+    assertThat(report.scanMetrics().scannedDataManifests().value()).isEqualTo(1);
   }
 }

@@ -85,7 +85,8 @@ class BaseIncrementalAppendScan
             .schemasById(schemas())
             .specsById(table().specs())
             .ignoreDeleted()
-            .columnsToKeepStats(columnsToKeepStats());
+            .columnsToKeepStats(columnsToKeepStats())
+            .scanMetrics(scanMetrics());
 
     if (context().ignoreResiduals()) {
       manifestGroup = manifestGroup.ignoreResiduals();
