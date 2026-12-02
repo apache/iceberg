@@ -373,7 +373,7 @@ class MetastoreLock implements HiveLock {
       throw new LockException(e, "Failed to find lock for table %s.%s", databaseName, tableName);
     }
 
-    if (response == null || response.getLocks() == null) {
+    if (response.getLocks() == null) {
       return null;
     }
 
