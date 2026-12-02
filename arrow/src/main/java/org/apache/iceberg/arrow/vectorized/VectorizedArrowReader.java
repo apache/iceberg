@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.vector.BaseVariableWidthVector;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.BitVector;
 import org.apache.arrow.vector.BitVectorHelper;
@@ -309,14 +310,14 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
           this.readType = ReadType.FIXED_WIDTH_BINARY;
         }
         this.vec = arrowField.createVector(rootAlloc);
-        vec.setInitialCapacity(batchSize * len);
+        vec.setInitialCapacity(batchSize);
         vec.allocateNew();
         this.typeWidth = len;
         break;
       case BINARY:
         this.vec = arrowField.createVector(rootAlloc);
-        // TODO: Possibly use the uncompressed page size info to set the initial capacity
-        vec.setInitialCapacity(batchSize * AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
+        ((BaseVariableWidthVector) vec)
+            .setInitialCapacity(batchSize, AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
         vec.allocateNewSafe();
         this.readType = ReadType.VARBINARY;
         this.typeWidth = UNKNOWN_WIDTH;
@@ -340,7 +341,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         int length = BigIntVector.TYPE_WIDTH;
         this.readType = ReadType.TIMESTAMP_INT96;
         this.vec = arrowField.createVector(rootAlloc);
-        vec.setInitialCapacity(batchSize * length);
+        vec.setInitialCapacity(batchSize);
         vec.allocateNew();
         this.typeWidth = length;
         break;
@@ -635,8 +636,8 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     private Optional<LogicalTypeVisitorResult> allocateVectorForEnumJsonBsonString() {
       FieldVector vector = arrowField.createVector(rootAlloc);
-      // TODO: Possibly use the uncompressed page size info to set the initial capacity
-      vector.setInitialCapacity(batchSize * AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
+      ((BaseVariableWidthVector) vector)
+          .setInitialCapacity(batchSize, AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
       vector.allocateNewSafe();
       return Optional.of(new LogicalTypeVisitorResult(vector, ReadType.VARCHAR, UNKNOWN_WIDTH));
     }
@@ -1183,7 +1184,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     private VarBinaryVector newVector(String name) {
       VarBinaryVector vector = new VarBinaryVector(name, allocator);
-      vector.setInitialCapacity(batchSize * AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
+      vector.setInitialCapacity(batchSize, AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
       vector.allocateNewSafe();
       return vector;
     }
