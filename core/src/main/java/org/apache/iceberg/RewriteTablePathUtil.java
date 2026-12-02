@@ -406,7 +406,8 @@ public class RewriteTablePathUtil {
    *
    * @param manifestFile source manifest file to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
-   * @param startSnapshotIds ids of the snapshots in the start version
+   * @param startSnapshotIds ids of the snapshots in the start version, whose entries are excluded
+   *     from the copy plan when sequence numbers are not available
    * @param outputFile output file to rewrite manifest file to
    * @param io file io
    * @param format format of the manifest file
@@ -534,7 +535,8 @@ public class RewriteTablePathUtil {
    *
    * @param manifestFile source delete manifest to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
-   * @param startSnapshotIds ids of the snapshots in the start version
+   * @param startSnapshotIds ids of the snapshots in the start version, whose entries are excluded
+   *     from the copy plan when sequence numbers are not available
    * @param outputFile output file to rewrite manifest file to
    * @param io file io
    * @param format format of the manifest file
