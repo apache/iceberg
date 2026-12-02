@@ -25,28 +25,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static scala.collection.JavaConverters.seqAsJavaListConverter;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.apache.iceberg.AppendFiles;
+import org.apache.iceberg.BaseScanTaskGroup;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.spark.ImmutableParquetBatchReadConf;
+import org.apache.iceberg.spark.ParquetBatchReadConf;
 import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.spark.source.metrics.EffectiveSplitTargetSize;
 import org.apache.iceberg.spark.source.metrics.ScanDuration;
+import org.apache.iceberg.spark.source.metrics.TaskScanDuration;
 import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
+import org.apache.spark.sql.connector.metric.CustomTaskMetric;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.execution.metric.SQLMetric;
@@ -56,6 +65,7 @@ import org.junit.jupiter.api.Test;
 import scala.collection.JavaConverters;
 
 public class TestSparkReadMetrics extends TestBaseWithCatalog {
+  private static final long INHERITED_SCAN_NANOS = TimeUnit.SECONDS.toNanos(1);
 
   @AfterEach
   public void removeTables() {
@@ -617,5 +627,73 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
             }
           });
     }
+  }
+
+  @Test
+  void batchReaderScanDurationIncludesPreviousReader() throws IOException {
+    Table table = createTableForReaderMetrics();
+    ParquetBatchReadConf conf = ImmutableParquetBatchReadConf.builder().batchSize(1).build();
+    try (BatchDataReader reader =
+        new BatchDataReader(
+            table,
+            table.io(),
+            taskGroup(table),
+            table.schema(),
+            table.schema(),
+            false,
+            conf,
+            null,
+            false)) {
+      reader.initMetricsValues(inheritedMetrics());
+      drainCheckingScanDuration(reader);
+
+      assertScanDurationIncludesInherited(reader.currentMetricsValues());
+    }
+  }
+
+  @Test
+  void rowReaderScanDurationIncludesPreviousReader() throws IOException {
+    Table table = createTableForReaderMetrics();
+    try (RowDataReader reader =
+        new RowDataReader(
+            table, table.io(), taskGroup(table), table.schema(), table.schema(), false, false)) {
+      reader.initMetricsValues(inheritedMetrics());
+      drainCheckingScanDuration(reader);
+
+      assertScanDurationIncludesInherited(reader.currentMetricsValues());
+    }
+  }
+
+  private Table createTableForReaderMetrics() {
+    sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1), (2), (3)", tableName);
+    return validationCatalog.loadTable(tableIdent);
+  }
+
+  private static ScanTaskGroup<FileScanTask> taskGroup(Table table) throws IOException {
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      return new BaseScanTaskGroup<>(Lists.newArrayList(tasks));
+    }
+  }
+
+  private static void drainCheckingScanDuration(BaseReader<?, ?> reader) throws IOException {
+    long previous = 0L;
+    while (reader.next()) {
+      long current = reader.scanDurationNanos();
+      assertThat(current).isGreaterThanOrEqualTo(previous);
+      previous = current;
+    }
+  }
+
+  // Spark passes the previous reader's metrics when a task reads several input partitions
+  private static CustomTaskMetric[] inheritedMetrics() {
+    return new CustomTaskMetric[] {new TaskScanDuration(INHERITED_SCAN_NANOS)};
+  }
+
+  private static void assertScanDurationIncludesInherited(CustomTaskMetric[] metrics) {
+    Map<String, Long> values =
+        Arrays.stream(metrics)
+            .collect(Collectors.toMap(CustomTaskMetric::name, CustomTaskMetric::value));
+    assertThat(values.get(new TaskScanDuration(0).name())).isGreaterThan(INHERITED_SCAN_NANOS);
   }
 }
