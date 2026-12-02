@@ -139,7 +139,7 @@ class RootManifestProducer {
       List<TrackedFile> dataManifests,
       List<TrackedFile> deleteManifests) {
     private static RootMetadata fromRootManifest(TableMetadata meta, Snapshot snapshot, FileIO io) {
-      ManifestFile root = RootManifestFile.from(snapshot, meta.location(), io);
+      ManifestFile root = RootManifestFile.from(snapshot, meta.location());
 
       ImmutableList.Builder<TrackedFile> rootDataFiles = ImmutableList.builder();
       ImmutableList.Builder<TrackedFile> dataManifests = ImmutableList.builder();

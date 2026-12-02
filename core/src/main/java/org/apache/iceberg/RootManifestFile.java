@@ -22,7 +22,6 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.MoreObjects;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.ByteBuffers;
@@ -32,7 +31,7 @@ import org.apache.iceberg.util.LocationUtil;
 class RootManifestFile implements ManifestFile {
   private static final int FORMAT_VERSION = 4;
 
-  static RootManifestFile from(Snapshot snapshot, String tableLocation, FileIO io) {
+  static RootManifestFile from(Snapshot snapshot, String tableLocation) {
     if (snapshot.keyId() != null) {
       throw new UnsupportedOperationException("Encrypted v4 root manifests are not supported");
     }
@@ -40,7 +39,7 @@ class RootManifestFile implements ManifestFile {
     String location = LocationUtil.resolveLocation(tableLocation, snapshot.rootManifestLocation());
     return new RootManifestFile(
         location,
-        io.newInputFile(location).getLength(),
+        snapshot.rootSizeInBytes(),
         snapshot.snapshotId(),
         snapshot.sequenceNumber(),
         TimeUnit.MILLISECONDS.toMicros(snapshot.timestampMillis()),
