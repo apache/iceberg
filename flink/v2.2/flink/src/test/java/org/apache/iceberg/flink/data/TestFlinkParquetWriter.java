@@ -140,10 +140,12 @@ public class TestFlinkParquetWriter extends DataTestBase {
     for (Types.TimestampNanoType type :
         List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
       assertThatThrownBy(() -> writeTimestampNanos(type, -9223372036855L, 224191))
-          .isInstanceOf(ArithmeticException.class);
+          .isInstanceOf(ArithmeticException.class)
+          .hasMessageContaining("overflow");
 
       assertThatThrownBy(() -> writeTimestampNanos(type, 9223372036854L, 775808))
-          .isInstanceOf(ArithmeticException.class);
+          .isInstanceOf(ArithmeticException.class)
+          .hasMessageContaining("overflow");
     }
   }
 
