@@ -49,7 +49,10 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   private final FileIO fileIO;
   private final TableReference tableReference;
 
-  /** Table loaded in doRefresh() for reuse in updateTable() to avoid redundant API call. */
+  /**
+   * Table loaded in doRefresh() for reuse in updateTable() to avoid redundant API call. It is
+   * shared by commits running on other threads, so it must not be modified once assigned.
+   */
   private volatile Table metastoreTable;
 
   BigQueryTableOperations(
@@ -64,12 +67,14 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   public void doRefresh() {
     // Must default to null.
     String metadataLocation = null;
-    this.metastoreTable = null;
     try {
-      this.metastoreTable = client.load(tableReference);
-      metadataLocation =
-          loadMetadataLocationOrThrow(metastoreTable.getExternalCatalogTableOptions());
+      // Replaced in one step: a commit running on another thread must see either the previously
+      // loaded table or this one, never a cleared field.
+      Table loadedTable = client.load(tableReference);
+      this.metastoreTable = loadedTable;
+      metadataLocation = loadMetadataLocationOrThrow(loadedTable.getExternalCatalogTableOptions());
     } catch (NoSuchTableException e) {
+      this.metastoreTable = null;
       if (currentMetadataLocation() != null) {
         // Re-throws the exception because the table must exist in this case.
         throw e;
@@ -92,7 +97,7 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
       if (base == null) {
         createTable(newMetadataLocation, metadata);
       } else {
-        updateTable(newMetadataLocation, metadata);
+        updateTable(base, newMetadataLocation, metadata);
       }
       commitStatus = BaseMetastoreOperations.CommitStatus.SUCCESS;
     } catch (CommitFailedException | CommitStateUnknownException e) {
@@ -155,24 +160,43 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   }
 
   /** Update table properties with concurrent update detection using etag. */
-  private void updateTable(String newMetadataLocation, TableMetadata metadata) {
+  private void updateTable(TableMetadata base, String newMetadataLocation, TableMetadata metadata) {
+    // Commits may run concurrently on one TableOperations (for example rewrite workers with
+    // partial progress) and each of them refreshes it, so the loaded table is read once here.
+    Table loadedTable = metastoreTable;
     Preconditions.checkState(
-        metastoreTable != null,
-        "Table %s must be loaded during refresh before commit",
-        tableName());
+        loadedTable != null, "Table %s must be loaded during refresh before commit", tableName());
 
-    if (metastoreTable.getEtag().isEmpty()) {
+    if (loadedTable.getEtag().isEmpty()) {
       throw new ValidationException(
           "Etag of legacy table %s is empty, manually update the table via the BigQuery API or"
               + " recreate and retry",
           tableName());
     }
-    ExternalCatalogTableOptions options = metastoreTable.getExternalCatalogTableOptions();
-    addConnectionIfProvided(metastoreTable, metadata.properties());
 
-    options.setParameters(buildTableParameters(newMetadataLocation, metadata));
-    client.update(tableReference, metastoreTable);
-    this.metastoreTable = null;
+    // The etag only guards this commit if it belongs to the table state that base was read from.
+    // A refresh on another thread may already have loaded a newer table and etag.
+    ExternalCatalogTableOptions loadedOptions = loadedTable.getExternalCatalogTableOptions();
+    String loadedMetadataLocation = loadMetadataLocationOrThrow(loadedOptions);
+    if (!loadedMetadataLocation.equals(base.metadataFileLocation())) {
+      throw new CommitFailedException(
+          "Cannot commit: Base metadata location '%s' is not same as the current table metadata"
+              + " location '%s' for %s",
+          base.metadataFileLocation(), loadedMetadataLocation, tableName());
+    }
+
+    // Each commit sends its own request instead of mutating the loaded table: a shallow copy of
+    // its fields with a fresh options object.
+    Table table = new Table();
+    table.putAll(loadedTable);
+    table.setExternalCatalogTableOptions(
+        new ExternalCatalogTableOptions()
+            .setStorageDescriptor(loadedOptions.getStorageDescriptor())
+            .setConnectionId(loadedOptions.getConnectionId())
+            .setParameters(buildTableParameters(newMetadataLocation, metadata)));
+    addConnectionIfProvided(table, metadata.properties());
+
+    client.update(tableReference, table);
   }
 
   // To make the table queryable from Hive, the user would likely be setting the HIVE_ENGINE_ENABLED
