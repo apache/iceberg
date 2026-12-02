@@ -112,6 +112,16 @@ public class TestSingleValueParser {
   }
 
   @Test
+  void integerFloatAndDoubleDefaults() {
+    Type floatType = Types.FloatType.get();
+    Type doubleType = Types.DoubleType.get();
+    assertThat(defaultValueParseAndUnParseRoundTrip(floatType, "0")).isEqualTo("0.0");
+    assertThat(defaultValueParseAndUnParseRoundTrip(floatType, "-1")).isEqualTo("-1.0");
+    assertThat(defaultValueParseAndUnParseRoundTrip(doubleType, "0")).isEqualTo("0.0");
+    assertThat(defaultValueParseAndUnParseRoundTrip(doubleType, "-1")).isEqualTo("-1.0");
+  }
+
+  @Test
   public void testInvalidFixed() {
     Type expectedType = Types.FixedType.ofLength(2);
     String defaultJson = "\"111ff\"";
