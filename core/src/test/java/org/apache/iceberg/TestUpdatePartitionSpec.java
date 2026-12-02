@@ -27,6 +27,7 @@ import static org.apache.iceberg.expressions.Expressions.truncate;
 import static org.apache.iceberg.expressions.Expressions.year;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
@@ -654,6 +655,55 @@ public class TestUpdatePartitionSpec extends TestBase {
       assertThat(updated.fields().get(0).name()).isEqualTo("ts_transformed");
       assertThat(updated.fields().get(0).transform()).asString().isEqualTo("day");
     }
+  }
+
+  @Test
+  public void testAddDroppedPartitionFieldWithConflictingId() {
+    assumeThat(formatVersion).isEqualTo(1);
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "p", Types.IntegerType.get()));
+    TestTables.clearTables();
+    TestTables.TestTable table =
+        create(schema, PartitionSpec.builderFor(schema).identity("p").build());
+
+    table.updateSpec().removeField("p").commit();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "2").commit();
+    table.updateSpec().addField("p").commit();
+
+    PartitionSpec spec = table.spec();
+    assertThat(spec.fields()).hasSize(2);
+    assertThat(spec.fields().stream().map(PartitionField::fieldId).distinct().count()).isEqualTo(2);
+    assertThat(spec.fields().stream().map(PartitionField::name).distinct().count()).isEqualTo(2);
+    assertThat(spec.fields())
+        .anyMatch(
+            field -> field.name().equals("p") && field.transform().toString().equals("identity"));
+  }
+
+  @Test
+  public void testAddDroppedPartitionFieldWithConflictingName() {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "p", Types.IntegerType.get()),
+            Types.NestedField.required(2, "q", Types.IntegerType.get()));
+    TestTables.clearTables();
+    TestTables.TestTable table = create(schema, PartitionSpec.unpartitioned());
+
+    table.updateSpec().addField("old_alias", ref("p")).commit();
+    table.updateSpec().removeField("old_alias").commit();
+    table.updateSpec().addField("old_alias", ref("q")).commit();
+    table.updateSpec().addField("p").commit();
+
+    PartitionSpec spec = table.spec();
+    assertThat(spec.fields()).hasSize(2);
+    assertThat(spec.fields().stream().map(PartitionField::name).distinct().count()).isEqualTo(2);
+    assertThat(spec.fields())
+        .anyMatch(
+            field -> field.name().equals("p") && field.transform().toString().equals("identity"));
   }
 
   private static int id(String name) {
