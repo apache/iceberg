@@ -152,9 +152,11 @@ public class TestDateTimeUtil {
   @Test
   public void testNanosFromMillisOverflow() {
     assertThatThrownBy(() -> DateTimeUtil.nanosFromMillis(-9223372036855L, 224191))
-        .isInstanceOf(ArithmeticException.class);
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
 
     assertThatThrownBy(() -> DateTimeUtil.nanosFromMillis(9223372036854L, 775808))
-        .isInstanceOf(ArithmeticException.class);
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
   }
 }
