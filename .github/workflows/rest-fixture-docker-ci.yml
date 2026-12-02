@@ -1,0 +1,99 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+name: "REST Fixture Docker CI"
+on:
+  push:
+    branches:
+      - 'main'
+      - '1.*'
+      - '2.*'
+    paths:
+      - '.github/workflows/rest-fixture-docker-ci.yml'
+      - 'docker/iceberg-rest-fixture/**'
+      - 'open-api/**'
+      - 'aws-bundle/LICENSE'
+      - 'azure-bundle/LICENSE'
+      - 'gcp-bundle/LICENSE'
+  pull_request:
+    paths:
+      - '.github/workflows/rest-fixture-docker-ci.yml'
+      - 'docker/iceberg-rest-fixture/**'
+      - 'open-api/**'
+      - 'aws-bundle/LICENSE'
+      - 'azure-bundle/LICENSE'
+      - 'gcp-bundle/LICENSE'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker-smoke-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - name: Stage REST fixture runtime JARs
+        run: ./gradlew :iceberg-open-api:stageRESTFixtureRuntime
+      - name: Build Docker image
+        run: docker build -t iceberg-rest-fixture:ci -f docker/iceberg-rest-fixture/Dockerfile .
+      - name: Verify LICENSE and NOTICE files in image
+        run: |
+          docker run --rm --entrypoint sh iceberg-rest-fixture:ci -c '
+            set -eu
+            test -s /usr/lib/iceberg-rest/LICENSE
+            test -s /usr/lib/iceberg-rest/NOTICE
+            test -s /usr/lib/iceberg-rest/licenses/iceberg-aws-bundle/LICENSE
+            test -s /usr/lib/iceberg-rest/licenses/iceberg-azure-bundle/LICENSE
+            test -s /usr/lib/iceberg-rest/licenses/iceberg-gcp-bundle/LICENSE
+          '
+      - name: Smoke test container startup and healthcheck
+        run: |
+          set -euo pipefail
+          cid=$(docker run -d -p 8181:8181 iceberg-rest-fixture:ci)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$cid")
+            if [ "$status" = "healthy" ]; then
+              break
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              docker logs "$cid"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          [ "$(docker inspect -f '{{.State.Health.Status}}' "$cid")" = "healthy" ]
+          curl -fsS http://127.0.0.1:8181/v1/config >/dev/null
+          docker stop -t 10 "$cid"
