@@ -17,15 +17,13 @@
 # under the License.
 #
 
-FROM azul/zulu-openjdk:17-jre-headless
+FROM eclipse-temurin:21-jre-noble
 
 # Set up the user and group
 RUN  set -xeu && \
+     userdel -r ubuntu && \
      groupadd iceberg --gid 1000 && \
-     useradd iceberg --uid 1000 --gid 1000 --create-home && \
-     apt-get update && \
-     apt-get install -y --no-install-recommends curl && \
-     rm -rf /var/lib/apt/lists/*
+     useradd iceberg --uid 1000 --gid 1000 --create-home
 
 # Working directory for the application
 WORKDIR /usr/lib/iceberg-rest
@@ -46,13 +44,13 @@ ENV CATALOG_URI=jdbc:sqlite:/tmp/iceberg_catalog.db?journal_mode=WAL
 ENV CATALOG_JDBC_USER=user
 ENV CATALOG_JDBC_PASSWORD=password
 ENV CATALOG_JDBC_STRICT__MODE=true
-ENV REST_PORT=8181
+ENV CATALOG_REST_PORT=8181
 
 # Healthcheck for the iceberg rest service
 HEALTHCHECK --retries=10 --interval=1s \
-  CMD curl --fail http://localhost:$REST_PORT/v1/config || exit 1
+  CMD curl -fsS -o /dev/null "http://localhost:${CATALOG_REST_PORT}/v1/config" || exit 1
 
-EXPOSE $REST_PORT
+EXPOSE $CATALOG_REST_PORT
 USER iceberg:iceberg
 ENV LANG=en_US.UTF-8
 CMD ["sh", "/usr/lib/iceberg-rest/entrypoint.sh"]
