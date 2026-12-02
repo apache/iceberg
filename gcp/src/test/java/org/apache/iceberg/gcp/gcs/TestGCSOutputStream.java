@@ -121,4 +121,45 @@ public class TestGCSOutputStream {
   private BlobId randomBlobId() {
     return BlobId.fromGsUtilUri(String.format("gs://%s/data/%s.dat", BUCKET, UUID.randomUUID()));
   }
+
+  @Test
+  public void testWriteWithObjectContexts() {
+    GCPProperties contextProperties =
+        new GCPProperties(
+            ImmutableMap.of(
+                "gcs.write.object-context.env", "prod",
+                "gcs.write.object-context.team", "data"));
+    Storage spyStorage = spy(storage);
+    BlobId blobId = randomBlobId();
+
+    writeAndVerify(spyStorage, blobId, randomData(1024), true, contextProperties);
+
+    ArgumentCaptor<BlobInfo> infoCaptor = ArgumentCaptor.forClass(BlobInfo.class);
+    verify(spyStorage).writer(infoCaptor.capture());
+
+    BlobInfo info = infoCaptor.getValue();
+    assertThat(info.getContexts()).isNotNull();
+    assertThat(info.getContexts().getCustom())
+        .containsOnlyKeys("env", "team")
+        .allSatisfy(
+            (key, payload) -> {
+              if (key.equals("env")) {
+                assertThat(payload.getValue()).isEqualTo("prod");
+              } else {
+                assertThat(payload.getValue()).isEqualTo("data");
+              }
+            });
+  }
+
+  @Test
+  public void testWriteWithoutObjectContexts() {
+    Storage spyStorage = spy(storage);
+    BlobId blobId = randomBlobId();
+
+    writeAndVerify(spyStorage, blobId, randomData(1024), true, properties);
+
+    ArgumentCaptor<BlobInfo> infoCaptor = ArgumentCaptor.forClass(BlobInfo.class);
+    verify(spyStorage).writer(infoCaptor.capture());
+    assertThat(infoCaptor.getValue().getContexts()).isNull();
+  }
 }
