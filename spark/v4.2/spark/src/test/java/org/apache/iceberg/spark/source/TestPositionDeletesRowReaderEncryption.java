@@ -33,9 +33,6 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.ScanTask;
@@ -55,11 +52,14 @@ import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 class TestPositionDeletesRowReaderEncryption {
   private static final Schema SCHEMA =
       new Schema(
@@ -73,8 +73,7 @@ class TestPositionDeletesRowReaderEncryption {
 
   private Table table;
 
-  @Parameters(name = "formatVersion = {0}")
-  private static List<Integer> parameters() {
+  static List<Integer> parameters() {
     return List.of(2, 3);
   }
 
@@ -96,7 +95,7 @@ class TestPositionDeletesRowReaderEncryption {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   void readEncryptedPositionDeletes() throws Exception {
     DataFile dataFile =
         FileHelpers.writeDataFile(

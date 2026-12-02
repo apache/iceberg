@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.util.List;
 import org.apache.arrow.vector.util.Text;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.EncryptedTableReadTestBase;
@@ -30,11 +29,10 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 class TestArrowReaderEncryption extends EncryptedTableReadTestBase {
 
-  @Parameters(name = "format = {0}, formatVersion = {1}")
   protected static List<Object[]> parameters() {
     return List.of(new Object[] {FileFormat.PARQUET, 2}, new Object[] {FileFormat.PARQUET, 3});
   }
@@ -45,7 +43,7 @@ class TestArrowReaderEncryption extends EncryptedTableReadTestBase {
   }
 
   @Override
-  @TestTemplate
+  @Test
   @Disabled("ArrowReader fails to read non-encrypted files from an encrypted table")
   protected void readMixedPlaintextAndEncryptedDataFiles() {}
 

@@ -40,7 +40,7 @@ import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeSet;
 import org.apache.spark.sql.types.StructType;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 class TestChangelogRowReaderEncryption extends EncryptedTableReadTestBase {
 
@@ -55,7 +55,7 @@ class TestChangelogRowReaderEncryption extends EncryptedTableReadTestBase {
         encryptedTable, encryptedTable.newIncrementalChangelogScan(), encryptedTable.schema());
   }
 
-  @TestTemplate
+  @Test
   void readDeletedEncryptedDataFile() throws IOException {
     Record first = record(1L, "a");
     Record second = record(2L, "b");
