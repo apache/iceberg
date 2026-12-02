@@ -34,6 +34,7 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.hadoop.Util;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.metrics.MetricsReporter;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -72,8 +73,14 @@ public class FlinkSplitPlanner {
   /** This returns splits for the FLIP-27 source */
   public static List<IcebergSourceSplit> planIcebergSourceSplits(
       Table table, ScanContext context, ExecutorService workerPool) {
+    return planIcebergSourceSplits(table, context, workerPool, null);
+  }
+
+  /** This returns splits for the FLIP-27 source, reporting scan metrics to the given reporter */
+  public static List<IcebergSourceSplit> planIcebergSourceSplits(
+      Table table, ScanContext context, ExecutorService workerPool, MetricsReporter reporter) {
     try (CloseableIterable<CombinedScanTask> tasksIterable =
-        planTasks(table, context, workerPool)) {
+        planTasks(table, context, workerPool, reporter)) {
       return Lists.newArrayList(
           CloseableIterable.transform(tasksIterable, IcebergSourceSplit::fromCombinedScanTask));
     } catch (IOException e) {
@@ -83,6 +90,11 @@ public class FlinkSplitPlanner {
 
   static CloseableIterable<CombinedScanTask> planTasks(
       Table table, ScanContext context, ExecutorService workerPool) {
+    return planTasks(table, context, workerPool, null);
+  }
+
+  static CloseableIterable<CombinedScanTask> planTasks(
+      Table table, ScanContext context, ExecutorService workerPool, MetricsReporter reporter) {
     ScanMode scanMode = checkScanMode(context);
     if (scanMode == ScanMode.INCREMENTAL_APPEND_SCAN) {
       IncrementalAppendScan scan = table.newIncrementalAppendScan();
@@ -116,6 +128,10 @@ public class FlinkSplitPlanner {
         scan = scan.toSnapshot(context.endSnapshotId());
       }
 
+      if (reporter != null) {
+        scan = scan.metricsReporter(reporter);
+      }
+
       return scan.planTasks();
     } else {
       TableScan scan = table.newScan();
@@ -131,6 +147,10 @@ public class FlinkSplitPlanner {
 
       if (context.asOfTimestamp() != null) {
         scan = scan.asOfTime(context.asOfTimestamp());
+      }
+
+      if (reporter != null) {
+        scan = scan.metricsReporter(reporter);
       }
 
       return scan.planTasks();
