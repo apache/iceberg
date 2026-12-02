@@ -54,12 +54,31 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
       Types.NestedField baseField = baseSchema.findField(fullName);
       // a file derives its nested field IDs from its own ID, so reusing a base ID is only safe when
       // the base field was already a file and had reserved that block
-      if (baseField != null && (!type.isFileType() || baseField.type().isFileType())) {
+      if (baseField != null
+          && (!type.isFileType() || baseField.type().isFileType())
+          && canReuseId(baseField.type(), type)) {
         return baseField.fieldId();
       }
     }
 
     return nextId.get(type);
+  }
+
+  private static boolean canReuseId(Type baseType, Type type) {
+    if (baseType.equals(type)) {
+      return true;
+    }
+
+    if (type.isFileType()) {
+      return baseType.isFileType();
+    }
+
+    if (baseType.isPrimitiveType() && type.isPrimitiveType()) {
+      return TypeUtil.isPromotionAllowed(baseType, type.asPrimitiveType());
+    }
+
+    return baseType.typeId() == type.typeId()
+        && (type.isStructType() || type.isListType() || type.isMapType());
   }
 
   private String name(int id) {
