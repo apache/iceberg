@@ -32,7 +32,7 @@ import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.functions.UnboundFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFunctionCatalog extends TestBaseWithCatalog {
   private static final String[] EMPTY_NAMESPACE = new String[] {};
@@ -53,7 +53,7 @@ public class TestFunctionCatalog extends TestBaseWithCatalog {
     sql("DROP NAMESPACE IF EXISTS %s", catalogName + ".default");
   }
 
-  @TestTemplate
+  @Test
   public void testListFunctionsViaCatalog() throws NoSuchNamespaceException {
     assertThat(asFunctionCatalog.listFunctions(EMPTY_NAMESPACE))
         .anyMatch(func -> "iceberg_version".equals(func.name()));
@@ -70,7 +70,7 @@ public class TestFunctionCatalog extends TestBaseWithCatalog {
         .hasMessageStartingWith("[SCHEMA_NOT_FOUND] The schema `db` cannot be found.");
   }
 
-  @TestTemplate
+  @Test
   public void testLoadFunctions() throws NoSuchFunctionException {
     for (String[] namespace : ImmutableList.of(EMPTY_NAMESPACE, SYSTEM_NAMESPACE)) {
       Identifier identifier = Identifier.of(namespace, "iceberg_version");
@@ -103,7 +103,7 @@ public class TestFunctionCatalog extends TestBaseWithCatalog {
             "[UNRESOLVED_ROUTINE] Cannot resolve routine `undefined_function` on search path");
   }
 
-  @TestTemplate
+  @Test
   public void testCallingFunctionInSQLEndToEnd() {
     String buildVersion = IcebergBuild.version();
 

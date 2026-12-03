@@ -23,9 +23,6 @@ import static org.apache.spark.sql.functions.lit;
 import static org.apache.spark.sql.functions.when;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -35,16 +32,17 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, sourceName = {3}")
 public class TestCreateTableAsSelect extends CatalogTestBase {
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String sourceName;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, sourceName = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -82,7 +80,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedCTAS() {
     sql("CREATE TABLE %s USING iceberg AS SELECT * FROM %s", tableName, sourceName);
 
@@ -103,7 +101,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedCTAS() {
     sql(
         "CREATE TABLE %s USING iceberg PARTITIONED BY (id) AS SELECT * FROM %s ORDER BY id",
@@ -128,7 +126,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCTASWriteDistributionModeRespected() {
     sql(
         "CREATE TABLE %s USING iceberg PARTITIONED BY (bucket(2, id)) AS SELECT * FROM %s",
@@ -153,7 +151,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRTAS() {
     sql(
         "CREATE TABLE %s USING iceberg TBLPROPERTIES ('prop1'='val1', 'prop2'='val2')"
@@ -203,7 +201,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         .containsEntry("prop3", "val3");
   }
 
-  @TestTemplate
+  @Test
   public void testRTASWithWapBranch() {
     sql(
         "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
@@ -246,7 +244,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT id FROM %s.branch_audit ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRTASWithWapId() {
     sql(
         "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
@@ -281,7 +279,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT id FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateRTAS() {
     sql(
         "CREATE OR REPLACE TABLE %s USING iceberg PARTITIONED BY (part) AS "
@@ -334,7 +332,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     assertThat(rtasTable.snapshots()).as("Table should have expected snapshots").hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Create() throws Exception {
     spark.table(sourceName).writeTo(tableName).using("iceberg").create();
 
@@ -355,7 +353,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Replace() throws Exception {
     spark.table(sourceName).writeTo(tableName).using("iceberg").create();
 
@@ -404,7 +402,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     assertThat(rtasTable.snapshots()).as("Table should have expected snapshots").hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2CreateOrReplace() {
     spark
         .table(sourceName)
@@ -470,7 +468,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     assertThat(rtasTable.snapshots()).as("Table should have expected snapshots").hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateRTASWithPartitionSpecChanging() {
     sql(
         "CREATE OR REPLACE TABLE %s USING iceberg PARTITIONED BY (part) AS "

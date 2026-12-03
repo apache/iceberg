@@ -26,10 +26,8 @@ import java.util.Map;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestLocationProvider extends TestBase {
 
   // publicly visible for testing to be dynamically loaded
@@ -90,7 +88,7 @@ public class TestLocationProvider extends TestBase {
     // Default no-arg constructor is present, but does not impelemnt interface LocationProvider
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultLocationProvider() {
     this.table.updateProperties().commit();
 
@@ -99,7 +97,7 @@ public class TestLocationProvider extends TestBase {
         .isEqualTo(String.format("%s/data/%s", this.table.location(), "my_file"));
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultLocationProviderWithCustomDataLocation() {
     this.table.updateProperties().set(TableProperties.WRITE_DATA_LOCATION, "new_location").commit();
 
@@ -108,7 +106,7 @@ public class TestLocationProvider extends TestBase {
         .isEqualTo("new_location/my_file");
   }
 
-  @TestTemplate
+  @Test
   public void testNoArgDynamicallyLoadedLocationProvider() {
     String invalidImpl =
         String.format(
@@ -124,7 +122,7 @@ public class TestLocationProvider extends TestBase {
         .isEqualTo("test_no_arg_provider/my_file");
   }
 
-  @TestTemplate
+  @Test
   public void testTwoArgDynamicallyLoadedLocationProvider() {
     this.table
         .updateProperties()
@@ -144,7 +142,7 @@ public class TestLocationProvider extends TestBase {
         .isEqualTo(String.format("%s/test_custom_provider/%s", this.table.location(), "my_file"));
   }
 
-  @TestTemplate
+  @Test
   public void testDynamicallyLoadedLocationProviderNotFound() {
     String nonExistentImpl =
         String.format(
@@ -168,7 +166,7 @@ public class TestLocationProvider extends TestBase {
                 + "taking in the string base table location and its property string map.");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidNoInterfaceDynamicallyLoadedLocationProvider() {
     String invalidImpl =
         String.format(
@@ -187,7 +185,7 @@ public class TestLocationProvider extends TestBase {
             LocationProvider.class);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidArgTypesDynamicallyLoadedLocationProvider() {
     String invalidImpl =
         String.format(
@@ -207,7 +205,7 @@ public class TestLocationProvider extends TestBase {
                 invalidImpl, LocationProvider.class));
   }
 
-  @TestTemplate
+  @Test
   public void testObjectStorageLocationProviderThrowOnDeprecatedProperties() {
     String objectPath = "s3://random/object/location";
     table
@@ -233,7 +231,7 @@ public class TestLocationProvider extends TestBase {
             "Property 'write.object-storage.path' has been deprecated and will be removed in 2.0.0, use 'write.data.path' instead.");
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultStorageLocationProviderThrowOnDeprecatedProperties() {
     String folderPath = "s3://random/folder/location";
     table
@@ -248,7 +246,7 @@ public class TestLocationProvider extends TestBase {
             "Property 'write.folder-storage.path' has been deprecated and will be removed in 2.0.0, use 'write.data.path' instead.");
   }
 
-  @TestTemplate
+  @Test
   public void testObjectStorageWithinTableLocation() {
     table.updateProperties().set(TableProperties.OBJECT_STORE_ENABLED, "true").commit();
 
@@ -263,7 +261,7 @@ public class TestLocationProvider extends TestBase {
     assertThat(parts).element(6).asString().isEqualTo("test.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testEncodedFieldNameInPartitionPath() {
     // Update the table to use a string field for partitioning with special characters in the name
     table.updateProperties().set(TableProperties.OBJECT_STORE_ENABLED, "true").commit();
@@ -281,7 +279,7 @@ public class TestLocationProvider extends TestBase {
     assertThat(partitionString).isEqualTo("data%231=val%231");
   }
 
-  @TestTemplate
+  @Test
   public void testExcludePartitionInPath() {
     // Update the table to use a string field for partitioning with special characters in the name
     table.updateProperties().set(TableProperties.OBJECT_STORE_ENABLED, "true").commit();
@@ -299,7 +297,7 @@ public class TestLocationProvider extends TestBase {
     assertThat(fileLocation).endsWith("/data/0110/1010/0011/11101000-test.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testHashInjection() {
     table.updateProperties().set(TableProperties.OBJECT_STORE_ENABLED, "true").commit();
     assertThat(table.locationProvider().newDataLocation("a"))

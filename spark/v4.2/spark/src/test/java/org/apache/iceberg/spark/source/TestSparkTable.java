@@ -24,7 +24,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.CatalogTestBase;
@@ -46,10 +45,8 @@ import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.types.VariantType$;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkTable extends CatalogTestBase {
 
   @BeforeEach
@@ -64,7 +61,7 @@ public class TestSparkTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSupportedSchemaEvolutionChanges() {
     SparkTable table = loadSparkTable();
 
@@ -108,7 +105,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   void addColumnsRespectFormatVersion() {
     List<DataType> types =
         Arrays.asList(
@@ -135,7 +132,7 @@ public class TestSparkTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void variantTypeUpdatesAreNotSupported() {
     for (int formatVersion : new int[] {2, 3}) {
       sql(
@@ -152,7 +149,7 @@ public class TestSparkTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void identifierColumnCannotBecomeNullable() {
     SparkTable table = loadSparkTable();
     table.table().updateSchema().allowIncompatibleChanges().setIdentifierFields("id").commit();
@@ -165,7 +162,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   void identifierStructCannotBecomeNullable() {
     SparkTable table = loadSparkTable();
     table
@@ -186,7 +183,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   void missingColumnCannotBecomeNullable() {
     SparkTable table = loadSparkTable();
 
@@ -197,7 +194,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   void collectionElementsCannotBeDeleted() {
     sql("ALTER TABLE %s ADD COLUMN items array<struct<x: int, y: int>>", tableName);
     sql("ALTER TABLE %s ADD COLUMN m map<int, string>", tableName);
@@ -219,7 +216,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testMapKeySchemaEvolutionChanges() {
     sql("ALTER TABLE %s ADD COLUMN m map<int, string>", tableName);
     sql("ALTER TABLE %s ADD COLUMN value_map map<int, int>", tableName);
@@ -263,7 +260,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   void typeUpdatesMustRoundTripToSparkType() {
     sql("ALTER TABLE %s ADD COLUMN int_col int", tableName);
     SparkTable table = loadSparkTable();
@@ -285,7 +282,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   void schemaEvolutionWithAcceptAnySchema() {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s' = 'true')",
@@ -299,7 +296,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(table.supportsColumnChange(change)).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testTableEquality() {
     SparkTable table1 = loadSparkTable();
     SparkTable table2 = loadSparkTable();
@@ -309,7 +306,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(table1).as("Tables must be equivalent").isEqualTo(table2);
   }
 
-  @TestTemplate
+  @Test
   public void testNoIdentifierFieldsRelyByDefault() {
     SparkTable sparkTable = loadSparkTable();
     assertThat(primaryKeys(sparkTable)).isEmpty();
@@ -322,7 +319,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaTableProperty() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable
@@ -358,7 +355,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaSessionConf() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable.table().updateSchema().allowIncompatibleChanges().setIdentifierFields("id").commit();

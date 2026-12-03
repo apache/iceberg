@@ -41,7 +41,6 @@ import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.MetadataTableType;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
@@ -66,7 +65,7 @@ import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.apache.spark.SparkException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.mockito.internal.util.collections.Iterables;
 
 public class TestTableEncryption extends CatalogTestBase {
@@ -77,7 +76,6 @@ public class TestTableEncryption extends CatalogTestBase {
     return newProps;
   }
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -113,7 +111,7 @@ public class TestTableEncryption extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSelect() {
     List<Object[]> expected =
         ImmutableList.of(row(1L, "a", 1.0F), row(2L, "b", 2.0F), row(3L, "c", Float.NaN));
@@ -121,7 +119,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertEquals("Should return all expected rows", expected, sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRejectsRewriteTablePath() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -145,7 +143,7 @@ public class TestTableEncryption extends CatalogTestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testRefresh() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -158,7 +156,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).isNotEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendTransaction() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -175,7 +173,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
   }
 
-  @TestTemplate
+  @Test
   void transactionCanReadAfterTableRefresh() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -197,7 +195,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
   }
 
-  @TestTemplate
+  @Test
   void transactionCanReadAfterMetadataCommits() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -224,7 +222,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentAppendTransactions() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -245,7 +243,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 2);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentReplaceTransactions() {
     validationCatalog.initialize(catalogName, catalogConfig);
 
@@ -279,7 +277,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(afterSecondReplace)).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAndDelete() {
     sql("INSERT INTO %s VALUES (4, 'd', 4.0), (5, 'e', 5.0), (6, 'f', float('NaN'))", tableName);
 
@@ -307,7 +305,7 @@ public class TestTableEncryption extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataTamperproofing() throws IOException {
     assumeThat(validationCatalog)
         .as("RESTCatalog does not store metadata file hashes")
@@ -334,7 +332,7 @@ public class TestTableEncryption extends CatalogTestBase {
                 metadataFile));
   }
 
-  @TestTemplate
+  @Test
   public void testKeyDelete() {
     assertThatThrownBy(
             () -> sql("ALTER TABLE %s UNSET TBLPROPERTIES (`encryption.key-id`)", tableName))
@@ -343,7 +341,7 @@ public class TestTableEncryption extends CatalogTestBase {
             "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot remove key ID from an encrypted table SQLSTATE: 0A000");
   }
 
-  @TestTemplate
+  @Test
   public void testKeyAlter() {
     assertThatThrownBy(
             () -> sql("ALTER TABLE %s SET TBLPROPERTIES ('encryption.key-id'='abcd')", tableName))
@@ -352,7 +350,7 @@ public class TestTableEncryption extends CatalogTestBase {
             "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot modify key ID of an encrypted table SQLSTATE: 0A000");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceKeyChange() {
     // Replacing a table with a different encryption key is disallowed
     assertThatThrownBy(
@@ -364,7 +362,7 @@ public class TestTableEncryption extends CatalogTestBase {
         .hasMessage("Cannot modify key ID of an encrypted table");
   }
 
-  @TestTemplate
+  @Test
   public void testDirectDataFileRead() {
     List<Object[]> dataFileTable =
         sql("SELECT file_path FROM %s.%s", tableName, MetadataTableType.ALL_DATA_FILES);
@@ -392,7 +390,7 @@ public class TestTableEncryption extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestEncryption() throws IOException {
     List<Object[]> manifestFileTable =
         sql("SELECT path FROM %s.%s", tableName, MetadataTableType.MANIFESTS);
@@ -437,7 +435,7 @@ public class TestTableEncryption extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void rewriteManifestsOnEncryptedTables() throws IOException {
     // append a second time, so that there is more than one manifest to rewrite
     sql("INSERT INTO %s VALUES (4, 'd', 4.0), (5, 'e', 5.0), (6, 'f', float('NaN'))", tableName);
@@ -474,7 +472,7 @@ public class TestTableEncryption extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDropTableWithPurge() {
     List<Object[]> dataFileTable =
         sql("SELECT file_path FROM %s.%s", tableName, MetadataTableType.ALL_DATA_FILES);

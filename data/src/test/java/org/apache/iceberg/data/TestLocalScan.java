@@ -47,9 +47,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -71,11 +68,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public class TestLocalScan {
   private static final Schema SCHEMA =
       new Schema(
@@ -84,7 +84,6 @@ public class TestLocalScan {
   private static final Configuration CONF = new Configuration();
   private static final Tables TABLES = new HadoopTables(CONF);
 
-  @Parameters(name = "fileFormat = {0}")
   public static List<Object> parameters() {
     return Arrays.asList(FileFormat.PARQUET, FileFormat.ORC, FileFormat.AVRO);
   }
@@ -226,7 +225,7 @@ public class TestLocalScan {
     sharedTable.newAppend().appendFile(file1).appendFile(file2).appendFile(file3).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testRandomData() throws IOException {
     List<Record> expected = RandomGenericData.generate(SCHEMA, 1000, 435691832918L);
 
@@ -278,7 +277,7 @@ public class TestLocalScan {
     assertThat(records).as("Random record set should match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testFullScan() {
     Iterable<Record> results = IcebergGenerics.read(sharedTable).build();
 
@@ -292,7 +291,7 @@ public class TestLocalScan {
     assertThat(records).as("Random record set should match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testScanMetricsReporter() throws IOException {
     InMemoryMetricsReporter reporter = new InMemoryMetricsReporter();
 
@@ -308,7 +307,7 @@ public class TestLocalScan {
     assertThat(scanReport.scanMetrics().resultDataFiles().value()).isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testFilter() {
     Iterable<Record> result = IcebergGenerics.read(sharedTable).where(lessThan("id", 3)).build();
 
@@ -330,7 +329,7 @@ public class TestLocalScan {
             Sets.newHashSet(filter(file1FirstSnapshotRecords, r -> (Long) r.getField("id") <= 1)));
   }
 
-  @TestTemplate
+  @Test
   public void testProject() {
     verifyProjectIdColumn(IcebergGenerics.read(sharedTable).select("id").build());
     verifyProjectIdColumn(IcebergGenerics.read(sharedTable).select("iD").caseInsensitive().build());
@@ -354,7 +353,7 @@ public class TestLocalScan {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testProjectWithSchema() {
     // Test with table schema
     Iterable<Record> results = IcebergGenerics.read(sharedTable).project(SCHEMA).build();
@@ -402,7 +401,7 @@ public class TestLocalScan {
     assertThat(iterator).isExhausted();
   }
 
-  @TestTemplate
+  @Test
   public void testProjectWithMissingFilterColumn() {
     Iterable<Record> results =
         IcebergGenerics.read(sharedTable)
@@ -429,7 +428,7 @@ public class TestLocalScan {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testUseSnapshot() throws IOException {
     overwriteExistingData();
     Iterable<Record> results =
@@ -449,7 +448,7 @@ public class TestLocalScan {
     assertThat(Iterables.get(records, 0).getField("data")).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAsOfTime() throws IOException {
     overwriteExistingData();
     Iterable<Record> results =
@@ -469,7 +468,7 @@ public class TestLocalScan {
     assertThat(Iterables.get(records, 0).getField("data")).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendsBetween() throws IOException {
     appendData();
     Iterable<Record> results =
@@ -491,7 +490,7 @@ public class TestLocalScan {
     assertThat(Iterables.get(records, 0).getField("data")).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendsAfter() throws IOException {
     appendData();
     Iterable<Record> results =
@@ -514,7 +513,7 @@ public class TestLocalScan {
     assertThat(Iterables.get(records, 0).getField("data")).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testUnknownSnapshotId() {
     Long minSnapshotId =
         sharedTable.history().stream().map(h -> h.snapshotId()).min(Long::compareTo).get();
@@ -526,7 +525,7 @@ public class TestLocalScan {
         .hasMessage("Cannot find snapshot with ID " + (minSnapshotId - 1));
   }
 
-  @TestTemplate
+  @Test
   public void testAsOfTimeOlderThanFirstSnapshot() {
     IcebergGenerics.ScanBuilder scanBuilder = IcebergGenerics.read(sharedTable);
     long timestamp = sharedTable.history().get(0).timestampMillis() - 1;
@@ -561,7 +560,7 @@ public class TestLocalScan {
     return writer.toDataFile();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterWithDateAndTimestamp() throws IOException {
     // TODO: Add multiple timestamp tests - there's an issue with ORC caching TZ in ThreadLocal, so
     // it's not possible

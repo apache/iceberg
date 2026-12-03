@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
@@ -44,11 +45,16 @@ class TestRepairTableActionEncryption extends CatalogTestBase {
 
   private static final int FORMAT_VERSION = 3;
 
-  TestRepairTableActionEncryption() {
-    this.catalogName = SparkCatalogConfig.HIVE.catalogName();
-    this.implementation = SparkCatalogConfig.HIVE.implementation();
-    this.catalogConfig = Maps.newHashMap(SparkCatalogConfig.HIVE.properties());
+  protected static Object[][] parameters() {
+    Map<String, String> catalogConfig = Maps.newHashMap(SparkCatalogConfig.HIVE.properties());
     catalogConfig.put(CatalogProperties.ENCRYPTION_KMS_IMPL, UnitestKMS.class.getCanonicalName());
+    return new Object[][] {
+      {
+        SparkCatalogConfig.HIVE.catalogName(),
+        SparkCatalogConfig.HIVE.implementation(),
+        catalogConfig
+      }
+    };
   }
 
   @AfterEach

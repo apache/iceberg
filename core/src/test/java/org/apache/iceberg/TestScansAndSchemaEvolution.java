@@ -41,11 +41,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestScansAndSchemaEvolution {
   private static final Schema SCHEMA =
       new Schema(
@@ -56,7 +59,6 @@ public class TestScansAndSchemaEvolution {
   private static final PartitionSpec SPEC =
       PartitionSpec.builderFor(SCHEMA).identity("part").build();
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return V3_AND_BELOW;
   }
@@ -97,7 +99,7 @@ public class TestScansAndSchemaEvolution {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionSourceRename() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -134,7 +136,7 @@ public class TestScansAndSchemaEvolution {
     assertThat(tasks).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionSourceAdd() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -173,7 +175,7 @@ public class TestScansAndSchemaEvolution {
     assertThat(tasks).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionSourceDrop() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -218,7 +220,7 @@ public class TestScansAndSchemaEvolution {
                 .collect(Collectors.toList()));
   }
 
-  @TestTemplate
+  @Test
   public void testColumnAdd() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -249,7 +251,7 @@ public class TestScansAndSchemaEvolution {
     assertThat(tasks).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnRename() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -290,7 +292,7 @@ public class TestScansAndSchemaEvolution {
     assertThat(tasks).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnDrop() throws IOException {
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
 
@@ -317,7 +319,7 @@ public class TestScansAndSchemaEvolution {
     assertThat(tasks).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnWithDefaultValueAndQuery() throws IOException {
     assumeThat(V3_AND_ABOVE).as("Default values require v3+").contains(formatVersion);
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);
@@ -380,7 +382,7 @@ public class TestScansAndSchemaEvolution {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnWithDefaultValueAndPartitionTransform() throws IOException {
     assumeThat(V3_AND_ABOVE).as("Default values require v3+").contains(formatVersion);
     Table table = TestTables.create(temp, "test", SCHEMA, SPEC, formatVersion);

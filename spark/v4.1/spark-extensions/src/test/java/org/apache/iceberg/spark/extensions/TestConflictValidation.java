@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.apache.iceberg.IsolationLevel;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -33,10 +32,8 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestConflictValidation extends ExtensionsTestBase {
 
   @BeforeEach
@@ -56,7 +53,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterSerializableIsolation() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -88,7 +85,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterSerializableIsolation2() throws Exception {
     List<SimpleRecord> records =
         Lists.newArrayList(new SimpleRecord(1, "a"), new SimpleRecord(1, "b"));
@@ -125,7 +122,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterSerializableIsolation3() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -159,7 +156,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterNoSnapshotIdValidation() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
 
@@ -190,7 +187,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterSnapshotIsolation() throws Exception {
     List<SimpleRecord> records =
         Lists.newArrayList(new SimpleRecord(1, "a"), new SimpleRecord(1, "b"));
@@ -227,7 +224,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFilterSnapshotIsolation2() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -244,7 +241,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwrite(functions.col("id").equalTo(1));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwritePartitionSerializableIsolation() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     final long snapshotId = table.currentSnapshot().snapshotId();
@@ -276,7 +273,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwritePartitions();
   }
 
-  @TestTemplate
+  @Test
   public void testOverwritePartitionSnapshotIsolation() throws Exception {
     List<SimpleRecord> records =
         Lists.newArrayList(new SimpleRecord(1, "a"), new SimpleRecord(1, "b"));
@@ -311,7 +308,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwritePartitions();
   }
 
-  @TestTemplate
+  @Test
   public void testOverwritePartitionSnapshotIsolation2() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     final long snapshotId = table.currentSnapshot().snapshotId();
@@ -345,7 +342,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwritePartitions();
   }
 
-  @TestTemplate
+  @Test
   public void testOverwritePartitionSnapshotIsolation3() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
     final long snapshotId = table.currentSnapshot().snapshotId();
@@ -362,7 +359,7 @@ public class TestConflictValidation extends ExtensionsTestBase {
         .overwritePartitions();
   }
 
-  @TestTemplate
+  @Test
   public void testOverwritePartitionNoSnapshotIdValidation() throws Exception {
     Table table = validationCatalog.loadTable(tableIdent);
 
