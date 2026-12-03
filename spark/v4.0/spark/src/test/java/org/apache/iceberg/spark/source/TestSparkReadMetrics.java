@@ -436,11 +436,14 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
     spark.range(10000).coalesce(1).writeTo(tableName).append();
     spark.range(10001, 20000).coalesce(1).writeTo(tableName).append();
 
-    Dataset<Row> df = spark.sql(String.format("SELECT * FROM %s", tableName));
+    // a tiny split size keeps the two files from being combined into one task
+    Dataset<Row> df =
+        spark.read().format("iceberg").option(SparkReadOptions.SPLIT_SIZE, "1").load(tableName);
     assertThat(df.collectAsList()).hasSize(19999);
 
     List<SparkPlan> sparkPlans =
         seqAsJavaListConverter(df.queryExecution().executedPlan().collectLeaves()).asJava();
+    assertThat(((BatchScanExec) sparkPlans.get(0)).inputRDD().getNumPartitions()).isEqualTo(2);
     Map<String, SQLMetric> metricsMap =
         JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
 
