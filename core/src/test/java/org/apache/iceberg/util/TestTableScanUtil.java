@@ -31,6 +31,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.FileScanTask;
@@ -54,7 +55,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 public class TestTableScanUtil {
@@ -135,12 +136,13 @@ public class TestTableScanUtil {
     }
   }
 
-  @ParameterizedTest(name = "shareEqualityDeletes = {0}")
-  @ValueSource(booleans = {false, true})
-  public void testPlanSharedEqualityDeletes(boolean shareEqualityDeletes) {
+  @ParameterizedTest(name = "deleteContent = {0}, shareEqualityDeletes = {1}")
+  @CsvSource({"EQUALITY_DELETES, false", "POSITION_DELETES, true", "EQUALITY_DELETES, true"})
+  public void testPlanSharedDeletes(FileContent deleteContent, boolean shareEqualityDeletes) {
     DeleteFile sharedDelete =
-        FileMetadata.deleteFileBuilder(SPEC1)
-            .ofEqualityDeletes()
+        (deleteContent == FileContent.EQUALITY_DELETES
+                ? FileMetadata.deleteFileBuilder(SPEC1).ofEqualityDeletes()
+                : FileMetadata.deleteFileBuilder(SPEC1).ofPositionDeletes())
             .withPath("/path/to/shared-delete.parquet")
             .withFileSizeInBytes(10L)
             .withRecordCount(2)
@@ -170,13 +172,15 @@ public class TestTableScanUtil {
             new MockFileScanTask(data2, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1),
             new MockFileScanTask(data3, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1));
 
-    // data-2 (390 + 10) does not fit next to data-1 (400), so it starts a second bin.
-    // data-3 (100 + 10) fits next to data-1 only if the delete is wrongly counted as loaded there,
+    // A task weighs max(bytes, files * 100), where 100 is the open file cost.
+    // data-2 (max(400, 200) = 400) does not fit next to data-1 (400), so it starts a second bin.
+    // data-3 weighs max(110, 200) = 200 with the delete and max(100, 100) = 100 without it.
+    // data-3 fits next to data-1 only if the delete is wrongly counted as loaded there,
     // either by the first bin when it rejected data-2 or by a weighter shared across bins.
-    // When equality deletes are shared, data-3 fits next to data-2 (390 + 10 + 100 = 500),
-    // otherwise it starts a third bin (390 + 10 + 100 + 10 = 510).
+    // With an equality delete file and sharing enabled, data-3 fits next to data-2 (400 + 100),
+    // otherwise it starts a third bin (400 + 200).
     List<List<String>> expected =
-        shareEqualityDeletes
+        deleteContent == FileContent.EQUALITY_DELETES && shareEqualityDeletes
             ? ImmutableList.of(
                 ImmutableList.of(data1.location()),
                 ImmutableList.of(data2.location(), data3.location()))
@@ -187,13 +191,13 @@ public class TestTableScanUtil {
 
     assertFileScanTaskGroups(
         TableScanUtil.planTasks(
-            CloseableIterable.withNoopClose(tasks), 500L, 2, 0L, shareEqualityDeletes),
+            CloseableIterable.withNoopClose(tasks), 500L, 2, 100L, shareEqualityDeletes),
         expected);
     assertFileScanTaskGroups(
-        TableScanUtil.planTaskGroups(tasks, 500L, 2, 0L, shareEqualityDeletes), expected);
+        TableScanUtil.planTaskGroups(tasks, 500L, 2, 100L, shareEqualityDeletes), expected);
     assertFileScanTaskGroups(
         TableScanUtil.planTaskGroups(
-            tasks, 500L, 2, 0L, SPEC1.partitionType(), shareEqualityDeletes),
+            tasks, 500L, 2, 100L, SPEC1.partitionType(), shareEqualityDeletes),
         expected);
   }
 
