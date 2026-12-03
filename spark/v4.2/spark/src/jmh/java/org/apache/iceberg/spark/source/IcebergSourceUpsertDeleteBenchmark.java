@@ -302,7 +302,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
     return keys.filter(key -> bucket(key) == bucket).toArray();
   }
 
-  /** Makes the rows of the data file the live rows of their keys and deletes the replaced rows. */
+  // makes the rows of the data file the live rows of their keys and deletes the replaced rows
   private void trackDataFile(DataFile dataFile, int bucket, int version, int[] keys) {
     int fileIndex = dataFiles.size();
     dataFiles.add(new TrackedDataFile(dataFile, bucket, version, eqDeleteFileCounts[bucket]));
