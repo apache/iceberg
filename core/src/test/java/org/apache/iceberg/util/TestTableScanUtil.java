@@ -148,34 +148,53 @@ public class TestTableScanUtil {
     DataFile data1 =
         DataFiles.builder(SPEC1)
             .withPath("/path/to/data-1.parquet")
-            .withFileSizeInBytes(250L)
+            .withFileSizeInBytes(400L)
             .withRecordCount(1)
             .build();
     DataFile data2 =
         DataFiles.builder(SPEC1)
             .withPath("/path/to/data-2.parquet")
-            .withFileSizeInBytes(250L)
+            .withFileSizeInBytes(390L)
+            .withRecordCount(1)
+            .build();
+    DataFile data3 =
+        DataFiles.builder(SPEC1)
+            .withPath("/path/to/data-3.parquet")
+            .withFileSizeInBytes(100L)
             .withRecordCount(1)
             .build();
 
     List<FileScanTask> tasks =
         ImmutableList.of(
-            new MockFileScanTask(data1, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1),
-            new MockFileScanTask(data2, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1));
+            new MockFileScanTask(data1, TEST_SCHEMA, SPEC1),
+            new MockFileScanTask(data2, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1),
+            new MockFileScanTask(data3, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1));
 
-    // counted per data file: 260 B + 260 B = 520 B > 512 B -> 2 bins
-    // counted once per bin:  260 B + 250 B = 510 B < 512 B -> 1 bin
-    int bins = shareEqualityDeletes ? 1 : 2;
-    assertThat(
-            TableScanUtil.planTasks(
-                CloseableIterable.withNoopClose(tasks), 512L, 1, 0L, shareEqualityDeletes))
-        .hasSize(bins);
-    assertThat(TableScanUtil.planTaskGroups(tasks, 512L, 1, 0L, shareEqualityDeletes))
-        .hasSize(bins);
-    assertThat(
-            TableScanUtil.planTaskGroups(
-                tasks, 512L, 1, 0L, SPEC1.partitionType(), shareEqualityDeletes))
-        .hasSize(bins);
+    // data-2 (390 + 10) does not fit next to data-1 (400), so it starts a second bin.
+    // data-3 (100 + 10) fits next to data-1 only if the delete is wrongly counted as loaded there,
+    // either by the first bin when it rejected data-2 or by a weighter shared across bins.
+    // When equality deletes are shared, data-3 fits next to data-2 (390 + 10 + 100 = 500),
+    // otherwise it starts a third bin (390 + 10 + 100 + 10 = 510).
+    List<List<String>> expected =
+        shareEqualityDeletes
+            ? ImmutableList.of(
+                ImmutableList.of(data1.location()),
+                ImmutableList.of(data2.location(), data3.location()))
+            : ImmutableList.of(
+                ImmutableList.of(data1.location()),
+                ImmutableList.of(data2.location()),
+                ImmutableList.of(data3.location()));
+
+    assertFileScanTaskGroups(
+        TableScanUtil.planTasks(
+            CloseableIterable.withNoopClose(tasks), 500L, 2, 0L, shareEqualityDeletes),
+        expected);
+    assertFileScanTaskGroups(
+        TableScanUtil.planTaskGroups(tasks, 500L, 2, 0L, shareEqualityDeletes), expected);
+    assertFileScanTaskGroups(
+        TableScanUtil.planTaskGroups(
+            tasks, 500L, 2, 0L, SPEC1.partitionType(), shareEqualityDeletes),
+        expected);
   }
 
   @Test
@@ -488,6 +507,16 @@ public class TestTableScanUtil {
     Mockito.when(task.sizeBytes()).thenReturn(sizeBytes);
     Mockito.when(task.filesCount()).thenReturn(1);
     return task;
+  }
+
+  private static void assertFileScanTaskGroups(
+      Iterable<? extends ScanTaskGroup<FileScanTask>> groups, List<List<String>> expected) {
+    List<List<String>> actual = Lists.newArrayList();
+    for (ScanTaskGroup<FileScanTask> group : groups) {
+      actual.add(group.tasks().stream().map(task -> task.file().location()).toList());
+    }
+
+    assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
   }
 
   private static class TestStructLike implements StructLike {
