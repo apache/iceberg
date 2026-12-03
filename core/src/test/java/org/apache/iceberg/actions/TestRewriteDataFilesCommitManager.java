@@ -44,7 +44,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
     RewriteDataFilesCommitManager manager =
-        new RewriteDataFilesCommitManager(table, startingSnapshotId);
+        new RewriteDataFilesCommitManager(table, startingSnapshotId, true);
     table.newAppend().appendFile(FILE_B).commit();
     table.expireSnapshots().expireSnapshotId(startingSnapshotId).commit();
 
@@ -60,7 +60,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
     RewriteDataFilesCommitManager manager =
-        new RewriteDataFilesCommitManager(table, startingSnapshotId);
+        new RewriteDataFilesCommitManager(table, startingSnapshotId, true);
     Path output = Files.createFile(temp.resolve("rewritten.parquet"));
     DataFile addedFile =
         DataFiles.builder(SPEC)
@@ -88,7 +88,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
     RewriteDataFilesCommitManager manager =
-        new RewriteDataFilesCommitManager(table, startingSnapshotId);
+        new RewriteDataFilesCommitManager(table, startingSnapshotId, true);
     TestTables.TestTable concurrentTable = TestTables.load(tableDir, "test");
     concurrentTable.newAppend().appendFile(FILE_B).commit();
     long intermediateSnapshotId = concurrentTable.currentSnapshot().snapshotId();
@@ -117,6 +117,21 @@ class TestRewriteDataFilesCommitManager extends TestBase {
             "Cannot determine history between starting snapshot %s", startingSnapshotId);
     assertThat(output).doesNotExist();
     assertThat(table.snapshot(startingSnapshotId)).isNull();
+  }
+
+  @TestTemplate
+  void expiredStartingSnapshotAllowsRewriteWithoutStartingSequenceNumber() {
+    table.newAppend().appendFile(FILE_A).commit();
+    long startingSnapshotId = table.currentSnapshot().snapshotId();
+    RewriteDataFilesCommitManager manager =
+        new RewriteDataFilesCommitManager(table, startingSnapshotId, false);
+    table.newAppend().appendFile(FILE_B).commit();
+    table.expireSnapshots().expireSnapshotId(startingSnapshotId).commit();
+    long snapshotBeforeRewrite = table.currentSnapshot().snapshotId();
+
+    manager.commitFileGroups(Set.of(rewriteGroup(FILE_C)));
+
+    assertThat(table.currentSnapshot().snapshotId()).isNotEqualTo(snapshotBeforeRewrite);
   }
 
   private RewriteFileGroup rewriteGroup(DataFile addedFile) {
