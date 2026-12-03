@@ -21,18 +21,15 @@ package org.apache.iceberg.mapping;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestBase;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMappingUpdates extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testAddColumnMappingUpdate() {
     NameMapping mapping = MappingUtil.create(table.schema());
     table
@@ -54,7 +51,7 @@ public class TestMappingUpdates extends TestBase {
                 MappedField.of(1, "id"), MappedField.of(2, "data"), MappedField.of(3, "ts")));
   }
 
-  @TestTemplate
+  @Test
   public void testAddNestedColumnMappingUpdate() {
     NameMapping mapping = MappingUtil.create(table.schema());
     table
@@ -101,7 +98,7 @@ public class TestMappingUpdates extends TestBase {
                         MappedField.of(4, "x"), MappedField.of(5, "y"), MappedField.of(6, "z")))));
   }
 
-  @TestTemplate
+  @Test
   public void testRenameMappingUpdate() {
     NameMapping mapping = MappingUtil.create(table.schema());
     table
@@ -123,7 +120,7 @@ public class TestMappingUpdates extends TestBase {
                 MappedField.of(1, ImmutableList.of("id", "object_id")), MappedField.of(2, "data")));
   }
 
-  @TestTemplate
+  @Test
   public void testRenameNestedFieldMappingUpdate() {
     NameMapping mapping = MappingUtil.create(table.schema());
     table
@@ -168,7 +165,7 @@ public class TestMappingUpdates extends TestBase {
                         MappedField.of(5, ImmutableList.of("y", "Y"))))));
   }
 
-  @TestTemplate
+  @Test
   public void testRenameComplexFieldMappingUpdate() {
     NameMapping mapping = MappingUtil.create(table.schema());
     table

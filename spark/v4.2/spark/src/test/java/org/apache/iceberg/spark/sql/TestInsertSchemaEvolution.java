@@ -22,9 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -33,16 +30,16 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkTableProperties;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}, byName = {3}")
 class TestInsertSchemaEvolution extends CatalogTestBase {
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean byName;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, byName = {3}")
   protected static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (Object[] catalogParams : CatalogTestBase.parameters()) {
@@ -59,7 +56,7 @@ class TestInsertSchemaEvolution extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   void addColumnWhileCastingSmallintToInt() {
     sql(
         "CREATE TABLE %s (id INT, data STRING) USING iceberg TBLPROPERTIES ('%s' = 'false')",
@@ -84,7 +81,7 @@ class TestInsertSchemaEvolution extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   void widenIntToBigint() {
     sql(
         "CREATE TABLE %s (id INT, data STRING) USING iceberg TBLPROPERTIES ('%s' = 'false')",
@@ -109,7 +106,7 @@ class TestInsertSchemaEvolution extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   void castBigintMapKeysToInt() {
     sql(
         "CREATE TABLE %s (id INT, data MAP<INT, STRING>) USING iceberg "
@@ -143,7 +140,7 @@ class TestInsertSchemaEvolution extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   void evolveSchemaWithAcceptAnySchemaAndMergeSchema() {
     sql(
         "CREATE TABLE %s (id INT, data STRING) USING iceberg TBLPROPERTIES ('%s' = 'true')",

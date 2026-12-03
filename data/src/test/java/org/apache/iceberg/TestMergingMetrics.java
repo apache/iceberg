@@ -39,11 +39,14 @@ import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.NaNUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public abstract class TestMergingMetrics<T> {
 
   // all supported fields, except for UUID which is on deprecation path: see
@@ -106,7 +109,6 @@ public abstract class TestMergingMetrics<T> {
 
   protected abstract DataFile writeAndGetDataFile(List<Record> records) throws Exception;
 
-  @Parameters(name = "fileFormat = {0}")
   public static List<Object> parameters() {
     return Arrays.asList(FileFormat.PARQUET, FileFormat.ORC);
   }
@@ -114,7 +116,7 @@ public abstract class TestMergingMetrics<T> {
   @Parameter protected FileFormat fileFormat;
   @TempDir protected File tempDir;
 
-  @TestTemplate
+  @Test
   public void verifySingleRecordMetric() throws Exception {
     Record record = GenericRecord.create(SCHEMA);
     record.setField(ID_FIELD.name(), 3);
@@ -146,7 +148,7 @@ public abstract class TestMergingMetrics<T> {
     assertBoundValueMatch(3, lowerBounds, ID_FIELD);
   }
 
-  @TestTemplate
+  @Test
   public void verifyRandomlyGeneratedRecordsMetric() throws Exception {
     // too big of the record count will more likely to make all upper/lower bounds +/-infinity,
     // which makes the tests easier to pass

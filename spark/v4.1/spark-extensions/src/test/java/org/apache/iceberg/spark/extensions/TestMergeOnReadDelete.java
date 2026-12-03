@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
@@ -55,10 +54,8 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMergeOnReadDelete extends TestDelete {
 
   @Override
@@ -72,7 +69,7 @@ public class TestMergeOnReadDelete extends TestDelete {
     TestSparkCatalog.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithExecutorCacheLocality() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -96,19 +93,19 @@ public class TestMergeOnReadDelete extends TestDelete {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileGranularity() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
     checkDeleteFileGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testDeletePartitionGranularity() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
     checkDeleteFileGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesAreMaintainedDuringDelete() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id int, data string) USING iceberg PARTITIONED BY (id) TBLPROPERTIES"
@@ -149,7 +146,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedPositionDeletesAreMaintainedDuringDelete()
       throws NoSuchTableException {
     sql(
@@ -191,7 +188,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithDVAndHistoricalPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
     createTableWithDeleteGranularity(
@@ -266,7 +263,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id ASC, dep ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitUnknownException() {
     createAndInitTable("id INT, dep STRING, category STRING");
 
@@ -328,7 +325,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id", "dummy_catalog.default.table"));
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownInMergeOnReadDelete() {
     createAndInitTable("id LONG, data INT");
     sql(

@@ -56,7 +56,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -89,10 +88,8 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -108,7 +105,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     sql("DROP TABLE IF EXISTS parquet_table");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithVectorizedReads() throws NoSuchTableException {
     assumeThat(supportsVectorization()).isTrue();
 
@@ -138,7 +135,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCoalesceDelete() throws Exception {
     createAndInitUnpartitionedTable();
 
@@ -213,7 +210,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .isEqualTo(200L);
   }
 
-  @TestTemplate
+  @Test
   public void testSkewDelete() throws Exception {
     createAndInitPartitionedTable();
 
@@ -283,7 +280,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .isEqualTo(200L);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithoutScanningTable() throws Exception {
     createAndInitPartitionedTable();
 
@@ -318,7 +315,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileThenMetadataDelete() throws Exception {
     assumeThat(fileFormat)
         .as("Avro does not support metadata delete")
@@ -347,7 +344,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithPartitionedTable() throws Exception {
     createAndInitPartitionedTable();
 
@@ -379,7 +376,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     assertThat(actualPartitions).as("partition aligned delete results in 1 partition").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithFalseCondition() {
     createAndInitUnpartitionedTable();
 
@@ -397,7 +394,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromEmptyTable() {
     assumeThat(branch).as("Custom branch does not exist for empty table").isNotEqualTo("test");
     createAndInitUnpartitionedTable();
@@ -414,7 +411,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromNonExistingCustomBranch() {
     assumeThat(branch).as("Test only applicable to custom branch").isEqualTo("test");
     createAndInitUnpartitionedTable();
@@ -424,7 +421,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .hasMessage("Cannot use branch (does not exist): test");
   }
 
-  @TestTemplate
+  @Test
   public void testExplain() {
     createAndInitUnpartitionedTable();
 
@@ -444,7 +441,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", commitTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithAlias() {
     createAndInitUnpartitionedTable();
 
@@ -459,7 +456,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithDynamicFileFiltering() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -485,7 +482,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteNonExistingRecords() {
     createAndInitPartitionedTable();
 
@@ -515,7 +512,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void deleteSingleRecordProducesDeleteOperation() throws NoSuchTableException {
     createAndInitPartitionedTable();
     append(tableName, new Employee(1, "eng"), new Employee(2, "eng"), new Employee(3, "eng"));
@@ -541,7 +538,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .containsExactlyInAnyOrder(row(1, "eng"), row(3, "eng"));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithoutCondition() {
     createAndInitPartitionedTable();
 
@@ -563,7 +560,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         "Should have expected rows", ImmutableList.of(), sql("SELECT * FROM %s", commitTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteUsingMetadataWithComplexCondition() {
     createAndInitPartitionedTable();
 
@@ -589,7 +586,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithArbitraryPartitionPredicates() {
     createAndInitPartitionedTable();
 
@@ -620,7 +617,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithNonDeterministicCondition() {
     createAndInitPartitionedTable();
 
@@ -632,7 +629,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("The operator expects a deterministic expression");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithFoldableConditions() {
     createAndInitPartitionedTable();
 
@@ -671,7 +668,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     assertThat(table.snapshots()).as("Should have 2 snapshots").hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithNullConditions() {
     createAndInitPartitionedTable();
 
@@ -709,7 +706,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     validateDelete(currentSnapshot, "1", "1");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithInAndNotInConditions() {
     createAndInitUnpartitionedTable();
 
@@ -735,7 +732,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithMultipleRowGroupsParquet() throws NoSuchTableException {
     assumeThat(fileFormat).isEqualTo(FileFormat.PARQUET);
 
@@ -766,7 +763,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     assertThat(spark.table(commitTarget()).count()).isEqualTo(199);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithConditionOnNestedColumn() {
     createAndInitNestedColumnsTable();
 
@@ -785,7 +782,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         "Should have expected rows", ImmutableList.of(), sql("SELECT id FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithInSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -832,7 +829,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithMultiColumnInSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -850,7 +847,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithNotInSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -910,7 +907,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteOnNonIcebergTableNotSupported() {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
 
@@ -921,7 +918,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("does not support DELETE");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithExistSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -966,7 +963,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithNotExistsSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -1002,7 +999,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithScalarSubquery() throws NoSuchTableException {
     createAndInitUnpartitionedTable();
 
@@ -1023,7 +1020,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteThatRequiresGroupingBeforeWrite() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -1049,7 +1046,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testDeleteWithSerializableIsolation() throws InterruptedException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
     assumeThat(catalogName).isNotEqualToIgnoringCase("testhadoop");
@@ -1142,7 +1139,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testDeleteWithSnapshotIsolation()
       throws InterruptedException, ExecutionException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
@@ -1240,7 +1237,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteRefreshesRelationCache() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -1282,7 +1279,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     spark.sql("UNCACHE TABLE tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithMultipleSpecs() {
     createAndInitTable("id INT, dep STRING, category STRING");
 
@@ -1323,7 +1320,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteToWapBranch() throws NoSuchTableException {
     assumeThat(branch).as("WAP branch only works for table identifier without branch").isNull();
 
@@ -1364,7 +1361,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteToWapBranchWithTableBranchIdentifier() throws NoSuchTableException {
     assumeThat(branch).as("Test must have branch name part in table identifier").isNotNull();
 
@@ -1386,7 +1383,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
                         branch)));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteToCustomWapBranchWithoutWhereClause() throws NoSuchTableException {
     assumeThat(branch)
         .as("Run only if custom WAP branch is not main")
@@ -1422,7 +1419,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteToWapBranchCanDeleteWhereScansWapBranch() throws NoSuchTableException {
     assumeThat(branch).as("WAP branch only works for table identifier without branch").isNull();
 
@@ -1450,7 +1447,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataDeleteToWapBranchCommitsToWapBranch() throws NoSuchTableException {
     assumeThat(branch).as("WAP branch only works for table identifier without branch").isNull();
 
@@ -1478,7 +1475,7 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithFilterOnNestedColumn() {
     createAndInitNestedColumnsTable();
 

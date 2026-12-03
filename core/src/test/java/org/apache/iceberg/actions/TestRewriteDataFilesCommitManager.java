@@ -30,16 +30,13 @@ import java.nio.file.Path;
 import java.util.Set;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TestBase;
 import org.apache.iceberg.TestTables;
 import org.apache.iceberg.exceptions.ValidationException;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 class TestRewriteDataFilesCommitManager extends TestBase {
-  @TestTemplate
+  @Test
   void expiredStartingSnapshotHasClearError() {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
@@ -55,7 +52,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
             startingSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   void partialProgressToleratesExpiredStartingSnapshotAndCleansOutput() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
@@ -82,7 +79,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
     assertThat(output).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   void staleTableValidatesHistoryAndCleansOutput() throws IOException {
     assumeTrue(formatVersion >= 2, "Delete conflict validation requires format v2 or later");
     table.newAppend().appendFile(FILE_A).commit();
@@ -119,7 +116,7 @@ class TestRewriteDataFilesCommitManager extends TestBase {
     assertThat(table.snapshot(startingSnapshotId)).isNull();
   }
 
-  @TestTemplate
+  @Test
   void expiredStartingSnapshotAllowsRewriteWithoutStartingSequenceNumber() {
     table.newAppend().appendFile(FILE_A).commit();
     long startingSnapshotId = table.currentSnapshot().snapshotId();
