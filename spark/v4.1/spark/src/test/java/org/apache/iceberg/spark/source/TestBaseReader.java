@@ -91,9 +91,15 @@ public class TestBaseReader {
   // Keeps track of iterator closure.
   private static class ClosureTrackingReader extends BaseReader<Integer, FileScanTask> {
     private final Map<String, CloseableIntegerRange> tracker = Maps.newHashMap();
+    private final boolean timeEachCall;
 
     ClosureTrackingReader(Table table, List<FileScanTask> tasks) {
+      this(table, tasks, false);
+    }
+
+    ClosureTrackingReader(Table table, List<FileScanTask> tasks, boolean timeEachCall) {
       super(table, table.io(), new BaseCombinedScanTask(tasks), null, false, true);
+      this.timeEachCall = timeEachCall;
     }
 
     @Override
@@ -106,6 +112,11 @@ public class TestBaseReader {
       CloseableIntegerRange intRange = new CloseableIntegerRange(task.file().recordCount());
       tracker.put(getKey(task), intRange);
       return intRange;
+    }
+
+    @Override
+    protected boolean timeEachCall() {
+      return timeEachCall;
     }
 
     public Boolean isIteratorClosed(FileScanTask task) {
@@ -287,6 +298,23 @@ public class TestBaseReader {
     pause(PAUSE_NANOS);
 
     assertThat(reader.scanDurationNanos()).isEqualTo(scanDurationNanos);
+  }
+
+  @Test
+  void scanDurationExcludesTimeBetweenCallsWhenTimingEachCall() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks, true);
+
+    long start = System.nanoTime();
+    assertThat(reader.next()).isTrue();
+    pause(PAUSE_NANOS);
+    assertThat(reader.next()).isTrue();
+    assertThat(reader.next()).isFalse();
+    long elapsedNanos = System.nanoTime() - start;
+
+    assertThat(reader.scanDurationNanos())
+        .isPositive()
+        .isLessThanOrEqualTo(elapsedNanos - PAUSE_NANOS);
   }
 
   private static void pause(long nanos) {
