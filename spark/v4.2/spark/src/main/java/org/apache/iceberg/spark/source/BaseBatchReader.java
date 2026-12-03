@@ -62,6 +62,11 @@ abstract class BaseBatchReader<T extends ScanTask> extends BaseReader<ColumnarBa
     this.orcConf = orcConf;
   }
 
+  @Override
+  protected boolean timeEachCall() {
+    return true;
+  }
+
   protected CloseableIterable<ColumnarBatch> newBatchIterable(
       InputFile inputFile,
       FileFormat format,

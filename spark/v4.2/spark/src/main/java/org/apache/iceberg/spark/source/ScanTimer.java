@@ -21,9 +21,6 @@ package org.apache.iceberg.spark.source;
 /**
  * Accumulates wall time between {@link #start()} and {@link #stop()}, ignoring a start while
  * running and a stop while stopped.
- *
- * <p>Readers time the whole task instead of each row because two clock reads per row measurably
- * slow down narrow row-based scans.
  */
 class ScanTimer {
   private long startNanos = 0L;
