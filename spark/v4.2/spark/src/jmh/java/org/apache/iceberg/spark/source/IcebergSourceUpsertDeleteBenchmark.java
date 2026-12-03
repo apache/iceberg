@@ -323,7 +323,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
         writerFactory.newDataWriter(newOutputFile(partition), table.spec(), partition);
     GenericInternalRow row = new GenericInternalRow(SCHEMA.columns().size());
     int day = FIRST_DAY + version;
-    try (DataWriter<InternalRow> closeableWriter = writer) {
+    try (writer) {
       for (int key : keys) {
         row.setLong(0, key);
         row.setInt(1, version);
@@ -332,7 +332,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
         row.setInt(4, day);
         row.setLong(5, day * MICROS_PER_DAY + key);
         row.update(6, UTF8String.fromString("key-" + key + "-version-" + version));
-        closeableWriter.write(row);
+        writer.write(row);
       }
     }
 
@@ -344,10 +344,10 @@ public class IcebergSourceUpsertDeleteBenchmark {
     EqualityDeleteWriter<InternalRow> writer =
         writerFactory.newEqualityDeleteWriter(newOutputFile(partition), table.spec(), partition);
     GenericInternalRow row = new GenericInternalRow(1);
-    try (EqualityDeleteWriter<InternalRow> closeableWriter = writer) {
+    try (writer) {
       for (int key : keys) {
         row.setLong(0, key);
-        closeableWriter.write(row);
+        writer.write(row);
       }
     }
 
@@ -358,11 +358,11 @@ public class IcebergSourceUpsertDeleteBenchmark {
     OutputFileFactory dvFileFactory =
         OutputFileFactory.builderFor(table, 1, 1).format(FileFormat.PUFFIN).build();
     DVFileWriter writer = new BaseDVFileWriter(dvFileFactory, path -> null);
-    try (DVFileWriter closeableWriter = writer) {
+    try (writer) {
       for (TrackedDataFile dataFile : dataFiles) {
         BitSet positions = dataFile.deletedPositions;
         for (int pos = positions.nextSetBit(0); pos >= 0; pos = positions.nextSetBit(pos + 1)) {
-          closeableWriter.delete(
+          writer.delete(
               dataFile.file.location(), pos, table.spec(), dataFile.file.partition());
         }
       }
