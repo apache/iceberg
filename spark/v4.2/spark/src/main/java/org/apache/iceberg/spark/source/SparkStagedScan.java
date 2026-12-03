@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
@@ -72,8 +71,8 @@ class SparkStagedScan extends SparkScan {
   }
 
   @Override
-  protected List<Object> equalityKey() {
-    return Arrays.asList(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.Staged(
         table().name(),
         table().uuid(),
         taskSetId,

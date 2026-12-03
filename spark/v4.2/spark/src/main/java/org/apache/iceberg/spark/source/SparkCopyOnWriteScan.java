@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -135,13 +134,13 @@ class SparkCopyOnWriteScan extends SparkPartitioningAwareScan<FileScanTask>
   }
 
   @Override
-  protected List<Object> equalityKey() {
-    return Arrays.asList(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.CopyOnWrite(
         table().name(),
         table().uuid(),
         snapshot,
         branch,
-        readSchema(), // compare Spark schemas to ignore field ids
+        readSchema(),
         filtersDesc(),
         partitionPredicates(),
         filteredLocations);

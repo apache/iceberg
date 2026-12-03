@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 import org.apache.iceberg.Scan;
@@ -75,13 +74,13 @@ class SparkBatchQueryScan extends SparkRuntimeFilterableScan {
   }
 
   @Override
-  protected List<Object> equalityKey() {
-    return Arrays.asList(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.BatchQuery(
         table().name(),
         table().uuid(),
         snapshot,
         branch,
-        readSchema(), // compare Spark schemas to ignore field ids
+        readSchema(),
         filtersDesc(),
         partitionPredicates(),
         runtimeFiltersDesc());

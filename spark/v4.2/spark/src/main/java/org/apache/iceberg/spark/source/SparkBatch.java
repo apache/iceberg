@@ -55,7 +55,7 @@ class SparkBatch implements Batch {
   private final boolean caseSensitive;
   private final boolean localityEnabled;
   private final boolean executorCacheLocalityEnabled;
-  private final List<Object> scanEqualityKey;
+  private final ScanIdentity scanIdentity;
   private final boolean cacheDeleteFilesOnExecutors;
 
   SparkBatch(
@@ -66,7 +66,7 @@ class SparkBatch implements Batch {
       Types.StructType groupingKeyType,
       List<? extends ScanTaskGroup<?>> taskGroups,
       Schema projection,
-      List<Object> scanEqualityKey) {
+      ScanIdentity scanIdentity) {
     this.sparkContext = sparkContext;
     this.table = table;
     this.fileIO = fileIO;
@@ -77,7 +77,7 @@ class SparkBatch implements Batch {
     this.caseSensitive = readConf.caseSensitive();
     this.localityEnabled = readConf.localityEnabled();
     this.executorCacheLocalityEnabled = readConf.executorCacheLocalityEnabled();
-    this.scanEqualityKey = scanEqualityKey;
+    this.scanIdentity = scanIdentity;
     this.cacheDeleteFilesOnExecutors = readConf.cacheDeleteFilesOnExecutors();
   }
 
@@ -217,11 +217,11 @@ class SparkBatch implements Batch {
     }
 
     SparkBatch that = (SparkBatch) o;
-    return scanEqualityKey.equals(that.scanEqualityKey);
+    return scanIdentity.equals(that.scanIdentity);
   }
 
   @Override
   public int hashCode() {
-    return scanEqualityKey.hashCode();
+    return scanIdentity.hashCode();
   }
 }

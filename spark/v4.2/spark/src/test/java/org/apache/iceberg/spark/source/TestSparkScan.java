@@ -1215,8 +1215,8 @@ public class TestSparkScan extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
-  void batchEqualityWithFiltersThatHashAlike() throws Exception {
+  @Test
+  public void batchEqualityWithFiltersThatHashAlike() throws Exception {
     createPartitionedTable(spark, tableName, "data");
 
     // "Aa" and "BB" have the same String hash code
@@ -1231,8 +1231,8 @@ public class TestSparkScan extends TestBaseWithCatalog {
         .isNotEqualTo(otherScan.toBatch());
   }
 
-  @TestTemplate
-  void unionOfScansWithFiltersThatHashAlike() {
+  @Test
+  public void unionOfScansWithFiltersThatHashAlike() {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING) USING iceberg PARTITIONED BY (data) "
             + "TBLPROPERTIES('%s' = '%s')",

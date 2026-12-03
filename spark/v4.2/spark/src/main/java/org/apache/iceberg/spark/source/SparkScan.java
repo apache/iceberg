@@ -175,8 +175,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
   protected abstract List<? extends ScanTaskGroup<?>> taskGroups();
 
-  // values that define scan equality, also captured by each batch created from this scan
-  protected abstract List<Object> equalityKey();
+  protected abstract ScanIdentity identity();
 
   @Override
   public Batch toBatch() {
@@ -188,7 +187,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
         groupingKeyType(),
         taskGroups(),
         projection,
-        equalityKey());
+        identity());
   }
 
   @Override
@@ -310,12 +309,12 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
       return false;
     }
 
-    return equalityKey().equals(((SparkScan) other).equalityKey());
+    return identity().equals(((SparkScan) other).identity());
   }
 
   @Override
   public int hashCode() {
-    return equalityKey().hashCode();
+    return identity().hashCode();
   }
 
   @Override

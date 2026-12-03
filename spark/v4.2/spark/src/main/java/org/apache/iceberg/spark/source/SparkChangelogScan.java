@@ -20,7 +20,6 @@ package org.apache.iceberg.spark.source;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -110,7 +109,7 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
         EMPTY_GROUPING_KEY_TYPE,
         taskGroups(),
         projection,
-        equalityKey());
+        identity());
   }
 
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups() {
@@ -147,22 +146,17 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
     }
 
     SparkChangelogScan that = (SparkChangelogScan) o;
-    return equalityKey().equals(that.equalityKey());
+    return identity().equals(that.identity());
   }
 
   @Override
   public int hashCode() {
-    return equalityKey().hashCode();
+    return identity().hashCode();
   }
 
-  private List<Object> equalityKey() {
-    return Arrays.asList(
-        table.name(),
-        table.uuid(),
-        readSchema(), // compare Spark schemas to ignore field IDs
-        filtersDesc(),
-        startSnapshotId,
-        endSnapshotId);
+  private ScanIdentity identity() {
+    return new ScanIdentity.Changelog(
+        table.name(), table.uuid(), readSchema(), filtersDesc(), startSnapshotId, endSnapshotId);
   }
 
   private String filtersDesc() {

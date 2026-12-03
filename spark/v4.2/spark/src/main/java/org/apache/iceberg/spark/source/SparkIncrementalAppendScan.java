@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 import org.apache.iceberg.IncrementalAppendScan;
@@ -61,13 +60,13 @@ class SparkIncrementalAppendScan extends SparkRuntimeFilterableScan {
   }
 
   @Override
-  protected List<Object> equalityKey() {
-    return Arrays.asList(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.IncrementalAppend(
         table().name(),
         table().uuid(),
         startSnapshotId,
         endSnapshotId,
-        readSchema(), // compare Spark schemas to ignore field ids
+        readSchema(),
         filtersDesc(),
         partitionPredicates(),
         runtimeFiltersDesc());
