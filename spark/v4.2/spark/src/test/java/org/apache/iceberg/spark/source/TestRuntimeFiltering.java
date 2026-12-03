@@ -31,9 +31,6 @@ import java.util.Locale;
 import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
@@ -51,13 +48,14 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.types.DataTypes;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
 public class TestRuntimeFiltering extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -75,7 +73,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
   @AfterEach
@@ -84,7 +82,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS dim");
   }
 
-  @TestTemplate
+  @Test
   public void testIdentityPartitionedTable() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -123,7 +121,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testBucketedTable() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -162,7 +160,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testRenamedSourceColumnTable() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -203,7 +201,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleRuntimeFilters() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -246,7 +244,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testCaseSensitivityOfRuntimeFilters() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -290,7 +288,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(caseInsensitiveQuery));
   }
 
-  @TestTemplate
+  @Test
   public void testBucketedTableWithMultipleSpecs() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) USING iceberg",
@@ -342,7 +340,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testSourceColumnWithDots() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (`i.d` BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -386,7 +384,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testSourceColumnWithBackticks() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (`i``d` BIGINT, data STRING, date DATE, ts TIMESTAMP) "
@@ -427,7 +425,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, date DATE, ts TIMESTAMP) USING iceberg",
@@ -462,7 +460,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryWithUnsupportedPartitionPredicate() {
     sql("CREATE TABLE %s (id INT, part STRING) USING iceberg PARTITIONED BY (part)", tableName);
     configurePlanningMode(planningMode);
@@ -484,7 +482,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryWithUdfPartitionPredicate() {
     sql("CREATE TABLE %s (id INT, part STRING) USING iceberg PARTITIONED BY (part)", tableName);
     configurePlanningMode(planningMode);
@@ -514,7 +512,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryOnNonFirstPartitionColumn() {
     sql(
         "CREATE TABLE %s (id INT, p1 INT, p2 STRING) USING iceberg PARTITIONED BY (p1, p2)",
@@ -540,7 +538,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryWithSupportedPartitionPredicate() {
     sql("CREATE TABLE %s (id INT, part STRING) USING iceberg PARTITIONED BY (part)", tableName);
     configurePlanningMode(planningMode);
@@ -561,7 +559,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryWithMultiplePartitionSpecs() {
     sql("CREATE TABLE %s (id INT, part STRING) USING iceberg PARTITIONED BY (part)", tableName);
     configurePlanningMode(planningMode);
@@ -588,7 +586,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueryKeepsTasksWithNonEvaluablePartitionSpec() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (data)", tableName);
     configurePlanningMode(planningMode);
@@ -620,7 +618,7 @@ public class TestRuntimeFiltering extends TestBaseWithCatalog {
         sql(query));
   }
 
-  @TestTemplate
+  @Test
   public void scalarSubqueriesWithAcceptedAndRejectedPredicates() {
     sql(
         "CREATE TABLE %s (id INT, p1 STRING, p2 INT) USING iceberg PARTITIONED BY (p1, p2)",

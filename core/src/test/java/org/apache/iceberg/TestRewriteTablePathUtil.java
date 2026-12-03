@@ -45,14 +45,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathPreservesDirectoryStructure() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     String sourcePrefix = "/source/table";
     String stagingDir = "/staging/";
 
@@ -75,6 +76,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathBackwardCompatibility() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Test that the deprecated method still works
     String originalPath = "/some/path/file.parquet";
     String sourcePrefix = "/some/path";
@@ -87,6 +92,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathWithComplexPaths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     String sourcePrefix = "/warehouse/db/table";
     String stagingDir = "/tmp/staging/";
 
@@ -98,6 +107,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathWithNoMiddlePart() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Test case where file is directly under source prefix (no middle directory structure)
     String sourcePrefix = "/source/table";
     String stagingDir = "/staging/";
@@ -110,6 +123,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRelativize() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: path is under prefix
     assertThat(RewriteTablePathUtil.relativize("/a/b/c", "/a")).isEqualTo("b/c");
     assertThat(RewriteTablePathUtil.relativize("/a/b", "/a")).isEqualTo("b");
@@ -127,6 +144,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRelativizeInvalid() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Path does not start with prefix
     assertThatThrownBy(() -> RewriteTablePathUtil.relativize("/other/path", "/source/table"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -140,6 +161,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPath() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: path is under prefix
     assertThat(RewriteTablePathUtil.newPath("/src/data/file.parquet", "/src", "/tgt"))
         .isEqualTo("/tgt/data/file.parquet");
@@ -153,6 +178,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathEqualsPrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Issue #15172: path equals prefix (e.g., write.data.path = table location)
     // Result preserves the target prefix format (no trailing separator added)
     assertThat(RewriteTablePathUtil.newPath("/src", "/src", "/tgt")).isEqualTo("/tgt");
@@ -168,6 +197,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathTrailingSeparatorCombinations() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // All combinations of trailing separators should work consistently
     // Path equals prefix - result preserves target format
     assertThat(RewriteTablePathUtil.newPath("/src", "/src", "/tgt")).isEqualTo("/tgt");
@@ -186,6 +219,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathInvalid() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Path does not start with source prefix
     assertThatThrownBy(() -> RewriteTablePathUtil.newPath("/other/path", "/src", "/tgt"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -199,6 +236,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathBackupRestore() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Backup: rewriting to a subdirectory of the original location
     assertThat(RewriteTablePathUtil.newPath("/table/data/file.parquet", "/table", "/table/backup"))
         .isEqualTo("/table/backup/data/file.parquet");
@@ -216,6 +257,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsTreatsPrefixAsLiteral() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // The '.' in the prefix is a literal character, not a regex wildcard; a location matching the
     // prefix literally is rewritten to the target.
     String sourcePrefix = "s3://bucket/warehouse.db/table";
@@ -230,6 +275,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsRejectsRegexOnlyPrefixMatch() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Read as a regex, "warehouse.db" would match "warehouseXdb" ('.' matches 'X'). As a literal
     // prefix it must not, so a location that only matches under regex semantics is rejected.
     String sourcePrefix = "s3://bucket/warehouse.db/table";
@@ -249,6 +298,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsTargetWithDollarSign() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // '$1' in the target is a literal path segment, not a regex replacement group reference
     // (which previously threw IndexOutOfBoundsException: No group 1).
     String sourcePrefix = "s3://bucket/db/table";
@@ -263,6 +316,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsSourceWithUnbalancedBracket() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // An unbalanced '[' in the prefix would be an invalid regex (PatternSyntaxException); as a
     // literal it matches itself.
     String sourcePrefix = "s3://bucket/db/table[0";
@@ -277,6 +334,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsSourceWithCharacterClass() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // '[0]' is a valid regex character class matching '0', so as a regex it silently missed the
     // real directory "table[0]" (while matching an unrelated "table0"); as a literal prefix it
     // must match "table[0]".
@@ -292,6 +353,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testReplacePathsWithTrailingSeparatorInPrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // A source prefix with a trailing separator still matches the table location.
     String location = "s3://bucket/warehouse/table";
     TableMetadata metadata =
@@ -304,7 +369,49 @@ public class TestRewriteTablePathUtil extends TestBase {
   }
 
   @Test
+  void replacePathsRewritesRootManifestLocation() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    String rootManifestPath = "/metadata/root-manifest.parquet";
+    String sourcePrefix = "s3://bucket/warehouse/table";
+    String targetPrefix = "s3://bucket/restored/table";
+    String sourceRootManifest = sourcePrefix + rootManifestPath;
+    String targetRootManifest = targetPrefix + rootManifestPath;
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+    Snapshot snapshot =
+        new BaseSnapshot(
+            1 /* sequenceNumber */,
+            1L /* snapshotId */,
+            null /* parentId */,
+            System.currentTimeMillis(),
+            DataOperations.APPEND,
+            null /* summary */,
+            metadata.currentSchemaId(),
+            null /* manifestList */,
+            sourceRootManifest,
+            null /* firstRowId */,
+            null /* addedRows */,
+            null /* keyId */);
+    TableMetadata withRootManifest =
+        TableMetadata.buildFrom(metadata).addSnapshot(snapshot).build();
+
+    TableMetadata replaced =
+        RewriteTablePathUtil.replacePaths(withRootManifest, sourcePrefix, targetPrefix);
+
+    assertThat(replaced.snapshot(snapshot.snapshotId()).rootManifestLocation())
+        .isEqualTo(targetRootManifest);
+  }
+
+  @Test
   public void testNewPathTableRename() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Rename /tableX to /table (target is substring of source name)
     assertThat(RewriteTablePathUtil.newPath("/tableX/data/file.parquet", "/tableX", "/table"))
         .isEqualTo("/table/data/file.parquet");
@@ -320,6 +427,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testCombinePaths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: adds separator between base and relative path
     assertThat(RewriteTablePathUtil.combinePaths("/base", "relative/path"))
         .isEqualTo("/base/relative/path");
@@ -346,6 +457,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testFileName() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal file paths
     assertThat(RewriteTablePathUtil.fileName("/path/to/file.parquet")).isEqualTo("file.parquet");
     assertThat(RewriteTablePathUtil.fileName("/a/b/c/data.json")).isEqualTo("data.json");
@@ -361,7 +476,7 @@ public class TestRewriteTablePathUtil extends TestBase {
     assertThat(RewriteTablePathUtil.fileName("file.parquet")).isEqualTo("file.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testRewritingMultiplePositionDeleteEntriesWithinManifestFile() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2")
@@ -399,7 +514,7 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   // A position delete entry that is not rewritten (e.g. a DELETED entry not copied to the target)
   // is absent from the measured-size map and must keep its original file_size_in_bytes.
-  @TestTemplate
+  @Test
   public void testRewriteDeleteManifestFallsBackToOriginalSizeForDeletedEntries()
       throws IOException {
     assumeThat(formatVersion)
@@ -488,7 +603,7 @@ public class TestRewriteTablePathUtil extends TestBase {
     return writer.toManifestFile();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestListStampsMeasuredManifestLengths() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
@@ -545,7 +660,7 @@ public class TestRewriteTablePathUtil extends TestBase {
                 measuredTargetPath));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataManifestRecordsRewrittenLength() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     ManifestFile manifest = table.currentSnapshot().allManifests(table.io()).get(0);
@@ -572,6 +687,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRewriteResultAppendMergesManifestLengths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     RewriteTablePathUtil.RewriteResult<DataFile> first = new RewriteTablePathUtil.RewriteResult<>();
     first.addRewrittenManifestLength("/path/to/m1.avro", 10L);
     RewriteTablePathUtil.RewriteResult<DataFile> second =
@@ -586,6 +705,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   void rewritePositionDeleteRejectsRowData() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Simulates a position delete file written by 1.11 or earlier, which could carry the deleted
     // row.
     Schema posDeleteSchema = DeleteSchemaUtil.posDeleteReadSchema(SCHEMA);
@@ -618,6 +741,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   void rewritePositionDeleteWith2FieldReader() throws IOException {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     File sourceFile =
         new File(
             FileFormat.AVRO.addExtension(

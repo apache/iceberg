@@ -51,6 +51,7 @@ class TestTrackedFileAdapters {
   private static final long DATA_SEQUENCE_NUMBER = 10L;
   private static final long FILE_SEQUENCE_NUMBER = 11L;
   private static final long FIRST_ROW_ID = 1000L;
+  private static final long SNAPSHOT_TIMESTAMP_MICROS = 1_700_000_000_123_456L;
   private static final int SORT_ORDER_ID = 3;
 
   private static final long MANIFEST_SEQUENCE_NUMBER = 5L;
@@ -101,7 +102,7 @@ class TestTrackedFileAdapters {
           CONTENT_STATS_TYPE.fieldType("score").asStructType(), 2, 1.0f, 100.0f, 100L, 10L, 3L);
   private static final FieldStats<?> GEOM_STATS =
       StatsTestUtil.mockFieldStats(
-          CONTENT_STATS_TYPE.fieldType("geom").asStructType(), 3, null, null, 100L, 20L, null, 12L);
+          CONTENT_STATS_TYPE.fieldType("geom").asStructType(), 3, null, null, 100L, 20L, null);
   private static final ContentStatsStruct CONTENT_STATS =
       new ContentStatsStruct(CONTENT_STATS_TYPE);
 
@@ -122,7 +123,8 @@ class TestTrackedFileAdapters {
           null, // modifiedSnapshotId
           FIRST_ROW_ID,
           null, // deletedPositions
-          null); // replacedPositions
+          null, // replacedPositions
+          SNAPSHOT_TIMESTAMP_MICROS);
 
   private static final ByteBuffer MANIFEST_KEY_METADATA = ByteBuffer.wrap(new byte[] {7, 8, 9});
 
@@ -139,7 +141,7 @@ class TestTrackedFileAdapters {
           .replacedRowsCount(40L)
           .modifiedRowsCount(10L)
           .minSequenceNumber(7L)
-          .dv(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()))
+          .dv(MumblingTestUtil.onlyFirstBitSet())
           .formatVersion(FORMAT_VERSION_V4)
           .build();
 
@@ -194,7 +196,8 @@ class TestTrackedFileAdapters {
             null,
             FIRST_ROW_ID,
             null,
-            null);
+            null,
+            SNAPSHOT_TIMESTAMP_MICROS);
     tracking.set(MANIFEST_LOCATION_ORDINAL, MANIFEST_LOCATION);
     tracking.set(MANIFEST_POSITION_ORDINAL, MANIFEST_POS);
 
@@ -210,11 +213,13 @@ class TestTrackedFileAdapters {
             PARTITIONED_SPEC_ID,
             PARTITION,
             CONTENT_STATS,
+            true,
             3,
             dv,
             null,
             ByteBuffer.wrap(new byte[] {1, 2, 3}),
-            ImmutableList.of(50L, 100L));
+            ImmutableList.of(50L, 100L),
+            null);
 
     DataFile dataFile = TrackedFileAdapters.asDataFile(file, specsById(PARTITIONED_SPEC));
 
@@ -229,11 +234,13 @@ class TestTrackedFileAdapters {
     assertThat(dataFile.sortOrderId()).isEqualTo(3);
     assertThat(dataFile.dataSequenceNumber()).isEqualTo(DATA_SEQUENCE_NUMBER);
     assertThat(dataFile.fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
+    assertThat(dataFile.lastUpdatedTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(dataFile.firstRowId()).isEqualTo(FIRST_ROW_ID);
     assertThat(dataFile.keyMetadata()).isEqualTo(ByteBuffer.wrap(new byte[] {1, 2, 3}));
     assertThat(dataFile.splitOffsets()).containsExactly(50L, 100L);
     assertThat(dataFile.manifestLocation()).isEqualTo(MANIFEST_LOCATION);
     assertThat(dataFile.deletionVector()).isSameAs(dv);
+    assertThat(dataFile.tightStats()).isTrue();
     assertThat(dataFile.equalityFieldIds()).isNull();
     assertThat(dataFile.columnSizes()).isNull();
     assertThat(dataFile.valueCounts())
@@ -241,7 +248,6 @@ class TestTrackedFileAdapters {
     assertThat(dataFile.nullValueCounts())
         .containsOnly(Map.entry(1, 5L), Map.entry(2, 10L), Map.entry(3, 20L));
     assertThat(dataFile.nanValueCounts()).containsOnly(Map.entry(2, 3L));
-    assertThat(dataFile.totalBytes()).containsOnly(Map.entry(3, 12L));
     assertThat(dataFile.lowerBounds())
         .containsOnly(
             Map.entry(1, Conversions.toByteBuffer(Types.IntegerType.get(), 1)),
@@ -260,6 +266,20 @@ class TestTrackedFileAdapters {
     assertThatThrownBy(() -> TrackedFileAdapters.asDataFile(file, UNPARTITIONED))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid content type for DataFile: %s", contentType);
+  }
+
+  @Test
+  void dataFileRejectsColumnFiles() {
+    TrackedFile trackedDataFile = mock(TrackedFile.class);
+    when(trackedDataFile.contentType()).thenReturn(FileContent.DATA);
+    when(trackedDataFile.columnFiles())
+        .thenReturn(ImmutableList.of(Mockito.mock(ColumnFile.class)));
+    when(trackedDataFile.location()).thenReturn("s3://bucket/path/file.parquet");
+
+    assertThatThrownBy(() -> TrackedFileAdapters.asDataFile(trackedDataFile, UNPARTITIONED))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage(
+            "Cannot convert data file with column updates: %s", "s3://bucket/path/file.parquet");
   }
 
   @Test
@@ -282,7 +302,8 @@ class TestTrackedFileAdapters {
             42L,
             FIRST_ROW_ID,
             null,
-            null);
+            null,
+            SNAPSHOT_TIMESTAMP_MICROS);
     tracking.set(MANIFEST_LOCATION_ORDINAL, MANIFEST_LOCATION);
     tracking.set(MANIFEST_POSITION_ORDINAL, MANIFEST_POS);
 
@@ -297,8 +318,10 @@ class TestTrackedFileAdapters {
             PARTITIONED_SPEC_ID,
             PARTITION,
             null,
+            true,
             null,
             dv,
+            null,
             null,
             null,
             null);
@@ -324,6 +347,7 @@ class TestTrackedFileAdapters {
     assertThat(dvFile.partition()).isSameAs(PARTITION);
     assertThat(dvFile.dataSequenceNumber()).isEqualTo(DATA_SEQUENCE_NUMBER);
     assertThat(dvFile.fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
+    assertThat(dvFile.lastUpdatedTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(dvFile.manifestLocation()).isEqualTo(MANIFEST_LOCATION);
 
     // fields that are null for DVs
@@ -337,6 +361,7 @@ class TestTrackedFileAdapters {
     assertThat(dvFile.nanValueCounts()).isNull();
     assertThat(dvFile.lowerBounds()).isNull();
     assertThat(dvFile.upperBounds()).isNull();
+    assertThat(dvFile.tightStats()).isFalse();
   }
 
   @Test
@@ -369,6 +394,8 @@ class TestTrackedFileAdapters {
     assertThat(actual.sortOrderId()).isEqualTo(expected.sortOrderId());
     assertThat(actual.dataSequenceNumber()).isEqualTo(expected.dataSequenceNumber());
     assertThat(actual.fileSequenceNumber()).isEqualTo(expected.fileSequenceNumber());
+    assertThat(actual.lastUpdatedTimestampMicros())
+        .isEqualTo(expected.lastUpdatedTimestampMicros());
     assertThat(actual.firstRowId()).isEqualTo(expected.firstRowId());
     assertThat(actual.pos()).isEqualTo(expected.pos());
     assertThat(actual.manifestLocation()).isEqualTo(expected.manifestLocation());
@@ -404,6 +431,7 @@ class TestTrackedFileAdapters {
             42L,
             FIRST_ROW_ID,
             null,
+            null,
             null);
     tracking.set(MANIFEST_LOCATION_ORDINAL, MANIFEST_LOCATION);
     tracking.set(MANIFEST_POSITION_ORDINAL, MANIFEST_POS);
@@ -427,11 +455,13 @@ class TestTrackedFileAdapters {
         PARTITIONED_SPEC_ID,
         PARTITION,
         null, // contentStats
+        false, // tightStats
         3, // sortOrderId
         dv, // deletionVector
         null, // manifestInfo
         KEY_METADATA,
-        ImmutableList.of(50L, 100L)); // splitOffsets
+        ImmutableList.of(50L, 100L), // splitOffsets
+        null); // columnFiles
   }
 
   @ParameterizedTest
@@ -469,11 +499,13 @@ class TestTrackedFileAdapters {
             null, // specId
             null, // partition
             null, // contentStats
+            false, // tightStats
             null, // sortOrderId
             null, // deletionVector
             MANIFEST_INFO,
             MANIFEST_KEY_METADATA,
-            null); // splitOffsets
+            null, // splitOffsets
+            null); // columnFiles
 
     ManifestFile manifest = TrackedFileAdapters.asManifestFile(file);
 
@@ -496,6 +528,7 @@ class TestTrackedFileAdapters {
     assertThat(manifest.modifiedFilesCount()).isEqualTo(MANIFEST_INFO.modifiedFilesCount());
     assertThat(manifest.modifiedRowsCount()).isEqualTo(MANIFEST_INFO.modifiedRowsCount());
     assertThat(manifest.firstRowId()).isEqualTo(FIRST_ROW_ID);
+    assertThat(manifest.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(manifest.keyMetadata()).isEqualTo(MANIFEST_KEY_METADATA);
     assertThat(manifest.manifestDeletionVector().buffer())
         .isEqualTo(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()));
@@ -519,6 +552,15 @@ class TestTrackedFileAdapters {
     // copy() delegates to the tracked file's copy(), which deep-copies the nested structs.
     Mockito.verify(file).copy();
     assertThat(copy.path()).isEqualTo(MANIFEST_LOCATION);
+  }
+
+  @Test
+  void manifestSnapshotTimestampWithoutTracking() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    when(file.tracking()).thenReturn(null);
+
+    assertThat(TrackedFileAdapters.asManifestFile(file).snapshotTimestampMicros()).isNull();
   }
 
   @ParameterizedTest
@@ -575,8 +617,10 @@ class TestTrackedFileAdapters {
             null,
             null,
             null,
+            false,
             null,
             deletionVector(),
+            null,
             null,
             null,
             null);
@@ -626,6 +670,8 @@ class TestTrackedFileAdapters {
             0L,
             99,
             null,
+            null,
+            false,
             null,
             null,
             null,
@@ -707,8 +753,8 @@ class TestTrackedFileAdapters {
   void dataTrackedFileAdapterUnwrapsToOriginalTrackedFile() {
     TrackedFile original = trackedFile(FileContent.DATA);
     DataFile adapted = TrackedFileAdapters.asDataFile(original, UNPARTITIONED);
-    TrackedFile roundTripped = TrackedFileAdapters.forDataFile(TABLE_SCHEMA).wrap(adapted);
-    assertThat(roundTripped).isSameAs(original);
+    TrackedFile unwrapped = TrackedFileAdapters.forDataFile(TABLE_SCHEMA).wrap(adapted);
+    assertThat(unwrapped).isSameAs(original);
   }
 
   @Test
@@ -825,6 +871,7 @@ class TestTrackedFileAdapters {
     assertThat(result.recordCount()).isEqualTo(file.recordCount());
     assertThat(result.fileSizeInBytes()).isEqualTo(file.fileSizeInBytes());
     assertThat(result.specId()).isEqualTo(file.specId());
+    assertThat(result.tightStats()).isEqualTo(file.tightStats());
     assertThat(result.sortOrderId()).isEqualTo(file.sortOrderId());
     assertThat(result.keyMetadata()).isEqualTo(file.keyMetadata());
     assertThat(result.splitOffsets()).isEqualTo(file.splitOffsets());
@@ -921,20 +968,22 @@ class TestTrackedFileAdapters {
   /** Minimal file for the rejection and null-tracking tests. */
   private static TrackedFileStruct trackedFile(FileContent contentType) {
     return new TrackedFileStruct(
-        null,
+        null, // tracking
         contentType,
         DATA_FILE_LOCATION,
         FileFormat.PARQUET,
-        1L,
-        1L,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null);
+        1L, // recordCount
+        1L, // fileSizeInBytes
+        null, // specId
+        null, // partition
+        null, // contentStats
+        false, // tightStats
+        null, // sortOrderId
+        null, // deletionVector
+        null, // manifestInfo
+        null, // keyMetadata
+        null, // splitOffsets
+        null); // columnFiles
   }
 
   private static DeletionVector deletionVector() {

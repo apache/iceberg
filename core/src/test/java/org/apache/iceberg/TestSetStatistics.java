@@ -22,13 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSetStatistics extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testEmptyUpdateStatistics() {
     assertThat(version()).isEqualTo(0);
     TableMetadata base = readMetadata();
@@ -39,7 +37,7 @@ public class TestSetStatistics extends TestBase {
     assertThat(version()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTransactionalUpdateStatistics() {
     assertThat(version()).isEqualTo(0);
     TableMetadata base = readMetadata();
@@ -52,7 +50,7 @@ public class TestSetStatistics extends TestBase {
     assertThat(version()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateStatistics() {
     // Create a snapshot
     table.newFastAppend().commit();
@@ -82,7 +80,7 @@ public class TestSetStatistics extends TestBase {
     assertThat(metadata.statisticsFiles()).containsExactly(statisticsFile);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveStatistics() {
     // Create a snapshot
     table.newFastAppend().commit();
@@ -107,7 +105,7 @@ public class TestSetStatistics extends TestBase {
     assertThat(metadata.statisticsFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void setStatisticsRetryWithConcurrentModification() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotId = readMetadata().currentSnapshot().snapshotId();
@@ -140,7 +138,7 @@ public class TestSetStatistics extends TestBase {
     assertThat(readMetadata().statisticsFiles()).containsExactly(statisticsFile);
   }
 
-  @TestTemplate
+  @Test
   public void setStatisticsRetrySuccess() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotId = readMetadata().currentSnapshot().snapshotId();

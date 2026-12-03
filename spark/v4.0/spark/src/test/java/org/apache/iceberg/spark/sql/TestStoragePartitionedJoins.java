@@ -26,9 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -52,13 +49,14 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
 public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -119,7 +117,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
           SparkSQLProperties.PRESERVE_DATA_GROUPING,
           "true");
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
   @BeforeAll
@@ -135,107 +133,107 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
 
   // TODO: add tests for truncate transforms once SPARK-40295 is released
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnByteColumn() throws NoSuchTableException {
     checkJoin("byte_col", "TINYINT", "bucket(4, byte_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnShortColumn() throws NoSuchTableException {
     checkJoin("short_col", "SMALLINT", "bucket(4, short_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnIntColumn() throws NoSuchTableException {
     checkJoin("int_col", "INT", "bucket(16, int_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnLongColumn() throws NoSuchTableException {
     checkJoin("long_col", "BIGINT", "bucket(16, long_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnTimestampColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP", "bucket(16, timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnTimestampNtzColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP_NTZ", "bucket(16, timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnDateColumn() throws NoSuchTableException {
     checkJoin("date_col", "DATE", "bucket(8, date_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnDecimalColumn() throws NoSuchTableException {
     checkJoin("decimal_col", "DECIMAL(20, 2)", "bucket(8, decimal_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketingOnBinaryColumn() throws NoSuchTableException {
     checkJoin("binary_col", "BINARY", "bucket(8, binary_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithYearsOnTimestampColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP", "years(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithYearsOnTimestampNtzColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP_NTZ", "years(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithYearsOnDateColumn() throws NoSuchTableException {
     checkJoin("date_col", "DATE", "years(date_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithMonthsOnTimestampColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP", "months(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithMonthsOnTimestampNtzColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP_NTZ", "months(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithMonthsOnDateColumn() throws NoSuchTableException {
     checkJoin("date_col", "DATE", "months(date_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithDaysOnTimestampColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP", "days(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithDaysOnTimestampNtzColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP_NTZ", "days(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithDaysOnDateColumn() throws NoSuchTableException {
     checkJoin("date_col", "DATE", "days(date_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithHoursOnTimestampColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP", "hours(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithHoursOnTimestampNtzColumn() throws NoSuchTableException {
     checkJoin("timestamp_col", "TIMESTAMP_NTZ", "hours(timestamp_col)");
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithMultipleTransformTypes() throws NoSuchTableException {
     String createTableStmt =
         "CREATE TABLE %s ("
@@ -324,7 +322,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithCompatibleSpecEvolution() {
     // create a table with an empty spec
     sql(
@@ -377,7 +375,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithIncompatibleSpecs() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -417,7 +415,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithUnpartitionedTables() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -457,7 +455,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithEmptyTable() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -489,7 +487,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithOneSplitTables() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -521,7 +519,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithMismatchingPartitionKeys() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -555,7 +553,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsCompatibleBucketNumbers() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -602,7 +600,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsWithBucketWithOneSideReducing() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -649,7 +647,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsIncompatibleBucketNumbers() {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -695,7 +693,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testAggregates() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
@@ -724,7 +722,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testJoinsHourToDays() throws NoSuchTableException {
     String createTableStmt =
         "CREATE TABLE %s ("

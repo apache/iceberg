@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.TableProperties;
@@ -32,10 +31,8 @@ import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestIcebergSinkV2Branch extends TestFlinkIcebergSinkV2Branch {
 
   @BeforeEach
@@ -62,37 +59,37 @@ public class TestIcebergSinkV2Branch extends TestFlinkIcebergSinkV2Branch {
     tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdKey() throws Exception {
     testChangeLogOnIdKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnDataKey() throws Exception {
     testChangeLogOnDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdDataKey() throws Exception {
     testChangeLogOnIdDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdKey() throws Exception {
     testUpsertOnIdKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnDataKey() throws Exception {
     testUpsertOnDataKey(branch);
     verifyOtherBranchUnmodified();
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdDataKey() throws Exception {
     testUpsertOnIdDataKey(branch);
     verifyOtherBranchUnmodified();
