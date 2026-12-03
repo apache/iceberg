@@ -362,8 +362,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
       for (TrackedDataFile dataFile : dataFiles) {
         BitSet positions = dataFile.deletedPositions;
         for (int pos = positions.nextSetBit(0); pos >= 0; pos = positions.nextSetBit(pos + 1)) {
-          writer.delete(
-              dataFile.file.location(), pos, table.spec(), dataFile.file.partition());
+          writer.delete(dataFile.file.location(), pos, table.spec(), dataFile.file.partition());
         }
       }
     }
