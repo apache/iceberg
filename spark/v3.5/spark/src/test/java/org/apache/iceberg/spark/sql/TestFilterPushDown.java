@@ -26,9 +26,6 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expressions;
@@ -38,13 +35,14 @@ import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
 public class TestFilterPushDown extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {0}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -62,7 +60,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
   @AfterEach
@@ -71,7 +69,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS tmp_view");
   }
 
-  @TestTemplate
+  @Test
   public void testDistinctFromWithAllNullOrcFile() {
     sql(
         "CREATE TABLE %s (id INT, a INT) USING iceberg "
@@ -93,7 +91,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         .containsExactly(row(1), row(3));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDecimalValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DECIMAL(10, 2), dep STRING)"
@@ -112,7 +110,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(2, new BigDecimal("100.05"), "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithIdentityTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -224,7 +222,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(5, 500, "d5")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithHoursTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -270,7 +268,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDaysTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -313,7 +311,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithMonthsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -356,7 +354,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithYearsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -399,7 +397,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithBucketTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -418,7 +416,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -443,7 +441,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndIdentityTransforms() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING, sub_dep STRING)"
@@ -484,7 +482,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1", "sd1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -525,7 +523,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTimeTransforms() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -562,7 +560,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecialFloatingPointPartitionValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DOUBLE)" + "USING iceberg " + "PARTITIONED BY (salary)",
@@ -601,7 +599,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(4, Double.NEGATIVE_INFINITY)));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownOnInitialDefaultColumnAbsentFromFile() {
     sql(
         "CREATE TABLE %s (id BIGINT, name STRING) USING iceberg "
@@ -642,7 +640,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     assertThat(sql("SELECT * FROM %s WHERE c IS NULL", tableName)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownOnNestedInitialDefaultColumnAbsentFromFile() {
     sql(
         "CREATE TABLE %s (id BIGINT, loc STRUCT<city: STRING>) USING iceberg "

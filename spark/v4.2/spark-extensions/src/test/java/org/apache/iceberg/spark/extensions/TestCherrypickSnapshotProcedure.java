@@ -22,7 +22,6 @@ import static org.apache.iceberg.TableProperties.WRITE_AUDIT_PUBLISH_ENABLED;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -32,10 +31,8 @@ import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -43,7 +40,7 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickSnapshotUsingPositionalArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'true')", tableName, WRITE_AUDIT_PUBLISH_ENABLED);
@@ -80,7 +77,7 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickSnapshotUsingNamedArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'true')", tableName, WRITE_AUDIT_PUBLISH_ENABLED);
@@ -117,7 +114,7 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickSnapshotRefreshesRelationCache() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'true')", tableName, WRITE_AUDIT_PUBLISH_ENABLED);
@@ -153,7 +150,7 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
     sql("UNCACHE TABLE tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickInvalidSnapshot() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -163,7 +160,7 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot cherry-pick unknown snapshot ID: -1");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidCherrypickSnapshotCases() {
     assertThatThrownBy(
             () -> sql("CALL %s.system.cherrypick_snapshot('n', table => 't', 1L)", catalogName))

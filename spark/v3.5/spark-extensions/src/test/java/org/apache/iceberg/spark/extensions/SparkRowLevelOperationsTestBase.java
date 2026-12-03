@@ -53,9 +53,6 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
@@ -77,37 +74,37 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.execution.SparkPlan;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name =
+        "catalogName = {0}, implementation = {1}, config = {2},"
+            + " format = {3}, vectorized = {4}, distributionMode = {5},"
+            + " fanout = {6}, branch = {7}, planningMode = {8}, formatVersion = {9}")
 public abstract class SparkRowLevelOperationsTestBase extends ExtensionsTestBase {
 
-  @Parameter(index = 3)
+  @Parameter(3)
   protected FileFormat fileFormat;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   protected boolean vectorized;
 
-  @Parameter(index = 5)
+  @Parameter(5)
   protected String distributionMode;
 
-  @Parameter(index = 6)
+  @Parameter(6)
   protected boolean fanoutEnabled;
 
-  @Parameter(index = 7)
+  @Parameter(7)
   protected String branch;
 
-  @Parameter(index = 8)
+  @Parameter(8)
   protected PlanningMode planningMode;
 
-  @Parameter(index = 9)
+  @Parameter(9)
   protected int formatVersion;
 
-  @Parameters(
-      name =
-          "catalogName = {0}, implementation = {1}, config = {2},"
-              + " format = {3}, vectorized = {4}, distributionMode = {5},"
-              + " fanout = {6}, branch = {7}, planningMode = {8}, formatVersion = {9}")
   public static Object[][] parameters() {
     return new Object[][] {
       {

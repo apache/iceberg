@@ -59,6 +59,8 @@ import org.apache.iceberg.catalog.LoadContext;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableCommit;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.encryption.EncryptionUtil;
+import org.apache.iceberg.encryption.KeyManagementClient;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -176,6 +178,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   private CloseableGroup closeables = null;
   private Set<Endpoint> endpoints;
   private Supplier<Map<String, String>> mutationHeaders = Map::of;
+  private KeyManagementClient keyManagementClient = null;
   private String namespaceSeparator = null;
   private ScanPlanningMode clientScanPlanningMode = null;
 
@@ -232,6 +235,14 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     }
 
     Map<String, String> mergedProps = mergedPropsBuilder.buildKeepingLast();
+
+    if (mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_TYPE)
+        || mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_IMPL)) {
+      // REST can't delegate KMS access, so storage access must also come from the client
+      RESTUtil.checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
+      this.keyManagementClient = EncryptionUtil.createKmsClient(mergedProps);
+      this.closeables.addCloseable(this.keyManagementClient);
+    }
 
     if (config.endpoints().isEmpty()) {
       this.endpoints =
@@ -717,9 +728,16 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   }
 
   private void trackFileIO(RESTTableOperations ops) {
-    if (io != ops.io()) {
+    // The catalog closes its own FileIO. Compare the underlying FileIO because ops.io() wraps it
+    // for encrypted tables.
+    if (io != ops.underlyingIO()) {
       fileIOTracker.track(ops);
     }
+  }
+
+  @VisibleForTesting
+  FileIOTracker fileIOTracker() {
+    return fileIOTracker;
   }
 
   private MetricsReporter metricsReporter(String metricsEndpoint, RESTClient restClient) {
@@ -1419,6 +1437,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         readHeaders,
         mutationHeaderSupplier,
         fileIO,
+        keyManagementClient,
         current,
         supportedEndpoints,
         readQueryParams);
@@ -1460,6 +1479,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         readHeaders,
         mutationHeaderSupplier,
         fileIO,
+        keyManagementClient,
         updateType,
         createChanges,
         current,

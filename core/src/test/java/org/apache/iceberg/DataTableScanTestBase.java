@@ -33,10 +33,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.CharSequenceMap;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class DataTableScanTestBase<
         ScanT extends Scan<ScanT, T, G>, T extends ScanTask, G extends ScanTaskGroup<T>>
     extends ScanTestBase<ScanT, T, G> {
@@ -47,7 +45,7 @@ public abstract class DataTableScanTestBase<
 
   protected abstract ScanT asOfTime(ScanT scan, long timestampMillis);
 
-  @TestTemplate
+  @Test
   public void testTaskRowCounts() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -99,7 +97,7 @@ public abstract class DataTableScanTestBase<
         .build();
   }
 
-  @TestTemplate
+  @Test
   public void testScanFromBranchTip() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
     // Add B and C to new branch
@@ -115,7 +113,7 @@ public abstract class DataTableScanTestBase<
     validateExpectedFileScanTasks(mainScan, ImmutableList.of(FILE_A.location(), FILE_D.location()));
   }
 
-  @TestTemplate
+  @Test
   public void testScanFromTag() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     table.manageSnapshots().createTag("tagB", table.currentSnapshot().snapshotId()).commit();
@@ -127,7 +125,7 @@ public abstract class DataTableScanTestBase<
         mainScan, ImmutableList.of(FILE_A.location(), FILE_B.location(), FILE_C.location()));
   }
 
-  @TestTemplate
+  @Test
   public void testScanFromRefWhenSnapshotSetFails() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     table.manageSnapshots().createTag("tagB", table.currentSnapshot().snapshotId()).commit();
@@ -138,7 +136,7 @@ public abstract class DataTableScanTestBase<
         .hasMessage("Cannot override ref, already set snapshot id=1");
   }
 
-  @TestTemplate
+  @Test
   public void testSettingSnapshotWhenRefSetFails() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snapshotA = table.currentSnapshot();
@@ -150,7 +148,7 @@ public abstract class DataTableScanTestBase<
         .hasMessage("Cannot override snapshot, already set snapshot id=2");
   }
 
-  @TestTemplate
+  @Test
   public void testBranchTimeTravelFails() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     table
@@ -163,7 +161,7 @@ public abstract class DataTableScanTestBase<
         .hasMessage("Cannot override snapshot, already set snapshot id=1");
   }
 
-  @TestTemplate
+  @Test
   public void testSettingMultipleRefsFails() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.manageSnapshots().createTag("tagA", table.currentSnapshot().snapshotId()).commit();
@@ -175,7 +173,7 @@ public abstract class DataTableScanTestBase<
         .hasMessage("Cannot override ref, already set snapshot id=2");
   }
 
-  @TestTemplate
+  @Test
   public void testSettingInvalidRefFails() {
     assertThatThrownBy(() -> useRef(newScan(), "nonexisting"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -208,7 +206,7 @@ public abstract class DataTableScanTestBase<
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSequenceNumbersThroughPlanFiles() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -265,7 +263,7 @@ public abstract class DataTableScanTestBase<
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestLocationsInScan() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
     ManifestFile firstDataManifest = table.currentSnapshot().allManifests(table.io()).get(0);
@@ -283,7 +281,7 @@ public abstract class DataTableScanTestBase<
     validateExpectedFileScanTasks(newScan(), fileToManifest.keySet(), fileToManifest);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestLocationsInScanWithDeleteFiles() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -312,7 +310,7 @@ public abstract class DataTableScanTestBase<
     assertThat(deletes.get(0).manifestLocation()).isEqualTo(deleteManifest.path());
   }
 
-  @TestTemplate
+  @Test
   public void testPlanFilesPositionDeletePathReferenceWithPartitionMismatchFails() {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
 
@@ -341,7 +339,7 @@ public abstract class DataTableScanTestBase<
         .hasMessageContaining("metadata is corrupted");
   }
 
-  @TestTemplate
+  @Test
   public void testPlanFilesDeletionVectorPathReferenceWithPartitionMismatchFails() {
     assumeThat(formatVersion).as("Requires V3 deletion vectors").isGreaterThanOrEqualTo(3);
 
@@ -372,7 +370,7 @@ public abstract class DataTableScanTestBase<
         .hasMessageContaining("metadata is corrupted");
   }
 
-  @TestTemplate
+  @Test
   public void testPlanFilesPositionDeletePathReferenceWithSpecMismatchFails() {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
 
@@ -400,7 +398,7 @@ public abstract class DataTableScanTestBase<
         .hasMessageContaining("metadata is corrupted");
   }
 
-  @TestTemplate
+  @Test
   public void testPlanFilesDeletionVectorPathReferenceWithSpecMismatchFails() {
     assumeThat(formatVersion).as("Requires V3 deletion vectors").isGreaterThanOrEqualTo(3);
 
