@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.apache.hadoop.conf.Configuration;
@@ -61,7 +60,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.relocated.com.google.common.util.concurrent.MoreExecutors;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.TestBase;
@@ -142,10 +140,6 @@ public class IcebergSourceUpsertDeleteBenchmark {
   private static final String CATALOG_NAME = "local";
   private static final TableIdentifier TABLE_IDENT = TableIdentifier.of("default", "upserts");
   private static final String TABLE_NAME = CATALOG_NAME + "." + TABLE_IDENT;
-  // commits on the default worker pools wait for their tasks in 10 ms polling steps, which adds up
-  // over thousands of commits
-  private static final ExecutorService COMMIT_EXECUTOR = MoreExecutors.newDirectExecutorService();
-  private static final int COMMIT_PARALLELISM = 1;
   private static final Schema SCHEMA =
       new Schema(
           required(1, "id", Types.LongType.get()),
@@ -282,11 +276,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
     Random random = new Random(RANDOM_SEED);
     for (int commit = 1; commit <= numCommits; commit++) {
       int[] upsertedKeys = random.ints(0, NUM_KEYS).distinct().limit(UPSERTS_PER_COMMIT).toArray();
-      RowDelta rowDelta =
-          table
-              .newRowDelta()
-              .scanManifestsWith(COMMIT_EXECUTOR)
-              .writeManifestsWith(COMMIT_EXECUTOR, COMMIT_PARALLELISM);
+      RowDelta rowDelta = table.newRowDelta();
       for (int bucket = 0; bucket < numBuckets(); bucket++) {
         int[] keys = keysInBucket(Arrays.stream(upsertedKeys), bucket);
         if (deleteType == DeleteType.EQUALITY) {
