@@ -29,19 +29,22 @@ import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.expressions.UnboundPredicate;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.filter2.predicate.FilterApi;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.MessageType;
 
 class ParquetFilters {
 
   private ParquetFilters() {}
 
-  static FilterCompat.Filter convert(Schema schema, Expression expr, boolean caseSensitive) {
+  static FilterCompat.Filter convert(
+      MessageType parquetSchema, Expression expr, boolean caseSensitive) {
     FilterPredicate pred =
-        ExpressionVisitors.visit(expr, new ConvertFilterToParquet(schema, caseSensitive));
+        ExpressionVisitors.visit(expr, new ConvertFilterToParquet(parquetSchema, caseSensitive));
     // TODO: handle AlwaysFalse.INSTANCE
     if (pred != null && pred != AlwaysTrue.INSTANCE) {
       // FilterCompat will apply LogicalInverseRewriter
@@ -52,11 +55,13 @@ class ParquetFilters {
   }
 
   private static class ConvertFilterToParquet extends ExpressionVisitor<FilterPredicate> {
+    private final MessageType parquetSchema;
     private final Schema schema;
     private final boolean caseSensitive;
 
-    private ConvertFilterToParquet(Schema schema, boolean caseSensitive) {
-      this.schema = schema;
+    private ConvertFilterToParquet(MessageType parquetSchema, boolean caseSensitive) {
+      this.parquetSchema = parquetSchema;
+      this.schema = ParquetSchemaUtil.convert(parquetSchema);
       this.caseSensitive = caseSensitive;
     }
 
@@ -142,9 +147,10 @@ class ParquetFilters {
           return pred(op, FilterApi.intColumn(path), getParquetPrimitive(lit));
         case LONG:
         case TIME:
-        case TIMESTAMP:
         case TIMESTAMP_NANO:
           return pred(op, FilterApi.longColumn(path), getParquetPrimitive(lit));
+        case TIMESTAMP:
+          return timestampPredicate(op, path, getParquetPrimitive(lit));
         case FLOAT:
           return pred(op, FilterApi.floatColumn(path), getParquetPrimitive(lit));
         case DOUBLE:
@@ -158,6 +164,34 @@ class ParquetFilters {
       }
 
       throw new UnsupportedOperationException("Cannot convert to Parquet filter: " + pred);
+    }
+
+    private FilterPredicate timestampPredicate(Operation op, String path, Long micros) {
+      Operators.LongColumn column = FilterApi.longColumn(path);
+      String[] columnPath = column.getColumnPath().toArray();
+      if (micros == null
+          || !parquetSchema.containsPath(columnPath)
+          || !ParquetConversions.isTimestampMillis(
+              parquetSchema.getType(columnPath).asPrimitiveType())) {
+        return pred(op, column, micros);
+      }
+
+      long millis = DateTimeUtil.microsToMillis(micros);
+      if (micros % DateTimeUtil.MICROS_PER_MILLIS == 0) {
+        return pred(op, column, millis);
+      }
+
+      return switch (op) {
+        case LT -> FilterApi.ltEq(column, millis);
+        case GT_EQ -> FilterApi.gt(column, millis);
+        case EQ, NOT_EQ -> {
+          // A sub-millisecond literal cannot equal any value in this column.
+          FilterPredicate noMatch =
+              FilterApi.and(FilterApi.eq(column, null), FilterApi.notEq(column, null));
+          yield op == Operation.EQ ? noMatch : FilterApi.not(noMatch);
+        }
+        default -> pred(op, column, millis);
+      };
     }
 
     @Override

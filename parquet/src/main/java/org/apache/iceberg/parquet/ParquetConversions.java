@@ -25,9 +25,12 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Function;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimestampLogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
 
 class ParquetConversions {
@@ -40,12 +43,13 @@ class ParquetConversions {
       case INTEGER:
       case DATE:
       case TIME:
-      case TIMESTAMP:
       case TIMESTAMP_NANO:
       case LONG:
       case FLOAT:
       case DOUBLE:
         return (T) value;
+      case TIMESTAMP:
+        return isTimestampMillis(parquetType) ? (T) timestampMillisToMicros(value) : (T) value;
       case STRING:
         return (T) ((Binary) value).toStringUsingUTF8();
       case UUID:
@@ -84,6 +88,8 @@ class ParquetConversions {
         return value -> ((Float) fromParquet.apply(value)).doubleValue();
       } else if (icebergType.typeId() == Type.TypeID.UUID) {
         return binary -> UUIDUtil.convert(((Binary) binary).toByteBuffer());
+      } else if (icebergType.typeId() == Type.TypeID.TIMESTAMP && isTimestampMillis(parquetType)) {
+        return ParquetConversions::timestampMillisToMicros;
       }
     }
 
@@ -127,5 +133,14 @@ class ParquetConversions {
     }
 
     return obj -> obj;
+  }
+
+  static boolean isTimestampMillis(PrimitiveType type) {
+    return type.getLogicalTypeAnnotation() instanceof TimestampLogicalTypeAnnotation timestamp
+        && timestamp.getUnit() == TimeUnit.MILLIS;
+  }
+
+  private static Long timestampMillisToMicros(Object value) {
+    return Math.multiplyExact((Long) value, DateTimeUtil.MICROS_PER_MILLIS);
   }
 }
