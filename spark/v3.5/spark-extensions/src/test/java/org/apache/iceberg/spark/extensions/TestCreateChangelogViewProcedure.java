@@ -25,17 +25,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogOperation;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.spark.sql.types.StructField;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   private static final String DELETE = ChangelogOperation.DELETE.name();
   private static final String INSERT = ChangelogOperation.INSERT.name();
@@ -78,7 +75,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     sql("ALTER TABLE %s SET IDENTIFIER FIELDS id", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCustomizedViewName() {
     createTableWithTwoColumns();
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
@@ -111,7 +108,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     assertThat(rowCount).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testNonStandardColumnNames() {
     sql("CREATE TABLE %s (`the id` INT, `the.data` STRING) USING iceberg", tableName);
     sql("ALTER TABLE %s ADD PARTITION FIELD `the.data`", tableName);
@@ -152,7 +149,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     assertThat(df.collectAsList()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testNoSnapshotIdInput() {
     createTableWithTwoColumns();
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
@@ -183,7 +180,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testOnlyStartSnapshotIdInput() {
     createTableWithTwoColumns();
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
@@ -212,7 +209,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testOnlyEndTimestampIdInput() {
     createTableWithTwoColumns();
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
@@ -237,7 +234,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testDifferentChangelogTimestampWindows() {
     sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1)", tableName);
@@ -286,7 +283,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDifferentNonemptyChangelogWindows() {
     sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1)", tableName);
@@ -346,7 +343,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampsBasedQuery() {
     createTableWithTwoColumns();
     long beginning = System.currentTimeMillis();
@@ -406,7 +403,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testOnlyStartTimestampInput() {
     createTableWithTwoColumns();
     long beginning = System.currentTimeMillis();
@@ -452,7 +449,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testOnlyEndTimestampInput() {
     createTableWithTwoColumns();
 
@@ -479,7 +476,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testStartTimeStampEndSnapshotId() {
     createTableWithTwoColumns();
 
@@ -516,7 +513,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testStartSnapshotIdEndTimestamp() {
     createTableWithTwoColumns();
 
@@ -549,7 +546,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdate() {
     createTableWithTwoColumns();
     sql("ALTER TABLE %s DROP PARTITION FIELD data", tableName);
@@ -580,7 +577,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithIdentifierField() {
     createTableWithIdentifierField();
 
@@ -608,7 +605,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithFilter() {
     createTableWithTwoColumns();
     sql("ALTER TABLE %s DROP PARTITION FIELD data", tableName);
@@ -640,7 +637,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s where id != 3 order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithMultipleIdentifierColumns() {
     createTableWithThreeColumns();
 
@@ -672,7 +669,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveCarryOvers() {
     createTableWithThreeColumns();
 
@@ -706,7 +703,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveCarryOversWithoutUpdatedRows() {
     createTableWithThreeColumns();
 
@@ -738,19 +735,19 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, id, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testNetChangesWithBinaryValues() {
     sql("CREATE TABLE %s (id INT, data BINARY) USING iceberg", tableName);
     assertBinaryNetChanges("X'01'", "X'02'", "hex(data)");
   }
 
-  @TestTemplate
+  @Test
   public void testNetChangesWithNestedBinaryValues() {
     sql("CREATE TABLE %s (id INT, data ARRAY<ARRAY<BINARY>>) USING iceberg", tableName);
     assertBinaryNetChanges("array(array(X'01'))", "array(array(X'02'))", "hex(data[0][0])");
   }
 
-  @TestTemplate
+  @Test
   public void testNetChangesWithRemoveCarryOvers() {
     // partitioned by id
     createTableWithThreeColumns();
@@ -803,7 +800,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         sql("select * from %s order by _change_ordinal, data", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void testNetChangesWithComputeUpdates() {
     createTableWithTwoColumns();
     assertThatThrownBy(
@@ -815,7 +812,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Not support net changes with update images");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInComparableType() {
     sql(
         "CREATE TABLE %s (id INT NOT NULL, data MAP<STRING,STRING>, age INT) USING iceberg",

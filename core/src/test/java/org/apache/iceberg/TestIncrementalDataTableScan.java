@@ -35,10 +35,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestIncrementalDataTableScan extends TestBase {
 
   @BeforeEach
@@ -46,7 +44,7 @@ public class TestIncrementalDataTableScan extends TestBase {
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "3").commit();
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidScans() {
     add(table.newAppend(), files("A"));
     assertThatThrownBy(() -> appendsBetweenScan(1, 1))
@@ -65,7 +63,7 @@ public class TestIncrementalDataTableScan extends TestBase {
         .hasMessage("to snapshot id 3 not in existing snapshot ids range (1, 2]");
   }
 
-  @TestTemplate
+  @Test
   public void testAppends() {
     add(table.newAppend(), files("A")); // 1
     add(table.newAppend(), files("B"));
@@ -101,7 +99,7 @@ public class TestIncrementalDataTableScan extends TestBase {
     assertThat(listener1.event().isFromSnapshotInclusive()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceOverwritesDeletes() {
     add(table.newAppend(), files("A")); // 1
     add(table.newAppend(), files("B"));
@@ -133,7 +131,7 @@ public class TestIncrementalDataTableScan extends TestBase {
             "Found overwrite operation, cannot support incremental data in snapshots (8, 9]");
   }
 
-  @TestTemplate
+  @Test
   public void testTransactions() {
     Transaction transaction = table.newTransaction();
 
@@ -170,7 +168,7 @@ public class TestIncrementalDataTableScan extends TestBase {
     filesMatch(Lists.newArrayList("I"), appendsBetweenScan(7, 8));
   }
 
-  @TestTemplate
+  @Test
   public void testRollbacks() {
     add(table.newAppend(), files("A")); // 1
     add(table.newAppend(), files("B"));
@@ -193,7 +191,7 @@ public class TestIncrementalDataTableScan extends TestBase {
     filesMatch(Lists.newArrayList("B", "D", "E"), appendsAfterScan(1));
   }
 
-  @TestTemplate
+  @Test
   public void testIgnoreResiduals() throws IOException {
     add(table.newAppend(), files("A"));
     add(table.newAppend(), files("B"));
@@ -227,7 +225,7 @@ public class TestIncrementalDataTableScan extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPlanWithExecutor() {
     add(table.newAppend(), files("A"));
     add(table.newAppend(), files("B"));

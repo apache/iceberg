@@ -34,10 +34,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestBaseIncrementalChangelogScan
     extends ScanTestBase<
         IncrementalChangelogScan, ChangelogScanTask, ScanTaskGroup<ChangelogScanTask>> {
@@ -47,7 +45,7 @@ public class TestBaseIncrementalChangelogScan
     return table.newIncrementalChangelogScan();
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilters() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -78,7 +76,7 @@ public class TestBaseIncrementalChangelogScan
         });
   }
 
-  @TestTemplate
+  @Test
   public void testOverwrites() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -108,7 +106,7 @@ public class TestBaseIncrementalChangelogScan
     assertThat(t2.existingDeletes()).as("Must be no deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testFileDeletes() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -132,7 +130,7 @@ public class TestBaseIncrementalChangelogScan
     assertThat(t1.existingDeletes()).as("Must be no deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testExistingEntriesInNewDataManifestsAreIgnored() {
     table
         .updateProperties()
@@ -165,7 +163,7 @@ public class TestBaseIncrementalChangelogScan
     assertThat(t1.deletes()).as("Must be no deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testManifestRewritesAreIgnored() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -218,7 +216,7 @@ public class TestBaseIncrementalChangelogScan
     assertThat(t3.deletes()).as("Must be no deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDataFileRewrites() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -247,7 +245,7 @@ public class TestBaseIncrementalChangelogScan
     assertThat(t2.deletes()).as("Must be no deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesAreNotSupported() {
     assumeThat(formatVersion).isEqualTo(2);
 

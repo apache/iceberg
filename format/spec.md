@@ -453,7 +453,7 @@ Struct evolution requires the following rules for default values:
 
 Columns in Iceberg data files are selected by field id. The table schema's column names and order may change after a data file is written, and projection must be done using field ids.
 
-Values for field ids which are not present in a data file must be resolved according the following rules:
+Values for files with no field ids in a data file must be resolved according the following rules:
 
 * Return the value from partition metadata if an [Identity Transform](#partition-transforms) exists for the field and the partition value is present in the `partition` struct on `data_file` object in the manifest. This allows for metadata only migrations of Hive tables.
 * Use `schema.name-mapping.default` metadata to map field id to columns without field id as described below and use the column if it is present.
@@ -1284,6 +1284,7 @@ A snapshot consists of the following fields:
     | _required_ | **`sequence-number`**        | A monotonically increasing long that tracks the order of changes to a table |
     | _required_ | **`timestamp-ms`**           | A timestamp when the snapshot was created, used for garbage collection and table inspection |
     | _required_ | **`root-manifest`**          | The location of the root manifest for this snapshot |
+    | _required_ | **`root-size-in-bytes`**     | Size of the root manifest file in bytes |
     | _required_ | **`summary`**                | A string map that summarizes the snapshot changes, including `operation` as a _required_ field (see below) |
     | _optional_ | **`schema-id`**              | ID of the table's current schema when the snapshot was created |
     | _required_ | **`first-row-id`**           | The first `_row_id` assigned to the first row in the first data file in the first manifest, see [Row Lineage](#row-lineage) |

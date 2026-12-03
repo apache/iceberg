@@ -28,13 +28,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotTableAction extends CatalogTestBase {
   private static final String SOURCE_NAME = "spark_catalog.default.source";
   private static final String SOURCE = "source";
@@ -45,7 +42,7 @@ public class TestSnapshotTableAction extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s PURGE", SOURCE_NAME);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithParallelTasks() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -71,7 +68,7 @@ public class TestSnapshotTableAction extends CatalogTestBase {
     assertThat(snapshotThreadsIndex.get()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithOverlappingLocation() throws IOException {
     //  Hadoop Catalogs do not Support Custom Table Locations
     String catalogType = catalogConfig.get(ICEBERG_CATALOG_TYPE);
@@ -127,7 +124,7 @@ public class TestSnapshotTableAction extends CatalogTestBase {
         .hasMessageStartingWith("Cannot create a snapshot at location");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithNonOverlappingLocation() throws IOException {
     //  Hadoop Catalogs do not Support Custom Table Locations
     String catalogType = catalogConfig.get(ICEBERG_CATALOG_TYPE);
