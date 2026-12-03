@@ -138,9 +138,11 @@ a sidecar like Vault Agent, or a script.
 
 The token file must exist and contain a valid token when the catalog is initialized; leading and trailing whitespace is
 removed. Tokens containing characters not allowed by RFC 6750 are rejected. If a later reload fails, the last valid
-token keeps being used: deleting the file does not revoke the token. Symbolic links are followed. The file must be
-present at the same path on every node that accesses the catalog or its tables, e.g. on Spark executors when using the
-S3 remote signer.
+token keeps being used, and the file is read again after one second: deleting the file does not revoke the token.
+Producers should replace the file atomically, e.g. by writing a temporary file and renaming it, as the Kubernetes
+kubelet does; otherwise, a partially written token may be read. Symbolic links are followed. The file must be present at
+the same path on every node that accesses the catalog or its tables, e.g. on Spark executors when using the S3 remote
+signer.
 
 !!! warning
     `rest.auth.bearer.token` is a secret. Engines may expose catalog configuration in their UIs and logs —

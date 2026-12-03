@@ -39,12 +39,21 @@ import org.slf4j.LoggerFactory;
  * requested. Only one thread reloads at a time; concurrent callers get the current token without
  * waiting.
  *
- * <p>If a reload fails, the last valid token is kept, and the next reload is attempted after a full
- * reload interval. As a consequence, deleting the token file does not revoke the token.
+ * <p>If a reload fails, the last valid token is kept, and the next reload is attempted after {@link
+ * #RETRY_INTERVAL}. As a consequence, deleting the token file does not revoke the token.
+ *
+ * <p>Producers should replace the file atomically, e.g. by writing a temporary file and renaming
+ * it: otherwise, a partially written token may be read.
  */
 final class FileTokenSource implements BearerTokenSource {
 
   private static final Logger LOG = LoggerFactory.getLogger(FileTokenSource.class);
+
+  /**
+   * How long to wait before retrying a failed reload: short, so that transient errors are recovered
+   * from quickly, but long enough that a persistently broken file is not read on every request.
+   */
+  static final Duration RETRY_INTERVAL = Duration.ofSeconds(1);
 
   private final Path path;
   private final Duration reloadInterval;
@@ -53,13 +62,12 @@ final class FileTokenSource implements BearerTokenSource {
   private final AtomicReference<State> state;
 
   /** The source's state; instances are never modified, but replaced atomically. */
-  @SuppressWarnings("ClassCanBeRecord")
   private static final class State {
     /** The last valid token. */
     private final String token;
 
-    /** When the token was last read, or when the last reload attempt failed. */
-    private final long readAtNanos;
+    /** When the next reload is due, on the {@link #nanoTime} clock. */
+    private final long reloadAtNanos;
 
     /** Whether a thread has claimed the current reload. */
     private final boolean reloading;
@@ -67,9 +75,9 @@ final class FileTokenSource implements BearerTokenSource {
     /** Whether the last reload attempt failed, used to log on transitions only. */
     private final boolean lastReloadFailed;
 
-    private State(String token, long readAtNanos, boolean reloading, boolean lastReloadFailed) {
+    private State(String token, long reloadAtNanos, boolean reloading, boolean lastReloadFailed) {
       this.token = token;
-      this.readAtNanos = readAtNanos;
+      this.reloadAtNanos = reloadAtNanos;
       this.reloading = reloading;
       this.lastReloadFailed = lastReloadFailed;
     }
@@ -87,17 +95,20 @@ final class FileTokenSource implements BearerTokenSource {
     this.reloadIntervalNanos = reloadInterval.toNanos();
     this.nanoTime = nanoTime;
     // the initial read must succeed, otherwise the session fails to initialize
-    this.state = new AtomicReference<>(new State(readToken(), nanoTime.getAsLong(), false, false));
+    String token = readToken();
+    this.state =
+        new AtomicReference<>(
+            new State(token, nanoTime.getAsLong() + reloadIntervalNanos, false, false));
   }
 
   @Override
   public String token() {
     State current = state.get();
-    if (current.reloading || isFresh(current)) {
+    if (current.reloading || !isReloadDue(current)) {
       return current.token;
     }
 
-    State claimed = new State(current.token, current.readAtNanos, true, current.lastReloadFailed);
+    State claimed = new State(current.token, current.reloadAtNanos, true, current.lastReloadFailed);
     if (!state.compareAndSet(current, claimed)) {
       // another thread claimed the reload
       return current.token;
@@ -126,19 +137,20 @@ final class FileTokenSource implements BearerTokenSource {
             "Failed to reload bearer token from {}, will keep using the last valid token", path, e);
       }
 
-      // keep the last valid token and wait a full interval before the next attempt
-      return new State(current.token, nanoTime.getAsLong(), false, true);
+      // keep the last valid token, and retry soon
+      return new State(current.token, nanoTime.getAsLong() + RETRY_INTERVAL.toNanos(), false, true);
     }
 
     if (current.lastReloadFailed) {
       LOG.info("Successfully reloaded bearer token from {}", path);
     }
 
-    return new State(token, nanoTime.getAsLong(), false, false);
+    return new State(token, nanoTime.getAsLong() + reloadIntervalNanos, false, false);
   }
 
-  private boolean isFresh(State current) {
-    return nanoTime.getAsLong() - current.readAtNanos < reloadIntervalNanos;
+  private boolean isReloadDue(State current) {
+    // compare by subtraction, as nanoTime values may overflow
+    return nanoTime.getAsLong() - current.reloadAtNanos >= 0;
   }
 
   private String readToken() {

@@ -121,7 +121,47 @@ class TestFileTokenSource {
     advance(INTERVAL);
     assertThat(source.token()).isEqualTo("token1");
 
-    // the failure resets the read time: the next attempt waits a full interval
+    // the next attempt happens after the retry interval, not a full reload interval
+    write(tokenFile, "token2");
+    advance(FileTokenSource.RETRY_INTERVAL.minusNanos(1));
+    assertThat(source.token()).isEqualTo("token1");
+    advance(Duration.ofNanos(1));
+    assertThat(source.token()).isEqualTo("token2");
+  }
+
+  @Test
+  void repeatedReloadFailures() throws IOException {
+    write(tokenFile, "token1");
+    FileTokenSource source = newSource();
+
+    write(tokenFile, "");
+    advance(INTERVAL);
+    assertThat(source.token()).isEqualTo("token1");
+
+    // still failing: each retry waits for the retry interval again
+    advance(FileTokenSource.RETRY_INTERVAL);
+    assertThat(source.token()).isEqualTo("token1");
+    write(tokenFile, "token2");
+    advance(FileTokenSource.RETRY_INTERVAL.minusNanos(1));
+    assertThat(source.token()).isEqualTo("token1");
+    advance(Duration.ofNanos(1));
+    assertThat(source.token()).isEqualTo("token2");
+
+    // after a successful reload, the next one waits a full reload interval again
+    write(tokenFile, "token3");
+    advance(FileTokenSource.RETRY_INTERVAL);
+    assertThat(source.token()).isEqualTo("token2");
+    advance(INTERVAL.minus(FileTokenSource.RETRY_INTERVAL));
+    assertThat(source.token()).isEqualTo("token3");
+  }
+
+  @Test
+  void reloadAcrossNanoTimeOverflow() throws IOException {
+    // nanoTime has an arbitrary origin: reload deadlines may overflow and wrap around
+    nanos.set(Long.MAX_VALUE - INTERVAL.toNanos() / 2);
+    write(tokenFile, "token1");
+    FileTokenSource source = newSource();
+
     write(tokenFile, "token2");
     advance(INTERVAL.minusNanos(1));
     assertThat(source.token()).isEqualTo("token1");
