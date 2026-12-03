@@ -109,6 +109,39 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  public void testAddFilesRejectsUnsupportedSourceColumnDefaults() {
+    assumeThat(catalogName).isNotEqualTo("spark_catalog");
+
+    sql("CREATE TABLE %s (id INT) USING parquet", sourceTableName);
+    sql("INSERT INTO TABLE %s VALUES (1)", sourceTableName);
+    sql("ALTER TABLE %s ADD COLUMN c INT DEFAULT 7", sourceTableName);
+    sql("INSERT INTO TABLE %s (id) VALUES (2)", sourceTableName);
+
+    List<Object[]> expected = ImmutableList.of(row(1, 7), row(2, 7));
+
+    assertEquals(
+        "Source table must apply historical defaults",
+        expected,
+        sql("SELECT id, c FROM %s ORDER BY id", sourceTableName));
+
+    createIcebergTable("id INT, c INT");
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.add_files('%s', '%s')",
+                    catalogName, tableName, sourceTableName))
+        .hasStackTraceContaining("column defaults");
+
+    assertThat(sql("SELECT * FROM %s", tableName)).isEmpty();
+
+    assertEquals(
+        "Source data must remain unchanged",
+        expected,
+        sql("SELECT id, c FROM %s ORDER BY id", sourceTableName));
+  }
+
+  @Test
   public void addDataUnpartitioned() {
     createUnpartitionedFileTable("parquet");
 
