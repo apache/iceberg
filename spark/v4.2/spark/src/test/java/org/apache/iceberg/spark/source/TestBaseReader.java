@@ -29,6 +29,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -53,6 +54,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class TestBaseReader {
+
+  private static final long PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
 
   @TempDir private Path temp;
 
@@ -243,6 +246,53 @@ public class TestBaseReader {
             .as("Iterator should not be created eagerly for tasks")
             .isFalse();
       }
+    }
+  }
+
+  @Test
+  void scanDurationIncludesTimeBetweenRows() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks);
+
+    assertThat(reader.next()).isTrue();
+    pause(PAUSE_NANOS);
+    assertThat(reader.next()).isTrue();
+    assertThat(reader.next()).isFalse();
+
+    assertThat(reader.scanDurationNanos()).isGreaterThanOrEqualTo(PAUSE_NANOS);
+  }
+
+  @Test
+  void scanDurationIncludesTaskStillBeingRead() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks);
+
+    assertThat(reader.next()).isTrue();
+    pause(PAUSE_NANOS);
+
+    // Spark reads the metrics of a task stopped early, e.g. by a LIMIT, before closing the reader
+    assertThat(reader.scanDurationNanos()).isGreaterThanOrEqualTo(PAUSE_NANOS);
+  }
+
+  @Test
+  void scanDurationStopsWhenReaderIsExhausted() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks);
+
+    while (reader.next()) {
+      // drain
+    }
+
+    long scanDurationNanos = reader.scanDurationNanos();
+    pause(PAUSE_NANOS);
+
+    assertThat(reader.scanDurationNanos()).isEqualTo(scanDurationNanos);
+  }
+
+  private static void pause(long nanos) {
+    long start = System.nanoTime();
+    while (System.nanoTime() - start < nanos) {
+      Thread.onSpinWait();
     }
   }
 

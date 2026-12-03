@@ -77,8 +77,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private final Iterator<TaskT> tasks;
   private final DeleteCounter counter;
   private final boolean cacheDeleteFilesOnExecutors;
-  // nanos, not millis: a single split can be read in well under a millisecond
-  private long scanDurationNanos = 0L;
+  private final ScanTimer scanTimer = new ScanTimer();
 
   private Map<String, InputFile> lazyInputFiles;
   private CloseableIterator<T> currentIterator;
@@ -134,13 +133,15 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
     return counter;
   }
 
-  /** Wall time spent reading in this task, in nanoseconds. */
+  /**
+   * Wall time in nanoseconds from opening the first file of this task until the reader is exhausted
+   * or closed, including time the caller spends between calls to {@link #next()}.
+   */
   protected long scanDurationNanos() {
-    return scanDurationNanos;
+    return scanTimer.elapsedNanos();
   }
 
   public boolean next() throws IOException {
-    long start = System.nanoTime();
     try {
       while (true) {
         if (currentIterator.hasNext()) {
@@ -149,9 +150,11 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         } else if (tasks.hasNext()) {
           this.currentIterator.close();
           this.currentTask = tasks.next();
+          scanTimer.start();
           this.currentIterator = open(currentTask);
         } else {
           this.currentIterator.close();
+          scanTimer.stop();
           return false;
         }
       }
@@ -164,8 +167,6 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         LOG.error("Error reading file(s): {}", filePaths, e);
       }
       throw e;
-    } finally {
-      this.scanDurationNanos += System.nanoTime() - start;
     }
   }
 
@@ -179,6 +180,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
     // close the current iterator
     this.currentIterator.close();
+    scanTimer.stop();
 
     // exhaust the task iterator
     while (tasks.hasNext()) {
