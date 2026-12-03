@@ -32,7 +32,7 @@ This section lists the libraries that implement the Apache Iceberg specification
 | [Java](https://mvnrepository.com/artifact/org.apache.iceberg) | [1.12.0](https://github.com/apache/iceberg/releases/tag/apache-iceberg-1.12.0) |
 | [PyIceberg](https://pypi.org/project/pyiceberg/) | [0.12.0](https://github.com/apache/iceberg-python/releases/tag/pyiceberg-0.12.0) |
 | [Rust](https://crates.io/crates/iceberg) | [0.11.0](https://github.com/apache/iceberg-rust/releases/tag/v0.11.0) |
-| [Go](https://pkg.go.dev/github.com/apache/iceberg-go) | [0.7.0](https://github.com/apache/iceberg-go/releases/tag/v0.7.0) |
+| [Go](https://pkg.go.dev/github.com/apache/iceberg-go) | [0.8.0](https://github.com/apache/iceberg-go/releases/tag/v0.8.0) |
 | [C++](https://github.com/apache/iceberg-cpp/releases) | [0.4.0](https://github.com/apache/iceberg-cpp/releases/tag/v0.4.0) |
 
 Unless stated otherwise, `Y` means the released version listed above supports the capability and `N` means it does not.
@@ -347,8 +347,8 @@ The sql catalog is a catalog backed by a sql database, which is called jdbc cata
 | dropView       | Y    | N         | N    | Y  | N   |
 | listView       | Y    | N         | N    | Y  | N   |
 | viewExists     | Y    | N         | N    | Y  | N   |
-| replaceView    | Y    | N         | N    | N  | N   |
-| renameView     | Y    | N         | N    | N  | N   |
+| replaceView    | Y    | N         | N    | Y  | N   |
+| renameView     | Y    | N         | N    | Y  | N   |
 
 #### Namespace Operations
 
@@ -443,7 +443,7 @@ The sql catalog is a catalog backed by a sql database, which is called jdbc cata
 | dropView       | Y    | N         | N    | Y  | N   |
 | listView       | Y    | N         | N    | Y  | N   |
 | viewExists     | Y    | N         | N    | Y  | N   |
-| replaceView    | Y    | N         | N    | N  | N   |
+| replaceView    | Y    | N         | N    | Y  | N   |
 | renameView     | Y    | N         | N    | N  | N   |
 
 #### Namespace Operations

@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
@@ -32,10 +31,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.internal.SQLConf;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCopyOnWriteUpdate extends TestUpdate {
 
   @Override
@@ -44,7 +41,7 @@ public class TestCopyOnWriteUpdate extends TestUpdate {
         TableProperties.UPDATE_MODE, RowLevelOperationMode.COPY_ON_WRITE.modeName());
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdateSetsSortOrderIdOnRewrittenDataFiles() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -63,7 +60,7 @@ public class TestCopyOnWriteUpdate extends TestUpdate {
         .containsOnly(table.sortOrder().orderId());
   }
 
-  @TestTemplate
+  @Test
   public void testRuntimeFilteringWithReportedPartitioning() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);

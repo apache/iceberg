@@ -56,6 +56,7 @@ import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableScan;
+import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.expressions.Expressions;
@@ -648,6 +649,19 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     }
   }
 
+  @Test
+  void synchronousScanPlanningWithZeroRowsRequested() throws IOException {
+    configurePlanningBehavior(PlanningMode.SYNCHRONOUS);
+    Table table = restTableFor(restCatalog, "zero_rows_requested_table");
+    setParserContext(table);
+
+    assertThat(table.currentSnapshot()).isNotNull();
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().minRowsRequested(0L).planFiles()) {
+      assertThat(tasks).isEmpty();
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(PlanningMode.class)
   void scanPlanningWithMinRowsRequested(
@@ -742,6 +756,8 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     long originalSnapshotId = table.currentSnapshot().snapshotId();
     Schema originalSchema = table.schema();
 
+    TestHelpers.waitUntilAfter(table.currentSnapshot().timestampMillis());
+
     table.updateSchema().updateColumn("p", Types.LongType.get()).commit();
 
     DataFile promotedFile =
@@ -766,16 +782,26 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
             .add("caseSensitive", false)
             .build();
 
-    try (CloseableIterable<FileScanTask> tasks =
-        table.newScan().useSnapshot(originalSnapshotId).planFiles()) {
-      assertThat(Lists.newArrayList(tasks))
-          .hasSize(1)
-          .allSatisfy(
-              task -> {
-                assertThat(task.spec().partitionType().fields().get(0).type())
-                    .isEqualTo(Types.IntegerType.get());
-                assertThat(task.file().partition().get(0, Object.class)).isEqualTo(42);
-              });
+    for (TableScan scan :
+        List.of(
+            table.newScan().useSnapshot(originalSnapshotId),
+            table.newScan().useRef("main").useSnapshot(originalSnapshotId),
+            table
+                .newScan()
+                .useRef("main")
+                .asOfTime(table.snapshot(originalSnapshotId).timestampMillis()))) {
+      assertThat(scan.schema().findType("p")).isEqualTo(Types.IntegerType.get());
+
+      try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+        assertThat(Lists.newArrayList(tasks))
+            .hasSize(1)
+            .allSatisfy(
+                task -> {
+                  assertThat(task.spec().partitionType().fields().get(0).type())
+                      .isEqualTo(Types.IntegerType.get());
+                  assertThat(task.file().partition().get(0, Object.class)).isEqualTo(42);
+                });
+      }
     }
 
     parserContext =

@@ -41,15 +41,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestMergeAppend extends TestBase {
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
     return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
@@ -59,14 +59,14 @@ public class TestMergeAppend extends TestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void appendNullFile() {
     assertThatThrownBy(() -> table.newAppend().appendFile(null).commit())
         .isInstanceOf(NullPointerException.class)
         .hasMessage("Invalid data file: null");
   }
 
-  @TestTemplate
+  @Test
   public void testAddManyFiles() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -85,7 +85,7 @@ public class TestMergeAppend extends TestBase {
     validateTableFiles(table, dataFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testAddManyFilesWithConsistentOrdering() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -136,7 +136,7 @@ public class TestMergeAppend extends TestBase {
         statusesRepeat(Status.ADDED, groupSize));
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppend() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -166,7 +166,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppendFilesWithDifferentSpecs() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -223,7 +223,7 @@ public class TestMergeAppend extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDataSpecThrowsExceptionIfDataFilesWithDifferentSpecsAreAdded() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -252,7 +252,7 @@ public class TestMergeAppend extends TestBase {
             "Cannot return a single partition spec: data files with different partition specs have been added");
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppendManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -293,7 +293,7 @@ public class TestMergeAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppendFilesAndManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -343,7 +343,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendWithManifestScanExecutor() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -376,7 +376,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(snapshot).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendWithWriteManifestsExecutor() {
     assertEmptyTable();
 
@@ -406,7 +406,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendWithSeparateScanAndWriteExecutors() {
     assertEmptyTable();
 
@@ -441,7 +441,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithAppendFilesAndManifest() throws IOException {
     // merge all manifests for this test
     table.updateProperties().set("commit.manifest.min-count-to-merge", "1").commit();
@@ -481,7 +481,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED, Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithExistingManifest() {
     // merge all manifests for this test
     table.updateProperties().set("commit.manifest.min-count-to-merge", "1").commit();
@@ -532,7 +532,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED, Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestMergeMinCount() throws IOException {
     assumeThat(formatVersion).isLessThan(3);
     assertThat(listManifestFiles()).isEmpty();
@@ -644,7 +644,7 @@ public class TestMergeAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testManifestsMergeIntoOne() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
     Snapshot snap1 = commit(table, table.newAppend().appendFile(FILE_A), branch);
@@ -759,7 +759,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.EXISTING, Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestDoNotMergeMinCount() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
     table.updateProperties().set("commit.manifest.min-count-to-merge", "4").commit();
@@ -832,7 +832,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(committed.summary()).containsEntry("added-data-files", "4");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithExistingManifestAfterDelete() {
     // merge all manifests for this test
     table.updateProperties().set("commit.manifest.min-count-to-merge", "1").commit();
@@ -907,7 +907,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testMinMergeCount() {
     // only merge when there are at least 4 manifests
     table.updateProperties().set("commit.manifest.min-count-to-merge", "4").commit();
@@ -956,7 +956,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.EXISTING, Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSizeTargetWithExistingManifest() {
     // use a small limit on manifest size to prevent merging
     table.updateProperties().set(TableProperties.MANIFEST_TARGET_SIZE_BYTES, "10").commit();
@@ -1010,7 +1010,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testChangedPartitionSpec() {
     Snapshot snap = commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -1074,7 +1074,7 @@ public class TestMergeAppend extends TestBase {
         .isEqualTo(initialManifest);
   }
 
-  @TestTemplate
+  @Test
   public void testChangedPartitionSpecMergeExisting() {
     Snapshot snap1 = commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -1138,7 +1138,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testFailure() {
     // merge all manifests for this test
     table.updateProperties().set("commit.manifest.min-count-to-merge", "1").commit();
@@ -1196,7 +1196,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(new File(newManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestCleanup() throws IOException {
     // inject 5 failures
     TestTables.TestTableOperations ops = table.ops();
@@ -1228,7 +1228,7 @@ public class TestMergeAppend extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRecovery() {
     // merge all manifests for this test
     table.updateProperties().set("commit.manifest.min-count-to-merge", "1").commit();
@@ -1294,7 +1294,7 @@ public class TestMergeAppend extends TestBase {
         statuses(Status.ADDED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestWithSnapshotIdInheritance() throws IOException {
     table.updateProperties().set(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, "true").commit();
 
@@ -1330,7 +1330,7 @@ public class TestMergeAppend extends TestBase {
         .containsEntry("total-records", "2");
   }
 
-  @TestTemplate
+  @Test
   public void testMergedAppendManifestCleanupWithSnapshotIdInheritance() throws IOException {
     table.updateProperties().set(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, "true").commit();
 
@@ -1380,7 +1380,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(new File(manifest2.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestFailureWithSnapshotIdInheritance() throws IOException {
     table.updateProperties().set(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, "true").commit();
 
@@ -1407,7 +1407,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(new File(manifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidAppendManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -1436,7 +1436,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(readMetadata().lastSequenceNumber()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdatePartitionSpecFieldIdsForV1Table() {
     TableMetadata base = readMetadata();
 
@@ -1479,7 +1479,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(fields.get(3).fieldId()).isEqualTo(1003);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestEntryFieldIdsForChangedPartitionSpecForV1Table() {
     Snapshot snap = commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -1569,7 +1569,7 @@ public class TestMergeAppend extends TestBase {
     assertThat(field.name()).isEqualTo("data_bucket");
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPartitionSummaries() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -1587,7 +1587,7 @@ public class TestMergeAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testIncludedPartitionSummaries() {
     table.updateProperties().set(TableProperties.WRITE_PARTITION_SUMMARY_LIMIT, "1").commit();
 
@@ -1610,7 +1610,7 @@ public class TestMergeAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testIncludedPartitionSummaryLimit() {
     table.updateProperties().set(TableProperties.WRITE_PARTITION_SUMMARY_LIMIT, "1").commit();
 

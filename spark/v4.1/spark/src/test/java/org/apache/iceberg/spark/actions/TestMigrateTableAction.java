@@ -25,13 +25,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMigrateTableAction extends CatalogTestBase {
 
   @AfterEach
@@ -40,7 +37,7 @@ public class TestMigrateTableAction extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s_BACKUP_", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithParallelTasks() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();

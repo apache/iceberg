@@ -31,17 +31,15 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class ScanTestBase<
         ScanT extends Scan<ScanT, T, G>, T extends ScanTask, G extends ScanTaskGroup<T>>
     extends TestBase {
 
   protected abstract ScanT newScan();
 
-  @TestTemplate
+  @Test
   public void testTableScanHonorsSelect() {
     ScanT scan = newScan().select(Collections.singletonList("id"));
 
@@ -52,7 +50,7 @@ public abstract class ScanTestBase<
         .isEqualTo(expectedSchema.asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testTableBothProjectAndSelect() {
     assertThatThrownBy(
             () -> newScan().select(Collections.singletonList("id")).project(SCHEMA.select("data")))
@@ -64,7 +62,7 @@ public abstract class ScanTestBase<
         .hasMessage("Cannot select columns when projection schema is set");
   }
 
-  @TestTemplate
+  @Test
   public void testTableScanHonorsSelectWithoutCaseSensitivity() {
     ScanT scan1 = newScan().caseSensitive(false).select(Collections.singletonList("ID"));
     // order of refinements shouldn't matter
@@ -81,7 +79,7 @@ public abstract class ScanTestBase<
         .isEqualTo(expectedSchema.asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testTableScanHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -114,7 +112,7 @@ public abstract class ScanTestBase<
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTableScanWithPlanExecutor() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
@@ -138,7 +136,7 @@ public abstract class ScanTestBase<
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReAddingPartitionField() throws Exception {
     assumeThat(formatVersion).isEqualTo(2);
     Schema schema =
@@ -214,7 +212,7 @@ public abstract class ScanTestBase<
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFileSorted() throws Exception {
     Schema schema =
         new Schema(

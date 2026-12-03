@@ -41,7 +41,6 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.GenericBlobMetadata;
 import org.apache.iceberg.GenericStatisticsFile;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.ReachableFileUtil;
@@ -65,10 +64,8 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -77,7 +74,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS p PURGE");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesInEmptyTable() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -88,7 +85,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     assertEquals("Should have no rows", ImmutableList.of(), sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesInDataFolder() throws IOException {
     if (catalogName.equals("testhadoop")) {
       sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -150,7 +147,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesDryRun() throws IOException {
     if (catalogName.equals("testhadoop")) {
       sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -210,7 +207,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesGCDisabled() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -226,7 +223,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'true')", tableName, GC_ENABLED);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWap() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'true')", tableName, WRITE_AUDIT_PUBLISH_ENABLED);
@@ -245,7 +242,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     assertEquals("Should be no orphan files", ImmutableList.of(), output);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidRemoveOrphanFilesCases() {
     assertThatThrownBy(
             () -> sql("CALL %s.system.remove_orphan_files('n', table => 't')", catalogName))
@@ -274,7 +271,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentRemoveOrphanFiles() throws IOException {
     if (catalogName.equals("testhadoop")) {
       sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -331,7 +328,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentRemoveOrphanFilesWithInvalidInput() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -389,7 +386,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
         .hasMessage("Invalid last_modified column: StringType is not a timestamp");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithDeleteFiles() throws Exception {
     sql(
         "CREATE TABLE %s (id int, data string) USING iceberg TBLPROPERTIES"
@@ -441,7 +438,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(records);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithStatisticFiles() throws Exception {
     sql(
         "CREATE TABLE %s USING iceberg "
@@ -517,7 +514,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     assertThat(statsLocation).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithPartitionStatisticFiles() throws Exception {
     sql(
         "CREATE TABLE %s USING iceberg "
@@ -584,7 +581,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     transaction.commitTransaction();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesProcedureWithPrefixMode()
       throws NoSuchTableException, ParseException, IOException {
     if (catalogName.equals("testhadoop")) {
@@ -667,7 +664,7 @@ public class TestRemoveOrphanFilesProcedure extends ExtensionsTestBase {
     sql("DROP TABLE %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesProcedureWithEqualAuthorities()
       throws NoSuchTableException, ParseException, IOException {
     if (catalogName.equals("testhadoop")) {

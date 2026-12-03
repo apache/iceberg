@@ -129,6 +129,10 @@ class RESTTableScan extends DataTableScan {
 
   @Override
   public TableScan useRef(String name) {
+    if (SnapshotRef.MAIN_BRANCH.equals(name)) {
+      return super.useRef(name);
+    }
+
     SnapshotRef ref = table().refs().get(name);
     boolean useHistoricalSchema = useSnapshotSchema() && ref != null && ref.isTag();
     RESTTableScan scan =

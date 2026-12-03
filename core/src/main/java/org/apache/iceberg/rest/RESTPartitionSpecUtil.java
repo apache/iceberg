@@ -29,6 +29,10 @@ final class RESTPartitionSpecUtil {
 
   static Map<Integer, PartitionSpec> specs(Table table, Iterable<FileScanTask> tasks) {
     Map<Integer, PartitionSpec> specs = Maps.newHashMap(table.specs());
+    if (tasks == null) {
+      return specs;
+    }
+
     for (FileScanTask task : tasks) {
       specs.put(task.spec().specId(), task.spec());
     }
