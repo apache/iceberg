@@ -1028,8 +1028,8 @@ class TrackedFileAdapters {
 
     @Override
     public Long snapshotTimestampMicros() {
-      // Pre-v4 manifests have no snapshot timestamp; the parent snapshot's bounds when they were
-      // last updated.
+      // Pre-v4 manifests have no snapshot timestamp, so use the parent snapshot's timestamp. It's
+      // the latest time they could have changed.
       return parentSnapshotTimestampMicros;
     }
 
