@@ -216,6 +216,10 @@ CloseableIterable<FileScanTask> planFiles();
 - **Checkstyle (core module):** `./gradlew :iceberg-core:checkstyleMain :iceberg-core:checkstyleTest` (replace the module path for other modules).
 - **API compatibility:** `./gradlew revApi`
 
+## Review Skills
+
+Review skills distilled from PMC review history live in `.agents/skills/<name>/SKILL.md`. If your tool does not load skills automatically, read the `SKILL.md` and follow it. `iceberg-review` runs all of them and merges the findings. The others are `pmc-review`, `rdblue-review` (Java code), `spec-review` (`format/`, `open-api/`), `test-review`, `revapi-review`, and `ai-slop-review`. `skeptical-review` verifies findings from any review by trying to disprove them against the code.
+
 ## PR & Commit Conventions
 
 - **Never open a PR generated from an issue without a human in the loop.**
