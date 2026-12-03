@@ -531,7 +531,7 @@ When an existing row is moved to a different data file for any reason, writers s
 
 Engines may model operations as deleting/inserting rows or as modifications to rows that preserve row ids.
 
-When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other row that is not deleted (see [Tracking Column File Changes](#tracking-column-file-changes)).
+When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other live row (see [Tracking Column File Changes](#tracking-column-file-changes)).
 
 ##### Row lineage example
 
@@ -1212,7 +1212,7 @@ The `file_sequence_number` field represents the sequence number of the snapshot 
 When adding a new file to a leaf manifest, its data and file sequence numbers are set to `null` because the snapshot's sequence number is not assigned until the snapshot is successfully committed. When reading, sequence numbers are inherited by replacing `null` with the manifest's sequence number from the snapshot root file.
 It is also possible to add a new file with data that logically belongs to an older sequence number. In that case, the data sequence number must be provided explicitly and not inherited. However, the file sequence number must be always assigned when the snapshot is successfully committed.
 
-The data sequence number is inherited only if the entry status is ADDED or MODIFIED. The file sequence number is inherited only if the entry status is ADDED. When writing an existing file to a new manifest or marking an existing file as deleted, the data and file sequence numbers must be non-null and set to the original values that were either inherited or provided at the commit time. When writing a MODIFIED data file, its data sequence number is set to `null` (inherit) only if its rows were changed by a column file.
+The data sequence number is inherited only if the entry status is ADDED or MODIFIED. The file sequence number is inherited only if the entry status is ADDED. When writing an existing file to a new manifest or marking an existing file as deleted, the data and file sequence numbers must be non-null and set to the original values that were either inherited or provided at the commit time. When writing a MODIFIED data file whose rows were changed by a column file, its data sequence number is set to `null` (inherit) in a leaf manifest, or to the new snapshot's sequence number in the root manifest.
 
 Inheriting sequence numbers through the metadata tree allows writing a new manifest without a known sequence number, so that a manifest can be written once and reused in commit retries. To change a sequence number for a retry, only the snapshot root file must be rewritten.
 
@@ -1442,7 +1442,7 @@ A file may be deleted from the file system when the snapshot in which it was del
 Notes:
 
 1. Technically, data files can be deleted when the last snapshot that contains the file as "live" data is garbage collected. But this is harder to detect and requires finding the diff of multiple snapshots. When all snapshots are ancestors of a single branch, it is easier to track what files are deleted in a snapshot and delete them when that snapshot expires.  It is not recommended to add a deleted file back to a table. Adding a deleted file can lead to edge cases where incremental deletes can break table snapshots.
-2. Column files and deletion vector files are referenced from data file and leaf manifest metadata and are not tracked by their own manifest entries. Such a file is live in a snapshot if a live entry in that snapshot references it, including through a leaf manifest's column files. It may be deleted when it is not live in any remaining snapshot.
+2. Column files and deletion vector files (in v4 and later) are referenced from data file and leaf manifest metadata and are not tracked by their own manifest entries. Such a file is live in a snapshot if a live entry in that snapshot references it, including through a leaf manifest's column files. It may be deleted when it is not live in any remaining snapshot.
 
 ### Table Metadata
 
@@ -1809,55 +1809,48 @@ Manifests hold the same statistics for delete files and data files. For delete f
 
 ### Column Files
 
-In v4 and later, a data file or leaf manifest may store fields in column files listed in [`column_files`](#column-file-fields). The data file or leaf manifest whose `column_files` lists a column file is that column file's _base file_.
+In v4 and later, a data file or leaf manifest tracked in `tracked_file` may store fields in column files listed in [`column_files`](#column-file-fields). The `tracked_file` is referred to as the _base file_.
 
 A column file can use any supported Iceberg file format and must have the same row count as its base file. Its rows are aligned with the base file's rows by position, including deleted rows.
 
-A column file stores fields identified by field ID. If a field's ID is in a column file's `field_ids`, that column file is _responsible_ for the field and all fields nested in it. The base file is responsible for every field that no column file is responsible for. A field ID may be in the `field_ids` of at most one of a base file's column files, and `_row_id` must not be in any column file's `field_ids`. For example, a column file with `field_ids = [3, 5]`, where both fields are primitive, is responsible for fields 3 and 5.
+A column file stores fields identified by field ID. Column files must store field IDs, and name mapping does not apply to them. If a field's ID is in a column file's `field_ids`, that column file is _responsible_ for the field and all fields nested in it unless a nested field is in a different `field_ids` list. The base file is responsible for every field that no column file is responsible for. A field ID may be in the `field_ids` of at most one column file. `_row_id` must not be in any column file's `field_ids`. For example, a column file with `field_ids = [3, 5]`, where both fields are primitive, is responsible for fields 3 and 5.
 
-List, map, and file type fields are identified by their own ID. IDs of fields nested in these types, such as a list's element ID or a map's key and value IDs, must not be in `field_ids`. For example, for `8: tags list<9: string>`, `field_ids` may have 8 but not 9.
+List, map, and file type fields are identified by their own ID and must be fully contained in the base file or a single column file. IDs of fields nested in these types, such as a list's element ID or a map's key ID, or any nested struct field IDs, must not be in `field_ids`. For example, for `8: tags list<9: string>`, `field_ids` may have 8 but not 9.
 
 When a struct's ID is in a column file's `field_ids`, the ID of a field nested in it may be in another column file's `field_ids`. That column file is then responsible for the nested field instead. For example, for `4: address struct<5: street, 6: city>`, if one column file stores all of `address` with `field_ids = [4]` and another's is `[5]`, the second file is responsible for `street` and the first for `address` and `city`.
 
-Every file that is responsible for part of a struct, including the base file, must store the same null state for that struct in each row. For example, for `4: address struct<5: street, 6: city>`, if one column file's `field_ids` is `[4]` and another's is `[5]`, and the first stores `address` as null in a row, the second must also store `address` as null in that row.
+Every file that is responsible for part of a struct, including the base file, must store the same null state for that struct in each row. For example, for `4: address struct<5: street, 6: city>`, if one column file's `field_ids` is `[4]` and another's is `[5]`, and the first stores `address` as null in a row, the second must also store `address` as null in that row. If an update changes a struct from null to non-null (or vice versa), all fields of the struct must be replaced by new column files.
 
 #### Writing Column Files
 
 A column file stores a value for every row of its base file, including rows whose values did not change. Values for deleted rows should be null. A column file may write a field as optional even if that field is required in the table schema.
 
-In addition to the requirements above, writers adding column files must follow these rules. When checking a rule for a field, consider only rows where none of the structs that contain that field is null after the update.
-
-- The added column files must be responsible for each non-struct field whose value changes in at least one such row.
-- If a struct changes between null and non-null in at least one such row, the added column files must be responsible for the struct and for every field nested in it.
-
 #### Reading Column Files
 
-Readers must read each field from the file responsible for it, which is the first of:
+Readers must read each leaf field from the file responsible for it, which is the first of:
 
 1. The column file whose `field_ids` has the field's ID.
-2. The file responsible for the field's parent.
+2. The column file whose `field_ids` has the ID of the field's nearest listed ancestor.
 3. The base file.
 
-Readers must ignore fields in a column file that it is not responsible for. Null values in a column file may represent deleted rows.
+Readers must ignore all fields stored in a column file for which the column file is not responsible.
 
-A data file and its column files are read using [Column Projection](#column-projection).
+Because writers will produce null values in deleted row positions, readers should accept null values when deletion vectors are present for the base file.
 
-If a struct is null in a row, every field nested in it is null in that row. A reader may take the struct's null state from any file responsible for part of it.
+Readers may ignore column files that contain unprojected fields of a partially projected struct because structs must be null or non-null across all column files and the base file.
 
 #### Tracking Column File Changes
 
-When a writer adds column files to a data file, the writer must produce a MODIFIED entry and a REPLACED entry as described in [Updating Tracking Metadata](#updating-tracking-metadata). The MODIFIED entry holds the new metadata. The REPLACED entry holds the previous metadata and may be produced in place using the leaf manifest's `manifest_info.dv`. The writer may write the two entries to different manifests.
+When a writer adds column files to a data file, the writer must produce a MODIFIED entry and a REPLACED entry as described in [Updating Tracking Metadata](#updating-tracking-metadata). The MODIFIED entry holds the new metadata. The REPLACED entry holds the previous metadata and may be produced in place using the leaf manifest's `manifest_info.dv` and `tracking.replaced_positions`.
 
 When a writer adds column files to a leaf manifest itself, replacing fields of the entries it tracks such as their `deletion_vector`, the writer must produce a MODIFIED entry and a REPLACED entry for the leaf manifest in the root manifest. The same commit may also change the leaf manifest's `manifest_info.dv`.
 
-When adding column files to a data file or a leaf manifest, the created entry must contain these changes compared to the REPLACED entry:
+When adding column files to a data file or a leaf manifest, the MODIFIED entry must contain these changes:
 
 - `tracking`:
-    - `status` must be MODIFIED.
-    - `modified_snapshot_id` must be the ID of the snapshot that adds the column files.
-    - For a data file whose rows are changed by the added column files, `sequence_number` must be `null`, so that it is inherited from the commit.
+    - `status`, `modified_snapshot_id`, and `sequence_number` must be set as described in [Updating Tracking Metadata](#updating-tracking-metadata) and [Sequence Number Inheritance](#sequence-number-inheritance).
 - `deletion_vector`:
-    - For a data file, every delete that applied to it before the column files were added must be written into the MODIFIED entry's `deletion_vector`.
+    - For a data file, every delete that applied to it before the column files were added must be written into the MODIFIED entry's `deletion_vector`, because delete files no longer apply once the data sequence number changes.
 - `column_files`:
     - Each field listed in an added column file must be removed from the `field_ids` of the existing column files. A column file with no remaining `field_ids` must be removed.
     - For a data file whose rows are changed by the added column files, one of the added column files must have the `_last_updated_sequence_number` ID in its `field_ids`. In that column file:
