@@ -45,10 +45,10 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.TestTables;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
-import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.deletes.BaseDVFileWriter;
 import org.apache.iceberg.deletes.DVFileWriter;
 import org.apache.iceberg.deletes.EqualityDeleteWriter;
@@ -471,13 +471,7 @@ public class IcebergSourceUpsertDeleteBenchmark {
   }
 
   private StructLike partition(int bucket) {
-    if (!partitioned) {
-      return null;
-    }
-
-    GenericRecord partition = GenericRecord.create(table.spec().partitionType());
-    partition.set(0, bucket);
-    return partition;
+    return partitioned ? TestHelpers.Row.of(bucket) : null;
   }
 
   private EncryptedOutputFile newOutputFile(StructLike partition) {
