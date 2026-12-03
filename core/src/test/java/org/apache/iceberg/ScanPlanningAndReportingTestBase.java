@@ -34,24 +34,21 @@ import org.apache.iceberg.metrics.ScanMetricsResult;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.assertj.core.api.InstanceOfAssertFactories;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class ScanPlanningAndReportingTestBase<
         ScanT extends Scan<ScanT, T, G>, T extends ScanTask, G extends ScanTaskGroup<T>>
     extends TestBase {
 
   private final TestMetricsReporter reporter = new TestMetricsReporter();
 
-  @Parameters(name = "formatVersion = {0}")
-  protected static List<Integer> formatVersions() {
+  protected static List<?> parameters() {
     return TestHelpers.V2_AND_V3;
   }
 
   protected abstract ScanT newScan(Table table);
 
-  @TestTemplate
+  @Test
   public void noDuplicatesInScanContext() {
     TableScanContext context = TableScanContext.empty();
     assertThat(context.metricsReporter()).isInstanceOf(LoggingMetricsReporter.class);
@@ -79,7 +76,7 @@ public abstract class ScanPlanningAndReportingTestBase<
         .containsExactlyInAnyOrder(LoggingMetricsReporter.instance(), first, second);
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithMultipleReporters() throws IOException {
     String tableName = "scan-with-multiple-reporters";
     Table table =
@@ -109,7 +106,7 @@ public abstract class ScanPlanningAndReportingTestBase<
     assertThat(reportedCount.get()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithMultipleDataManifests() throws IOException {
     String tableName = "multiple-data-manifests";
     Table table =
@@ -172,7 +169,7 @@ public abstract class ScanPlanningAndReportingTestBase<
     assertThat(result.skippedDeleteFiles().value()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithDeletes() throws IOException {
     Table table =
         TestTables.create(
@@ -222,7 +219,7 @@ public abstract class ScanPlanningAndReportingTestBase<
     }
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithSkippedDataFiles() throws IOException {
     String tableName = "scan-planning-with-skipped-data-files";
     Table table =
@@ -262,7 +259,7 @@ public abstract class ScanPlanningAndReportingTestBase<
     assertThat(result.totalDeleteFileSizeInBytes().value()).isEqualTo(0L);
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithSkippedDeleteFiles() throws IOException {
     String tableName = "scan-planning-with-skipped-delete-files";
     Table table =
@@ -306,7 +303,7 @@ public abstract class ScanPlanningAndReportingTestBase<
     assertThat(result.positionalDeleteFiles().value()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void scanningWithEqualityAndPositionalDeleteFiles() throws IOException {
     String tableName = "scan-planning-with-eq-and-pos-delete-files";
     Table table =

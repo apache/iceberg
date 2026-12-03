@@ -39,9 +39,6 @@ import org.apache.iceberg.FileContent;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.HistoryEntry;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -69,15 +66,16 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.util.DateTimeUtils;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestMetadataTables extends ExtensionsTestBase {
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -130,7 +128,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -207,7 +205,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllManifestsTableWithNegatedContentFilters() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -279,7 +277,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         explicitNotResults);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -339,7 +337,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         .containsExactlyElementsOf(expectedRows);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) "
@@ -437,7 +435,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesUnpartitioned() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -514,7 +512,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesPartitioned() throws Exception {
     // Create table and insert data
     sql(
@@ -607,7 +605,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualDataFilesDs), expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataLogEntries() throws Exception {
     // Create table and insert data
     sql(
@@ -695,7 +693,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         metadataLogWithProjection);
   }
 
-  @TestTemplate
+  @Test
   public void testFilesTableTimeTravelWithSchemaEvolution() throws Exception {
     // Create table and insert data
     sql(
@@ -761,7 +759,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         .hasSameSizeAs(expectedFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotReferencesMetatable() throws Exception {
     // Create table and insert data
     sql(
@@ -951,7 +949,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
     return partValue.equals(partition.get(0).toString());
   }
 
-  @TestTemplate
+  @Test
   public void metadataLogEntriesAfterReplacingTable() throws Exception {
     assumeThat(catalogConfig.get(ICEBERG_CATALOG_TYPE))
         .as(

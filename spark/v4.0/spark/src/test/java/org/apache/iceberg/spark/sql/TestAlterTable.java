@@ -34,7 +34,7 @@ import org.apache.spark.SparkException;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestAlterTable extends CatalogTestBase {
   private final TableIdentifier renamedIdent =
@@ -51,7 +51,7 @@ public class TestAlterTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s2", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnNotNull() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s ADD COLUMN c3 INT NOT NULL", tableName))
         .isInstanceOf(SparkException.class)
@@ -59,7 +59,7 @@ public class TestAlterTable extends CatalogTestBase {
             "Unsupported table change: Incompatible change: cannot add required column: c3");
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumn() {
     sql(
         "ALTER TABLE %s ADD COLUMN point struct<x: double NOT NULL, y: double NOT NULL> AFTER id",
@@ -99,7 +99,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema2);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnWithArray() {
     sql("ALTER TABLE %s ADD COLUMN data2 array<struct<a:INT,b:INT,c:int>>", tableName);
     // use the implicit column name 'element' to access member of array and add column d to struct.
@@ -123,7 +123,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnWithMap() {
     sql("ALTER TABLE %s ADD COLUMN data2 map<struct<x:INT>, struct<a:INT,b:INT>>", tableName);
     // use the implicit column name 'key' and 'value' to access member of map.
@@ -154,7 +154,7 @@ public class TestAlterTable extends CatalogTestBase {
         .hasMessageStartingWith("Unsupported table change: Cannot add fields to map keys:");
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnWithDefaultValuesUnsupported() {
     assertThatThrownBy(
             () -> sql("ALTER TABLE %s ADD COLUMN col_with_default int DEFAULT 123", tableName))
@@ -163,7 +163,7 @@ public class TestAlterTable extends CatalogTestBase {
             "Cannot add column col_with_default since setting default values in Spark is currently unsupported");
   }
 
-  @TestTemplate
+  @Test
   public void testDropColumn() {
     sql("ALTER TABLE %s DROP COLUMN data", tableName);
 
@@ -175,7 +175,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testRenameColumn() {
     sql("ALTER TABLE %s RENAME COLUMN id TO row_id", tableName);
 
@@ -189,7 +189,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnComment() {
     sql("ALTER TABLE %s ALTER COLUMN id COMMENT 'Record id'", tableName);
 
@@ -203,7 +203,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnType() {
     sql("ALTER TABLE %s ADD COLUMN count int", tableName);
     sql("ALTER TABLE %s ALTER COLUMN count TYPE bigint", tableName);
@@ -219,7 +219,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnDropNotNull() {
     sql("ALTER TABLE %s ALTER COLUMN id DROP NOT NULL", tableName);
 
@@ -233,7 +233,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnSetNotNull() {
     // no-op changes are allowed
     sql("ALTER TABLE %s ALTER COLUMN id SET NOT NULL", tableName);
@@ -252,7 +252,7 @@ public class TestAlterTable extends CatalogTestBase {
         .hasMessageStartingWith("Cannot change nullable column to non-nullable: data");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnPositionAfter() {
     sql("ALTER TABLE %s ADD COLUMN count int", tableName);
     sql("ALTER TABLE %s ALTER COLUMN count AFTER id", tableName);
@@ -268,7 +268,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterColumnPositionFirst() {
     sql("ALTER TABLE %s ADD COLUMN count int", tableName);
     sql("ALTER TABLE %s ALTER COLUMN count FIRST", tableName);
@@ -284,7 +284,7 @@ public class TestAlterTable extends CatalogTestBase {
         .isEqualTo(expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testTableRename() {
     assumeThat(catalogConfig.get(ICEBERG_CATALOG_TYPE))
         .as(
@@ -307,7 +307,7 @@ public class TestAlterTable extends CatalogTestBase {
     assertThat(validationCatalog.tableExists(renamedIdent)).as("New name should exist").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testSetTableProperties() {
     sql("ALTER TABLE %s SET TBLPROPERTIES ('prop'='value')", tableName);
 

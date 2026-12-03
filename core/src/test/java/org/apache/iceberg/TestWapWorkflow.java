@@ -26,10 +26,8 @@ import org.apache.iceberg.exceptions.DuplicateWAPCommitException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestWapWorkflow extends TestBase {
 
   @BeforeEach
@@ -37,7 +35,7 @@ public class TestWapWorkflow extends TestBase {
     table.updateProperties().set(TableProperties.WRITE_AUDIT_PUBLISH_ENABLED, "true").commit();
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickOverwrite() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -59,7 +57,7 @@ public class TestWapWorkflow extends TestBase {
     validateTableFiles(table, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickOverwriteFailsIfCurrentHasChanged() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -87,7 +85,7 @@ public class TestWapWorkflow extends TestBase {
     validateTableFiles(table, FILE_A, FILE_C);
   }
 
-  @TestTemplate
+  @Test
   public void testCurrentSnapshotOperation() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -124,7 +122,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testSetCurrentSnapshotNoWAP() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -152,7 +150,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackOnInvalidNonAncestor() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -193,7 +191,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackAndCherrypick() {
     // first snapshot
     table.newAppend().appendFile(FILE_A).commit();
@@ -229,7 +227,7 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackToTime() {
 
     // first snapshot
@@ -254,7 +252,7 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCherryPicking() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -295,7 +293,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testWithTwoPhaseCherryPicking() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -373,7 +371,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCommitsBetweenCherryPicking() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -461,7 +459,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCherryPickingWithCommitRetry() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -510,7 +508,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickingAncestor() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -558,7 +556,7 @@ public class TestWapWorkflow extends TestBase {
         .hasMessage("Cannot cherrypick snapshot 1: already an ancestor");
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateCherrypick() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -606,7 +604,7 @@ public class TestWapWorkflow extends TestBase {
             "Duplicate request to cherry pick wap id that was published already: 123456789");
   }
 
-  @TestTemplate
+  @Test
   public void testNonWapCherrypick() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();

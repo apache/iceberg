@@ -16,25 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.iceberg;
+package org.apache.iceberg.io;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import java.util.Set;
+import org.apache.iceberg.TableOperations;
 
-/**
- * The annotation is used to replace Parameterized.Parameters(Junit4) for Junit 5 parameterized
- * tests.
- *
- * <p>This implementation has been taken from Flink repository
- *
- * @see <a
- *     href="https://github.com/apache/flink/blob/master/flink-test-utils-parent/flink-test-utils-junit/src/main/java/org/apache/flink/testutils/junit/extensions/parameterized/Parameters.java">
- *     Parameters</a>
- */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-public @interface Parameters {
-  String name() default "{index}";
+public class FileIOTrackerTestUtil {
+  private FileIOTrackerTestUtil() {}
+
+  public static Set<TableOperations> trackedOperations(FileIOTracker tracker) {
+    return tracker.tracker().asMap().keySet();
+  }
 }

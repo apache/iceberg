@@ -28,7 +28,7 @@ import org.apache.iceberg.events.Listeners;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestCreateSnapshotEvent extends TestBase {
 
@@ -40,7 +40,7 @@ public class TestCreateSnapshotEvent extends TestBase {
     Listeners.register(new MyListener(), CreateSnapshotEvent.class);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendCommitEvent() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -61,7 +61,7 @@ public class TestCreateSnapshotEvent extends TestBase {
         .containsEntry("total-data-files", "2");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendAndDeleteCommitEvent() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -82,7 +82,7 @@ public class TestCreateSnapshotEvent extends TestBase {
         .containsEntry("total-data-files", "1");
   }
 
-  @TestTemplate
+  @Test
   void snapshotEventAfterTransactionCommit() {
     Transaction transaction = table.newTransaction();
     transaction.newAppend().appendFile(FILE_A).commit();
@@ -93,7 +93,7 @@ public class TestCreateSnapshotEvent extends TestBase {
     assertThat(currentEvent.snapshotId()).isEqualTo(table.currentSnapshot().snapshotId());
   }
 
-  @TestTemplate
+  @Test
   void snapshotEventsInOrderAfterTransactionCommit() {
     Transaction transaction = table.newTransaction();
     transaction.newAppend().appendFile(FILE_A).commit();
@@ -107,7 +107,7 @@ public class TestCreateSnapshotEvent extends TestBase {
         .containsExactly(delete.parentId(), delete.snapshotId());
   }
 
-  @TestTemplate
+  @Test
   void noSnapshotEventWhenTransactionCommitFails() {
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
     Transaction transaction = table.newTransaction();

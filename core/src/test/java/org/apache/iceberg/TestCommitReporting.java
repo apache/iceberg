@@ -27,20 +27,17 @@ import org.apache.iceberg.metrics.CommitReport;
 import org.apache.iceberg.metrics.MetricsReport;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCommitReporting extends TestBase {
 
   private final TestMetricsReporter reporter = new TestMetricsReporter();
 
-  @Parameters(name = "formatVersion = {0}")
-  protected static List<Integer> formatVersions() {
+  protected static List<Integer> parameters() {
     return TestHelpers.V2_AND_V3;
   }
 
-  @TestTemplate
+  @Test
   public void addAndDeleteDataFiles() {
     String tableName = "add-and-delete-data-files";
     Table table =
@@ -94,7 +91,7 @@ public class TestCommitReporting extends TestBase {
     assertThat(metrics.manifestsReplaced().value()).isEqualTo(1L);
   }
 
-  @TestTemplate
+  @Test
   public void addAndDeleteDeleteFiles() {
     String tableName = "add-and-delete-delete-files";
     Table table =
@@ -187,7 +184,7 @@ public class TestCommitReporting extends TestBase {
     assertThat(metrics.manifestsReplaced().value()).isEqualTo(1L);
   }
 
-  @TestTemplate
+  @Test
   void oneCommitReportForRetriedTransaction() {
     List<MetricsReport> reports = Lists.newArrayList();
     Table table =
@@ -215,7 +212,7 @@ public class TestCommitReporting extends TestBase {
         .isEqualTo(committed.sequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void addAndDeleteManifests() {
     String tableName = "add-and-delete-manifests";
     Table table =
