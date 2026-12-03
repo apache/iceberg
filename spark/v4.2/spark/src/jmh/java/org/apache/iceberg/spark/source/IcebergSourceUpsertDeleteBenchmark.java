@@ -240,9 +240,10 @@ public class IcebergSourceUpsertDeleteBenchmark {
         partitioned
             ? PartitionSpec.builderFor(SCHEMA).bucket("id", NUM_BUCKETS).build()
             : PartitionSpec.unpartitioned();
-    Map<String, String> properties = ImmutableMap.of(TableProperties.FORMAT_VERSION, "3");
     Catalog catalog = Spark3Util.loadIcebergCatalog(spark, CATALOG_NAME);
-    this.table = catalog.createTable(TABLE_IDENT, SCHEMA, spec, properties);
+    this.table =
+        catalog.createTable(
+            TABLE_IDENT, SCHEMA, spec, ImmutableMap.of(TableProperties.FORMAT_VERSION, "3"));
     this.writerFactory =
         SparkFileWriterFactory.builderFor(table)
             .dataFileFormat(FileFormat.PARQUET)
