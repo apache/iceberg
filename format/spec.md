@@ -327,9 +327,7 @@ E must be one of the following vector element types:
 
 Vector element types are valid only inside a `vector`; `int8` and `float16` are not primitive types and cannot be used as the type of a field. Element values follow the rules of the value type, including JSON single-value serialization. Vector equality is element-wise, using the equality rules of the value type. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
 
-`int8` element values must be integers in the range [-128, 127]. Writers must enforce this range, and readers must reject out-of-range values.
-
-`float16` element values must be IEEE 754 binary16 values. When stored or serialized using the `float` value type, the value must be exactly representable as binary16; writers must not produce other values and readers must reject them.
+`int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using their value types: writers must enforce these constraints, and readers must reject values that violate them.
 
 A `list` is not a `vector(E, D)`, even if every list instance contains exactly D elements that satisfy the vector element requirements.
 
