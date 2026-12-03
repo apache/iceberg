@@ -26,9 +26,11 @@ import static scala.collection.JavaConverters.seqAsJavaListConverter;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.BaseScanTaskGroup;
@@ -52,6 +54,8 @@ import org.apache.iceberg.spark.source.metrics.EffectiveSplitTargetSize;
 import org.apache.iceberg.spark.source.metrics.ScanDuration;
 import org.apache.iceberg.spark.source.metrics.TaskScanDuration;
 import org.apache.iceberg.util.TableScanUtil;
+import org.apache.spark.scheduler.SparkListener;
+import org.apache.spark.scheduler.SparkListenerTaskEnd;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
@@ -430,26 +434,48 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
   }
 
   @Test
-  public void scanDurationAggregatedAcrossTasks() throws NoSuchTableException {
+  public void scanDurationAggregatedAcrossTasks() throws NoSuchTableException, TimeoutException {
     sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
 
     spark.range(10000).coalesce(1).writeTo(tableName).append();
     spark.range(10001, 20000).coalesce(1).writeTo(tableName).append();
 
+    List<SparkListenerTaskEnd> taskEnds = Collections.synchronizedList(Lists.newArrayList());
+    SparkListener listener =
+        new SparkListener() {
+          @Override
+          public void onTaskEnd(SparkListenerTaskEnd taskEnd) {
+            taskEnds.add(taskEnd);
+          }
+        };
+
     // a tiny split size keeps the two files from being combined into one task
     Dataset<Row> df =
         spark.read().format("iceberg").option(SparkReadOptions.SPLIT_SIZE, "1").load(tableName);
-    assertThat(df.collectAsList()).hasSize(19999);
+    spark.sparkContext().addSparkListener(listener);
+    try {
+      assertThat(df.collectAsList()).hasSize(19999);
+      spark.sparkContext().listenerBus().waitUntilEmpty();
+    } finally {
+      spark.sparkContext().removeSparkListener(listener);
+    }
 
     List<SparkPlan> sparkPlans =
         seqAsJavaListConverter(df.queryExecution().executedPlan().collectLeaves()).asJava();
-    assertThat(((BatchScanExec) sparkPlans.get(0)).inputRDD().getNumPartitions()).isEqualTo(2);
     Map<String, SQLMetric> metricsMap =
         JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
+    SQLMetric scanDuration = metricsMap.get("scanDuration");
 
-    // the driver-side accumulator sums TaskScanDuration across all tasks of the scan
-    long aggregatedNanos = metricsMap.get("scanDuration").value();
-    assertThat(aggregatedNanos).isGreaterThan(0);
+    List<Long> taskNanos =
+        taskEnds.stream()
+            .flatMap(
+                taskEnd ->
+                    seqAsJavaListConverter(taskEnd.taskInfo().accumulables()).asJava().stream())
+            .filter(accumulable -> accumulable.id() == scanDuration.id())
+            .map(accumulable -> (Long) accumulable.update().get())
+            .collect(Collectors.toList());
+    assertThat(taskNanos).hasSize(2).allSatisfy(nanos -> assertThat(nanos).isPositive());
+    assertThat(scanDuration.value()).isEqualTo(taskNanos.get(0) + taskNanos.get(1));
 
     // the value the UI renders, read back from the SQL status store
     assertThat(lastExecutedMetricValue(spark, new ScanDuration().description()))
