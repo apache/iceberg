@@ -179,6 +179,13 @@ public class TestSplitPlanning extends TestBase {
     // and 2 tasks exceed the 128MB split size
     assertThat(table.newScan().planTasks()).hasSize(2);
 
+    // setting the option as a table property doesn't change the plan
+    table
+        .updateProperties()
+        .set(TableProperties.SPLIT_SHARE_EQUALITY_DELETES_ENABLED, "true")
+        .commit();
+    assertThat(table.newScan().planTasks()).hasSize(2);
+
     // when the delete is counted once per bin, both tasks fit: 68MB + 56MB = 124MB
     TableScan scan =
         table.newScan().option(TableProperties.SPLIT_SHARE_EQUALITY_DELETES_ENABLED, "true");
