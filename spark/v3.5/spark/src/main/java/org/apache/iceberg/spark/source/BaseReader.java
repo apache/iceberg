@@ -76,8 +76,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private final Iterator<TaskT> tasks;
   private final DeleteCounter counter;
   private final boolean cacheDeleteFilesOnExecutors;
-  // nanos, not millis: a single split can be read in well under a millisecond
-  private long scanDurationNanos = 0L;
+  private final ScanTimer scanTimer = new ScanTimer();
 
   private Map<String, InputFile> lazyInputFiles;
   private CloseableIterator<T> currentIterator;
@@ -135,13 +134,33 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
     return counter;
   }
 
-  /** Wall time spent reading in this task, in nanoseconds. */
+  /**
+   * Wall time in nanoseconds spent reading this task.
+   *
+   * <p>Readers that time each call count only time spent in {@link #next()}. Other readers count
+   * from opening the first file until the reader is exhausted or closed, including time the caller
+   * spends between calls to {@link #next()}.
+   */
   protected long scanDurationNanos() {
-    return scanDurationNanos;
+    return scanTimer.elapsedNanos();
+  }
+
+  /**
+   * Whether each call to {@link #next()} is timed separately rather than the task as a whole.
+   *
+   * <p>Only readers that return many rows per call should time each call, as timing each row adds
+   * measurable overhead.
+   */
+  protected boolean timeEachCall() {
+    return false;
   }
 
   public boolean next() throws IOException {
-    long start = System.nanoTime();
+    boolean timeCall = timeEachCall();
+    if (timeCall) {
+      scanTimer.start();
+    }
+
     try {
       while (true) {
         if (currentIterator.hasNext()) {
@@ -150,9 +169,11 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         } else if (tasks.hasNext()) {
           this.currentIterator.close();
           this.currentTask = tasks.next();
+          scanTimer.start();
           this.currentIterator = open(currentTask);
         } else {
           this.currentIterator.close();
+          scanTimer.stop();
           return false;
         }
       }
@@ -166,7 +187,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       }
       throw e;
     } finally {
-      this.scanDurationNanos += System.nanoTime() - start;
+      if (timeCall) {
+        scanTimer.stop();
+      }
     }
   }
 
@@ -180,6 +203,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
     // close the current iterator
     this.currentIterator.close();
+    scanTimer.stop();
 
     // exhaust the task iterator
     while (tasks.hasNext()) {
