@@ -33,7 +33,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFlinkCatalogDatabase extends CatalogTestBase {
 
@@ -45,7 +45,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespace() {
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
         .as("Database should not already exist")
@@ -72,7 +72,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testDropEmptyDatabase() {
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
         .as("Namespace should not already exist")
@@ -87,7 +87,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testDropNonEmptyNamespace() {
     assumeThat(isHadoopCatalog)
         .as("Hadoop catalog throws IOException: Directory is not empty.")
@@ -113,7 +113,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     sql("DROP TABLE %s.tl", flinkDatabase);
   }
 
-  @TestTemplate
+  @Test
   public void testListTables() {
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
         .as("Namespace should not already exist")
@@ -134,7 +134,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThat("tl").as("Table name should match").isEqualTo(tables.get(0).getField(0));
   }
 
-  @TestTemplate
+  @Test
   public void testListNamespace() {
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
         .as("Namespace should not already exist")
@@ -168,7 +168,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithMetadata() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
@@ -183,7 +183,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("prop", "value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithComment() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
@@ -199,7 +199,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("comment", "namespace doc");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithLocation() throws Exception {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
@@ -216,7 +216,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("location", "file:" + location.getRoot());
   }
 
-  @TestTemplate
+  @Test
   public void testSetProperties() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))
@@ -237,7 +237,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("prop", "value");
   }
 
-  @TestTemplate
+  @Test
   public void testHadoopNotSupportMeta() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isTrue();
     assertThat(validationNamespaceCatalog.namespaceExists(icebergNamespace))

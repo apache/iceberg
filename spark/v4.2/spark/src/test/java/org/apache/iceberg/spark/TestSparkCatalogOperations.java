@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.atIndex;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.concurrent.ThreadLocalRandom;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -49,15 +47,12 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkCatalogOperations extends CatalogTestBase {
   private static final boolean USE_NULLABLE_QUERY_SCHEMA =
       ThreadLocalRandom.current().nextBoolean();
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -118,7 +113,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTable() throws NoSuchTableException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
     Identifier identifier = Identifier.of(tableIdent.namespace().levels(), tableIdent.name());
@@ -134,7 +129,9 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
 
     assertThat(table).as("Should return updated table").isNotNull();
 
-    Column expectedField = Column.create(fieldName, DataTypes.StringType, true);
+    // the new column carries the field ID that Iceberg assigned to it
+    Column expectedField =
+        Column.builderFor(fieldName, DataTypes.StringType).nullable(true).id("3").build();
     assertThat(table.columns())
         .as("Adding a column to a table should return the updated table with the new column")
         .contains(expectedField, atIndex(2));
@@ -145,7 +142,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
         .containsEntry(propsKey, propsValue);
   }
 
-  @TestTemplate
+  @Test
   public void testTableTypeIsExternal() throws NoSuchTableException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
     Identifier identifier = Identifier.of(tableIdent.namespace().levels(), tableIdent.name());
@@ -157,7 +154,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
         .containsEntry(TableCatalog.PROP_TABLE_TYPE, TableSummary.EXTERNAL_TABLE_TYPE);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricViewTypeRoundTrip()
       throws NoSuchNamespaceException, NoSuchViewException, ViewAlreadyExistsException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
@@ -195,7 +192,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void replaceViewDropsOmittedSparkMetadata()
       throws NoSuchNamespaceException, NoSuchViewException, ViewAlreadyExistsException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
@@ -252,7 +249,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultViewTypeAndCatalogRoundTrip()
       throws NoSuchNamespaceException, NoSuchViewException, ViewAlreadyExistsException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
@@ -305,7 +302,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     return builder.build();
   }
 
-  @TestTemplate
+  @Test
   public void testExternalDefaultCatalogIsPersisted()
       throws NoSuchNamespaceException, NoSuchViewException, ViewAlreadyExistsException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
@@ -333,7 +330,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testListTableSummaries() throws NoSuchNamespaceException, NoSuchTableException {
     BaseCatalog catalog = (BaseCatalog) spark.sessionState().catalogManager().catalog(catalogName);
     String[] namespace = tableIdent.namespace().levels();
@@ -391,7 +388,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidateTable() {
     // load table to CachingCatalog
     sql("SELECT count(1) FROM %s", tableName);
@@ -407,7 +404,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     sql("SELECT count(1) FROM %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCTASUseNullableQuerySchema() {
     sql("INSERT INTO %s VALUES(1, 'abc'), (2, null)", tableName);
 
@@ -432,7 +429,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", ctasTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRTASUseNullableQuerySchema() {
     sql("INSERT INTO %s VALUES(1, 'abc'), (2, null)", tableName);
 

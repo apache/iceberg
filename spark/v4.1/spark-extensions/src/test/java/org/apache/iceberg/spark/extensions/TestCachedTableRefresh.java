@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
@@ -35,13 +33,10 @@ import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCachedTableRefresh extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -70,7 +65,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
     sql("UNCACHE TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithExternalWrite() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -99,7 +94,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithSessionWrite() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -123,7 +118,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithSessionWriteAndExternalWrite() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -155,7 +150,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithExternalSchemaChangeAddColumn() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -187,7 +182,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithSessionSchemaChangeAddColumn() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -212,7 +207,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100, null), row(2, 200, -1));
   }
 
-  @TestTemplate
+  @Test
   @Disabled("https://issues.apache.org/jira/browse/SPARK-55631")
   public void testCachedTableWithSessionSchemaChangeAndExternalWrite() throws IOException {
     // create table and insert initial data
@@ -247,7 +242,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100, null));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableWithExternalDropAndRecreateTable() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -280,7 +275,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableUncacheReflectsExternalChanges() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -319,7 +314,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableRefreshReflectsExternalChanges() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -351,7 +346,7 @@ public class TestCachedTableRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testCachedTableMultipleQueriesReturnCachedData() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
