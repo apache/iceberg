@@ -221,11 +221,11 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
     }
   }
 
-  private void logReadError(Exception e) {
+  private void logReadError(Exception error) {
     if (currentTask != null && !currentTask.isDataTask()) {
       String filePaths =
           referencedFiles(currentTask).map(ContentFile::location).collect(Collectors.joining(", "));
-      LOG.error("Error reading file(s): {}", filePaths, e);
+      LOG.error("Error reading file(s): {}", filePaths, error);
     }
   }
 
