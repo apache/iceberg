@@ -48,9 +48,17 @@ import org.apache.iceberg.metrics.MetricsReporter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestCatalogUtil {
+
+  @BeforeEach
+  void resetFailingFileIO() {
+    FailingFileIO.reset();
+  }
 
   @Test
   public void loadCustomCatalog() {
@@ -216,6 +224,46 @@ public class TestCatalogUtil {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith("Cannot initialize FileIO")
         .hasMessageContaining("does not implement FileIO");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"configuration", "credentials", "initialize"})
+  void loadFileIOClosesFileIOWhenSetupFails(String stage) {
+    RuntimeException failure = new IllegalStateException(stage);
+    FailingFileIO.failAt(stage, failure);
+
+    assertThatThrownBy(
+            () ->
+                CatalogUtil.loadFileIO(
+                    FailingFileIO.class.getName(), Map.of(), new Configuration(), List.of()))
+        .isSameAs(failure);
+
+    assertThat(FailingFileIO.instance.closeCount).isEqualTo(1);
+  }
+
+  @Test
+  void loadFileIOSuppressesCloseFailureWhenSetupFails() {
+    RuntimeException failure = new IllegalStateException("initialize");
+    RuntimeException closeFailure = new IllegalStateException("close");
+    FailingFileIO.failAt("initialize", failure);
+    FailingFileIO.closeFailure = closeFailure;
+
+    assertThatThrownBy(
+            () ->
+                CatalogUtil.loadFileIO(
+                    FailingFileIO.class.getName(), Map.of(), new Configuration(), List.of()))
+        .isSameAs(failure)
+        .hasSuppressedException(closeFailure);
+  }
+
+  @Test
+  void loadFileIOReturnsOpenFileIOWhenSetupSucceeds() {
+    FileIO io =
+        CatalogUtil.loadFileIO(
+            FailingFileIO.class.getName(), Map.of(), new Configuration(), List.of());
+
+    assertThat(io).isSameAs(FailingFileIO.instance);
+    assertThat(FailingFileIO.instance.closeCount).isZero();
   }
 
   @Test
@@ -578,6 +626,85 @@ public class TestCatalogUtil {
     @Override
     public List<StorageCredential> credentials() {
       return storageCredentials;
+    }
+  }
+
+  public static class FailingFileIO implements FileIO, Configurable, SupportsStorageCredentials {
+    private static FailingFileIO instance;
+    private static String failStage;
+    private static RuntimeException runtimeFailure;
+    private static RuntimeException closeFailure;
+
+    private int closeCount = 0;
+
+    public FailingFileIO() {
+      instance = this;
+    }
+
+    static void reset() {
+      instance = null;
+      failStage = null;
+      runtimeFailure = null;
+      closeFailure = null;
+    }
+
+    static void failAt(String stage, RuntimeException failure) {
+      failStage = stage;
+      runtimeFailure = failure;
+    }
+
+    private static void maybeFail(String stage) {
+      if (stage.equals(failStage)) {
+        throw runtimeFailure;
+      }
+    }
+
+    @Override
+    public void setConf(Configuration conf) {
+      maybeFail("configuration");
+    }
+
+    @Override
+    public Configuration getConf() {
+      return null;
+    }
+
+    @Override
+    public void setCredentials(List<StorageCredential> credentials) {
+      maybeFail("credentials");
+    }
+
+    @Override
+    public List<StorageCredential> credentials() {
+      return List.of();
+    }
+
+    @Override
+    public void initialize(Map<String, String> properties) {
+      maybeFail("initialize");
+    }
+
+    @Override
+    public void close() {
+      closeCount++;
+      if (closeFailure != null) {
+        throw closeFailure;
+      }
+    }
+
+    @Override
+    public InputFile newInputFile(String path) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public OutputFile newOutputFile(String path) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void deleteFile(String path) {
+      throw new UnsupportedOperationException();
     }
   }
 }
