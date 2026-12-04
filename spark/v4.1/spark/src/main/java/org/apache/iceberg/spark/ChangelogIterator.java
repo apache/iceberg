@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark;
 
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
@@ -27,6 +26,7 @@ import org.apache.iceberg.ChangelogOperation;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.types.StructType;
 import scala.Option;
@@ -167,7 +167,7 @@ public abstract class ChangelogIterator implements Iterator<Row> {
   }
 
   private static boolean complexKeyMapsEqual(Map<?, ?> left, Map<?, ?> right) {
-    List<Tuple2<?, ?>> unmatched = new ArrayList<>(right.size());
+    List<Tuple2<?, ?>> unmatched = Lists.newArrayListWithCapacity(right.size());
     scala.collection.Iterator<? extends Tuple2<?, ?>> rightEntries = right.iterator();
     while (rightEntries.hasNext()) {
       unmatched.add(rightEntries.next());
