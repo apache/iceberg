@@ -261,7 +261,8 @@ class CherryPickOperation extends MergingSnapshotProducer<CherryPickOperation> {
             new ParallelIterable<>(addedDeleteFileTasks, ThreadPools.getWorkerPool())) {
           for (DeleteFile newDelete : newDeletes) {
             ValidationException.check(
-                !replacedPartitions.contains(newDelete.specId(), newDelete.partition()),
+                !isGlobalEqualityDelete(newDelete, meta.specsById())
+                    && !replacedPartitions.contains(newDelete.specId(), newDelete.partition()),
                 "Cannot cherry-pick replace partitions with changed partition: %s",
                 newDelete.partition());
           }
@@ -284,6 +285,12 @@ class CherryPickOperation extends MergingSnapshotProducer<CherryPickOperation> {
     CloseableIterable<ManifestEntry<DataFile>> added =
         CloseableIterable.filter(entries, e -> e.status() == ManifestEntry.Status.ADDED);
     return CloseableIterable.transform(added, e -> e.file().copy());
+  }
+
+  private static boolean isGlobalEqualityDelete(
+      DeleteFile deleteFile, Map<Integer, PartitionSpec> specsById) {
+    return deleteFile.content() == FileContent.EQUALITY_DELETES
+        && specsById.get(deleteFile.specId()).isUnpartitioned();
   }
 
   private static Iterable<ManifestFile> deleteManifestsCreatedBy(Snapshot snapshot, FileIO io) {
