@@ -19,22 +19,21 @@
 package org.apache.iceberg.deletes;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.CharBuffer;
 import java.nio.file.Path;
 import java.util.List;
-import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.TestHelpers.Row;
 import org.apache.iceberg.encryption.EncryptedFiles;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.io.CloseableIterable;
-import org.apache.iceberg.io.IOUtil;
 import org.apache.iceberg.io.PositionOutputStream;
-import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.CharSequenceMap;
 import org.junit.jupiter.api.Test;
@@ -79,24 +78,21 @@ public class TestDeletes {
   }
 
   @Test
-  void writeDVsOverwritesExistingFile() throws IOException {
+  void writeDVsFailsWhenFileExists() throws IOException {
     File file = temp.resolve("dv.puffin").toFile();
+    byte[] existing = {1, 2, 3};
     try (PositionOutputStream out = Files.localOutput(file).create()) {
-      out.write(new byte[] {1, 2, 3});
+      out.write(existing);
     }
 
     DVFileWriter writer =
         Deletes.writeDVs(EncryptedFiles.plainAsEncryptedOutput(Files.localOutput(file)), p -> null);
-    try (DVFileWriter closeableWriter = writer) {
-      closeableWriter.delete(PATH_A, 5L, PartitionSpec.unpartitioned(), null);
-    }
+    writer.delete(PATH_A, 5L, PartitionSpec.unpartitioned(), null);
 
-    DeleteFile dv = Iterables.getOnlyElement(writer.result().deleteFiles());
-    assertThat(dv.fileSizeInBytes()).isEqualTo(file.length());
-
-    byte[] bytes = new byte[dv.contentSizeInBytes().intValue()];
-    IOUtil.readFully(Files.localInput(file), dv.contentOffset(), bytes, 0, bytes.length);
-    assertThat(collect(PositionDeleteIndex.deserialize(bytes, dv))).containsExactly(5L);
+    assertThatThrownBy(writer::close)
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("File already exists: %s", file);
+    assertThat(file).hasBinaryContent(existing);
   }
 
   private static List<Long> collect(PositionDeleteIndex index) {

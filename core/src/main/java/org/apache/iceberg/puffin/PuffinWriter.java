@@ -66,8 +66,8 @@ public class PuffinWriter implements FileAppender<Blob> {
     Preconditions.checkNotNull(properties, "properties is null");
     Preconditions.checkNotNull(defaultBlobCompression, "defaultBlobCompression is null");
     this.outputFile = outputFile;
-    this.outputStream = overwrite ? outputFile.createOrOverwrite() : outputFile.create();
     this.properties = ImmutableMap.copyOf(properties);
+    this.outputStream = overwrite ? outputFile.createOrOverwrite() : outputFile.create();
     this.footerCompression =
         compressFooter ? PuffinFormat.FOOTER_COMPRESSION_CODEC : PuffinCompressionCodec.NONE;
     this.defaultBlobCompression = defaultBlobCompression;
