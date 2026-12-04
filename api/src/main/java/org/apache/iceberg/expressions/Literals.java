@@ -45,6 +45,18 @@ import org.apache.iceberg.util.NaNUtil;
 import org.apache.iceberg.variants.Variant;
 
 class Literals {
+
+  /**
+   * Returns the type of a literal without resolving it through the value.
+   *
+   * <p>The literal classes are private to this class, so callers that need to know how a literal
+   * will be converted cannot read the type from the value alone: a timestamp and a nanosecond
+   * timestamp are both stored as a long.
+   */
+  static Type.TypeID typeIdOf(Literal<?> literal) {
+    return literal instanceof ComparableLiteral ? ((ComparableLiteral<?>) literal).typeId() : null;
+  }
+
   private Literals() {}
 
   private static final OffsetDateTime EPOCH = Instant.ofEpochSecond(0).atOffset(ZoneOffset.UTC);

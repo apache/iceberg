@@ -34,6 +34,10 @@ import org.apache.iceberg.util.CharSequenceSet;
 
 public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
     implements Unbound<T, Expression> {
+  private static final long NANOS_PER_MICRO = 1_000L;
+  private static final long MICROS_PER_DAY = 86_400_000_000L;
+  private static final long NANOS_PER_DAY = MICROS_PER_DAY * NANOS_PER_MICRO;
+
   private static final Joiner COMMA = Joiner.on(", ");
 
   private final List<Literal<T>> literals;
@@ -167,6 +171,39 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
     return Type.TypeID.DOUBLE.equals(typeID) || Type.TypeID.FLOAT.equals(typeID);
   }
 
+  /**
+   * Returns whether {@code literal}, bound to {@code type}, is stored as a value that is lower than
+   * the literal itself: a timestamp bound to a date, or a nanosecond timestamp bound to a
+   * microsecond one, is floored during the conversion.
+   */
+  private static boolean losesPrecision(Literal<?> literal, Type type) {
+    Type.TypeID sourceType = Literals.typeIdOf(literal);
+    if (sourceType == null) {
+      return false;
+    }
+
+    switch (sourceType) {
+      case TIMESTAMP:
+        if (Type.TypeID.DATE.equals(type.typeId())) {
+          long micros = (Long) literal.value();
+          return Math.floorDiv(micros, MICROS_PER_DAY) * MICROS_PER_DAY != micros;
+        }
+        return false;
+
+      case TIMESTAMP_NANO:
+        long nanos = (Long) literal.value();
+        if (Type.TypeID.DATE.equals(type.typeId())) {
+          return Math.floorDiv(nanos, NANOS_PER_DAY) * NANOS_PER_DAY != nanos;
+        } else if (Type.TypeID.TIMESTAMP.equals(type.typeId())) {
+          return Math.floorDiv(nanos, NANOS_PER_MICRO) * NANOS_PER_MICRO != nanos;
+        }
+        return false;
+
+      default:
+        return false;
+    }
+  }
+
   private Expression bindLiteralOperation(BoundTerm<T> boundTerm) {
     if (op() == Operation.STARTS_WITH || op() == Operation.NOT_STARTS_WITH) {
       ValidationException.check(
@@ -207,27 +244,52 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
       }
     }
 
+    // A timestamp bound to a date, or a nanosecond timestamp bound to a microsecond
+    // one, is stored as the floor of the original value. Comparing with the original
+    // operator would then drop rows that match the value before it was truncated, so
+    // the operator is adjusted against the floored literal.
+    if (losesPrecision(literal(), boundTerm.type())) {
+      switch (op()) {
+        case EQ:
+          // A value that the column type cannot represent exactly is never equal to
+          // a value of the column.
+          return Expressions.alwaysFalse();
+        case NOT_EQ:
+          return Expressions.alwaysTrue();
+        case LT:
+          return new BoundLiteralPredicate<>(Operation.LT_EQ, boundTerm, lit);
+        case GT_EQ:
+          return new BoundLiteralPredicate<>(Operation.GT, boundTerm, lit);
+        default:
+          // LT_EQ and GT keep their meaning on the floored value.
+          break;
+      }
+    }
+
     // TODO: translate truncate(col) == value to startsWith(value)
     return new BoundLiteralPredicate<>(op(), boundTerm, lit);
   }
 
   private Expression bindInOperation(BoundTerm<T> boundTerm) {
-    List<Literal<T>> convertedLiterals =
-        Lists.newArrayList(
-            Iterables.filter(
-                Lists.transform(
-                    literals,
-                    lit -> {
-                      Literal<T> converted = lit.to(boundTerm.type());
-                      ValidationException.check(
-                          converted != null,
-                          "Invalid value for conversion to type %s: %s (%s)",
-                          boundTerm.type(),
-                          lit,
-                          lit.getClass().getName());
-                      return converted;
-                    }),
-                lit -> lit != Literals.aboveMax() && lit != Literals.belowMin()));
+    List<Literal<T>> convertedLiterals = Lists.newArrayList();
+    for (Literal<T> lit : literals) {
+      if (losesPrecision(lit, boundTerm.type())) {
+        // A value that the column type cannot represent exactly is never equal to a
+        // value of the column, so it cannot contribute a match.
+        continue;
+      }
+      Literal<T> converted = lit.to(boundTerm.type());
+      ValidationException.check(
+          converted != null,
+          "Invalid value for conversion to type %s: %s (%s)",
+          boundTerm.type(),
+          lit,
+          lit.getClass().getName());
+      if (converted == Literals.aboveMax() || converted == Literals.belowMin()) {
+        continue;
+      }
+      convertedLiterals.add(converted);
+    }
 
     if (convertedLiterals.isEmpty()) {
       switch (op()) {
