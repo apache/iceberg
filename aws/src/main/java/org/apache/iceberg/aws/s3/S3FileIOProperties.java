@@ -488,6 +488,17 @@ public class S3FileIOProperties implements Serializable {
   public static final long S3_RETRY_MAX_WAIT_MS_DEFAULT = 20_000; // 20 seconds
 
   /**
+   * Maximum time in milliseconds a single S3 API call attempt may take before the SDK aborts it and
+   * retries according to the configured retry policy. See {@link
+   * ClientOverrideConfiguration#apiCallAttemptTimeout()}.
+   *
+   * <p>The timeout applies to every attempt of every S3 call made by this client, so it must be
+   * larger than the slowest expected successful attempt, for example the upload of the largest part
+   * of a multipart upload. Not set by default.
+   */
+  public static final String S3_API_CALL_ATTEMPT_TIMEOUT_MS = "s3.api-call-attempt-timeout-ms";
+
+  /**
    * Controls whether to list prefixes as directories for S3 Directory buckets Defaults value is
    * true, where it will add the "/"
    *
@@ -545,6 +556,7 @@ public class S3FileIOProperties implements Serializable {
   private int s3RetryNumRetries;
   private long s3RetryMinWaitMs;
   private long s3RetryMaxWaitMs;
+  private Long s3ApiCallAttemptTimeoutMs;
 
   private boolean s3DirectoryBucketListPrefixAsDirectory;
   private final Map<String, String> allProperties;
@@ -700,6 +712,8 @@ public class S3FileIOProperties implements Serializable {
         PropertyUtil.propertyAsLong(properties, S3_RETRY_MIN_WAIT_MS, S3_RETRY_MIN_WAIT_MS_DEFAULT);
     this.s3RetryMaxWaitMs =
         PropertyUtil.propertyAsLong(properties, S3_RETRY_MAX_WAIT_MS, S3_RETRY_MAX_WAIT_MS_DEFAULT);
+    this.s3ApiCallAttemptTimeoutMs =
+        PropertyUtil.propertyAsNullableLong(properties, S3_API_CALL_ATTEMPT_TIMEOUT_MS);
     this.s3DirectoryBucketListPrefixAsDirectory =
         PropertyUtil.propertyAsBoolean(
             properties,
@@ -963,6 +977,10 @@ public class S3FileIOProperties implements Serializable {
     this.s3RetryMaxWaitMs = s3RetryMaxWaitMs;
   }
 
+  public Long s3ApiCallAttemptTimeoutMs() {
+    return s3ApiCallAttemptTimeoutMs;
+  }
+
   public long s3RetryTotalWaitMs() {
     return (long) s3RetryNumRetries() * s3RetryMaxWaitMs();
   }
@@ -1089,6 +1107,10 @@ public class S3FileIOProperties implements Serializable {
         null != builder.overrideConfiguration()
             ? builder.overrideConfiguration().toBuilder()
             : ClientOverrideConfiguration.builder();
+
+    if (s3ApiCallAttemptTimeoutMs != null) {
+      configBuilder.apiCallAttemptTimeout(Duration.ofMillis(s3ApiCallAttemptTimeoutMs));
+    }
 
     builder.overrideConfiguration(
         configBuilder
