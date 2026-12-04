@@ -18,7 +18,9 @@
  */
 package org.apache.iceberg.spark;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import org.apache.iceberg.ChangelogOperation;
@@ -27,6 +29,9 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.types.StructType;
+import scala.Option;
+import scala.Tuple2;
+import scala.collection.Map;
 import scala.collection.Seq;
 
 /** An iterator that transforms rows from changelog tables within a single Spark task. */
@@ -115,17 +120,80 @@ public abstract class ChangelogIterator implements Iterator<Row> {
 
   /**
    * Compares values the way {@link Objects#deepEquals} does, which compares binary values by
-   * content, except that arrays and structs are also traversed so that binary values nested within
-   * them are compared by content too.
+   * content, except that arrays, structs, and maps are also traversed so that binary values nested
+   * within them are compared by content too.
    */
   private static boolean valuesEqual(Object left, Object right) {
     if (left instanceof Seq<?> leftSeq && right instanceof Seq<?> rightSeq) {
       return seqsEqual(leftSeq, rightSeq);
     } else if (left instanceof Row leftRow && right instanceof Row rightRow) {
       return rowsEqual(leftRow, rightRow);
+    } else if (left instanceof Map<?, ?> leftMap && right instanceof Map<?, ?> rightMap) {
+      return mapsEqual(leftMap, rightMap);
     }
 
     return Objects.deepEquals(left, right);
+  }
+
+  private static boolean mapsEqual(Map<?, ?> left, Map<?, ?> right) {
+    if (left.size() != right.size()) {
+      return false;
+    }
+
+    scala.collection.Iterator<? extends Tuple2<?, ?>> entries = left.iterator();
+    while (entries.hasNext()) {
+      Tuple2<?, ?> entry = entries.next();
+      Object key = entry._1();
+
+      if (key instanceof byte[]
+          || key instanceof Seq<?>
+          || key instanceof Row
+          || key instanceof Map<?, ?>) {
+        return complexKeyMapsEqual(left, right);
+      }
+
+      Option<?> value = mapValue(right, key);
+      if (value.isEmpty() || !valuesEqual(entry._2(), value.get())) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Option<?> mapValue(Map<?, ?> map, Object key) {
+    return ((Map<Object, ?>) map).get(key);
+  }
+
+  private static boolean complexKeyMapsEqual(Map<?, ?> left, Map<?, ?> right) {
+    List<Tuple2<?, ?>> unmatched = new ArrayList<>(right.size());
+    scala.collection.Iterator<? extends Tuple2<?, ?>> rightEntries = right.iterator();
+    while (rightEntries.hasNext()) {
+      unmatched.add(rightEntries.next());
+    }
+
+    scala.collection.Iterator<? extends Tuple2<?, ?>> leftEntries = left.iterator();
+    while (leftEntries.hasNext()) {
+      Tuple2<?, ?> expected = leftEntries.next();
+      Iterator<Tuple2<?, ?>> candidates = unmatched.iterator();
+      boolean matched = false;
+      while (candidates.hasNext()) {
+        Tuple2<?, ?> candidate = candidates.next();
+        if (valuesEqual(expected._1(), candidate._1())
+            && valuesEqual(expected._2(), candidate._2())) {
+          candidates.remove();
+          matched = true;
+          break;
+        }
+      }
+
+      if (!matched) {
+        return false;
+      }
+    }
+
+    return unmatched.isEmpty();
   }
 
   private static boolean seqsEqual(Seq<?> left, Seq<?> right) {
