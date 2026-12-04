@@ -31,7 +31,7 @@ import org.apache.iceberg.types.Type;
  *
  * @param <T> The Java type of the value wrapped by a {@link Literal}
  */
-public interface Literal<T> extends BoundValueExpression<T>, Serializable {
+public interface Literal<T> extends ValueExpression, Serializable {
   static Literal<Boolean> of(boolean value) {
     return new Literals.BooleanLiteral(value);
   }
@@ -72,6 +72,11 @@ public interface Literal<T> extends BoundValueExpression<T>, Serializable {
     return new Literals.DecimalLiteral(value);
   }
 
+  @Override
+  default Operation op() {
+    return Operation.LITERAL;
+  }
+
   /** Returns the value wrapped by this literal. */
   T value();
 
@@ -81,12 +86,10 @@ public interface Literal<T> extends BoundValueExpression<T>, Serializable {
    * @return the type of this literal
    * @throws UnsupportedOperationException if this literal does not have a type
    */
-  @Override
   default Type type() {
     throw new UnsupportedOperationException(getClass().getSimpleName() + " does not have a type");
   }
 
-  @Override
   default T eval(StructLike ignored) {
     return value();
   }

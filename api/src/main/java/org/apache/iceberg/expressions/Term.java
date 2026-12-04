@@ -18,5 +18,7 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.io.Serializable;
+
 /** An expression that evaluates to a value. */
-public interface Term extends Expression {}
+public interface Term extends ValueExpression, Serializable {}

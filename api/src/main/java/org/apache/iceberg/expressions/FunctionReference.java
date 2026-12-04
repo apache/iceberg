@@ -19,17 +19,18 @@
 package org.apache.iceberg.expressions;
 
 import java.io.Serializable;
-import org.apache.iceberg.catalog.CatalogObjectIdentifier;
+import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
 public class FunctionReference implements Serializable {
+  private static final Joiner DOT = Joiner.on('.');
   private final String catalog;
-  private final CatalogObjectIdentifier identifier;
+  private final String[] identifier;
 
-  FunctionReference(String catalog, CatalogObjectIdentifier identifier) {
+  FunctionReference(String catalog, String... identifier) {
     Preconditions.checkArgument(identifier != null, "Invalid function identifier: null");
     Preconditions.checkArgument(
-        identifier.length() > 0, "Invalid function identifier: missing function name");
+        identifier.length > 0, "Invalid function identifier: missing function name");
     this.catalog = catalog;
     this.identifier = identifier;
   }
@@ -38,16 +39,17 @@ public class FunctionReference implements Serializable {
     return catalog;
   }
 
-  public CatalogObjectIdentifier identifier() {
+  public String[] identifier() {
     return identifier;
   }
 
   public String name() {
-    return identifier.level(identifier.length() - 1);
+    return identifier[identifier.length - 1];
   }
 
   @Override
   public String toString() {
-    return catalog != null ? catalog + "." + identifier : identifier.toString();
+    String identString = DOT.join(identifier);
+    return catalog != null ? catalog + "." + identString : identString;
   }
 }

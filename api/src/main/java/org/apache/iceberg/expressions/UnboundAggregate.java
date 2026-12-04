@@ -18,9 +18,8 @@
  */
 package org.apache.iceberg.expressions;
 
-import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.types.Types;
 
 public class UnboundAggregate<T> extends Aggregate<UnboundTerm<T>>
     implements Unbound<T, Expression> {
@@ -34,36 +33,27 @@ public class UnboundAggregate<T> extends Aggregate<UnboundTerm<T>>
     return term().ref();
   }
 
-  /**
-   * Bind this UnboundAggregate.
-   *
-   * @param struct The {@link Types.StructType struct type} to resolve references by name.
-   * @param caseSensitive A boolean flag to control whether the bind should enforce case
-   *     sensitivity.
-   * @return an {@link Expression}
-   * @throws ValidationException if literals do not match bound references, or if comparison on
-   *     expression is invalid
-   */
   @Override
-  public Expression bind(Types.StructType struct, boolean caseSensitive) {
+  public Expression bind(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
     switch (op()) {
       case COUNT_STAR:
         return new CountStar<>(null);
       case COUNT:
-        return new CountNonNull<>(boundTerm(struct, caseSensitive));
+        return new CountNonNull<>(boundTerm(schema, caseSensitive, functionBinder));
       case COUNT_NULL:
-        return new CountNull<>(boundTerm(struct, caseSensitive));
+        return new CountNull<>(boundTerm(schema, caseSensitive, functionBinder));
       case MAX:
-        return new MaxAggregate<>(boundTerm(struct, caseSensitive));
+        return new MaxAggregate<>(boundTerm(schema, caseSensitive, functionBinder));
       case MIN:
-        return new MinAggregate<>(boundTerm(struct, caseSensitive));
+        return new MinAggregate<>(boundTerm(schema, caseSensitive, functionBinder));
       default:
         throw new UnsupportedOperationException("Unsupported aggregate type: " + op());
     }
   }
 
-  private BoundTerm<T> boundTerm(Types.StructType struct, boolean caseSensitive) {
+  private BoundTerm<T> boundTerm(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
     Preconditions.checkArgument(term() != null, "Invalid aggregate term: null");
-    return term().bind(struct, caseSensitive);
+    return term().bind(schema, caseSensitive, functionBinder);
   }
 }

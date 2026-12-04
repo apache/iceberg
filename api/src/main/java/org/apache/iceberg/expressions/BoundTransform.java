@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.List;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.types.Type;
@@ -29,12 +30,14 @@ import org.apache.iceberg.util.SerializableFunction;
  * @param <S> the Java type of values transformed by this function.
  * @param <T> the Java type of values returned by the function.
  */
-public class BoundTransform<S, T> implements BoundTerm<T> {
+public class BoundTransform<S, T> implements BoundApply<T>, BoundTerm<T> {
+  private final FunctionReference reference;
   private final BoundReference<S> ref;
   private final Transform<S, T> transform;
   private final SerializableFunction<S, T> func;
 
-  BoundTransform(BoundReference<S> ref, Transform<S, T> transform) {
+  BoundTransform(BoundReference<S> ref, Transform<S, T> transform, FunctionReference reference) {
+    this.reference = reference;
     this.ref = ref;
     this.transform = transform;
     this.func = transform.bind(ref.type());
@@ -52,6 +55,16 @@ public class BoundTransform<S, T> implements BoundTerm<T> {
 
   public Transform<S, T> transform() {
     return transform;
+  }
+
+  @Override
+  public FunctionReference function() {
+    return reference;
+  }
+
+  @Override
+  public List<Expression> arguments() {
+    return List.of(ref);
   }
 
   @Override

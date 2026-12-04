@@ -39,52 +39,31 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
   }
 
   private final Literal<T> literal;
-  private final BoundExpression<T> left;
-  private final BoundExpression<T> right;
 
-  BoundLiteralPredicate(Operation op, BoundTerm<T> term, Literal<T> lit) {
-    super(op, term);
+  BoundLiteralPredicate(Operation op, BoundValueExpression<T> child, Literal<T> literal) {
+    super(op, child);
     Preconditions.checkArgument(
         op != Operation.IN && op != Operation.NOT_IN,
         "Bound literal predicate does not support operation: %s",
         op);
-    this.literal = lit;
-    this.left = term;
-    this.right = lit;
-  }
-
-  BoundLiteralPredicate(Operation op, BoundExpression<T> left, BoundExpression<T> right) {
-    super(op);
-    Preconditions.checkArgument(
-        op != Operation.IN && op != Operation.NOT_IN,
-        "Bound literal predicate does not support operation: %s",
-        op);
-    Preconditions.checkNotNull(left, "Left expression cannot be null");
-    Preconditions.checkNotNull(right, "Right expression cannot be null");
-    this.literal = null;
-    this.left = left;
-    this.right = right;
+    this.literal = literal;
   }
 
   @Override
-  public Expression negate() {
-    if (term() == null) {
-      return super.negate();
-    }
-
-    return new BoundLiteralPredicate<>(op().negate(), term(), literal);
+  public BooleanExpression negate() {
+    return new BoundLiteralPredicate<>(op().negate(), child(), literal);
   }
 
   public Literal<T> literal() {
     return literal;
   }
 
-  public BoundExpression<T> left() {
-    return left;
+  BoundValueExpression<T> left() {
+    return child();
   }
 
-  public BoundExpression<T> right() {
-    return right;
+  Literal<T> right() {
+    return literal;
   }
 
   @Override
@@ -127,17 +106,12 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
   public boolean isEquivalentTo(Expression expr) {
     if (op() == expr.op()) {
       BoundLiteralPredicate<?> other = (BoundLiteralPredicate<?>) expr;
-      if (termsEquivalent(term(), other.term())) {
-        // because the term is equivalent, the literal must have the same type, T
-        Literal<T> otherLiteral = (Literal<T>) other.literal();
-        Comparator<T> cmp = literal.comparator();
-        return cmp.compare(literal.value(), otherLiteral.value()) == 0;
+      if (left().isEquivalentTo(other.left())) {
+        return literal.isEquivalentTo(other.literal());
       }
 
-    } else if (expr instanceof BoundLiteralPredicate) {
-      BoundLiteralPredicate<?> other = (BoundLiteralPredicate<?>) expr;
-      if (termsEquivalent(term(), other.term())
-          && INTEGRAL_TYPES.contains(term().type().typeId())) {
+    } else if (expr instanceof BoundLiteralPredicate<?> other) {
+      if (left().isEquivalentTo(other.left()) && INTEGRAL_TYPES.contains(left().type().typeId())) {
         switch (op()) {
           case LT:
             if (other.op() == Operation.LT_EQ) {
@@ -174,25 +148,21 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
   public String toString() {
     switch (op()) {
       case LT:
-        return left + " < " + right;
+        return left() + " < " + right();
       case LT_EQ:
-        return left + " <= " + right;
+        return left() + " <= " + right();
       case GT:
-        return left + " > " + right;
+        return left() + " > " + right();
       case GT_EQ:
-        return left + " >= " + right;
+        return left() + " >= " + right();
       case EQ:
-        return left + " == " + right;
+        return left() + " == " + right();
       case NOT_EQ:
-        return left + " != " + right;
+        return left() + " != " + right();
       case STARTS_WITH:
-        return left + " startsWith \"" + right + "\"";
+        return left() + " startsWith \"" + right() + "\"";
       case NOT_STARTS_WITH:
-        return left + " notStartsWith \"" + right + "\"";
-      case IN:
-        return left + " in { " + right + " }";
-      case NOT_IN:
-        return left + " not in { " + right + " }";
+        return left() + " notStartsWith \"" + right() + "\"";
       default:
         return "Invalid literal predicate: operation = " + op();
     }

@@ -138,6 +138,17 @@ class Literals {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public boolean isEquivalentTo(Expression other) {
+      if (other instanceof Literal<?> literal && typeId() == literal.type().typeId()) {
+        // because the type matches, the Java class must also be T
+        return comparator().compare(value, (T) literal.value()) == 0;
+      }
+
+      return false;
+    }
+
+    @Override
     public String toString() {
       return String.valueOf(value);
     }

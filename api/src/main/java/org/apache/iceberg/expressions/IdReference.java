@@ -30,7 +30,7 @@ import org.apache.iceberg.types.Types;
  *
  * @param <T> the Java type of values produced by the referenced field
  */
-public class IdReference<T> implements ValueExpression<T>, Unbound<T, BoundReference<T>> {
+public class IdReference<T> implements UnboundReference<T> {
   private final int fieldId;
 
   IdReference(int fieldId) {
@@ -42,11 +42,11 @@ public class IdReference<T> implements ValueExpression<T>, Unbound<T, BoundRefer
   }
 
   @Override
-  public BoundReference<T> bind(Types.StructType struct, boolean caseSensitive) {
-    Schema schema = struct.asSchema();
+  public BoundReference<T> bind(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
     Types.NestedField field = schema.findField(fieldId);
     ValidationException.check(
-        field != null, "Cannot find field with ID %s in struct: %s", fieldId, struct);
+        field != null, "Cannot find field with ID %s in struct: %s", fieldId, schema.asStruct());
     return new BoundReference<>(
         field, schema.accessorForField(fieldId), schema.findColumnName(fieldId));
   }

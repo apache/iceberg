@@ -20,34 +20,31 @@ package org.apache.iceberg.expressions;
 
 import org.apache.iceberg.StructLike;
 
-public abstract class BoundPredicate<T> extends Predicate<T, BoundTerm<T>>
-    implements Bound<Boolean>, BoundExpression<Boolean> {
+public abstract class BoundPredicate<T> extends Predicate<T, BoundTerm<T>, BoundValueExpression<T>>
+    implements Bound<Boolean> {
+  BoundPredicate(Operation op, BoundValueExpression<T> left) {
+    super(op, left);
+  }
+
+  @Deprecated
   protected BoundPredicate(Operation op, BoundTerm<T> term) {
     super(op, term);
   }
 
-  BoundPredicate(Operation op) {
-    super(op);
-  }
-
   public boolean test(StructLike struct) {
-    return test(requireTerm().eval(struct));
+    return test(child().eval(struct));
   }
 
   public abstract boolean test(T value);
 
   @Override
   public Boolean eval(StructLike struct) {
-    return test(requireTerm().eval(struct));
+    return test(child().eval(struct));
   }
 
   @Override
   public BoundReference<?> ref() {
-    return requireTerm().ref();
-  }
-
-  static boolean termsEquivalent(BoundTerm<?> term, BoundTerm<?> other) {
-    return term != null && other != null && term.isEquivalentTo(other);
+    return child().ref();
   }
 
   public boolean isUnaryPredicate() {

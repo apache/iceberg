@@ -207,7 +207,7 @@ public class TestExpressionParser {
                         + "  \"child\" : {\n"
                         + "    \"type\" : \"lt\",\n"
                         + "    \"term\" : 23,\n"
-                        + "    \"values\" : [ \"a\" ]\n"
+                        + "    \"value\" : [ \"a\" ]\n"
                         + "  }\n"
                         + "}"))
         .isInstanceOf(IllegalArgumentException.class)

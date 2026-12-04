@@ -20,19 +20,30 @@ package org.apache.iceberg.expressions;
 
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
-public abstract class Predicate<T, C extends Term> implements Expression {
+/**
+ * Base class for boolean expressions that evaluate tests and comparisons.
+ *
+ * <p>This is not the same as a predicate in the expressions spec because it predates the spec. The
+ * equivalent of predicate in the expressions spec is {@link BooleanExpression}.
+ *
+ * @param <T> the Java type of values tested or compared by this predicate
+ * @param <C> the Java type of terms in this expression
+ * @param <V> the Java type of value expressions in this expression
+ */
+public abstract class Predicate<T, C extends Term, V extends ValueExpression>
+    implements BooleanExpression {
   private final Operation op;
-  private final C term;
+  private final V child;
 
-  Predicate(Operation op, C term) {
-    Preconditions.checkNotNull(term, "Term cannot be null");
+  Predicate(Operation op, V child) {
+    Preconditions.checkNotNull(child, "Invalid child value expression: null");
     this.op = op;
-    this.term = term;
+    this.child = child;
   }
 
   Predicate(Operation op) {
     this.op = op;
-    this.term = null;
+    this.child = null;
   }
 
   @Override
@@ -41,19 +52,26 @@ public abstract class Predicate<T, C extends Term> implements Expression {
   }
 
   /**
-   * Returns the term tested by this predicate.
+   * Returns the {@link ValueExpression} that is tested for tests (IS NULL, IS NaN, ...).
    *
-   * <p>Returns null when the predicate's operands are value expressions rather than a term.
+   * @return a {@link ValueExpression}
    */
-  public C term() {
-    return term;
+  V child() {
+    return child;
   }
 
-  C requireTerm() {
-    if (term == null) {
-      throw new UnsupportedOperationException("Predicate does not have a term: " + this);
+  /**
+   * Returns the term tested by this predicate.
+   *
+   * <p>Returns null when the predicate's operands are value expressions that are not Term.
+   */
+  @SuppressWarnings("unchecked")
+  @Deprecated
+  public C term() {
+    if (child instanceof Term) {
+      return (C) child;
     }
 
-    return term;
+    throw new UnsupportedOperationException("Predicate does not have a term: " + this);
   }
 }

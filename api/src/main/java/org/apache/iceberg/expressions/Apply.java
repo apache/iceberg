@@ -18,4 +18,10 @@
  */
 package org.apache.iceberg.expressions;
 
-public interface Apply<T> extends ValueExpression<T> {}
+/** Represents the application of a function in a value expression. */
+public interface Apply extends ValueExpression {
+  @Override
+  default Operation op() {
+    return Operation.APPLY;
+  }
+}

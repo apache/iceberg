@@ -20,8 +20,10 @@ package org.apache.iceberg.expressions;
 
 import java.util.List;
 import java.util.Set;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -48,8 +50,6 @@ public class Binder {
    * <p>The expression cannot contain references that are already bound, or an {@link
    * IllegalStateException} will be thrown.
    *
-   * <p>A value expression is bound as by {@link #bind(StructType, ValueExpression, boolean)}.
-   *
    * @param struct The {@link StructType struct type} to resolve references by name.
    * @param expr An {@link Expression expression} to rewrite with bound references.
    * @param caseSensitive A boolean flag to control whether the bind should enforce case
@@ -58,11 +58,11 @@ public class Binder {
    * @throws ValidationException if literals do not match bound references
    * @throws IllegalStateException if any references are already bound
    * @throws UnsupportedOperationException if the expression calls a function outside {@code
-   *     iceberg_functions}; use {@link #bind(StructType, Expression, boolean, FunctionBinder)} to
+   *     iceberg_functions}; use {@link #bind(Schema, Expression, boolean, FunctionBinder)} to
    *     resolve other functions
    */
   public static Expression bind(StructType struct, Expression expr, boolean caseSensitive) {
-    return bind(struct, expr, caseSensitive, IcebergFunctions.INSTANCE);
+    return bind(struct.asSchema(), expr, caseSensitive, IcebergFunctions.INSTANCE);
   }
 
   /**
@@ -83,66 +83,29 @@ public class Binder {
    */
   public static Expression bind(
       StructType struct, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
-    Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
-    if (expr instanceof ValueExpression<?> value) {
-      return bind(struct, value, caseSensitive, functionBinder);
-    }
-
-    return ExpressionVisitors.visit(expr, new BindVisitor(struct, caseSensitive, functionBinder));
+    return bind(struct.asSchema(), expr, caseSensitive, functionBinder);
   }
 
   /**
-   * Binds a value expression to fields in the given struct, resolving functions only in the
-   * reserved {@code iceberg_functions} catalog.
+   * Replaces all unbound references with bound references to fields in the given struct, using a
+   * function binder to resolve function calls.
    *
-   * <p>A value expression that is already bound is returned as it is.
-   *
-   * @param struct The {@link StructType struct type} to resolve references by name or ID.
-   * @param expr a value expression
-   * @param caseSensitive whether references by name are resolved using case-sensitive matching
-   * @param <T> the Java type produced by the value expression
-   * @return the bound value expression
-   * @throws ValidationException if a reference cannot be resolved or arguments are not valid
-   * @throws UnsupportedOperationException if the expression calls a function outside {@code
-   *     iceberg_functions}; use {@link #bind(StructType, ValueExpression, boolean, FunctionBinder)}
-   *     to resolve other functions
-   */
-  public static <T> BoundValueExpression<T> bind(
-      StructType struct, ValueExpression<T> expr, boolean caseSensitive) {
-    return bind(struct, expr, caseSensitive, IcebergFunctions.INSTANCE);
-  }
-
-  /**
-   * Binds a value expression to fields in the given struct, using a function binder to resolve
+   * <p>Behaves like {@link #bind(StructType, Expression, boolean)} for everything other than
    * function calls.
    *
-   * <p>A value expression that is already bound is returned as it is.
-   *
-   * @param struct The {@link StructType struct type} to resolve references by name or ID.
-   * @param expr a value expression
-   * @param caseSensitive whether references by name are resolved using case-sensitive matching
+   * @param schema a {@link Schema} to bind references by name or ID
+   * @param expr An {@link Expression expression} to rewrite with bound references.
+   * @param caseSensitive A boolean flag to control whether the bind should enforce case
+   *     sensitivity.
    * @param functionBinder a {@link FunctionBinder} used to resolve functions
-   * @param <T> the Java type produced by the value expression
-   * @return the bound value expression
-   * @throws ValidationException if a reference cannot be resolved or arguments are not valid
+   * @return the expression rewritten with bound references
+   * @throws ValidationException if literals do not match bound references
+   * @throws IllegalStateException if any references are already bound
    */
-  public static <T> BoundValueExpression<T> bind(
-      StructType struct,
-      ValueExpression<T> expr,
-      boolean caseSensitive,
-      FunctionBinder functionBinder) {
+  public static Expression bind(
+      Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
     Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
-    if (expr instanceof BoundValueExpression<T> bound) {
-      return bound;
-    } else if (expr instanceof UnboundTerm<T> term) {
-      return term.bind(struct, caseSensitive);
-    } else if (expr instanceof IdReference<T> reference) {
-      return reference.bind(struct, caseSensitive);
-    } else if (expr instanceof UnboundApply<T> apply) {
-      return apply.bind(struct, caseSensitive, functionBinder);
-    }
-
-    throw new UnsupportedOperationException("Cannot bind value expression: " + expr);
+    return ExpressionVisitors.visit(expr, new BindVisitor(schema, caseSensitive, functionBinder));
   }
 
   /**
@@ -166,8 +129,9 @@ public class Binder {
    * @return the expression rewritten with bound references
    * @throws IllegalStateException if any references are already bound
    */
+  @VisibleForTesting
   static Expression bind(StructType struct, Expression expr) {
-    return Binder.bind(struct, expr, true);
+    return bind(struct.asSchema(), expr, true, IcebergFunctions.INSTANCE);
   }
 
   public static Set<Integer> boundReferences(
@@ -206,12 +170,12 @@ public class Binder {
   }
 
   private static class BindVisitor extends ExpressionVisitor<Expression> {
-    private final StructType struct;
+    private final Schema schema;
     private final boolean caseSensitive;
     private final FunctionBinder functionBinder;
 
-    private BindVisitor(StructType struct, boolean caseSensitive, FunctionBinder functionBinder) {
-      this.struct = struct;
+    private BindVisitor(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+      this.schema = schema;
       this.caseSensitive = caseSensitive;
       this.functionBinder = functionBinder;
     }
@@ -248,12 +212,12 @@ public class Binder {
 
     @Override
     public <T> Expression predicate(UnboundPredicate<T> pred) {
-      return pred.bind(struct, caseSensitive, functionBinder);
+      return pred.bind(schema, caseSensitive, functionBinder);
     }
 
     @Override
     public <T> Expression aggregate(UnboundAggregate<T> agg) {
-      return agg.bind(struct, caseSensitive);
+      return agg.bind(schema, caseSensitive, functionBinder);
     }
 
     @Override

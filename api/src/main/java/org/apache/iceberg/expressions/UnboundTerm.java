@@ -23,4 +23,5 @@ package org.apache.iceberg.expressions;
  *
  * @param <T> the Java type of values produced by this term
  */
-public interface UnboundTerm<T> extends Unbound<T, BoundTerm<T>>, Term, ValueExpression<T> {}
+public interface UnboundTerm<T>
+    extends Unbound<T, BoundTerm<T>>, Term, UnboundValueExpression<T, BoundTerm<T>> {}

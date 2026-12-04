@@ -18,22 +18,30 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.types.Types;
 
-public class UnboundTransform<S, T> implements UnboundTerm<T>, Term {
-  private final NamedReference<S> ref;
+public class UnboundTransform<S, T> implements UnboundApply<T, BoundTerm<T>>, UnboundTerm<T> {
+  private static final Pattern TRANSFORM_WITH_WIDTH = Pattern.compile("(\\w+)\\[(\\d+)\\]");
+
+  private final FunctionReference function;
+  private final UnboundReference<S> ref;
   private final Transform<S, T> transform;
 
-  UnboundTransform(NamedReference<S> ref, Transform<S, T> transform) {
+  UnboundTransform(UnboundReference<S> ref, Transform<S, T> transform) {
+    this.function = toFunctionReference(transform);
     this.ref = ref;
     this.transform = transform;
   }
 
   @Override
   public NamedReference<S> ref() {
-    return ref;
+    return ref instanceof NamedReference ? (NamedReference<S>) ref : null;
   }
 
   public Transform<S, T> transform() {
@@ -41,8 +49,26 @@ public class UnboundTransform<S, T> implements UnboundTerm<T>, Term {
   }
 
   @Override
+  public FunctionReference function() {
+    return function;
+  }
+
+  @Override
+  public List<Expression> arguments() {
+    return List.of(ref);
+  }
+
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
   public BoundTransform<S, T> bind(Types.StructType struct, boolean caseSensitive) {
-    BoundReference<S> boundRef = ref.bind(struct, caseSensitive);
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  @Override
+  public BoundTransform<S, T> bind(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    BoundReference<S> boundRef =
+        (BoundReference<S>) ref.bind(schema, caseSensitive, functionBinder);
 
     try {
       ValidationException.check(
@@ -57,11 +83,25 @@ public class UnboundTransform<S, T> implements UnboundTerm<T>, Term {
           transform, boundRef.type(), ref.name());
     }
 
-    return new BoundTransform<>(boundRef, transform);
+    return new BoundTransform<>(boundRef, transform, function);
   }
 
   @Override
   public String toString() {
     return transform + "(" + ref + ")";
+  }
+
+  private static FunctionReference toFunctionReference(Transform<?, ?> transform) {
+    return new FunctionReference(
+        IcebergFunctions.CATALOG, removeTransformParam(transform.toString()));
+  }
+
+  static String removeTransformParam(String name) {
+    Matcher hasWidth = TRANSFORM_WITH_WIDTH.matcher(name);
+    if (hasWidth.matches()) {
+      return hasWidth.group(1);
+    }
+
+    return name;
   }
 }
