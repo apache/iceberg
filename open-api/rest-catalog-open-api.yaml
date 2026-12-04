@@ -1380,6 +1380,16 @@ paths:
 
 
         If the `snapshots` query parameter is not provided, it defaults to `all`.
+
+
+        The response may include a read-restrictions field. Clients must apply any returned
+        restrictions and must fail any read against the loaded table that cannot apply a returned
+        restriction in full. This includes unrecognized action or expression types, and actions
+        whose definition cannot be loaded, parsed, or evaluated. These restrictions apply to every
+        read performed using this response (including subsequent planTableScan and fetchScanTasks
+        calls), but subsequent requests or requests made from a different authentication scope
+        may have different restrictions. The response should not be cached outside of the
+        authenticated scope.
       parameters:
         - $ref: '#/components/parameters/data-access'
         - $ref: '#/components/parameters/if-none-match'
