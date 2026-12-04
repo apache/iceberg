@@ -556,6 +556,50 @@ public class TestRemoveDanglingDeleteFilesAction {
   }
 
   @Test
+  public void testGlobalEqualityDeleteAfterPartitionEvolution() {
+    setupPartitionedTable();
+    table.newAppend().appendFile(FILE_A).commit();
+    table.updateSpec().removeField("c1").commit();
+    DeleteFile deletes =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .ofEqualityDeletes(2)
+            .withPath("/path/to/global-eq-deletes.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newRowDelta().addDeletes(deletes).commit();
+    long snapshotId = table.currentSnapshot().snapshotId();
+
+    assertThat(removeDanglingDeleteFiles().execute().removedDeleteFiles()).isEmpty();
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(snapshotId);
+    assertThat(liveEntries())
+        .extracting(Pair::second)
+        .containsExactlyInAnyOrder(FILE_A.location(), deletes.location());
+  }
+
+  @Test
+  public void testAppendBeforeCommit() {
+    setupPartitionedTable();
+    DeleteFile deletes = FILE_A_EQ_DELETES;
+    prepareDanglingDeletes(deletes);
+    Table actionTable = spy(table);
+    doAnswer(
+            invocation -> {
+              table.newAppend().appendFile(FILE_B2).commit();
+              return invocation.callRealMethod();
+            })
+        .when(actionTable)
+        .newRewrite();
+
+    assertThatThrownBy(() -> removeDanglingDeleteFiles(actionTable).execute())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot remove dangling deletes: current snapshot changed");
+    assertThat(removeDanglingDeleteFiles().execute().removedDeleteFiles())
+        .extracting(DeleteFile::location)
+        .containsExactly(deletes.location());
+  }
+
+  @Test
   public void testRollbackBeforeCommit() {
     assumeThat(formatVersion).as("Test always uses a V2 table").isEqualTo(2);
 
