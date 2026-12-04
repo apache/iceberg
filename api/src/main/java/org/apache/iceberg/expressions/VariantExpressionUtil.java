@@ -21,14 +21,16 @@ package org.apache.iceberg.expressions;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.Map;
+import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.variants.PhysicalType;
 import org.apache.iceberg.variants.VariantValue;
 
-class VariantExpressionUtil {
+public class VariantExpressionUtil {
   private static final Map<Type, PhysicalType> NO_CONVERSION_NEEDED =
       ImmutableMap.<Type, PhysicalType>builder()
           .put(Types.IntegerType.get(), PhysicalType.INT32)
@@ -47,7 +49,54 @@ class VariantExpressionUtil {
           .put(Types.UnknownType.get(), PhysicalType.NULL)
           .build();
 
+  private static final Map<Type, Set<PhysicalType>> WIDENED =
+      ImmutableMap.of(
+          Types.IntegerType.get(),
+          ImmutableSet.of(PhysicalType.INT8, PhysicalType.INT16),
+          Types.LongType.get(),
+          ImmutableSet.of(PhysicalType.INT8, PhysicalType.INT16, PhysicalType.INT32),
+          Types.DoubleType.get(),
+          ImmutableSet.of(PhysicalType.FLOAT));
+
+  private static final Set<PhysicalType> DECIMALS =
+      ImmutableSet.of(PhysicalType.DECIMAL4, PhysicalType.DECIMAL8, PhysicalType.DECIMAL16);
+
+  private static final Set<PhysicalType> BOOLEANS =
+      ImmutableSet.of(PhysicalType.BOOLEAN_FALSE, PhysicalType.BOOLEAN_TRUE);
+
   private VariantExpressionUtil() {}
+
+  /**
+   * Returns whether {@link #castTo(VariantValue, Type)} returns every value of a variant physical
+   * type as the same value of the given type, either unchanged or numerically widened.
+   *
+   * <p>Casts that change the unit or the representation of a value, such as date to timestamp or
+   * nanoseconds to microseconds, and casts that depend on the value, such as binary to fixed,
+   * return false.
+   *
+   * @param physicalType a variant physical type
+   * @param scale the decimal scale of the values, used only for decimal physical types
+   * @param type an Iceberg type
+   * @return true if the cast keeps every value of the physical type
+   */
+  public static boolean castsWithoutConversion(PhysicalType physicalType, int scale, Type type) {
+    if (NO_CONVERSION_NEEDED.get(type) == physicalType) {
+      return true;
+    }
+
+    switch (type.typeId()) {
+      case INTEGER:
+      case LONG:
+      case DOUBLE:
+        return WIDENED.get(type).contains(physicalType);
+      case DECIMAL:
+        return DECIMALS.contains(physicalType) && ((Types.DecimalType) type).scale() == scale;
+      case BOOLEAN:
+        return BOOLEANS.contains(physicalType);
+      default:
+        return false;
+    }
+  }
 
   @SuppressWarnings({"unchecked", "CyclomaticComplexity"})
   static <T> T castTo(VariantValue value, Type type) {
@@ -59,24 +108,19 @@ class VariantExpressionUtil {
 
     switch (type.typeId()) {
       case INTEGER:
-        switch (value.type()) {
-          case INT8:
-          case INT16:
-            return (T) (Integer) ((Number) value.asPrimitive().get()).intValue();
+        if (WIDENED.get(type).contains(value.type())) {
+          return (T) (Integer) ((Number) value.asPrimitive().get()).intValue();
         }
 
         break;
       case LONG:
-        switch (value.type()) {
-          case INT8:
-          case INT16:
-          case INT32:
-            return (T) (Long) ((Number) value.asPrimitive().get()).longValue();
+        if (WIDENED.get(type).contains(value.type())) {
+          return (T) (Long) ((Number) value.asPrimitive().get()).longValue();
         }
 
         break;
       case DOUBLE:
-        if (value.type() == PhysicalType.FLOAT) {
+        if (WIDENED.get(type).contains(value.type())) {
           return (T) (Double) ((Number) value.asPrimitive().get()).doubleValue();
         }
 
@@ -93,14 +137,11 @@ class VariantExpressionUtil {
         break;
       case DECIMAL:
         Types.DecimalType decimalType = (Types.DecimalType) type;
-        switch (value.type()) {
-          case DECIMAL4:
-          case DECIMAL8:
-          case DECIMAL16:
-            BigDecimal decimalValue = (BigDecimal) value.asPrimitive().get();
-            if (decimalValue.scale() == decimalType.scale()) {
-              return (T) decimalValue;
-            }
+        if (DECIMALS.contains(value.type())) {
+          BigDecimal decimalValue = (BigDecimal) value.asPrimitive().get();
+          if (decimalValue.scale() == decimalType.scale()) {
+            return (T) decimalValue;
+          }
         }
 
         break;
