@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestPartitionSpecParser extends TestBase {
   protected static List<Object> parameters() {
@@ -116,11 +118,10 @@ public class TestPartitionSpecParser extends TestBase {
     assertThat(spec.fields().get(1).fieldId()).isEqualTo(1001);
   }
 
-  @Test
-  public void testTransforms() {
-    for (PartitionSpec spec : PartitionSpecTestBase.SPECS) {
-      assertThat(roundTripJSON(spec)).isEqualTo(spec);
-    }
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.PartitionSpecTestBase#SPECS")
+  public void transforms(PartitionSpec spec) {
+    assertThat(roundTripJSON(spec)).isEqualTo(spec);
   }
 
   private static PartitionSpec roundTripJSON(PartitionSpec spec) {

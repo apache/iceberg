@@ -33,6 +33,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -40,6 +41,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.LockManagers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
@@ -71,6 +74,8 @@ public class TestGlueCatalog {
 
   private static final String WAREHOUSE_PATH = "s3://bucket";
   private static final String CATALOG_NAME = "glue";
+  private static final List<Namespace> INVALID_NAMESPACES =
+      ImmutableList.of(Namespace.of("db-1"), Namespace.of("db", "db2"));
   private GlueClient glue;
   private GlueCatalog glueCatalog;
 
@@ -431,22 +436,19 @@ public class TestGlueCatalog {
     glueCatalog.createNamespace(Namespace.of("db"));
   }
 
-  @Test
-  public void testCreateNamespaceBadName() {
+  @ParameterizedTest
+  @FieldSource("INVALID_NAMESPACES")
+  public void createNamespaceBadName(Namespace namespace) {
     Mockito.doReturn(CreateDatabaseResponse.builder().build())
         .when(glue)
         .createDatabase(Mockito.any(CreateDatabaseRequest.class));
-    List<Namespace> invalidNamespaces =
-        Lists.newArrayList(Namespace.of("db-1"), Namespace.of("db", "db2"));
 
-    for (Namespace namespace : invalidNamespaces) {
-      assertThatThrownBy(() -> glueCatalog.createNamespace(namespace))
-          .isInstanceOf(ValidationException.class)
-          .hasMessageStartingWith("Cannot convert namespace")
-          .hasMessageEndingWith(
-              "to Glue database name, "
-                  + "because it must be 1-252 chars of lowercase letters, numbers, underscore");
-    }
+    assertThatThrownBy(() -> glueCatalog.createNamespace(namespace))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot convert namespace")
+        .hasMessageEndingWith(
+            "to Glue database name, "
+                + "because it must be 1-252 chars of lowercase letters, numbers, underscore");
   }
 
   @Test

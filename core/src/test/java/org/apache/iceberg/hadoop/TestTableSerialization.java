@@ -31,8 +31,9 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.UncheckedIOException;
-import java.util.Map;
+import java.util.Arrays;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
@@ -49,13 +50,13 @@ import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.Transaction;
 import org.apache.iceberg.io.CloseableIterable;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestTableSerialization extends HadoopTableTestBase {
 
@@ -160,42 +161,45 @@ public class TestTableSerialization extends HadoopTableTestBase {
     assertThat(deserializedFiles).isNotEqualTo(getFiles(table));
   }
 
+  private static Stream<Arguments> serializableMetadataTables() {
+    return Stream.of(true, false)
+        .flatMap(
+            fromSerialized ->
+                Arrays.stream(MetadataTableType.values())
+                    .map(type -> Arguments.of(fromSerialized, type)));
+  }
+
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  public void testSerializableMetadataTablesPlanning(boolean fromSerialized) throws IOException {
+  @MethodSource("serializableMetadataTables")
+  public void serializableMetadataTablesPlanning(boolean fromSerialized, MetadataTableType type)
+      throws IOException {
     table.updateProperties().set(TableProperties.FORMAT_VERSION, "2").commit();
     table.newAppend().appendFile(FILE_A).commit();
 
     Table sourceTable =
         fromSerialized ? (SerializableTable) SerializableTable.copyOf(table) : table;
 
-    Map<MetadataTableType, byte[]> serialized = Maps.newHashMap();
-    Map<MetadataTableType, Set<CharSequence>> expected = Maps.newHashMap();
-    for (MetadataTableType type : MetadataTableType.values()) {
-      Table metaTable = MetadataTableUtils.createMetadataTableInstance(sourceTable, type);
-      // Serialize the table
-      serialized.put(type, serializeToBytes(metaTable));
+    Table metaTable = MetadataTableUtils.createMetadataTableInstance(sourceTable, type);
+    // Serialize the table
+    byte[] serialized = serializeToBytes(metaTable);
 
-      // Collect the expected result
-      expected.put(type, getFiles(metaTable));
-    }
+    // Collect the expected result
+    Set<CharSequence> expected = getFiles(metaTable);
 
     table.newAppend().appendFile(FILE_B).commit();
     table.newRowDelta().addDeletes(FILE_B_DELETES).commit();
 
-    for (MetadataTableType type : MetadataTableType.values()) {
-      // Collect the deserialized data
-      Set<CharSequence> deserializedFiles = getFiles(deserializeFromBytes(serialized.get(type)));
+    // Collect the deserialized data
+    Set<CharSequence> deserializedFiles = getFiles(deserializeFromBytes(serialized));
 
-      // Checks that the deserialized data stays the same
-      assertThat(deserializedFiles).isEqualTo(expected.get(type));
+    // Checks that the deserialized data stays the same
+    assertThat(deserializedFiles).isEqualTo(expected);
 
-      // Collect the current data
-      Set<CharSequence> newFiles = getFiles(getMetaDataTable(table, type));
+    // Collect the current data
+    Set<CharSequence> newFiles = getFiles(getMetaDataTable(table, type));
 
-      // Expect that the new data is changed in the meantime
-      assertThat(deserializedFiles).isNotEqualTo(newFiles);
-    }
+    // Expect that the new data is changed in the meantime
+    assertThat(deserializedFiles).isNotEqualTo(newFiles);
   }
 
   @Test
