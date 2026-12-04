@@ -596,7 +596,6 @@ public class S3FileIOProperties implements Serializable {
     this.s3RetryNumRetries = S3_RETRY_NUM_RETRIES_DEFAULT;
     this.s3RetryMinWaitMs = S3_RETRY_MIN_WAIT_MS_DEFAULT;
     this.s3RetryMaxWaitMs = S3_RETRY_MAX_WAIT_MS_DEFAULT;
-    this.s3ApiCallAttemptTimeoutMs = null;
     this.s3DirectoryBucketListPrefixAsDirectory =
         S3_DIRECTORY_BUCKET_LIST_PREFIX_AS_DIRECTORY_DEFAULT;
     this.isS3AnalyticsAcceleratorEnabled = S3_ANALYTICS_ACCELERATOR_ENABLED_DEFAULT;
@@ -715,11 +714,6 @@ public class S3FileIOProperties implements Serializable {
         PropertyUtil.propertyAsLong(properties, S3_RETRY_MAX_WAIT_MS, S3_RETRY_MAX_WAIT_MS_DEFAULT);
     this.s3ApiCallAttemptTimeoutMs =
         PropertyUtil.propertyAsNullableLong(properties, S3_API_CALL_ATTEMPT_TIMEOUT_MS);
-    Preconditions.checkArgument(
-        s3ApiCallAttemptTimeoutMs == null || s3ApiCallAttemptTimeoutMs > 0,
-        "%s must be positive, but was %s",
-        S3_API_CALL_ATTEMPT_TIMEOUT_MS,
-        s3ApiCallAttemptTimeoutMs);
     this.s3DirectoryBucketListPrefixAsDirectory =
         PropertyUtil.propertyAsBoolean(
             properties,

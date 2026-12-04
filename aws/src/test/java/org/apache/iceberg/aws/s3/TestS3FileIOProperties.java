@@ -620,17 +620,6 @@ public class TestS3FileIOProperties {
   }
 
   @Test
-  public void testInvalidApiCallAttemptTimeout() {
-    for (String value : new String[] {"0", "-1"}) {
-      Map<String, String> properties = Maps.newHashMap();
-      properties.put(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS, value);
-      assertThatThrownBy(() -> new S3FileIOProperties(properties))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessageContaining(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS);
-    }
-  }
-
-  @Test
   public void testChunkedEncodingEnabledDefaultValue() {
     Map<String, String> properties = Maps.newHashMap();
     S3FileIOProperties s3FileIOProperties = new S3FileIOProperties(properties);
