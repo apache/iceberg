@@ -41,11 +41,7 @@ public class TestSingleValueParser {
           {Types.IntegerType.get(), "1"},
           {Types.LongType.get(), "9999999"},
           {Types.FloatType.get(), "1.23"},
-          {Types.FloatType.get(), "0", "0.0"},
-          {Types.FloatType.get(), "-1", "-1.0"},
           {Types.DoubleType.get(), "123.456"},
-          {Types.DoubleType.get(), "0", "0.0"},
-          {Types.DoubleType.get(), "-1", "-1.0"},
           {Types.DateType.get(), "\"2007-12-03\""},
           {Types.TimeType.get(), "\"10:15:30\""},
           {Types.TimestampType.withoutZone(), "\"2007-12-03T10:15:30\""},
@@ -110,13 +106,64 @@ public class TestSingleValueParser {
     for (Object[] typeWithDefault : typesWithDefaults) {
       Type type = (Type) typeWithDefault[0];
       String defaultValue = (String) typeWithDefault[1];
-      String expectedDefaultValue =
-          typeWithDefault.length > 2 ? (String) typeWithDefault[2] : defaultValue;
 
       String roundTripDefaultValue = defaultValueParseAndUnParseRoundTrip(type, defaultValue);
       jsonStringEquals(
-          expectedDefaultValue.toLowerCase(Locale.ROOT),
-          roundTripDefaultValue.toLowerCase(Locale.ROOT));
+          defaultValue.toLowerCase(Locale.ROOT), roundTripDefaultValue.toLowerCase(Locale.ROOT));
+    }
+  }
+
+  @Test
+  public void testFloatAndDoubleValues() {
+    Type floatType = Types.FloatType.get();
+    assertThat(SingleValueParser.fromJson(floatType, "0")).isEqualTo(0.0f);
+    assertThat(SingleValueParser.fromJson(floatType, "-1")).isEqualTo(-1.0f);
+    assertThat(SingleValueParser.fromJson(floatType, "2147483648")).isEqualTo(2147483648.0f);
+    assertThat(SingleValueParser.fromJson(floatType, "9223372036854775808"))
+        .isEqualTo(9223372036854775808.0f);
+    assertThat(SingleValueParser.fromJson(floatType, "16777217")).isEqualTo(16777216.0f);
+    assertThat(SingleValueParser.fromJson(floatType, "3.4028235e38")).isEqualTo(Float.MAX_VALUE);
+
+    Type doubleType = Types.DoubleType.get();
+    assertThat(SingleValueParser.fromJson(doubleType, "0")).isEqualTo(0.0d);
+    assertThat(SingleValueParser.fromJson(doubleType, "-1")).isEqualTo(-1.0d);
+    assertThat(SingleValueParser.fromJson(doubleType, "2147483648")).isEqualTo(2147483648.0d);
+    assertThat(SingleValueParser.fromJson(doubleType, "9223372036854775808"))
+        .isEqualTo(9223372036854775808.0d);
+    assertThat(SingleValueParser.fromJson(doubleType, "9007199254740993"))
+        .isEqualTo(9007199254740992.0d);
+    assertThat(SingleValueParser.fromJson(doubleType, "1" + "0".repeat(39))).isEqualTo(1.0e39d);
+
+    assertThat(SingleValueParser.toJson(floatType, SingleValueParser.fromJson(floatType, "1")))
+        .isEqualTo("1.0");
+    assertThat(SingleValueParser.toJson(doubleType, SingleValueParser.fromJson(doubleType, "1")))
+        .isEqualTo("1.0");
+  }
+
+  @Test
+  public void testInvalidFloatAndDouble() {
+    String[][] outOfRange = {
+      {"float", "1" + "0".repeat(39)},
+      {"float", "-1" + "0".repeat(39)},
+      {"float", "1e39"},
+      {"double", "1" + "0".repeat(400)},
+      {"double", "-1e400"},
+      {"double", "1e400"},
+    };
+    for (String[] typeAndValue : outOfRange) {
+      Type type = typeAndValue[0].equals("float") ? Types.FloatType.get() : Types.DoubleType.get();
+      assertThatThrownBy(() -> SingleValueParser.fromJson(type, typeAndValue[1]))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageStartingWith("Cannot parse default as a " + type + " value")
+          .hasMessageEndingWith("the value is out of range");
+    }
+
+    for (Type type : new Type[] {Types.FloatType.get(), Types.DoubleType.get()}) {
+      for (String defaultJson : new String[] {"\"1.5\"", "\"1\"", "true"}) {
+        assertThatThrownBy(() -> SingleValueParser.fromJson(type, defaultJson))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Cannot parse default as a %s value: %s", type, defaultJson);
+      }
     }
   }
 
