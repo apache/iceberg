@@ -435,7 +435,20 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
   @Test
   void scanDurationAggregatedAcrossTasks() throws NoSuchTableException, TimeoutException {
-    sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
+    checkScanDurationAggregatedAcrossTasks(true);
+  }
+
+  @Test
+  void scanDurationAggregatedAcrossTasksForNonVectorizedRead()
+      throws NoSuchTableException, TimeoutException {
+    checkScanDurationAggregatedAcrossTasks(false);
+  }
+
+  private void checkScanDurationAggregatedAcrossTasks(boolean vectorized)
+      throws NoSuchTableException, TimeoutException {
+    sql(
+        "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('%s'='%s')",
+        tableName, TableProperties.PARQUET_VECTORIZATION_ENABLED, vectorized);
 
     spark.range(10000).coalesce(1).writeTo(tableName).append();
     spark.range(10001, 20000).coalesce(1).writeTo(tableName).append();
@@ -462,6 +475,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
     List<SparkPlan> sparkPlans =
         seqAsJavaListConverter(df.queryExecution().executedPlan().collectLeaves()).asJava();
+    assertThat(sparkPlans.get(0).supportsColumnar()).isEqualTo(vectorized);
     Map<String, SQLMetric> metricsMap =
         JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
     SQLMetric scanDuration = metricsMap.get("scanDuration");
@@ -489,7 +503,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
   @Test
   void scanDurationForNonVectorizedRead() throws NoSuchTableException {
-    // the other tests read through BatchDataReader, disable vectorization to cover RowDataReader
+    // most other tests read through BatchDataReader, disable vectorization to cover RowDataReader
     sql(
         "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('%s'='false')",
         tableName, TableProperties.PARQUET_VECTORIZATION_ENABLED);
