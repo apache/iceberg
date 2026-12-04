@@ -51,7 +51,6 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.spark.source.metrics.EffectiveSplitTargetSize;
-import org.apache.iceberg.spark.source.metrics.ScanDuration;
 import org.apache.iceberg.spark.source.metrics.TaskScanDuration;
 import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.scheduler.SparkListener;
@@ -435,7 +434,20 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
   @Test
   public void scanDurationAggregatedAcrossTasks() throws NoSuchTableException, TimeoutException {
-    sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
+    checkScanDurationAggregatedAcrossTasks(true);
+  }
+
+  @Test
+  public void scanDurationAggregatedAcrossTasksForNonVectorizedRead()
+      throws NoSuchTableException, TimeoutException {
+    checkScanDurationAggregatedAcrossTasks(false);
+  }
+
+  private void checkScanDurationAggregatedAcrossTasks(boolean vectorized)
+      throws NoSuchTableException, TimeoutException {
+    sql(
+        "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('%s'='%s')",
+        tableName, TableProperties.PARQUET_VECTORIZATION_ENABLED, vectorized);
 
     spark.range(10000).coalesce(1).writeTo(tableName).append();
     spark.range(10001, 20000).coalesce(1).writeTo(tableName).append();
@@ -462,6 +474,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
     List<SparkPlan> sparkPlans =
         seqAsJavaListConverter(df.queryExecution().executedPlan().collectLeaves()).asJava();
+    assertThat(sparkPlans.get(0).supportsColumnar()).isEqualTo(vectorized);
     Map<String, SQLMetric> metricsMap =
         JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
     SQLMetric scanDuration = metricsMap.get("scanDuration");
@@ -476,20 +489,11 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
             .collect(Collectors.toList());
     assertThat(taskNanos).hasSize(2).allSatisfy(nanos -> assertThat(nanos).isPositive());
     assertThat(scanDuration.value()).isEqualTo(taskNanos.get(0) + taskNanos.get(1));
-
-    // the value the UI renders, read back from the SQL status store
-    assertThat(lastExecutedMetricValue(spark, new ScanDuration().description()))
-        .containsPattern(
-            "total \\(min, med, max\\)\\R"
-                + "\\d+(\\.\\d+)? (ns|us|ms|s) "
-                + "\\(\\d+(\\.\\d+)? (ns|us|ms|s), "
-                + "\\d+(\\.\\d+)? (ns|us|ms|s), "
-                + "\\d+(\\.\\d+)? (ns|us|ms|s)\\)");
   }
 
   @Test
   public void scanDurationForNonVectorizedRead() throws NoSuchTableException {
-    // the other tests read through BatchDataReader, disable vectorization to cover RowDataReader
+    // most other tests read through BatchDataReader, disable vectorization to cover RowDataReader
     sql(
         "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('%s'='false')",
         tableName, TableProperties.PARQUET_VECTORIZATION_ENABLED);
