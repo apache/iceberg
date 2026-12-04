@@ -978,15 +978,13 @@ public class TestCreateActions extends CatalogTestBase {
     List<Row> actual = spark.table(dest).collectAsList();
     assertThat(actual)
         .as(
-            String.format(
-                "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
-                expected, actual))
+            "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
+            expected, actual)
         .containsAll(expected);
     assertThat(expected)
         .as(
-            String.format(
-                "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
-                expected, actual))
+            "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
+            expected, actual)
         .containsAll(actual);
   }
 

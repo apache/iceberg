@@ -1378,9 +1378,8 @@ public abstract class TestDelete extends SparkRowLevelOperationsTestBase {
             assertThatThrownBy(() -> sql("DELETE FROM %s t WHERE id=0", commitTarget()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(
-                    String.format(
-                        "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
-                        branch)));
+                    "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
+                    branch));
   }
 
   @Test

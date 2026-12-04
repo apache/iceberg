@@ -302,9 +302,8 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
     assertThatThrownBy(conversionAction::execute)
         .isInstanceOf(IllegalStateException.class)
         .hasMessage(
-            String.format(
-                "Cannot convert Delta table: metadata change of '%s' is not supported (detected at Delta version 1).",
-                expectedChange));
+            "Cannot convert Delta table: metadata change of '%s' is not supported (detected at Delta version 1).",
+            expectedChange);
   }
 
   private void checkLatestSnapshotIntegrity(

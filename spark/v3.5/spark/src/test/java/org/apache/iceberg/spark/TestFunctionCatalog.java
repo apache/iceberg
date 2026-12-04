@@ -86,14 +86,12 @@ public class TestFunctionCatalog extends TestBaseWithCatalog {
             () ->
                 asFunctionCatalog.loadFunction(Identifier.of(DEFAULT_NAMESPACE, "iceberg_version")))
         .isInstanceOf(NoSuchFunctionException.class)
-        .hasMessageStartingWith(
-            String.format("Cannot load function: %s.default.iceberg_version", catalogName));
+        .hasMessageStartingWith("Cannot load function: %s.default.iceberg_version", catalogName);
 
     Identifier undefinedFunction = Identifier.of(SYSTEM_NAMESPACE, "undefined_function");
     assertThatThrownBy(() -> asFunctionCatalog.loadFunction(undefinedFunction))
         .isInstanceOf(NoSuchFunctionException.class)
-        .hasMessageStartingWith(
-            String.format("Cannot load function: %s.system.undefined_function", catalogName));
+        .hasMessageStartingWith("Cannot load function: %s.system.undefined_function", catalogName);
 
     assertThatThrownBy(() -> sql("SELECT undefined_function(1, 2)"))
         .isInstanceOf(AnalysisException.class)

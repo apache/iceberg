@@ -189,14 +189,14 @@ public class TestExpressionHelpers {
 
     // unbound rewrite
     assertThat(rewriteNot(original))
-        .as(String.format("rewriteNot(%s) should be %s", original, expected))
+        .as("rewriteNot(%s) should be %s", original, expected)
         .hasToString(expected.toString());
 
     // bound rewrite
     Expression expectedBound = Binder.bind(struct, expected);
     Expression toRewriteBound = Binder.bind(struct, original);
     assertThat(rewriteNot(toRewriteBound))
-        .as(String.format("rewriteNot(%s) should be %s", toRewriteBound, expectedBound))
+        .as("rewriteNot(%s) should be %s", toRewriteBound, expectedBound)
         .hasToString(expectedBound.toString());
   }
 

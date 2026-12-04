@@ -1504,9 +1504,8 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
             assertThatThrownBy(() -> sql("UPDATE %s SET dep='hr' WHERE dep='a'", commitTarget()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(
-                    String.format(
-                        "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
-                        branch)));
+                    "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
+                    branch));
   }
 
   private RowLevelOperationMode mode(Table table) {
