@@ -26,17 +26,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.transforms.UnknownTransform;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSortOrderParser extends TestBase {
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(1);
   }
 
-  @TestTemplate
+  @Test
   public void testUnknownTransforms() {
     String jsonString =
         "{\n"
@@ -62,7 +59,7 @@ public class TestSortOrderParser extends TestBase {
     assertThat(order.fields().get(0).nullOrder()).isEqualTo(NULLS_FIRST);
   }
 
-  @TestTemplate
+  @Test
   public void invalidSortDirection() {
     String jsonString =
         "{\n"

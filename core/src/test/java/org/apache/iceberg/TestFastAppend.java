@@ -33,13 +33,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestFastAppend extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testAddManyFiles() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -58,7 +56,7 @@ public class TestFastAppend extends TestBase {
     validateTableFiles(table, dataFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableFastAppendFilesWithDifferentSpecs() {
     assertThat(listManifestFiles()).as("Table should start empty").isEmpty();
 
@@ -118,14 +116,14 @@ public class TestFastAppend extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void appendNullFile() {
     assertThatThrownBy(() -> table.newFastAppend().appendFile(null).commit())
         .isInstanceOf(NullPointerException.class)
         .hasMessage("Invalid data file: null");
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppend() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -147,7 +145,7 @@ public class TestFastAppend extends TestBase {
         "Table should end with last-sequence-number 0", 0, base.lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppendManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -184,7 +182,7 @@ public class TestFastAppend extends TestBase {
         "Table should end with last-sequence-number 0", 0, base.lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTableAppendFilesAndManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -233,7 +231,7 @@ public class TestFastAppend extends TestBase {
         "Table should end with last-sequence-number 0", 0, base.lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testNonEmptyTableAppend() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -249,7 +247,7 @@ public class TestFastAppend extends TestBase {
     validateSnapshot(base.currentSnapshot(), pending, FILE_C, FILE_D);
   }
 
-  @TestTemplate
+  @Test
   public void testNoMerge() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -273,7 +271,7 @@ public class TestFastAppend extends TestBase {
     validateSnapshot(base.currentSnapshot(), pending, FILE_C, FILE_D);
   }
 
-  @TestTemplate
+  @Test
   public void testRefreshBeforeApply() {
     // load a new copy of the table that will not be refreshed by the commit
     Table stale = load();
@@ -293,7 +291,7 @@ public class TestFastAppend extends TestBase {
     validateSnapshot(base.currentSnapshot(), pending, FILE_D);
   }
 
-  @TestTemplate
+  @Test
   public void testRefreshBeforeCommit() {
     // commit from the stale table
     AppendFiles append = table.newFastAppend().appendFile(FILE_D);
@@ -321,7 +319,7 @@ public class TestFastAppend extends TestBase {
     assertThat(committedManifests.get(0)).isEqualTo(pending.allManifests(FILE_IO).get(0));
   }
 
-  @TestTemplate
+  @Test
   public void testFailure() {
     // inject 5 failures
     TestTables.TestTableOperations ops = table.ops();
@@ -339,7 +337,7 @@ public class TestFastAppend extends TestBase {
     assertThat(new File(newManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testIncreaseNumRetries() {
     TestTables.TestTableOperations ops = table.ops();
     ops.failCommits(TableProperties.COMMIT_NUM_RETRIES_DEFAULT + 1);
@@ -364,7 +362,7 @@ public class TestFastAppend extends TestBase {
     validateSnapshot(null, readMetadata().currentSnapshot(), FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestCleanup() throws IOException {
     // inject 5 failures
     TestTables.TestTableOperations ops = table.ops();
@@ -392,7 +390,7 @@ public class TestFastAppend extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testWriteNewManifestsIdempotency() {
     // inject 3 failures, the last try will succeed
     TestTables.TestTableOperations ops = table.ops();
@@ -414,7 +412,7 @@ public class TestFastAppend extends TestBase {
     assertThat(listManifestFiles(tableDir)).containsExactly(new File(newManifest.path()));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteNewManifestsCleanup() {
     // append file, stage changes with apply() but do not commit
     AppendFiles append = table.newFastAppend().appendFile(FILE_A);
@@ -442,7 +440,7 @@ public class TestFastAppend extends TestBase {
     assertThat(listManifestFiles(tableDir)).containsExactly(new File(newManifest.path()));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestWithSnapshotIdInheritance() throws IOException {
     table.updateProperties().set(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, "true").commit();
 
@@ -476,7 +474,7 @@ public class TestFastAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendManifestFailureWithSnapshotIdInheritance() throws IOException {
     table.updateProperties().set(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, "true").commit();
 
@@ -501,7 +499,7 @@ public class TestFastAppend extends TestBase {
     assertThat(new File(manifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidAppendManifest() throws IOException {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -527,7 +525,7 @@ public class TestFastAppend extends TestBase {
         .hasMessage("Cannot append manifest with deleted files");
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionSummariesOnUnpartitionedTable() {
     Table table =
         TestTables.create(
@@ -557,7 +555,7 @@ public class TestFastAppend extends TestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultPartitionSummaries() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -575,7 +573,7 @@ public class TestFastAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testIncludedPartitionSummaries() {
     table.updateProperties().set(TableProperties.WRITE_PARTITION_SUMMARY_LIMIT, "1").commit();
 
@@ -598,7 +596,7 @@ public class TestFastAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testIncludedPartitionSummaryLimit() {
     table.updateProperties().set(TableProperties.WRITE_PARTITION_SUMMARY_LIMIT, "1").commit();
 
@@ -618,7 +616,7 @@ public class TestFastAppend extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendToExistingBranch() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.manageSnapshots().createBranch("branch", table.currentSnapshot().snapshotId()).commit();
@@ -628,7 +626,7 @@ public class TestFastAppend extends TestBase {
     assertThat(table.ops().current().ref("branch").snapshotId()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendCreatesBranchIfNeeded() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).toBranch("branch").commit();
@@ -638,7 +636,7 @@ public class TestFastAppend extends TestBase {
     assertThat(table.ops().current().ref("branch").snapshotId()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendToBranchEmptyTable() {
     table.newFastAppend().appendFile(FILE_B).toBranch("branch").commit();
 
@@ -647,7 +645,7 @@ public class TestFastAppend extends TestBase {
     assertThat(table.ops().current().ref("branch").snapshotId()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendToNullBranchFails() {
     assertThatThrownBy(() -> table.newFastAppend().appendFile(FILE_A).toBranch(null))
         .as("Invalid branch")
@@ -655,7 +653,7 @@ public class TestFastAppend extends TestBase {
         .hasMessage("Invalid branch name: null");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendToTagFails() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.manageSnapshots().createTag("some-tag", table.currentSnapshot().snapshotId()).commit();

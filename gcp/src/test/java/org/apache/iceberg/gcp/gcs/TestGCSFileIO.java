@@ -31,6 +31,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.auth.oauth2.AccessToken;
@@ -58,6 +59,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.common.DynMethods;
+import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.IOUtil;
@@ -278,6 +280,31 @@ public class TestGCSFileIO {
     } finally {
       Thread.interrupted();
     }
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  public void testDeleteFilesAttemptsRemainingBatchesAfterFailure() {
+    StorageBatch failingBatch = mock(StorageBatch.class);
+    when(failingBatch.delete(any(BlobId.class))).thenReturn(mock(StorageBatchResult.class));
+    doThrow(new StorageException(403, "forbidden")).when(failingBatch).submit();
+
+    StorageBatchResult<Boolean> deleted = mock(StorageBatchResult.class);
+    when(deleted.get()).thenReturn(true);
+    StorageBatch succeedingBatch = mock(StorageBatch.class);
+    when(succeedingBatch.delete(any(BlobId.class))).thenReturn(deleted);
+
+    Storage failing = mock(Storage.class);
+    when(failing.batch()).thenReturn(failingBatch, succeedingBatch);
+
+    try (GCSFileIO failingIo = new GCSFileIO(() -> failing)) {
+      failingIo.initialize(ImmutableMap.of(GCPProperties.GCS_DELETE_BATCH_SIZE, "1"));
+      assertThatThrownBy(() -> failingIo.deleteFiles(ImmutableList.of(gsUri("a"), gsUri("b"))))
+          .isInstanceOf(BulkDeletionFailureException.class)
+          .hasMessage("Failed to delete 1 files");
+    }
+
+    verify(succeedingBatch).submit();
   }
 
   @Test

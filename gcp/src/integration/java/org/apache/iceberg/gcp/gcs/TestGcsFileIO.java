@@ -43,7 +43,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public abstract class TestGcsFileIO {
@@ -238,10 +237,6 @@ public abstract class TestGcsFileIO {
     }
   }
 
-  @Disabled(
-      "Regression in gcs-analytics-core, "
-          + "https://github.com/GoogleCloudPlatform/gcs-analytics-core/pull/371 fixes it, "
-          + "enable once fixed version available")
   @Test
   public void readMissingLocationGcsAnalyticsCoreEnabled() throws IOException {
     String location = location("path/to/data.parquet");
