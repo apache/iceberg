@@ -18,9 +18,6 @@
  */
 package org.apache.iceberg.snowflake;
 
-import static org.apache.iceberg.snowflake.JdbcSnowflakeClient.DATABASE_NOT_FOUND_ERROR_CODES;
-import static org.apache.iceberg.snowflake.JdbcSnowflakeClient.SCHEMA_NOT_FOUND_ERROR_CODES;
-import static org.apache.iceberg.snowflake.JdbcSnowflakeClient.TABLE_NOT_FOUND_ERROR_CODES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
@@ -42,7 +39,8 @@ import org.apache.iceberg.jdbc.UncheckedSQLException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentMatchers;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -75,7 +73,7 @@ public class TestJdbcSnowflakeClient {
             any(Connection.class),
             any(String.class),
             any(JdbcSnowflakeClient.ResultSetParser.class),
-            ArgumentMatchers.<String>any());
+            any(String[].class));
   }
 
   @Test
@@ -337,8 +335,7 @@ public class TestJdbcSnowflakeClient {
         .query(
             eq(mockConnection),
             eq("SHOW SCHEMAS IN ACCOUNT"),
-            any(JdbcSnowflakeClient.ResultSetParser.class),
-            eq(null));
+            any(JdbcSnowflakeClient.ResultSetParser.class));
 
     assertThat(actualList)
         .containsExactly(
@@ -396,26 +393,22 @@ public class TestJdbcSnowflakeClient {
    * propagate out as a NoSuchNamespaceException when listing schemas at Database level.
    */
   @SuppressWarnings("unchecked")
-  @Test
-  public void testListSchemasSQLExceptionAtDatabaseLevel()
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.snowflake.JdbcSnowflakeClient#DATABASE_NOT_FOUND_ERROR_CODES")
+  public void listSchemasSQLExceptionAtDatabaseLevel(int errorCode)
       throws SQLException, InterruptedException {
-    for (Integer errorCode : DATABASE_NOT_FOUND_ERROR_CODES) {
-      Exception injectedException =
-          new SQLException(
-              String.format("SQL exception with Error Code %d", errorCode),
-              "2000",
-              errorCode,
-              null);
-      when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
+    Exception injectedException =
+        new SQLException(
+            String.format("SQL exception with Error Code %d", errorCode), "2000", errorCode, null);
+    when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
 
-      assertThatExceptionOfType(NoSuchNamespaceException.class)
-          .isThrownBy(() -> snowflakeClient.listSchemas(SnowflakeIdentifier.ofDatabase("DB_1")))
-          .withMessageContaining(
-              String.format(
-                  "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                  errorCode))
-          .withCause(injectedException);
-    }
+    assertThatExceptionOfType(NoSuchNamespaceException.class)
+        .isThrownBy(() -> snowflakeClient.listSchemas(SnowflakeIdentifier.ofDatabase("DB_1")))
+        .withMessageContaining(
+            String.format(
+                "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
+                errorCode))
+        .withCause(injectedException);
   }
 
   /** List schemas is not supported at Schema level */
@@ -496,8 +489,7 @@ public class TestJdbcSnowflakeClient {
         .query(
             eq(mockConnection),
             eq("SHOW ICEBERG TABLES IN ACCOUNT"),
-            any(JdbcSnowflakeClient.ResultSetParser.class),
-            eq(null));
+            any(JdbcSnowflakeClient.ResultSetParser.class));
 
     assertThat(actualList)
         .containsExactly(
@@ -596,27 +588,22 @@ public class TestJdbcSnowflakeClient {
    * propagate out as a NoSuchNamespaceException when listing tables at Database level
    */
   @SuppressWarnings("unchecked")
-  @Test
-  public void testListIcebergTablesSQLExceptionAtDatabaseLevel()
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.snowflake.JdbcSnowflakeClient#DATABASE_NOT_FOUND_ERROR_CODES")
+  public void listIcebergTablesSQLExceptionAtDatabaseLevel(int errorCode)
       throws SQLException, InterruptedException {
-    for (Integer errorCode : DATABASE_NOT_FOUND_ERROR_CODES) {
-      Exception injectedException =
-          new SQLException(
-              String.format("SQL exception with Error Code %d", errorCode),
-              "2000",
-              errorCode,
-              null);
-      when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
+    Exception injectedException =
+        new SQLException(
+            String.format("SQL exception with Error Code %d", errorCode), "2000", errorCode, null);
+    when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
 
-      assertThatExceptionOfType(NoSuchNamespaceException.class)
-          .isThrownBy(
-              () -> snowflakeClient.listIcebergTables(SnowflakeIdentifier.ofDatabase("DB_1")))
-          .withMessageContaining(
-              String.format(
-                  "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                  errorCode))
-          .withCause(injectedException);
-    }
+    assertThatExceptionOfType(NoSuchNamespaceException.class)
+        .isThrownBy(() -> snowflakeClient.listIcebergTables(SnowflakeIdentifier.ofDatabase("DB_1")))
+        .withMessageContaining(
+            String.format(
+                "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
+                errorCode))
+        .withCause(injectedException);
   }
 
   /**
@@ -624,29 +611,24 @@ public class TestJdbcSnowflakeClient {
    * propagate out as a NoSuchNamespaceException when listing tables at Schema level
    */
   @SuppressWarnings("unchecked")
-  @Test
-  public void testListIcebergTablesSQLExceptionAtSchemaLevel()
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.snowflake.JdbcSnowflakeClient#SCHEMA_NOT_FOUND_ERROR_CODES")
+  public void listIcebergTablesSQLExceptionAtSchemaLevel(int errorCode)
       throws SQLException, InterruptedException {
-    for (Integer errorCode : SCHEMA_NOT_FOUND_ERROR_CODES) {
-      Exception injectedException =
-          new SQLException(
-              String.format("SQL exception with Error Code %d", errorCode),
-              "2000",
-              errorCode,
-              null);
-      when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
+    Exception injectedException =
+        new SQLException(
+            String.format("SQL exception with Error Code %d", errorCode), "2000", errorCode, null);
+    when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
 
-      assertThatExceptionOfType(NoSuchNamespaceException.class)
-          .isThrownBy(
-              () ->
-                  snowflakeClient.listIcebergTables(
-                      SnowflakeIdentifier.ofSchema("DB_1", "SCHEMA_1")))
-          .withMessageContaining(
-              String.format(
-                  "Identifier not found: 'SCHEMA: 'DB_1.SCHEMA_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                  errorCode))
-          .withCause(injectedException);
-    }
+    assertThatExceptionOfType(NoSuchNamespaceException.class)
+        .isThrownBy(
+            () ->
+                snowflakeClient.listIcebergTables(SnowflakeIdentifier.ofSchema("DB_1", "SCHEMA_1")))
+        .withMessageContaining(
+            String.format(
+                "Identifier not found: 'SCHEMA: 'DB_1.SCHEMA_1''. Underlying exception: 'SQL exception with Error Code %d'",
+                errorCode))
+        .withCause(injectedException);
   }
 
   /**
@@ -797,28 +779,25 @@ public class TestJdbcSnowflakeClient {
    * propagate out as a NoSuchTableException when getting table metadata.
    */
   @SuppressWarnings("unchecked")
-  @Test
-  public void testGetTableMetadataSQLException() throws SQLException, InterruptedException {
-    for (Integer errorCode : TABLE_NOT_FOUND_ERROR_CODES) {
-      Exception injectedException =
-          new SQLException(
-              String.format("SQL exception with Error Code %d", errorCode),
-              "2000",
-              errorCode,
-              null);
-      when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.snowflake.JdbcSnowflakeClient#TABLE_NOT_FOUND_ERROR_CODES")
+  public void getTableMetadataSQLException(int errorCode)
+      throws SQLException, InterruptedException {
+    Exception injectedException =
+        new SQLException(
+            String.format("SQL exception with Error Code %d", errorCode), "2000", errorCode, null);
+    when(mockClientPool.run(any(ClientPool.Action.class))).thenThrow(injectedException);
 
-      assertThatExceptionOfType(NoSuchTableException.class)
-          .isThrownBy(
-              () ->
-                  snowflakeClient.loadTableMetadata(
-                      SnowflakeIdentifier.ofTable("DB_1", "SCHEMA_1", "TABLE_1")))
-          .withMessageContaining(
-              String.format(
-                  "Identifier not found: 'TABLE: 'DB_1.SCHEMA_1.TABLE_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                  errorCode))
-          .withCause(injectedException);
-    }
+    assertThatExceptionOfType(NoSuchTableException.class)
+        .isThrownBy(
+            () ->
+                snowflakeClient.loadTableMetadata(
+                    SnowflakeIdentifier.ofTable("DB_1", "SCHEMA_1", "TABLE_1")))
+        .withMessageContaining(
+            String.format(
+                "Identifier not found: 'TABLE: 'DB_1.SCHEMA_1.TABLE_1''. Underlying exception: 'SQL exception with Error Code %d'",
+                errorCode))
+        .withCause(injectedException);
   }
 
   /**

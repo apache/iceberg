@@ -30,6 +30,7 @@ import org.apache.iceberg.types.Type.PrimitiveType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestReadabilityChecks {
@@ -61,33 +62,34 @@ public class TestReadabilityChecks {
         Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
       };
 
-  @Test
-  public void testPrimitiveTypes() {
-    for (Type.PrimitiveType from : PRIMITIVES) {
-      Schema fromSchema = new Schema(required(1, "from_field", from));
-      for (Type.PrimitiveType to : PRIMITIVES) {
-        List<String> errors =
-            CheckCompatibility.writeCompatibilityErrors(
-                new Schema(required(1, "to_field", to)), fromSchema);
+  private static Stream<Arguments> primitivePairs() {
+    return Arrays.stream(PRIMITIVES)
+        .flatMap(from -> Arrays.stream(PRIMITIVES).map(to -> Arguments.of(from, to)));
+  }
 
-        if (TypeUtil.isPromotionAllowed(from, to)) {
-          assertThat(errors).as("Should produce 0 error messages").isEmpty();
-        } else {
-          assertThat(errors).hasSize(1);
+  @ParameterizedTest
+  @MethodSource("primitivePairs")
+  public void primitiveTypes(PrimitiveType from, PrimitiveType to) {
+    Schema fromSchema = new Schema(required(1, "from_field", from));
+    List<String> errors =
+        CheckCompatibility.writeCompatibilityErrors(
+            new Schema(required(1, "to_field", to)), fromSchema);
 
-          assertThat(errors.get(0))
-              .as("Should complain that promotion is not allowed")
-              .contains("cannot be promoted to");
-        }
-      }
+    if (TypeUtil.isPromotionAllowed(from, to)) {
+      assertThat(errors).as("Should produce 0 error messages").isEmpty();
+    } else {
+      assertThat(errors).hasSize(1);
 
-      testDisallowPrimitiveToStruct(from, fromSchema);
-      testDisallowPrimitiveToList(from, fromSchema);
-      testDisallowPrimitiveToMap(from, fromSchema);
+      assertThat(errors.get(0))
+          .as("Should complain that promotion is not allowed")
+          .contains("cannot be promoted to");
     }
   }
 
-  private void testDisallowPrimitiveToMap(PrimitiveType from, Schema fromSchema) {
+  @ParameterizedTest
+  @FieldSource("PRIMITIVES")
+  public void disallowPrimitiveToMap(PrimitiveType from) {
+    Schema fromSchema = new Schema(required(1, "from_field", from));
     Schema mapSchema =
         new Schema(
             required(1, "map_field", Types.MapType.ofRequired(2, 3, Types.StringType.get(), from)));
@@ -100,8 +102,10 @@ public class TestReadabilityChecks {
         .contains("cannot be read as a map");
   }
 
-  private void testDisallowPrimitiveToList(PrimitiveType from, Schema fromSchema) {
-
+  @ParameterizedTest
+  @FieldSource("PRIMITIVES")
+  public void disallowPrimitiveToList(PrimitiveType from) {
+    Schema fromSchema = new Schema(required(1, "from_field", from));
     Schema listSchema = new Schema(required(1, "list_field", Types.ListType.ofRequired(2, from)));
 
     List<String> errors = CheckCompatibility.writeCompatibilityErrors(listSchema, fromSchema);
@@ -111,7 +115,10 @@ public class TestReadabilityChecks {
         .contains("cannot be read as a list");
   }
 
-  private void testDisallowPrimitiveToStruct(PrimitiveType from, Schema fromSchema) {
+  @ParameterizedTest
+  @FieldSource("PRIMITIVES")
+  public void disallowPrimitiveToStruct(PrimitiveType from) {
+    Schema fromSchema = new Schema(required(1, "from_field", from));
     Schema structSchema =
         new Schema(required(1, "struct_field", Types.StructType.of(required(2, "from", from))));
 

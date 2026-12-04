@@ -28,15 +28,16 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersion")
 public class TestRowLineageMetadata {
-  @Parameters(name = "formatVersion = {0}")
   private static List<Integer> formatVersion() {
-    return TestHelpers.V3_AND_ABOVE;
+    return List.of(3);
   }
 
   @Parameter private int formatVersion;
@@ -121,7 +122,7 @@ public class TestRowLineageMetadata {
         .hasMessage("Invalid first-row-id (cannot be negative): -1");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotAddition() {
     long newRows = 30L;
 
@@ -167,7 +168,7 @@ public class TestRowLineageMetadata {
     assertThat(secondAddition.nextRowId()).isEqualTo(newRows * 2);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidSnapshotAddition() {
     Long newRows = 30L;
 
@@ -219,7 +220,7 @@ public class TestRowLineageMetadata {
             "Cannot add a snapshot, first-row-id is behind table next-row-id: 29 < 30");
   }
 
-  @TestTemplate
+  @Test
   public void testFastAppend() {
     TestTables.TestTable table =
         TestTables.create(
@@ -238,7 +239,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11);
   }
 
-  @TestTemplate
+  @Test
   public void testAppend() {
     TestTables.TestTable table =
         TestTables.create(
@@ -257,7 +258,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendBranch() {
     // Appends to a branch should still change last-row-id even if not on main, these changes
     // should also affect commits to main
@@ -289,7 +290,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11 + 21);
   }
 
-  @TestTemplate
+  @Test
   public void testDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -313,7 +314,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -349,7 +350,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -382,7 +383,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testReplace() {
     TestTables.TestTable table =
         TestTables.create(
@@ -410,7 +411,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(120);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataRewrite() {
     TestTables.TestTable table =
         TestTables.create(

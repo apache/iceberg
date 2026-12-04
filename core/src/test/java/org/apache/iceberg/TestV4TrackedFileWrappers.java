@@ -26,6 +26,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.iceberg.V4Metadata.LeafTrackedFileWrapper;
@@ -235,6 +236,62 @@ class TestV4TrackedFileWrappers {
   }
 
   @Test
+  void leafWritesLowerCaseFileFormat() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+    when(file.fileFormat()).thenReturn(FileFormat.PARQUET);
+
+    LeafTrackedFileWrapper wrapper =
+        new LeafTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+    StructLike row = wrapper.wrap(file, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build());
+
+    assertThat(get(row, TRACKED_FILE_SCHEMA, TrackedFile.FILE_FORMAT)).isEqualTo("parquet");
+  }
+
+  @Test
+  void rootWritesLowerCaseFileFormat() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+    when(file.fileFormat()).thenReturn(FileFormat.PARQUET);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+    StructLike row =
+        wrapper.wrap(file, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build(), FIRST_ROW_ID);
+
+    assertThat(get(row, TRACKED_FILE_SCHEMA, TrackedFile.FILE_FORMAT)).isEqualTo("parquet");
+  }
+
+  @Test
+  void rootWritesLowerCaseColumnFileFormat() {
+    ColumnFile columnFile = mock(ColumnFile.class);
+    when(columnFile.fileFormat()).thenReturn(FileFormat.PARQUET);
+
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+    when(file.columnFiles()).thenReturn(List.of(columnFile));
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+    StructLike row =
+        wrapper.wrap(file, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build(), FIRST_ROW_ID);
+
+    List<?> columnFiles = (List<?>) get(row, TRACKED_FILE_SCHEMA, TrackedFile.COLUMN_FILES);
+    assertThat(
+            get(
+                (StructLike) columnFiles.get(0),
+                new Schema(ColumnFile.schema().fields()),
+                ColumnFile.FILE_FORMAT))
+        .isEqualTo("parquet");
+  }
+
+  @Test
   void leafWritesNullDataSequenceNumberForFileModifiedInCommit() {
     Tracking source = mock(Tracking.class);
     when(source.status()).thenReturn(EntryStatus.EXISTING);
@@ -437,7 +494,7 @@ class TestV4TrackedFileWrappers {
                 wrapper.wrap(
                     manifest, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build(), firstRowId))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Invalid manifest, deletion vector must be null: %s", manifest.location());
+        .hasMessage("Invalid manifest, data deletion vector must be null: %s", manifest.location());
   }
 
   @Test
@@ -578,6 +635,48 @@ class TestV4TrackedFileWrappers {
     assertThatThrownBy(() -> wrapper.wrap(file, tracking, null /* assignedFirstRowId */))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Missing first-row-id for %s file: %s", status, file.location());
+  }
+
+  @Test
+  void rootAssignsFirstRowIdToExistingManifestWithoutFirstRowId() {
+    TrackedFile manifest = mock(TrackedFile.class);
+    when(manifest.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    when(manifest.location()).thenReturn(MANIFEST_LOCATION);
+    when(manifest.manifestInfo()).thenReturn(mock(ManifestInfo.class));
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(EntryStatus.EXISTING);
+    when(tracking.firstRowId()).thenReturn(null);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+    StructLike row = wrapper.wrap(manifest, tracking, FIRST_ROW_ID);
+
+    assertThat(get(row, TRACKED_FILE_SCHEMA, Tracking.FIRST_ROW_ID)).isEqualTo(FIRST_ROW_ID);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = EntryStatus.class,
+      mode = EnumSource.Mode.EXCLUDE,
+      names = {"ADDED", "EXISTING"})
+  void rootRejectsMissingFirstRowIdForNonExistingManifest(EntryStatus status) {
+    TrackedFile manifest = mock(TrackedFile.class);
+    when(manifest.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    when(manifest.location()).thenReturn(MANIFEST_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(status);
+    when(tracking.firstRowId()).thenReturn(null);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(manifest, tracking, FIRST_ROW_ID))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Missing first-row-id for %s file: %s", status, MANIFEST_LOCATION);
   }
 
   @ParameterizedTest

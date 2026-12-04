@@ -30,13 +30,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.util.Pair;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestScanSummary extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testSnapshotTimeRangeValidation() {
     long t0 = System.currentTimeMillis();
 
@@ -81,7 +79,7 @@ public class TestScanSummary extends TestBase {
         .hasMessage("Cannot satisfy time filters: time range may include expired snapshots");
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampRanges() {
     long lower = 1542750188523L;
     long upper = 1542750695131L;
@@ -133,7 +131,7 @@ public class TestScanSummary extends TestBase {
         .hasMessageStartingWith("No timestamps can match filters");
   }
 
-  @TestTemplate
+  @Test
   public void testToMillis() {
     long millis = 1542750947417L;
     assertThat(toMillis(millis / 1000)).isEqualTo(1542750947000L);

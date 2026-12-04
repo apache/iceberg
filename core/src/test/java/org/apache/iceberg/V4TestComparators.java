@@ -40,6 +40,14 @@ import org.apache.iceberg.types.Types;
 class V4TestComparators {
   private V4TestComparators() {}
 
+  public static Comparator<TrackedFile> trackedFileWithoutStatus() {
+    return trackedFile((a, b) -> 0, Types.StructType.of());
+  }
+
+  public static Comparator<TrackedFile> trackedFileWithoutStatus(Types.StructType partitionType) {
+    return trackedFile((a, b) -> 0, Types.StructType.of());
+  }
+
   public static Comparator<TrackedFile> trackedFileStatusOnly(Types.StructType partitionType) {
     return trackedFile(STATUS_ONLY_TRACKING, partitionType);
   }
@@ -107,6 +115,7 @@ class V4TestComparators {
               .thenComparing(Tracking::dataSequenceNumber, natural())
               .thenComparing(Tracking::fileSequenceNumber, natural())
               .thenComparing(Tracking::modifiedSnapshotId, natural())
+              .thenComparing(Tracking::snapshotTimestampMicros, natural())
               .thenComparing(Tracking::firstRowId, natural())
               .thenComparing(Tracking::deletedPositions, BYTES)
               .thenComparing(Tracking::replacedPositions, BYTES));

@@ -29,9 +29,6 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -51,18 +48,19 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, binaryTableName = {3}")
 public class TestSelect extends CatalogTestBase {
   private int scanEventCount = 0;
   private ScanEvent lastScanEvent = null;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String binaryTableName;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, binaryTableName = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -109,7 +107,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", binaryTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSelect() {
     List<Object[]> expected =
         ImmutableList.of(row(1L, "a", 1.0F), row(2L, "b", 2.0F), row(3L, "c", Float.NaN));
@@ -120,7 +118,7 @@ public class TestSelect extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectWithSpecifiedTargetSplitSize() {
     List<Object[]> expected =
         ImmutableList.of(row(1L, "a", 1.0F), row(2L, "b", 2.0F), row(3L, "c", Float.NaN));
@@ -148,7 +146,7 @@ public class TestSelect extends CatalogTestBase {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testSelectRewrite() {
     List<Object[]> expected = ImmutableList.of(row(3L, "c", Float.NaN));
 
@@ -163,7 +161,7 @@ public class TestSelect extends CatalogTestBase {
         .isEqualTo("(float IS NOT NULL AND is_nan(float))");
   }
 
-  @TestTemplate
+  @Test
   public void selectWithLimit() {
     Object[] first = row(1L, "a", 1.0F);
     Object[] second = row(2L, "b", 2.0F);
@@ -178,7 +176,7 @@ public class TestSelect extends CatalogTestBase {
         .containsExactly(first, second, third);
   }
 
-  @TestTemplate
+  @Test
   public void testProjection() {
     List<Object[]> expected = ImmutableList.of(row(1L), row(2L), row(3L));
     assertEquals(
@@ -195,7 +193,7 @@ public class TestSelect extends CatalogTestBase {
         .isEqualTo(validationCatalog.loadTable(tableIdent).schema().select("id").asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testExpressionPushdown() {
     List<Object[]> expected = ImmutableList.of(row("b"));
 
@@ -214,7 +212,7 @@ public class TestSelect extends CatalogTestBase {
             validationCatalog.loadTable(tableIdent).schema().select("id", "data").asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataTables() {
     assertEquals(
         "Snapshot metadata table",
@@ -222,7 +220,7 @@ public class TestSelect extends CatalogTestBase {
         sql("SELECT * FROM %s.snapshots", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotInTableName() {
     // get the snapshot ID of the last write and get the current row set as expected
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -248,7 +246,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at specific ID " + snapshotId, expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampInTableName() {
     // get a timestamp just after the last write and get the current row set as expected
     long snapshotTs = validationCatalog.loadTable(tableIdent).currentSnapshot().timestampMillis();
@@ -277,7 +275,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at timestamp " + timestamp, expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void testVersionAsOf() {
     // get the snapshot ID of the last write and get the current row set as expected
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -309,7 +307,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at specific ID " + snapshotId, expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void testTagReference() {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -347,7 +345,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at specific tag reference name", expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void testUseSnapshotIdForTagReferenceAsOf() {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId1 = table.currentSnapshot().snapshotId();
@@ -372,7 +370,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at specific tag reference name", actual, travelWithLongResult);
   }
 
-  @TestTemplate
+  @Test
   public void testBranchReference() {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -410,7 +408,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at specific branch reference name", expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void readAndWriteWithBranchAfterSchemaChange() {
     Table table = validationCatalog.loadTable(tableIdent);
     String branchName = "test_branch";
@@ -473,14 +471,14 @@ public class TestSelect extends CatalogTestBase {
             row(7L, "g", java.sql.Date.valueOf("2023-07-07")));
   }
 
-  @TestTemplate
+  @Test
   public void testUnknownReferenceAsOf() {
     assertThatThrownBy(() -> sql("SELECT * FROM %s VERSION AS OF 'test_unknown'", tableName))
         .hasMessageContaining("Cannot find matching snapshot ID or reference name for version")
         .isInstanceOf(IllegalArgumentException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampAsOf() {
     long snapshotTs = validationCatalog.loadTable(tableIdent).currentSnapshot().timestampMillis();
     long timestamp = waitUntilAfter(snapshotTs + 1000);
@@ -528,7 +526,7 @@ public class TestSelect extends CatalogTestBase {
     assertEquals("Snapshot at timestamp " + timestamp, expected, fromDF);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTimeTravelBasedOnBothAsOfAndTableIdentifier() {
     // get the snapshot ID of the last write
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -583,7 +581,7 @@ public class TestSelect extends CatalogTestBase {
         .hasMessage("Can't time travel using selector and Spark time travel spec at the same time");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTimeTravelAgainstBranchIdentifierWithAsOf() {
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
     validationCatalog.loadTable(tableIdent).manageSnapshots().createBranch("b1").commit();
@@ -603,7 +601,7 @@ public class TestSelect extends CatalogTestBase {
         .hasMessage("Can't time travel in branch");
   }
 
-  @TestTemplate
+  @Test
   public void testSpecifySnapshotAndTimestamp() {
     // get the snapshot ID of the last write
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -630,7 +628,7 @@ public class TestSelect extends CatalogTestBase {
         .hasMessageContaining("Cannot specify both version and timestamp when time travelling");
   }
 
-  @TestTemplate
+  @Test
   public void testBinaryInFilter() {
     sql("CREATE TABLE %s (id bigint, binary binary) USING iceberg", binaryTableName);
     sql("INSERT INTO %s VALUES (1, X''), (2, X'1111'), (3, X'11')", binaryTableName);
@@ -642,7 +640,7 @@ public class TestSelect extends CatalogTestBase {
         sql("SELECT id, binary FROM %s where binary > X'11'", binaryTableName));
   }
 
-  @TestTemplate
+  @Test
   public void testFixedInFilter() {
     // Create table programmatically with fixed type since Spark SQL DDL doesn't support it
     Schema schema =
@@ -665,7 +663,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", fixedTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testComplexTypeFilter() {
     String complexTypeTableName = tableName("complex_table");
     sql(
@@ -687,7 +685,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", complexTypeTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRequiredNestedFieldInOptionalStructFilter() {
     String nestedStructTable = tableName("nested_struct_table");
     sql(
@@ -704,7 +702,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", nestedStructTable);
   }
 
-  @TestTemplate
+  @Test
   public void simpleTypesInFilter() {
     String tableName = tableName("simple_types_table");
     sql(
@@ -740,7 +738,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTimeTravelFilterOnRenamedColumn() {
     String ttTableName = tableName("tt_rename_table");
     sql("DROP TABLE IF EXISTS %s", ttTableName);
@@ -783,7 +781,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", ttTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTimeTravelFilterOnRenamedColumnWithDeleteFiles() {
     String ttTableName = tableName("tt_rename_delete_table");
     sql("DROP TABLE IF EXISTS %s", ttTableName);
@@ -815,7 +813,7 @@ public class TestSelect extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", ttTableName);
   }
 
-  @TestTemplate
+  @Test
   public void variantTypeInFilter() {
     assumeThat(validationCatalog)
         .as("Variant is not supported in Hive catalog")

@@ -191,7 +191,9 @@ CloseableIterable<FileScanTask> planFiles();
 - Minimal test setup: `PartitionSpec.unpartitioned()` when partitioning isn't needed.
 - Test classes and methods should be package private unless required by inheritance.
 - Compute expected values, don't hardcode. Tests belong in the module that owns the code.
-- Write the most direct test for the bug. Parameterized tests for type variations.
+- Write the most direct test for the bug.
+- Use `@ParameterizedTest` instead of looping over inputs; a loop hides which input failed and skips the rest.
+- If a few inputs expect a different outcome, branch on the input rather than adding a separate test.
 - JUnit 5 + AssertJ: `@Test`, `assertThat`, `assertThatThrownBy`.
 - Avoid using `test` prefixes for newly added tests.
 - `waitUntilAfter` for time-dependent tests. Separate tests over combined.

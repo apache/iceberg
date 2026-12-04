@@ -37,11 +37,13 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SortOrderUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestSortOrder {
 
   // column ids will be reassigned during table creation
@@ -69,7 +71,6 @@ public class TestSortOrder {
 
   @TempDir private File tableDir;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return ALL_VERSIONS;
   }
@@ -81,7 +82,7 @@ public class TestSortOrder {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testSortOrderBuilder() {
     assertThat(SortOrder.builderFor(SCHEMA).withOrderId(0).build()).isEqualTo(SortOrder.unsorted());
 
@@ -94,7 +95,7 @@ public class TestSortOrder {
         .hasMessage("Unsorted order ID must be 0");
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultOrder() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     TestTables.TestTable table = TestTables.create(tableDir, "test", SCHEMA, spec, formatVersion);
@@ -105,7 +106,7 @@ public class TestSortOrder {
     assertThat(actualOrder.isUnsorted()).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testFreshIds() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).withSpecId(5).identity("data").build();
     SortOrder order =
@@ -126,7 +127,7 @@ public class TestSortOrder {
     assertThat(actualOrder.fields().get(1).sourceId()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCompatibleOrders() {
     SortOrder order1 = SortOrder.builderFor(SCHEMA).withOrderId(9).asc("s.id", NULLS_LAST).build();
 
@@ -185,7 +186,7 @@ public class TestSortOrder {
     assertThat(order1.satisfies(order2)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testSatisfiesTruncateFieldOrder() {
     SortOrder id = SortOrder.builderFor(SCHEMA).asc("data", NULLS_LAST).build();
     SortOrder truncate4 =
@@ -200,7 +201,7 @@ public class TestSortOrder {
     assertThat(truncate2.satisfies(truncate4)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testSatisfiesDateFieldOrder() {
     SortOrder id = SortOrder.builderFor(SCHEMA).asc("d", NULLS_LAST).build();
     SortOrder year = SortOrder.builderFor(SCHEMA).asc(Expressions.year("d"), NULLS_LAST).build();
@@ -221,7 +222,7 @@ public class TestSortOrder {
     assertThat(year.satisfies(month)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testSatisfiesTransformFollowedByAnotherField() {
     SortOrder tsData =
         SortOrder.builderFor(SCHEMA).asc("ts", NULLS_LAST).asc("data", NULLS_LAST).build();
@@ -249,7 +250,7 @@ public class TestSortOrder {
     assertThat(dataTs.satisfies(dataDay)).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testSatisfiesTimestampFieldOrder() {
     SortOrder id = SortOrder.builderFor(SCHEMA).asc("ts", NULLS_LAST).build();
     SortOrder year = SortOrder.builderFor(SCHEMA).asc(Expressions.year("ts"), NULLS_LAST).build();
@@ -279,7 +280,7 @@ public class TestSortOrder {
     assertThat(year.satisfies(hour)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testSameOrder() {
     SortOrder order1 = SortOrder.builderFor(SCHEMA).withOrderId(9).asc("s.id", NULLS_LAST).build();
 
@@ -290,7 +291,7 @@ public class TestSortOrder {
     assertThat(order2.fields()).isEqualTo(order1.fields());
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaEvolutionWithSortOrder() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     SortOrder order =
@@ -307,7 +308,7 @@ public class TestSortOrder {
     assertThat(actualOrder.fields().get(1).sourceId()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnDropWithSortOrder() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
 
@@ -328,7 +329,7 @@ public class TestSortOrder {
     TableMetadataParser.fromJson(TableMetadataParser.toJson(table.ops().current()));
   }
 
-  @TestTemplate
+  @Test
   public void testIncompatibleSchemaEvolutionWithSortOrder() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     SortOrder order =
@@ -341,13 +342,13 @@ public class TestSortOrder {
         .hasMessageStartingWith("Cannot find source column for sort field");
   }
 
-  @TestTemplate
+  @Test
   public void testEmptySortOrder() {
     SortOrder order = SortOrder.builderFor(SCHEMA).build();
     assertThat(order).isEqualTo(SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSortedColumnNames() {
     SortOrder order =
         SortOrder.builderFor(SCHEMA).withOrderId(10).asc("s.id").desc(truncate("data", 10)).build();
@@ -355,7 +356,7 @@ public class TestSortOrder {
     assertThat(sortedCols).containsExactly("s.id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void testVariantUnsupported() {
     Schema v3Schema =
         new Schema(
@@ -371,7 +372,7 @@ public class TestSortOrder {
         .hasMessage("Unsupported type for identity: variant");
   }
 
-  @TestTemplate
+  @Test
   public void testGeospatialUnsupported() {
     Schema v3Schema =
         new Schema(
@@ -399,7 +400,7 @@ public class TestSortOrder {
     assertThat(sortOrder.fields().get(0).sourceId()).isEqualTo(fieldId);
   }
 
-  @TestTemplate
+  @Test
   public void testPreservingOrderSortedColumnNames() {
     SortOrder order =
         SortOrder.builderFor(SCHEMA)
@@ -411,7 +412,7 @@ public class TestSortOrder {
     assertThat(sortedCols).containsExactly("data");
   }
 
-  @TestTemplate
+  @Test
   public void testCaseSensitiveSortedColumnNames() {
     String fieldName = "ext1";
     assertThatThrownBy(

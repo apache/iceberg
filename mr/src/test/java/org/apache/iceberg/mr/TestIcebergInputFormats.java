@@ -49,9 +49,6 @@ import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
@@ -80,11 +77,14 @@ import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ThreadPools;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "testInputFormat = {0}, fileFormat = {1}")
+@MethodSource("parameters")
 public class TestIcebergInputFormats {
 
   public static final List<TestInputFormat.Factory<Record>> TESTED_INPUT_FORMATS =
@@ -113,10 +113,10 @@ public class TestIcebergInputFormats {
   private InputFormatConfig.ConfigBuilder builder;
 
   // parametrized variables
-  @Parameter(index = 0)
+  @Parameter(0)
   private TestInputFormat.Factory<Record> testInputFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat fileFormat;
 
   @BeforeEach
@@ -132,7 +132,6 @@ public class TestIcebergInputFormats {
     builder = new InputFormatConfig.ConfigBuilder(conf).readFrom(location.toString());
   }
 
-  @Parameters(name = "testInputFormat = {0}, fileFormat = {1}")
   public static Object[][] parameters() {
     Object[][] parameters = new Object[TESTED_INPUT_FORMATS.size() * TESTED_FILE_FORMATS.size()][2];
 
@@ -147,7 +146,7 @@ public class TestIcebergInputFormats {
     return parameters;
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws Exception {
     helper.createUnpartitionedTable();
     List<Record> expectedRecords = helper.generateRandomRecords(1, 0L);
@@ -156,7 +155,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     helper.createTable();
     List<Record> expectedRecords = helper.generateRandomRecords(1, 0L);
@@ -166,7 +165,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterExp() throws Exception {
     helper.createTable();
 
@@ -183,7 +182,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testResiduals() throws Exception {
     helper.createTable();
 
@@ -210,7 +209,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(writeRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testProjection() throws Exception {
     helper.createTable();
     List<Record> inputRecords = helper.generateRandomRecords(1, 0L);
@@ -235,7 +234,7 @@ public class TestIcebergInputFormats {
   private static final PartitionSpec IDENTITY_PARTITION_SPEC =
       PartitionSpec.builderFor(LOG_SCHEMA).identity("date").identity("level").build();
 
-  @TestTemplate
+  @Test
   public void testIdentityPartitionProjections() throws Exception {
     helper.createTable(LOG_SCHEMA, IDENTITY_PARTITION_SPEC);
     List<Record> inputRecords = helper.generateRandomRecords(10, 0L);
@@ -306,7 +305,7 @@ public class TestIcebergInputFormats {
     }
   }
 
-  @TestTemplate
+  @Test
   void identityPartitionValuesMissingFromDataFile() throws Exception {
     Table table = helper.createTable(LOG_SCHEMA, IDENTITY_PARTITION_SPEC);
 
@@ -349,7 +348,7 @@ public class TestIcebergInputFormats {
     return writer.toDataFile();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotReads() throws Exception {
     helper.createUnpartitionedTable();
 
@@ -363,7 +362,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testLocality() throws Exception {
     helper.createUnpartitionedTable();
     List<Record> expectedRecords = helper.generateRandomRecords(1, 0L);
@@ -380,7 +379,7 @@ public class TestIcebergInputFormats {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testLocalityIsKeptAcrossCalls() throws Exception {
     helper.createUnpartitionedTable();
     List<Record> expectedRecords = helper.generateRandomRecords(1, 0L);
@@ -394,7 +393,7 @@ public class TestIcebergInputFormats {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCustomCatalog() throws IOException {
     String warehouseLocation = temp.resolve("hadoop_catalog").toAbsolutePath().toString();
     conf.set("warehouse.location", warehouseLocation);
@@ -422,7 +421,7 @@ public class TestIcebergInputFormats {
     testInputFormat.create(builder.conf()).validate(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testWorkerPool() throws Exception {
     Table table = helper.createUnpartitionedTable();
     UserGroupInformation user1 =
