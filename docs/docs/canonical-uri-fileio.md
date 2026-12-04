@@ -23,12 +23,11 @@ title: "Canonical URI FileIO"
 `org.apache.iceberg.io.canonicaluri.CanonicalUriFileIO` is a custom FileIO implementation that keeps canonical locations in table metadata and translates them to physical storage URIs at runtime only when performing I/O through a configured delegate FileIO. Existing table metadata is not rewritten.
 ## Overview
 
-In Iceberg spec v1 to v3, file locations stored in table metadata (including metadata JSON files, manifests, and manifest lists, 
+In Iceberg spec v1 to v3, file locations stored in table metadata (including metadata JSON files, manifests, and manifest lists,
 etc …) are fully qualified paths (i.e absolute protocol specific paths). These paths include the storage protocol used to access the files,
 Iceberg spec v4 introduces support for relative paths in table metadata. However, absolute paths are still used in the catalog.
 
 Consequently, when multiple compute engines access the same Iceberg table through different storage protocols, protocol-specific paths can create interoperability issues.
-
 
 - **Canonical URI** — what Iceberg records and what callers see on `InputFile.location()` / `OutputFile.location()` after wrapping.
 - **Physical URI** — what the **delegate** `FileIO` uses to open, write, list, or delete objects in storage.
@@ -53,7 +52,6 @@ Use canonical URI mapping when all of the following apply:
 Initialize the wrapper once per catalog `FileIO` instance, mapping rules are fixed after `initialize`.
 6. Set **`pathalias.unmatched`** to `fail` so that any location outside the configured rules is rejected instead of being passed to the delegate unchanged. The default is `passthrough`. With `fail`, make sure every location the table uses is covered by a rule.
 7. Set **`pathalias.write-mode`** to `strict` Writes and deletes whose location falls under a rule's physical prefix are rejected. `strict` is the default and the only supported value.
-
 
 ## Properties
 ### General properties :
@@ -94,7 +92,6 @@ These properties are recognized at `initialize` but are **not** configurable bey
 
 - **Nested or overlapping rules** — canonical prefixes must not overlap each other, physical prefixes must not overlap each other, no canonical prefix may overlap any rule's physical prefix. Multi-hop remap (parent rule then child rule) is rejected at configuration time.
 
-
 ## Mapping rules
 
 - **Absolute URIs only** — hierarchical URIs such as `scheme://authority/path`. `file:` URIs may omit `//` (for example `file:/data/warehouse/`). Non-`file` schemes require an authority (for example an S3 bucket name). Query strings, fragments, user info (`user@host`), backslashes, and `.` or `..` path segments are rejected.
@@ -116,9 +113,3 @@ These properties are recognized at `initialize` but are **not** configurable bey
 **Prefix trailing slash:** When mapping is enabled, `listPrefix` and `deletePrefix` require the argument to end with `/`. This avoids object-store string-prefix ambiguities (for example a prefix such as bucket/data without the slash also matches bucket/data2/....).
 
 **Kill switch:** `pathalias.enabled=false` disables all mapping, the wrapper forwards URIs unchanged to the delegate.
-
-
-
-
-
-
