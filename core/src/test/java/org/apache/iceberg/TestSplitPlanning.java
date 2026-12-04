@@ -163,7 +163,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithSharedEqualityDeletes() {
     appendFiles(newFiles(2, 56 * 1024 * 1024));
     DeleteFile eqDeletes =
