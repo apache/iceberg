@@ -415,7 +415,9 @@ By default, a single S3 request attempt is not bounded in time. HTTP client sock
 attempt whose connection silently stops accepting data while the request body is being sent, for example a part of a
 multipart upload, blocks until the operating system gives up on the connection. With default Linux settings
 (`net.ipv4.tcp_retries2 = 15`) that takes about 15 minutes. Setting an attempt timeout makes the AWS SDK abort such an
-attempt and retry it on a new connection, using the retry settings above.
+attempt and retry it on a new connection, using the retry settings above. Over TLS, closing the aborted connection can
+take up to the HTTP client socket timeout (for example `http-client.apache.socket-timeout-ms`), so a stalled attempt
+can last up to the sum of both timeouts.
 
 | Property                       | Default | Description                                                                                                                              |
 |--------------------------------|---------|------------------------------------------------------------------------------------------------------------------------------------------|
