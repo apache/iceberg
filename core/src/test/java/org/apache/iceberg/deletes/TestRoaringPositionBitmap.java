@@ -36,6 +36,8 @@ import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @ParameterizedClass(name = "seed = {0}, validationSeed = {1}")
@@ -545,12 +547,11 @@ public class TestRoaringPositionBitmap {
     bitmap.forEach(position -> assertThat(bitmapCopy.contains(position)).isTrue());
   }
 
-  @Test
-  public void testDeserializeSupportedRoaringExamples() throws IOException {
-    for (String file : SUPPORTED_OFFICIAL_EXAMPLE_FILES) {
-      RoaringPositionBitmap bitmap = readBitmap(file);
-      assertThat(bitmap).isNotNull();
-    }
+  @ParameterizedTest
+  @FieldSource("SUPPORTED_OFFICIAL_EXAMPLE_FILES")
+  public void deserializeSupportedRoaringExamples(String file) throws IOException {
+    RoaringPositionBitmap bitmap = readBitmap(file);
+    assertThat(bitmap).isNotNull();
   }
 
   @Test
