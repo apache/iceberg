@@ -337,7 +337,8 @@ public class S3FileIO
     }
 
     S3URI s3uri = uri;
-    String bucket = new S3URI(prefix).bucket();
+    // Bucket name from the prefix, without the access point override, used in returned locations
+    String rawBucketName = new S3URI(prefix).bucket();
     ListObjectsV2Request request =
         ListObjectsV2Request.builder().bucket(s3uri.bucket()).prefix(s3uri.key()).build();
 
@@ -347,7 +348,7 @@ public class S3FileIO
             .map(
                 o ->
                     new FileInfo(
-                        String.format("%s://%s/%s", s3uri.scheme(), bucket, o.key()),
+                        String.format("%s://%s/%s", s3uri.scheme(), rawBucketName, o.key()),
                         o.size(),
                         o.lastModified().toEpochMilli()))
             .iterator();
