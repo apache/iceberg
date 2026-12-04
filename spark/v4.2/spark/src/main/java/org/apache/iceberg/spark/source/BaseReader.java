@@ -193,19 +193,28 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       }
       throw e;
     } finally {
-      long endNanos = timeCall || opened ? System.nanoTime() : 0L;
-      if (opened) {
-        this.scanDurationNanos += endNanos - openStartNanos;
-      }
+      recordScanDuration(timeEachCall, timeCall, startNanos, opened, openStartNanos);
+    }
+  }
 
-      if (timeCall) {
-        long callNanos = (opened ? openStartNanos : endNanos) - startNanos;
-        if (timeEachCall) {
-          this.scanDurationNanos += callNanos;
-        } else {
-          this.scanDurationNanos += callNanos * ROW_SAMPLE_INTERVAL;
-          this.callsUntilSample = nextSampleGap();
-        }
+  private void recordScanDuration(
+      boolean timeEachCall,
+      boolean timeCall,
+      long startNanos,
+      boolean opened,
+      long openStartNanos) {
+    long endNanos = timeCall || opened ? System.nanoTime() : 0L;
+    if (opened) {
+      this.scanDurationNanos += endNanos - openStartNanos;
+    }
+
+    if (timeCall) {
+      long callNanos = (opened ? openStartNanos : endNanos) - startNanos;
+      if (timeEachCall) {
+        this.scanDurationNanos += callNanos;
+      } else {
+        this.scanDurationNanos += callNanos * ROW_SAMPLE_INTERVAL;
+        this.callsUntilSample = nextSampleGap();
       }
     }
   }
