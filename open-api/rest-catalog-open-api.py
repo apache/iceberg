@@ -2006,7 +2006,7 @@ class LoadTableResult(BaseModel):
 
 
     The `metadata-location` field is optional.
-    It is absent when the metadata is staged but not committed, as in a create transaction, and when the table has no client-visible metadata location.
+    It is absent when the metadata is staged but not committed, as in a create transaction, and when the catalog manages the metadata without a physical metadata file.
 
 
     When present, clients can check whether metadata has changed by comparing metadata locations.
@@ -2017,7 +2017,7 @@ class LoadTableResult(BaseModel):
 
     The `table-location` field carries the table's base location.
     Format version 4 allows location fields in metadata to be relative and makes `metadata.location` optional.
-    Exactly one of `metadata.location` and `table-location` must be present.
+    Exactly one of `metadata.location` or `table-location` must be present.
 
 
     The `config` map returns table-specific configuration for the table's resources, including its HTTP client and FileIO. For example, config may contain a specific FileIO implementation class for the table depending on its underlying storage.
@@ -2346,7 +2346,7 @@ class CommitTableResponse(BaseModel):
     metadata_location: str | None = Field(
         None,
         alias='metadata-location',
-        description='Location of the committed table metadata file.',
+        description='Location of the committed table metadata file. Required for tables at format version 3 and earlier.',
     )
     table_location: TableLocation | None = Field(
         None,
