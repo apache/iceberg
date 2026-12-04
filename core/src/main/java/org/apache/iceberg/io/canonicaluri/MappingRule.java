@@ -43,20 +43,17 @@ final class MappingRule implements Serializable {
     return id;
   }
 
-  int canonicalSpecificity() {
-    return canonicalBasePath.length();
-  }
-
-  int physicalSpecificity() {
-    return physicalBasePath.length();
-  }
-
   String canonicalKey() {
     return key(canonical, canonicalBasePath);
   }
 
   String physicalKey() {
     return key(physical, physicalBasePath);
+  }
+
+  boolean canonicalOverlaps(MappingRule other) {
+    return canonical.hasSameEndpoint(other.canonical)
+        && pathsOverlap(canonicalBasePath, other.canonicalBasePath);
   }
 
   boolean physicalOverlaps(MappingRule other) {

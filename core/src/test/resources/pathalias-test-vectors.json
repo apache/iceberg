@@ -10,7 +10,7 @@
     },
     {
       "id": "special",
-      "canonical": "s3://warehouse/special/",
+      "canonical": "s3://special/",
       "physical": "ofs://other/s3v/special/"
     }
   ],
@@ -28,10 +28,10 @@
       "expectedCanonical": "s3://warehouse/db/t/data/a.parquet"
     },
     {
-      "name": "longest-prefix",
-      "input": "s3://warehouse/special/a.parquet",
+      "name": "second-rule",
+      "input": "s3://special/a.parquet",
       "expectedPhysical": "ofs://other/s3v/special/a.parquet",
-      "expectedCanonical": "s3://warehouse/special/a.parquet"
+      "expectedCanonical": "s3://special/a.parquet"
     },
     {
       "name": "encoded-and-unicode",

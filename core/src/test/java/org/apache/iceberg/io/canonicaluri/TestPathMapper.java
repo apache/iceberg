@@ -41,15 +41,37 @@ class TestPathMapper {
   }
 
   @Test
-  void usesLongestCanonicalPrefix() {
-    PathMapper mapper =
-        mapper(
-            rule("root", "s3://warehouse/", "ofs://om/s3v/warehouse/"),
-            rule("special", "s3://warehouse/special/", "ofs://other/special/"));
+  void rejectsNestedCanonicalPrefixes() {
+    assertThatThrownBy(
+            () ->
+                mapper(
+                    rule("root", "s3://warehouse/", "ofs://om/s3v/warehouse/"),
+                    rule("special", "s3://warehouse/special/", "ofs://other/special/")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("canonical prefixes overlap for rules root and special");
+  }
 
-    MappingResult result = mapper.toPhysical("s3://warehouse/special/a.parquet", false);
-    assertThat(result.location()).isEqualTo("ofs://other/special/a.parquet");
-    assertThat(result.rule().id()).isEqualTo("special");
+  @ParameterizedTest
+  @ValueSource(strings = {"s3://warehouse", "s3://warehouse/"})
+  void mapsToFileRootTarget(String canonicalPrefix) {
+    PathMapper mapper = mapper(rule("root", canonicalPrefix, "file:///"));
+
+    assertThat(mapper.toPhysical("s3://warehouse", false).location()).isEqualTo("file:///");
+    assertThat(mapper.toPhysical("s3://warehouse/", false).location()).isEqualTo("file:///");
+    assertThat(mapper.toPhysical("s3://warehouse/a", false).location()).isEqualTo("file:///a");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"file:///canon", "file:/canon"})
+  void preservesConfiguredFileUriForm(String canonicalPrefix) {
+    PathMapper mapper = mapper(rule("canon", canonicalPrefix, "s3://bucket/physical"));
+
+    assertThat(mapper.toCanonical("s3://bucket/physical/x").location())
+        .isEqualTo(canonicalPrefix + "/x");
+    assertThat(mapper.toPhysical("file:///canon/x", false).location())
+        .isEqualTo("s3://bucket/physical/x");
+    assertThat(mapper.toPhysical("file:/canon/x", false).location())
+        .isEqualTo("s3://bucket/physical/x");
   }
 
   @Test

@@ -31,8 +31,12 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.encryption.NativeEncryptionInputFile;
 import org.apache.iceberg.encryption.NativeEncryptionKeyMetadata;
@@ -42,6 +46,7 @@ import org.apache.iceberg.io.DelegatingInputStream;
 import org.apache.iceberg.io.DelegatingOutputStream;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.FileInfo;
+import org.apache.iceberg.io.FileRange;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.io.PositionOutputStream;
@@ -49,8 +54,11 @@ import org.apache.iceberg.io.RangeReadable;
 import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestCanonicalUriFileIO {
   private static final String CANONICAL_PREFIX = "s3://warehouse/";
@@ -94,6 +102,53 @@ class TestCanonicalUriFileIO {
     assertThat(io.metrics().readCount()).isEqualTo(1L);
     assertThat(io.metrics().writeCount()).isEqualTo(1L);
     assertThat(io.metrics().translationCount()).isGreaterThanOrEqualTo(2L);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void forwardsVectoredReadsToDelegate(boolean direct) throws Exception {
+    CanonicalUriFileIO io = newFileIO();
+    write(io, CANONICAL_PREFIX + "table/a", "0123456789");
+    IntFunction<ByteBuffer> allocate = direct ? ByteBuffer::allocateDirect : ByteBuffer::allocate;
+    FileRange first = new FileRange(new CompletableFuture<>(), 1L, 3);
+    FileRange second = new FileRange(new CompletableFuture<>(), 6L, 2);
+
+    try (SeekableInputStream stream = io.newInputFile(CANONICAL_PREFIX + "table/a").newStream()) {
+      ((RangeReadable) stream).readVectored(Arrays.asList(first, second), allocate);
+    }
+
+    assertThat(RecordingFileIO.VECTORED_READ_CALLS.get()).isEqualTo(1);
+    assertThat(UTF_8.decode(first.byteBuffer().get()).toString()).isEqualTo("123");
+    assertThat(UTF_8.decode(second.byteBuffer().get()).toString()).isEqualTo("67");
+  }
+
+  @Test
+  void closeWhileWaitingToLoadDelegateDoesNotLeakDelegate() throws InterruptedException {
+    CanonicalUriFileIO io = newFileIO();
+    AtomicReference<RuntimeException> failure = new AtomicReference<>();
+    Thread reader =
+        new Thread(
+            () -> {
+              try {
+                io.newInputFile(CANONICAL_PREFIX + "table/a");
+              } catch (RuntimeException e) {
+                failure.set(e);
+              }
+            });
+
+    synchronized (io) {
+      reader.start();
+      Awaitility.await("reader waits to load the delegate")
+          .atMost(5, TimeUnit.SECONDS)
+          .until(() -> reader.getState() == Thread.State.BLOCKED);
+      io.close();
+    }
+
+    reader.join();
+    assertThat(failure.get())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("closed");
+    assertThat(RecordingFileIO.INSTANCES.get()).isZero();
   }
 
   @Test
@@ -202,6 +257,52 @@ class TestCanonicalUriFileIO {
     assertThat(nativeOutput.keyMetadata()).isSameAs(keyMetadata);
   }
 
+  @Test
+  void rejectsPrefixWithoutTrailingSlash() {
+    CanonicalUriFileIO io = newFileIO();
+
+    assertThatThrownBy(() -> io.listPrefix(CANONICAL_PREFIX + "table"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("must end with '/'");
+    assertThatThrownBy(() -> io.deletePrefix(CANONICAL_PREFIX + "table"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("must end with '/'");
+  }
+
+  @Test
+  void rejectsNonStrictWriteMode() {
+    Map<String, String> properties = properties();
+    properties.put(PathAliasProperties.WRITE_MODE, "lenient");
+
+    assertThatThrownBy(() -> new CanonicalUriFileIO().initialize(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("only strict mode is supported");
+  }
+
+  @Test
+  void rejectsEnabledReadFailover() {
+    Map<String, String> properties = properties();
+    properties.put(PathAliasProperties.READ_FAILOVER, "true");
+
+    assertThatThrownBy(() -> new CanonicalUriFileIO().initialize(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("read failover is not implemented");
+  }
+
+  @Test
+  void acceptsStrictWriteModeAndDisabledReadFailover() {
+    Map<String, String> properties = properties();
+    properties.put(PathAliasProperties.WRITE_MODE, "strict");
+    properties.put(PathAliasProperties.READ_FAILOVER, "false");
+
+    CanonicalUriFileIO io = new CanonicalUriFileIO();
+    io.initialize(properties);
+
+    assertThat(io.properties())
+        .containsEntry(PathAliasProperties.WRITE_MODE, "strict")
+        .containsEntry(PathAliasProperties.READ_FAILOVER, "false");
+  }
+
   private static CanonicalUriFileIO newFileIO() {
     CanonicalUriFileIO io = new CanonicalUriFileIO();
     io.initialize(properties());
@@ -260,6 +361,7 @@ class TestCanonicalUriFileIO {
     private static final AtomicInteger INSTANCES = new AtomicInteger();
     private static final AtomicInteger BULK_DELETE_CALLS = new AtomicInteger();
     private static final AtomicInteger DELETE_PREFIX_CALLS = new AtomicInteger();
+    private static final AtomicInteger VECTORED_READ_CALLS = new AtomicInteger();
     private static final AtomicLong LAST_KNOWN_LENGTH = new AtomicLong(-1L);
     private static volatile String lastInputLocation;
     private static volatile String lastOutputLocation;
@@ -276,6 +378,7 @@ class TestCanonicalUriFileIO {
       INSTANCES.set(0);
       BULK_DELETE_CALLS.set(0);
       DELETE_PREFIX_CALLS.set(0);
+      VECTORED_READ_CALLS.set(0);
       LAST_KNOWN_LENGTH.set(-1L);
       lastInputLocation = null;
       lastOutputLocation = null;
@@ -521,6 +624,17 @@ class TestCanonicalUriFileIO {
       int bytesToRead = Math.min(length, data.length);
       System.arraycopy(data, data.length - bytesToRead, buffer, offset, bytesToRead);
       return bytesToRead;
+    }
+
+    @Override
+    public void readVectored(List<FileRange> ranges, IntFunction<ByteBuffer> allocate) {
+      RecordingFileIO.VECTORED_READ_CALLS.incrementAndGet();
+      for (FileRange range : ranges) {
+        ByteBuffer buffer = allocate.apply(range.length());
+        buffer.put(data, Math.toIntExact(range.offset()), range.length());
+        buffer.flip();
+        range.byteBuffer().complete(buffer);
+      }
     }
 
     @Override

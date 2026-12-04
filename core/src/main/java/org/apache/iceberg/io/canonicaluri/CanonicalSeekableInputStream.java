@@ -19,6 +19,10 @@
 package org.apache.iceberg.io.canonicaluri;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.function.IntFunction;
+import org.apache.iceberg.io.FileRange;
 import org.apache.iceberg.io.RangeReadable;
 import org.apache.iceberg.io.SeekableInputStream;
 
@@ -103,6 +107,12 @@ class CanonicalSeekableInputStream extends SeekableInputStream {
     @Override
     public int readTail(byte[] buffer, int offset, int length) throws IOException {
       return rangeDelegate.readTail(buffer, offset, length);
+    }
+
+    @Override
+    public void readVectored(List<FileRange> ranges, IntFunction<ByteBuffer> allocate)
+        throws IOException {
+      rangeDelegate.readVectored(ranges, allocate);
     }
   }
 }

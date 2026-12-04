@@ -43,8 +43,8 @@ import org.slf4j.LoggerFactory;
 /**
  * A FileIO that preserves canonical Iceberg locations while accessing translated storage URIs.
  *
- * <p>Rules use deterministic longest-prefix matching. Translation is syntactic and does not issue
- * storage or catalog requests.
+ * <p>Rule prefixes must not overlap, so each location matches at most one rule. Translation is
+ * syntactic and does not issue storage or catalog requests.
  */
 public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigurable {
   private static final Logger LOG = LoggerFactory.getLogger(CanonicalUriFileIO.class);
@@ -105,7 +105,7 @@ public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigura
   @Override
   public Iterable<FileInfo> listPrefix(String prefix) {
     metrics.listPrefix();
-    MappingResult mappedPrefix = translate(prefix, false, "list-prefix");
+    MappingResult mappedPrefix = translatePrefix(prefix, false, "list-prefix");
     Iterable<FileInfo> physicalFiles = invoke(() -> delegate().listPrefix(mappedPrefix.location()));
     return () -> new CanonicalFileInfoIterator(physicalFiles.iterator(), mappedPrefix.rule());
   }
@@ -113,7 +113,7 @@ public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigura
   @Override
   public void deletePrefix(String prefix) {
     metrics.deletePrefix();
-    MappingResult mapped = translate(prefix, true, "delete-prefix");
+    MappingResult mapped = translatePrefix(prefix, true, "delete-prefix");
     invokeVoid(() -> delegate().deletePrefix(mapped.location()));
   }
 
@@ -158,8 +158,8 @@ public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigura
 
   @Override
   public synchronized void close() {
-    closeDelegate();
     this.closed = true;
+    closeDelegate();
   }
 
   @Override
@@ -179,6 +179,16 @@ public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigura
   public void serializeConfWith(
       Function<Configuration, SerializableSupplier<Configuration>> confSerializer) {
     this.hadoopConf = confSerializer.apply(getConf());
+  }
+
+  private MappingResult translatePrefix(
+      String prefix, boolean rejectPhysicalAlias, String operation) {
+    ensureOpenAndInitialized();
+    if (config.enabled() && !prefix.endsWith("/")) {
+      throw new IllegalArgumentException("Prefix must end with '/': " + prefix);
+    }
+
+    return translate(prefix, rejectPhysicalAlias, operation);
   }
 
   private MappingResult translate(String location, boolean rejectPhysicalAlias, String operation) {
@@ -230,6 +240,7 @@ public final class CanonicalUriFileIO implements DelegateFileIO, HadoopConfigura
     DelegateFileIO current = delegate;
     if (current == null) {
       synchronized (this) {
+        ensureOpenAndInitialized();
         current = delegate;
         if (current == null) {
           FileIO loaded = CatalogUtil.loadFileIO(config.delegateImpl(), properties, getConf());

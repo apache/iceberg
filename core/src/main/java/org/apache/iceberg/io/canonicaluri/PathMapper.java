@@ -19,7 +19,6 @@
 package org.apache.iceberg.io.canonicaluri;
 
 import java.io.Serializable;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -33,17 +32,13 @@ final class PathMapper implements Serializable {
 
   private final boolean enabled;
   private final UnmatchedPolicy unmatchedPolicy;
-  private final List<MappingRule> canonicalRules;
-  private final List<MappingRule> physicalRules;
+  private final List<MappingRule> rules;
 
   PathMapper(boolean enabled, UnmatchedPolicy unmatchedPolicy, List<MappingRule> rules) {
     this.enabled = enabled;
     this.unmatchedPolicy = unmatchedPolicy;
     validateRules(rules);
-    this.canonicalRules = Lists.newArrayList(rules);
-    this.canonicalRules.sort(Comparator.comparingInt(MappingRule::canonicalSpecificity).reversed());
-    this.physicalRules = Lists.newArrayList(rules);
-    this.physicalRules.sort(Comparator.comparingInt(MappingRule::physicalSpecificity).reversed());
+    this.rules = Lists.newArrayList(rules);
   }
 
   MappingResult toPhysical(String location, boolean rejectPhysicalAlias) {
@@ -52,7 +47,7 @@ final class PathMapper implements Serializable {
     }
 
     ParsedLocation parsed = ParsedLocation.parse(location, "canonical location");
-    for (MappingRule rule : canonicalRules) {
+    for (MappingRule rule : rules) {
       String mapped = rule.mapToPhysical(parsed);
       if (mapped != null) {
         return MappingResult.mapped(mapped, rule);
@@ -60,7 +55,7 @@ final class PathMapper implements Serializable {
     }
 
     if (rejectPhysicalAlias) {
-      for (MappingRule rule : physicalRules) {
+      for (MappingRule rule : rules) {
         if (rule.matchesPhysical(parsed)) {
           throw new IllegalArgumentException(
               "Invalid canonical location: physical alias is not allowed in strict mode");
@@ -82,7 +77,7 @@ final class PathMapper implements Serializable {
     }
 
     ParsedLocation parsed = ParsedLocation.parse(location, "physical location");
-    for (MappingRule rule : physicalRules) {
+    for (MappingRule rule : rules) {
       String mapped = rule.mapToCanonical(parsed);
       if (mapped != null) {
         return MappingResult.mapped(mapped, rule);
@@ -98,7 +93,7 @@ final class PathMapper implements Serializable {
   }
 
   int ruleCount() {
-    return canonicalRules.size();
+    return rules.size();
   }
 
   private static void validateRules(List<MappingRule> rules) {
@@ -118,6 +113,14 @@ final class PathMapper implements Serializable {
 
     for (int left = 0; left < rules.size(); left += 1) {
       for (int right = left + 1; right < rules.size(); right += 1) {
+        if (rules.get(left).canonicalOverlaps(rules.get(right))) {
+          throw new IllegalArgumentException(
+              "Invalid path alias rules: canonical prefixes overlap for rules "
+                  + rules.get(left).id()
+                  + " and "
+                  + rules.get(right).id());
+        }
+
         if (rules.get(left).physicalOverlaps(rules.get(right))) {
           throw new IllegalArgumentException(
               "Invalid path alias rules: physical prefixes overlap for rules "

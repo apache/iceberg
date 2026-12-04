@@ -41,13 +41,13 @@ public final class PathAliasProperties {
   /** Default value for {@link #UNMATCHED}. */
   public static final String UNMATCHED_DEFAULT = "passthrough";
 
-  /** Write mapping policy. */
+  /** Only {@code strict} is accepted for now. */
   public static final String WRITE_MODE = "pathalias.write-mode";
 
   /** Default value for {@link #WRITE_MODE}. */
   public static final String WRITE_MODE_DEFAULT = "strict";
 
-  /** Enables storage-specific read failover when supported. */
+  /** Only {@code false} is accepted for now. */
   public static final String READ_FAILOVER = "pathalias.read-failover";
 
   /** Default value for {@link #READ_FAILOVER}. */

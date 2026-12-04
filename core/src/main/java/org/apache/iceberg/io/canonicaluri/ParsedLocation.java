@@ -28,12 +28,15 @@ final class ParsedLocation implements Serializable {
   private final String original;
   private final String scheme;
   private final String authority;
+  private final boolean emptyAuthority;
   private final String rawPath;
 
-  private ParsedLocation(String original, String scheme, String authority, String rawPath) {
+  private ParsedLocation(
+      String original, String scheme, String authority, boolean emptyAuthority, String rawPath) {
     this.original = original;
     this.scheme = scheme;
     this.authority = authority;
+    this.emptyAuthority = emptyAuthority;
     this.rawPath = rawPath;
   }
 
@@ -50,8 +53,10 @@ final class ParsedLocation implements Serializable {
     String path = uri.getRawPath() == null ? "" : uri.getRawPath();
     String decodedPath = uri.getPath() == null ? "" : uri.getPath();
     validatePath(decodedPath, description);
+    boolean emptyAuthority =
+        rawAuthority == null && uri.getRawSchemeSpecificPart().startsWith("//");
 
-    return new ParsedLocation(location, normalizedScheme, rawAuthority, path);
+    return new ParsedLocation(location, normalizedScheme, rawAuthority, emptyAuthority, path);
   }
 
   private static URI toUri(String location, String description) {
@@ -126,11 +131,12 @@ final class ParsedLocation implements Serializable {
   }
 
   String withRawPath(String newRawPath) {
-    if (authority == null) {
-      return scheme + ":" + newRawPath;
+    if (authority != null) {
+      return scheme + "://" + authority + newRawPath;
     }
 
-    return scheme + "://" + authority + newRawPath;
+    String path = newRawPath.isEmpty() ? "/" : newRawPath;
+    return emptyAuthority ? scheme + "://" + path : scheme + ":" + path;
   }
 
   boolean hasSameEndpoint(ParsedLocation other) {
