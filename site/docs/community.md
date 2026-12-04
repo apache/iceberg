@@ -137,6 +137,16 @@ related to contributing to or using Iceberg can be posted to the `#jobs` channel
 
 For questions regarding any of the guidelines above, please contact a PMC member.
 
+### Technical Blog Posts
+
+Technical blog posts should stay technical and should not endorse a specific project, product, or company.
+Before proposing a post, consider:
+
+* Could this be used as an advertisement for a project?
+* Is this only interesting to users and developers of Iceberg?
+
+Posts that read as marketing for a product or company are not a fit for the Iceberg blog.
+
 ## The Path from Contributor to Committer
 
 Many contributors have questions about how to become a committer. This section outlines what committers do and how they are invited.
