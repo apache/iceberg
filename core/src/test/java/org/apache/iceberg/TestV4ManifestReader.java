@@ -916,6 +916,7 @@ class TestV4ManifestReader {
         writeManifest(
             format, UNPARTITIONED_TYPE, ImmutableList.of(withoutFirstRowId, withFirstRowId));
     when(manifest.firstRowId()).thenReturn(10_000L);
+    when(manifest.snapshotTimestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.uncommitted(manifest, IO, TABLE_SCHEMA, ID_PARTITIONING_SPECS)

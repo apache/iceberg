@@ -170,6 +170,7 @@ class TestFilePlanner {
   void rootWithExistingLeafManifest(FileFormat format) throws IOException {
     ManifestFile leaf =
         writeManifest(format, EMPTY_PARTITION, ImmutableList.of(unpartitionedDataFile(FILE_A)));
+    long storedTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
     Tracking existing =
         new TrackingStruct(
             EntryStatus.EXISTING,
@@ -180,7 +181,7 @@ class TestFilePlanner {
             null, // firstRowId
             null, // deletedPositions
             null, // replacedPositions
-            SNAPSHOT_TIMESTAMP_MICROS);
+            storedTimestampMicros);
     ManifestFile root =
         writeManifest(
             format,
@@ -190,7 +191,9 @@ class TestFilePlanner {
 
     List<FileScanTask> tasks = plan(root, UNPARTITIONED_SPECS);
 
-    assertThat(Iterables.getOnlyElement(tasks).file().location()).isEqualTo(FILE_A);
+    DataFile file = Iterables.getOnlyElement(tasks).file();
+    assertThat(file.location()).isEqualTo(FILE_A);
+    assertThat(file.lastUpdatedTimestampMicros()).isEqualTo(storedTimestampMicros);
   }
 
   @ParameterizedTest
