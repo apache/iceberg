@@ -34,10 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
-import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Predicate;
@@ -60,7 +58,6 @@ class ManifestListProducer implements ProducerActions {
 
   private final String tableName;
   private final TableOperations ops;
-  private final FileIO io;
   private final Map<Integer, PartitionSpec> specsById;
   private final long snapshotId;
   private final int formatVersion;
@@ -102,8 +99,7 @@ class ManifestListProducer implements ProducerActions {
   ManifestListProducer(String tableName, TableOperations ops, long snapshotId, int formatVersion) {
     this.tableName = tableName;
     this.ops = ops;
-    this.io = ops.io();
-    this.deleteFunc = io::deleteFile;
+    this.deleteFunc = ops.io()::deleteFile;
     this.specsById = ops.current().specsById();
     this.snapshotId = snapshotId;
     this.formatVersion = formatVersion;
@@ -365,7 +361,7 @@ class ManifestListProducer implements ProducerActions {
   }
 
   private ManifestFile copyManifest(ManifestFile manifest) {
-    InputFile toCopy = io.newInputFile(manifest);
+    InputFile toCopy = ops.io().newInputFile(manifest);
     EncryptedOutputFile newManifestFile = writeManager.newManifestOutputFile();
     return ManifestFiles.copyAppendManifest(
         formatVersion,
@@ -390,7 +386,7 @@ class ManifestListProducer implements ProducerActions {
     List<ManifestFile> filtered =
         filterManager.filterManifests(
             SnapshotUtil.schemaFor(base, targetBranch),
-            snapshot != null ? snapshot.dataManifests(io) : null);
+            snapshot != null ? snapshot.dataManifests(ops.io()) : null);
 
     Set<DataFile> deletedFiles = filterManager.deletedFiles(filtered);
     Set<String> deletedLocations =
@@ -421,7 +417,7 @@ class ManifestListProducer implements ProducerActions {
     List<ManifestFile> filteredDeletes =
         deleteFilterManager.filterManifests(
             SnapshotUtil.schemaFor(base, targetBranch),
-            snapshot != null ? snapshot.deleteManifests(io) : null);
+            snapshot != null ? snapshot.deleteManifests(ops.io()) : null);
 
     Set<DeleteFile> deletedDeletes = deleteFilterManager.deletedFiles(filteredDeletes);
     this.deletedDeleteFiles = ImmutableList.copyOf(deletedDeletes);
@@ -577,8 +573,6 @@ class ManifestListProducer implements ProducerActions {
       }
     }
 
-    FileIO fileIO = EncryptingFileIO.combine(io, ops.encryption());
-
     String dvOutputLocation =
         ops.locationProvider()
             .newDataLocation(
@@ -589,17 +583,17 @@ class ManifestListProducer implements ProducerActions {
     return DVUtil.mergeAndWriteDVsIfRequired(
         dvsByReferencedFile,
         dvOutputLocation,
-        fileIO,
+        ops.io(),
         specsById,
         ThreadPools.getDeleteWorkerPool());
   }
 
   private ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-    return ManifestFiles.read(manifest, io, specsById);
+    return ManifestFiles.read(manifest, ops.io(), specsById);
   }
 
   private ManifestReader<DeleteFile> newDeleteManifestReader(ManifestFile manifest) {
-    return ManifestFiles.readDeleteManifest(manifest, io, specsById);
+    return ManifestFiles.readDeleteManifest(manifest, ops.io(), specsById);
   }
 
   private class DataFileFilterManager extends ManifestFilterManager<DataFile> {
@@ -666,7 +660,7 @@ class ManifestListProducer implements ProducerActions {
     @Override
     protected ManifestReader<DataFile> newManifestReader(
         ManifestFile manifest, boolean isCommitted) {
-      return ManifestFiles.read(manifest, io, specsById, isCommitted);
+      return ManifestFiles.read(manifest, ops.io(), specsById, isCommitted);
     }
   }
 
