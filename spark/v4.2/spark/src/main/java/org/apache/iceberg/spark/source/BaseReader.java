@@ -138,8 +138,8 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   /**
    * Wall time in nanoseconds spent in {@link #next()} for this task.
    *
-   * <p>Readers that do not time each call report an estimate: opening each file is always timed,
-   * and the rest is scaled up from a random sample of calls.
+   * <p>Readers that do not time each call report an estimate: opening each file and reading its
+   * first row are always timed, and the rest is scaled up from a random sample of calls.
    */
   protected long scanDurationNanos() {
     return scanDurationNanos;
@@ -159,7 +159,8 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
     boolean timeEachCall = timeEachCall();
     boolean timeCall = timeEachCall || --callsUntilSample == 0;
     long startNanos = timeCall ? System.nanoTime() : 0L;
-    long openNanos = 0L;
+    boolean opened = false;
+    long openStartNanos = 0L;
 
     try {
       while (true) {
@@ -169,9 +170,12 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         } else if (tasks.hasNext()) {
           this.currentIterator.close();
           this.currentTask = tasks.next();
-          long openStartNanos = System.nanoTime();
+          if (!opened) {
+            opened = true;
+            openStartNanos = System.nanoTime();
+          }
+
           this.currentIterator = open(currentTask);
-          openNanos += System.nanoTime() - openStartNanos;
         } else {
           this.currentIterator.close();
           return false;
@@ -187,9 +191,13 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       }
       throw e;
     } finally {
-      this.scanDurationNanos += openNanos;
+      long endNanos = timeCall || opened ? System.nanoTime() : 0L;
+      if (opened) {
+        this.scanDurationNanos += endNanos - openStartNanos;
+      }
+
       if (timeCall) {
-        long callNanos = System.nanoTime() - startNanos - openNanos;
+        long callNanos = (opened ? openStartNanos : endNanos) - startNanos;
         if (timeEachCall) {
           this.scanDurationNanos += callNanos;
         } else {
