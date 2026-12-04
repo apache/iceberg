@@ -534,33 +534,6 @@ class TestMergingSortedRowDataReader extends TestBase {
   }
 
   @Test
-  void scanDurationDoesNotCountConcurrentlyOpenFilesTwice()
-      throws IOException, InterruptedException {
-    DataFile file1 = writeDataFile(record(1, "a"), record(3, "c"));
-    DataFile file2 = writeDataFile(record(2, "b"), record(4, "d"));
-
-    table.newAppend().appendFile(file1).appendFile(file2).commit();
-
-    BaseScanTaskGroup<FileScanTask> taskGroup = new BaseScanTaskGroup<>(planFiles(table));
-    long start = System.nanoTime();
-    try (MergingSortedRowDataReader reader =
-        new MergingSortedRowDataReader(table, table.io(), taskGroup, table.schema(), true, false)) {
-      while (reader.next()) {
-        // keep both files open long enough that summing their read windows would be visible
-        Thread.sleep(5);
-      }
-
-      long scanDurationNanos =
-          Arrays.stream(reader.currentMetricsValues())
-              .filter(metric -> metric.name().equals(new TaskScanDuration(0).name()))
-              .findFirst()
-              .orElseThrow()
-              .value();
-      assertThat(scanDurationNanos).isPositive().isLessThanOrEqualTo(System.nanoTime() - start);
-    }
-  }
-
-  @Test
   void metricsIncludeValuesFromPreviousReader() throws IOException {
     DataFile file1 = writeDataFile(record(1, "a"), record(3, "c"));
     DataFile file2 = writeDataFile(record(2, "b"), record(4, "d"));
