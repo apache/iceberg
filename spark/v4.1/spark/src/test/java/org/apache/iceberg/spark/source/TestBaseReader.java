@@ -325,6 +325,20 @@ public class TestBaseReader {
   }
 
   @Test
+  void scanDurationCountsFirstRowOfEachFileOnce() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(2, 1);
+    PausingRowReader reader = new PausingRowReader(table, tasks, 0L, PAUSE_NANOS);
+
+    long start = System.nanoTime();
+    while (reader.next()) {
+      // drain
+    }
+    long elapsedNanos = System.nanoTime() - start;
+
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos);
+  }
+
+  @Test
   void scanDurationEstimatesTimeSpentReadingRows() throws IOException {
     List<FileScanTask> tasks = createFileScanTasks(1, 2000);
     PausingRowReader reader = new PausingRowReader(table, tasks, 0L, ROW_PAUSE_NANOS);
