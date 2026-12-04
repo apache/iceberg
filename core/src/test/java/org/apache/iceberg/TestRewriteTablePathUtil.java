@@ -42,6 +42,7 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
@@ -569,21 +570,18 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   void rewriteDataManifestWithoutStartSequenceNumberSkipsStartSnapshots() throws IOException {
-    assumeThat(formatVersion)
-        .as("Uncommitted v1 manifests have no sequence number for entries to inherit")
-        .isGreaterThanOrEqualTo(2);
-
+    table.newFastAppend().appendFile(FILE_A).commit();
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.rewriteManifests().clusterBy(file -> "all").commit();
     ManifestFile manifest =
-        writeManifest(
-            2L,
-            manifestEntry(ManifestEntry.Status.EXISTING, 1L, FILE_A),
-            manifestEntry(ManifestEntry.Status.EXISTING, 2L, FILE_B));
+        Iterables.getOnlyElement(table.currentSnapshot().dataManifests(table.io()));
 
     RewriteTablePathUtil.RewriteResult<DataFile> result =
         RewriteTablePathUtil.rewriteDataManifest(
             manifest,
             0L,
-            Set.of(1L),
+            Set.of(startSnapshotId),
             Files.localOutput(temp.resolve("rewritten.avro").toFile()),
             table.io(),
             formatVersion,

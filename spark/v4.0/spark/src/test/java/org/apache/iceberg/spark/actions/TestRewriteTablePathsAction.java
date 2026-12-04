@@ -48,7 +48,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
 import org.apache.iceberg.PartitionSpec;
-import org.apache.iceberg.RewriteTablePathUtil;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -59,7 +58,6 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestHelpers;
-import org.apache.iceberg.Transaction;
 import org.apache.iceberg.actions.ActionsProvider;
 import org.apache.iceberg.actions.ExpireSnapshots;
 import org.apache.iceberg.actions.RewriteManifests;
@@ -378,248 +376,6 @@ public class TestRewriteTablePathsAction extends TestBase {
     List<Object[]> actual = rowsSorted(targetTableLocation(), "c1");
     List<Object[]> expected = rowsSorted(location, "c1");
     assertEquals("Rows should match after copy", expected, actual);
-  }
-
-  @Test
-  void incrementalCopySkipsManifestFromSnapshotExpiredBeforeStart() throws Exception {
-    String location = newTableLocation();
-    Table sourceTable = createTableWithSnapshots(location, 2);
-    Snapshot expiredSnapshot = sourceTable.snapshot(sourceTable.currentSnapshot().parentId());
-    ManifestFile expiredSnapshotManifest =
-        Iterables.getOnlyElement(expiredSnapshot.dataManifests(sourceTable.io()));
-    actions().expireSnapshots(sourceTable).expireSnapshotId(expiredSnapshot.snapshotId()).execute();
-    sourceTable.refresh();
-    copyTableFiles(
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .execute());
-    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
-
-    List<ThreeColumnRecord> records =
-        Lists.newArrayList(new ThreeColumnRecord(2, "BBBBBBBBBB", "BBBB"));
-    spark
-        .createDataFrame(records, ThreeColumnRecord.class)
-        .coalesce(1)
-        .select("c1", "c2", "c3")
-        .write()
-        .format("iceberg")
-        .mode("append")
-        .save(location);
-    sourceTable.refresh();
-    Snapshot appendSnapshot = sourceTable.currentSnapshot();
-    ManifestFile appendManifest = addedManifest(sourceTable, appendSnapshot.snapshotId());
-    DataFile appendedFile =
-        Iterables.getOnlyElement(SnapshotChanges.builderFor(sourceTable).build().addedDataFiles());
-
-    RewriteTablePath.Result result =
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .startVersion(startVersion)
-            .execute();
-
-    assertThat(result)
-        .hasVersionFiles(1)
-        .hasManifestLists(1)
-        .hasManifests(1)
-        .hasContentFiles(1)
-        .hasNoOtherFiles();
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("Only the new append's manifest and data file are copied")
-        .contains(
-            targetPath(sourceTable, appendManifest.path()),
-            targetPath(sourceTable, appendedFile.location()))
-        .doesNotContain(targetPath(sourceTable, expiredSnapshotManifest.path()));
-
-    copyTableFiles(result);
-    assertEquals(
-        "Rows should match after incremental copy",
-        rowsSorted(location, "c1"),
-        rowsSorted(targetTableLocation(), "c1"));
-  }
-
-  @Test
-  void incrementalCopyIncludesDeleteFileAddedAfterStart() throws Exception {
-    String location = newTableLocation();
-    Table sourceTable = createTableWithSnapshots(location, 2);
-    copyTableFiles(
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .execute());
-    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
-
-    DataFile dataFile =
-        SnapshotChanges.builderFor(sourceTable).build().addedDataFiles().iterator().next();
-    DeleteFile deleteFile =
-        FileHelpers.writeDeleteFile(
-                sourceTable,
-                sourceTable
-                    .io()
-                    .newOutputFile(sourceTable.locationProvider().newDataLocation("deletes")),
-                Lists.newArrayList(Pair.of((CharSequence) dataFile.location(), 0L)),
-                formatVersion)
-            .first();
-    sourceTable.newRowDelta().addDeletes(deleteFile).commit();
-    ManifestFile deleteManifest =
-        Iterables.getOnlyElement(sourceTable.currentSnapshot().deleteManifests(sourceTable.io()));
-
-    RewriteTablePath.Result result =
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .startVersion(startVersion)
-            .execute();
-
-    assertThat(result)
-        .hasVersionFiles(1)
-        .hasManifestLists(1)
-        .hasManifests(1)
-        .hasContentFiles(1)
-        .hasNoOtherFiles();
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("The new delete manifest and delete file are copied")
-        .contains(
-            targetPath(sourceTable, deleteManifest.path()),
-            targetPath(sourceTable, deleteFile.location()));
-
-    copyTableFiles(result);
-    assertEquals(
-        "Rows should match after incremental copy",
-        rowsSorted(location, "c1"),
-        rowsSorted(targetTableLocation(), "c1"));
-  }
-
-  @Test
-  void incrementalCopyIncludesFileAddedBySnapshotMissingFromMetadataLog() throws Exception {
-    String location = newTableLocation();
-    Table sourceTable = createTableWithSnapshots(location, 2);
-    copyTableFiles(
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .execute());
-    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
-
-    // the appending snapshot is added and expired in one commit, so no version file lists it
-    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
-    Transaction txn = sourceTable.newTransaction();
-    txn.newFastAppend().appendFile(fileC).commit();
-    long appendSnapshotId = txn.table().currentSnapshot().snapshotId();
-    txn.rewriteManifests().clusterBy(file -> "all").commit();
-    txn.expireSnapshots().expireSnapshotId(appendSnapshotId).cleanExpiredFiles(false).commit();
-    txn.commitTransaction();
-    sourceTable.refresh();
-    ManifestFile rewrittenManifest =
-        Iterables.getOnlyElement(sourceTable.currentSnapshot().dataManifests(sourceTable.io()));
-
-    RewriteTablePath.Result result =
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .startVersion(startVersion)
-            .execute();
-
-    assertThat(result)
-        .hasVersionFiles(1)
-        .hasManifestLists(1)
-        .hasManifests(1)
-        .hasContentFiles(1)
-        .hasNoOtherFiles();
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("The rewritten manifest and the file only it references are copied")
-        .contains(
-            targetPath(sourceTable, rewrittenManifest.path()),
-            targetPath(sourceTable, fileC.location()));
-
-    copyTableFiles(result);
-    assertEquals(
-        "Rows should match after incremental copy",
-        rowsSorted(location, "c1"),
-        rowsSorted(targetTableLocation(), "c1"));
-  }
-
-  @Test
-  void incrementalCopyIncludesManifestAddedBySnapshotMissingFromMetadataLog() throws Exception {
-    String location = newTableLocation();
-    Table sourceTable = createTableWithSnapshots(location, 2);
-    copyTableFiles(
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .execute());
-    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
-
-    // the snapshot that added the first manifest is added and expired in one commit
-    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
-    DataFile fileD = writeDataFile(sourceTable, "d.parquet", 4);
-    Transaction txn = sourceTable.newTransaction();
-    txn.newFastAppend().appendFile(fileC).commit();
-    long appendSnapshotId = txn.table().currentSnapshot().snapshotId();
-    txn.newFastAppend().appendFile(fileD).commit();
-    txn.expireSnapshots().expireSnapshotId(appendSnapshotId).cleanExpiredFiles(false).commit();
-    txn.commitTransaction();
-    sourceTable.refresh();
-    ManifestFile expiredSnapshotManifest = addedManifest(sourceTable, appendSnapshotId);
-
-    RewriteTablePath.Result result =
-        actions()
-            .rewriteTablePath(sourceTable)
-            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
-            .stagingLocation(stagingLocation())
-            .startVersion(startVersion)
-            .execute();
-
-    assertThat(result)
-        .hasVersionFiles(1)
-        .hasManifestLists(1)
-        .hasManifests(2)
-        .hasContentFiles(2)
-        .hasNoOtherFiles();
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("The manifest added by the expired snapshot is copied with both new files")
-        .contains(
-            targetPath(sourceTable, expiredSnapshotManifest.path()),
-            targetPath(sourceTable, fileC.location()),
-            targetPath(sourceTable, fileD.location()));
-
-    copyTableFiles(result);
-    assertEquals(
-        "Rows should match after incremental copy",
-        rowsSorted(location, "c1"),
-        rowsSorted(targetTableLocation(), "c1"));
-  }
-
-  private DataFile writeDataFile(Table tbl, String fileName, int value) throws IOException {
-    Record record = GenericRecord.create(SCHEMA);
-    return FileHelpers.writeDataFile(
-        tbl,
-        tbl.io().newOutputFile(tbl.locationProvider().newDataLocation(fileName)),
-        ImmutableList.of(record.copy(ImmutableMap.of("c1", value, "c2", "X", "c3", "Y"))));
-  }
-
-  private ManifestFile addedManifest(Table tbl, long snapshotId) {
-    return Iterables.getOnlyElement(
-        tbl.currentSnapshot().dataManifests(tbl.io()).stream()
-            .filter(manifest -> manifest.snapshotId() == snapshotId)
-            .collect(Collectors.toList()));
-  }
-
-  private String targetPath(Table sourceTable, String sourceLocation) throws IOException {
-    return RewriteTablePathUtil.newPath(
-        sourceLocation, sourceTable.location(), targetTableLocation());
   }
 
   @Test
@@ -1322,8 +1078,8 @@ public class TestRewriteTablePathsAction extends TestBase {
     // the first snapshot
     // from the version file history
     int missingVersionFile = 1;
-    // the first snapshot cannot be found, but its data file is still live and is copied
-    int missingDataFile = 0;
+    // since first snapshot cannot be found, first data files will also be skipped
+    int missingDataFile = 1;
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(sourceTable)

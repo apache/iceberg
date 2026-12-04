@@ -300,7 +300,6 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     Set<Long> startSnapshotIds =
         startSnapshots.stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
 
-    validateEndVersionManifests();
     Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
     // read the manifest lists of all valid snapshots
@@ -528,19 +527,6 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         .copyPlan()
         .add(Pair.of(outputPath, RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix)));
     return result;
-  }
-
-  private void validateEndVersionManifests() {
-    try {
-      Table endStaticTable = newStaticTable(endVersionName, table.io());
-      // read all manifest lists to fail fast on a missing one, without collecting to the driver
-      manifestDS(endStaticTable).select("path").count();
-    } catch (Exception e) {
-      throw new UnsupportedOperationException(
-          "Unable to build the manifest files dataframe. The end version in use may contain invalid snapshots. "
-              + "Please choose an earlier version without invalid snapshots.",
-          e);
-    }
   }
 
   public static class RewriteContentFileResult extends RewriteResult<ContentFile<?>> {

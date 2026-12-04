@@ -399,15 +399,13 @@ public class RewriteTablePathUtil {
   /**
    * Rewrite a data manifest, replacing path references.
    *
-   * <p>The copy plan holds the live entries committed after the start version: entries whose file
-   * sequence number is greater than {@code startSequenceNumber}, or, when sequence numbers are not
-   * available, entries added by a snapshot that is not in {@code startSnapshotIds}. Pass 0 and an
-   * empty set to include every live entry.
+   * <p>The copy plan holds the live entries committed after the start version. When the start
+   * version has no sequence numbers, it can also hold entries that are already in the target. Pass
+   * 0 and an empty set to include every live entry.
    *
    * @param manifestFile source manifest file to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
-   * @param startSnapshotIds ids of the snapshots in the start version, whose entries are excluded
-   *     from the copy plan when sequence numbers are not available
+   * @param startSnapshotIds ids of the snapshots in the start version, not the snapshots to copy
    * @param outputFile output file to rewrite manifest file to
    * @param io file io
    * @param format format of the manifest file
@@ -528,15 +526,13 @@ public class RewriteTablePathUtil {
    * {@code rewrittenDeleteFileSizes} and recorded in the manifest so that {@code
    * file_size_in_bytes} stays consistent with the rewritten file on disk.
    *
-   * <p>The copy plan holds the live entries committed after the start version: entries whose file
-   * sequence number is greater than {@code startSequenceNumber}, or, when sequence numbers are not
-   * available, entries added by a snapshot that is not in {@code startSnapshotIds}. Pass 0 and an
-   * empty set to include every live entry.
+   * <p>The copy plan holds the live entries committed after the start version. When the start
+   * version has no sequence numbers, it can also hold entries that are already in the target. Pass
+   * 0 and an empty set to include every live entry.
    *
    * @param manifestFile source delete manifest to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
-   * @param startSnapshotIds ids of the snapshots in the start version, whose entries are excluded
-   *     from the copy plan when sequence numbers are not available
+   * @param startSnapshotIds ids of the snapshots in the start version, not the snapshots to copy
    * @param outputFile output file to rewrite manifest file to
    * @param io file io
    * @param format format of the manifest file

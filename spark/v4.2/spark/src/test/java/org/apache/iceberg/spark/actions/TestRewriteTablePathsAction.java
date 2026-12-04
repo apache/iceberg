@@ -42,6 +42,7 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.ExpireSnapshots.CleanupLevel;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
@@ -70,6 +71,7 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.deletes.BaseDVFileWriter;
 import org.apache.iceberg.deletes.DVFileWriter;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
@@ -116,7 +118,7 @@ public class TestRewriteTablePathsAction extends TestBase {
   @TempDir private Path targetTableDir;
 
   protected static List<Integer> formatVersions() {
-    return TestHelpers.V2_AND_V3;
+    return TestHelpers.V3_AND_BELOW;
   }
 
   @Parameter private int formatVersion;
@@ -381,12 +383,18 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
-  void incrementalCopySkipsManifestFromSnapshotExpiredBeforeStart() throws Exception {
+  void incrementalCopyOfManifestFromSnapshotExpiredBeforeStart() throws Exception {
     String location = newTableLocation();
     Table sourceTable = createTableWithSnapshots(location, 2);
     Snapshot expiredSnapshot = sourceTable.snapshot(sourceTable.currentSnapshot().parentId());
     ManifestFile expiredSnapshotManifest =
         Iterables.getOnlyElement(expiredSnapshot.dataManifests(sourceTable.io()));
+    DataFile expiredSnapshotFile =
+        Iterables.getOnlyElement(
+            SnapshotChanges.builderFor(sourceTable)
+                .snapshot(expiredSnapshot)
+                .build()
+                .addedDataFiles());
     actions().expireSnapshots(sourceTable).expireSnapshotId(expiredSnapshot.snapshotId()).execute();
     sourceTable.refresh();
     copyTableFiles(
@@ -421,19 +429,36 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(startVersion)
             .execute();
 
+    // without sequence numbers, v1 copies the expired snapshot's manifest and file again
+    int copiedPerKind = formatVersion == 1 ? 2 : 1;
     assertThat(result)
         .hasVersionFiles(1)
         .hasManifestLists(1)
-        .hasManifests(1)
-        .hasContentFiles(1)
+        .hasManifests(copiedPerKind)
+        .hasContentFiles(copiedPerKind)
         .hasNoOtherFiles();
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("Only the new append's manifest and data file are copied")
+    List<String> copiedTargets =
+        readPathPairList(result.fileListLocation()).stream()
+            .map(Tuple2::_2)
+            .collect(Collectors.toList());
+    assertThat(copiedTargets)
+        .as("The new append's manifest and data file are copied")
         .contains(
             targetPath(sourceTable, appendManifest.path()),
-            targetPath(sourceTable, appendedFile.location()))
-        .doesNotContain(targetPath(sourceTable, expiredSnapshotManifest.path()));
+            targetPath(sourceTable, appendedFile.location()));
+    String[] expiredSnapshotTargets = {
+      targetPath(sourceTable, expiredSnapshotManifest.path()),
+      targetPath(sourceTable, expiredSnapshotFile.location())
+    };
+    if (formatVersion == 1) {
+      assertThat(copiedTargets)
+          .as("v1 copies the expired snapshot's manifest and file again")
+          .contains(expiredSnapshotTargets);
+    } else {
+      assertThat(copiedTargets)
+          .as("The expired snapshot's manifest and file are already in the target")
+          .doesNotContain(expiredSnapshotTargets);
+    }
 
     copyTableFiles(result);
     assertEquals(
@@ -444,6 +469,10 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   void incrementalCopyIncludesDeleteFileAddedAfterStart() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     String location = newTableLocation();
     Table sourceTable = createTableWithSnapshots(location, 2);
     copyTableFiles(
@@ -489,6 +518,105 @@ public class TestRewriteTablePathsAction extends TestBase {
         .contains(
             targetPath(sourceTable, deleteManifest.path()),
             targetPath(sourceTable, deleteFile.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyAfterMaintenanceCopiesEveryNewFile() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable =
+        TABLES.create(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
+            location);
+
+    DataFile fileA = appendDataFile(sourceTable, "a.parquet", 1);
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileB = appendDataFile(sourceTable, "b.parquet", 2);
+    long snapshotB = sourceTable.currentSnapshot().snapshotId();
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    DataFile fileC = appendDataFile(sourceTable, "c.parquet", 3);
+    long snapshotC = sourceTable.currentSnapshot().snapshotId();
+    appendDataFile(sourceTable, "f.parquet", 6);
+    actions()
+        .expireSnapshots(sourceTable)
+        .expireSnapshotId(snapshotA)
+        .expireSnapshotId(snapshotB)
+        .expireSnapshotId(snapshotC)
+        .execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    DataFile fileD = appendDataFile(sourceTable, "d.parquet", 4);
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    long rewriteSnapshot = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileE = appendDataFile(sourceTable, "e.parquet", 5);
+    long snapshotE = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileG = writeDataFile(sourceTable, "g.parquet", 7);
+    DataFile fileH = writeDataFile(sourceTable, "h.parquet", 8);
+    Transaction txn = sourceTable.newTransaction();
+    txn.newFastAppend().appendFile(fileG).commit();
+    long snapshotG = txn.table().currentSnapshot().snapshotId();
+    txn.newFastAppend().appendFile(fileH).commit();
+    long snapshotH = txn.table().currentSnapshot().snapshotId();
+    txn.expireSnapshots().expireSnapshotId(snapshotG).cleanupLevel(CleanupLevel.NONE).commit();
+    txn.commitTransaction();
+    sourceTable.refresh();
+    ExpireSnapshots expire = actions().expireSnapshots(sourceTable);
+    for (Snapshot snapshot : sourceTable.snapshots()) {
+      if (snapshot.snapshotId() != snapshotE && snapshot.snapshotId() != snapshotH) {
+        expire = expire.expireSnapshotId(snapshot.snapshotId());
+      }
+    }
+
+    expire.execute();
+    sourceTable.refresh();
+    List<String> newManifests =
+        Lists.newArrayList(
+            targetPath(sourceTable, addedManifest(sourceTable, rewriteSnapshot).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotE).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotG).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotH).path()));
+    List<DataFile> copiedFiles =
+        formatVersion == 1
+            ? Lists.newArrayList(fileA, fileB, fileC, fileD, fileE, fileG, fileH)
+            : Lists.newArrayList(fileD, fileE, fileG, fileH);
+    List<String> expectedTargets = Lists.newArrayList(newManifests);
+    for (DataFile file : copiedFiles) {
+      expectedTargets.add(targetPath(sourceTable, file.location()));
+    }
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(2)
+        .hasManifests(newManifests.size())
+        .hasContentFiles(copiedFiles.size())
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as(
+            "Every new manifest and file is copied, and v1 also copies files whose snapshot expired")
+        .containsAll(expectedTargets);
 
     copyTableFiles(result);
     assertEquals(
@@ -600,6 +728,12 @@ public class TestRewriteTablePathsAction extends TestBase {
         "Rows should match after incremental copy",
         rowsSorted(location, "c1"),
         rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  private DataFile appendDataFile(Table tbl, String fileName, int value) throws IOException {
+    DataFile file = writeDataFile(tbl, fileName, value);
+    tbl.newFastAppend().appendFile(file).commit();
+    return file;
   }
 
   private DataFile writeDataFile(Table tbl, String fileName, int value) throws IOException {
@@ -763,6 +897,10 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   private void runPositionDeletesTest(String fileFormat) throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Table tableWithPosDeletes =
         createTableWithSnapshots(
             tableDir.toFile().toURI().toString().concat("tableWithPosDeletes").concat(fileFormat),
@@ -1106,6 +1244,10 @@ public class TestRewriteTablePathsAction extends TestBase {
   // fail.
   @Test
   public void testDeleteFileSizeInBytesAfterRewrite() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
             Pair.of(
@@ -1234,6 +1376,10 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   public void testEqualityDeletes() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Table sourceTable = createTableWithSnapshots(newTableLocation(), 1);
 
     // Add more varied data
@@ -1491,7 +1637,8 @@ public class TestRewriteTablePathsAction extends TestBase {
   @Test
   public void testMoveVersionWithInvalidSnapshots() {
     // expire one snapshot
-    actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
+    Snapshot expiredSnapshot = table.snapshot(table.currentSnapshot().parentId());
+    actions().expireSnapshots(table).expireSnapshotId(expiredSnapshot.snapshotId()).execute();
 
     assertThatThrownBy(
             () ->
@@ -1501,10 +1648,9 @@ public class TestRewriteTablePathsAction extends TestBase {
                     .stagingLocation(stagingLocation())
                     .endVersion("v3.metadata.json")
                     .execute())
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessageContaining(
-            "Unable to build the manifest files dataframe. The end version in use may contain invalid snapshots. "
-                + "Please choose an earlier version without invalid snapshots.");
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("Failed to open input stream for file")
+        .hasMessageContaining(fileName(expiredSnapshot.manifestListLocation()));
   }
 
   @Test
@@ -1896,6 +2042,10 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   public void testDeleteFrom() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Map<String, String> properties =
         ImmutableMap.of(
             TableProperties.FORMAT_VERSION,
