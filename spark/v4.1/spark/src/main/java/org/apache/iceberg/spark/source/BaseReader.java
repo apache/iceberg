@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -67,6 +68,7 @@ import org.slf4j.LoggerFactory;
  */
 abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private static final Logger LOG = LoggerFactory.getLogger(BaseReader.class);
+  private static final int ROW_SAMPLE_INTERVAL = 64;
 
   private final Table table;
   private final EncryptingFileIO fileIO;
@@ -77,7 +79,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private final Iterator<TaskT> tasks;
   private final DeleteCounter counter;
   private final boolean cacheDeleteFilesOnExecutors;
-  private final ScanTimer scanTimer = new ScanTimer();
+  // nanos, not millis: a single split can be read in well under a millisecond
+  private long scanDurationNanos = 0L;
+  private int callsUntilSample = nextSampleGap();
 
   private Map<String, InputFile> lazyInputFiles;
   private CloseableIterator<T> currentIterator;
@@ -134,20 +138,19 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   }
 
   /**
-   * Wall time in nanoseconds spent reading this task.
+   * Wall time in nanoseconds spent in {@link #next()} for this task.
    *
-   * <p>Readers that time each call count only time spent in {@link #next()}. Other readers count
-   * from opening the first file until the reader is exhausted or closed, including time the caller
-   * spends between calls to {@link #next()}.
+   * <p>Readers that do not time each call report an estimate: opening each file is always timed,
+   * and the rest is scaled up from a random sample of calls.
    */
   protected long scanDurationNanos() {
-    return scanTimer.elapsedNanos();
+    return scanDurationNanos;
   }
 
   /**
-   * Whether each call to {@link #next()} is timed separately rather than the task as a whole.
+   * Whether every call to {@link #next()} is timed rather than a random sample of calls.
    *
-   * <p>Only readers that return many rows per call should time each call, as timing each row adds
+   * <p>Only readers that return many rows per call should time every call, as timing each row adds
    * measurable overhead.
    */
   protected boolean timeEachCall() {
@@ -155,10 +158,10 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   }
 
   public boolean next() throws IOException {
-    boolean timeCall = timeEachCall();
-    if (timeCall) {
-      scanTimer.start();
-    }
+    boolean timeEachCall = timeEachCall();
+    boolean timeCall = timeEachCall || --callsUntilSample == 0;
+    long startNanos = timeCall ? System.nanoTime() : 0L;
+    long openNanos = 0L;
 
     try {
       while (true) {
@@ -168,11 +171,11 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         } else if (tasks.hasNext()) {
           this.currentIterator.close();
           this.currentTask = tasks.next();
-          scanTimer.start();
+          long openStartNanos = System.nanoTime();
           this.currentIterator = open(currentTask);
+          openNanos += System.nanoTime() - openStartNanos;
         } else {
           this.currentIterator.close();
-          scanTimer.stop();
           return false;
         }
       }
@@ -186,10 +189,23 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       }
       throw e;
     } finally {
+      this.scanDurationNanos += openNanos;
       if (timeCall) {
-        scanTimer.stop();
+        long callNanos = System.nanoTime() - startNanos - openNanos;
+        if (timeEachCall) {
+          this.scanDurationNanos += callNanos;
+        } else {
+          this.scanDurationNanos += callNanos * ROW_SAMPLE_INTERVAL;
+          this.callsUntilSample = nextSampleGap();
+        }
       }
     }
+  }
+
+  // a random gap averaging ROW_SAMPLE_INTERVAL keeps samples from lining up with Parquet pages,
+  // whose first row is much more expensive to read than the rest
+  private static int nextSampleGap() {
+    return ThreadLocalRandom.current().nextInt(1, 2 * ROW_SAMPLE_INTERVAL);
   }
 
   public T get() {
@@ -202,7 +218,6 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
     // close the current iterator
     this.currentIterator.close();
-    scanTimer.stop();
 
     // exhaust the task iterator
     while (tasks.hasNext()) {
