@@ -27,8 +27,10 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.hadoop.conf.Configuration;
@@ -67,6 +69,49 @@ public class TestCachingCatalog extends HadoopTableTestBase {
   @AfterEach
   public void afterEach() {
     this.ticker = null;
+  }
+
+  @Test
+  public void testConcurrentMetadataLoadsAfterPartitionEvolution() throws Exception {
+    Catalog catalog = CachingCatalog.wrap(hadoopCatalog());
+    TableIdentifier tableIdent = TableIdentifier.of("db", "concurrent_metadata");
+    Table table = catalog.createTable(tableIdent, SCHEMA, SPEC);
+
+    TableIdentifier metadataIdent = TableIdentifier.parse(tableIdent + ".partitions");
+
+    Table initialMetadata = catalog.loadTable(metadataIdent);
+
+    table.updateSpec().addField("id").commit();
+
+    int readers = 8;
+    ExecutorService executor = Executors.newFixedThreadPool(readers);
+    CountDownLatch start = new CountDownLatch(1);
+
+    try {
+      List<Future<Table>> results = Lists.newArrayList();
+
+      for (int index = 0; index < readers; index++) {
+        results.add(
+            executor.submit(
+                () -> {
+                  start.await();
+                  return catalog.loadTable(metadataIdent);
+                }));
+      }
+
+      start.countDown();
+
+      for (Future<Table> result : results) {
+        Table refreshed = result.get(30, TimeUnit.SECONDS);
+        assertThat(refreshed).isNotSameAs(initialMetadata);
+        assertThat(refreshed.schema().asStruct().field("partition")).isNotNull();
+      }
+
+      Table cached = catalog.loadTable(metadataIdent);
+      assertThat(cached).isNotSameAs(initialMetadata);
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
