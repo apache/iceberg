@@ -126,6 +126,20 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
 
     createIcebergTable("id INT, c INT");
 
+    sql("INSERT INTO %s VALUES (99, 55)", tableName);
+
+    org.apache.iceberg.Table destination = validationCatalog.loadTable(tableIdent);
+
+    destination.refresh();
+
+    String metadataBefore =
+        ((org.apache.iceberg.HasTableOperations) destination)
+            .operations()
+            .current()
+            .metadataFileLocation();
+
+    long snapshotBefore = destination.currentSnapshot().snapshotId();
+
     assertThatThrownBy(
             () ->
                 sql(
@@ -133,7 +147,24 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                     catalogName, tableName, sourceTableName))
         .hasStackTraceContaining("column defaults");
 
-    assertThat(sql("SELECT * FROM %s", tableName)).isEmpty();
+    destination.refresh();
+
+    assertThat(
+            ((org.apache.iceberg.HasTableOperations) destination)
+                .operations()
+                .current()
+                .metadataFileLocation())
+        .as("Rejected import must not commit destination metadata")
+        .isEqualTo(metadataBefore);
+
+    assertThat(destination.currentSnapshot().snapshotId())
+        .as("Rejected import must not change the destination snapshot")
+        .isEqualTo(snapshotBefore);
+
+    assertEquals(
+        "Existing destination rows must remain unchanged",
+        ImmutableList.of(row(99, 55)),
+        sql("SELECT id, c FROM %s ORDER BY id", tableName));
 
     assertEquals(
         "Source data must remain unchanged",
