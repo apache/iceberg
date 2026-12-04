@@ -126,10 +126,12 @@ public class ArrowReader extends CloseableGroup {
   private final EncryptionManager encryption;
   private final int batchSize;
   private final boolean reuseContainers;
+  private final boolean caseSensitive;
 
   /**
    * Create a new instance of the reader. Data files without field IDs are read using the table's
-   * default name mapping, if one is set.
+   * default name mapping, if one is set. Residual filters are bound with the scan's case
+   * sensitivity.
    *
    * @param scan the table scan object.
    * @param batchSize the maximum number of rows per Arrow batch.
@@ -150,6 +152,7 @@ public class ArrowReader extends CloseableGroup {
     this.batchSize = batchSize;
     // start planning tasks in the background
     this.reuseContainers = reuseContainers;
+    this.caseSensitive = scan.isCaseSensitive();
   }
 
   /**
@@ -181,7 +184,7 @@ public class ArrowReader extends CloseableGroup {
   public CloseableIterator<ColumnarBatch> open(CloseableIterable<CombinedScanTask> tasks) {
     CloseableIterator<ColumnarBatch> itr =
         new VectorizedCombinedScanIterator(
-            tasks, schema, nameMapping, io, encryption, true, batchSize, reuseContainers);
+            tasks, schema, nameMapping, io, encryption, caseSensitive, batchSize, reuseContainers);
     addCloseable(itr);
     return itr;
   }

@@ -509,6 +509,18 @@ public class TestArrowReader {
   }
 
   @Test
+  void readBindsFilterWithScanCaseSensitivity() throws Exception {
+    tables = new HadoopTables();
+    Table table = tables.create(optionalStringSchema("a", "b"), tableLocation);
+    table.newAppend().appendFile(writeFileWithFieldIds(table.schema())).commit();
+
+    TableScan scan =
+        table.newScan().caseSensitive(false).filter(Expressions.equal("A", cellValue("a", 0)));
+
+    assertThat(readColumn(scan, 0)).isEqualTo(expectedColumn("a"));
+  }
+
+  @Test
   void constructorRejectsMalformedNameMapping() {
     tables = new HadoopTables();
     Table table = tables.create(optionalStringSchema("a"), tableLocation);
