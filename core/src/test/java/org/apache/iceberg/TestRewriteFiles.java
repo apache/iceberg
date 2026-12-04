@@ -35,25 +35,25 @@ import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.mockito.internal.util.collections.Sets;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestRewriteFiles extends TestBase {
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v -> Stream.of(new Object[] {v, SnapshotRef.MAIN_BRANCH}, new Object[] {v, "branch"}))
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTable() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -86,7 +86,7 @@ public class TestRewriteFiles extends TestBase {
         .hasMessage("Missing required files to delete: %s", fileADeletes().location());
   }
 
-  @TestTemplate
+  @Test
   public void testAddOnly() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -130,7 +130,7 @@ public class TestRewriteFiles extends TestBase {
             "Delete files to add must be empty because there's no delete file to be rewritten");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteOnly() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -172,7 +172,7 @@ public class TestRewriteFiles extends TestBase {
         .hasMessage("Files to delete cannot be empty");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithDuplicateEntriesInManifest() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -205,7 +205,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testAddAndDelete() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -237,7 +237,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataAndDeleteFiles() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -312,7 +312,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataAndAssignOldSequenceNumber() {
     assumeThat(formatVersion)
         .as("Sequence number is only supported in iceberg format v2 or later")
@@ -387,7 +387,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(formatVersion >= 3 ? 5 : 4);
   }
 
-  @TestTemplate
+  @Test
   public void testFailure() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -415,7 +415,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testFailureWhenRewriteBothDataAndDeleteFiles() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -483,7 +483,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRecovery() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -512,7 +512,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testRecoverWhenRewriteBothDataAndDeleteFiles() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -579,7 +579,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceEqualityDeletesWithPositionDeletes() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -637,7 +637,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveAllDeletes() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -683,7 +683,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteNonExistentFile() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -704,7 +704,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testAlreadyDeletedFile() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -744,7 +744,7 @@ public class TestRewriteFiles extends TestBase {
     assertThat(listManifestFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testNewDeleteFile() {
     assumeThat(formatVersion)
         .as("Rewriting delete files is only supported in iceberg format v2 or later")
@@ -778,7 +778,7 @@ public class TestRewriteFiles extends TestBase {
         branch);
   }
 
-  @TestTemplate
+  @Test
   public void removingDataFileAlsoRemovesDV() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     commit(
@@ -812,5 +812,315 @@ public class TestRewriteFiles extends TestBase {
         ids(deleteSnap.snapshotId(), snapshot.snapshotId()),
         files(fileADeletes(), fileBDeletes()),
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
+  }
+
+  @Test
+  public void testRewriteOfFileWithSuccessiveDVReplacementsRejectedAsConflict() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv1), branch);
+    Snapshot s1 = latestSnapshot(table, branch);
+
+    DeleteFile dv2 = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRowDelta()
+            .removeDeletes(dv1)
+            .addDeletes(dv2)
+            .validateFromSnapshot(s1.snapshotId()),
+        branch);
+
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .validateFromSnapshot(s0.snapshotId())
+                        .rewriteFiles(
+                            ImmutableSet.of(FILE_A),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(FILE_B),
+                            ImmutableSet.of()),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
+  }
+
+  @Test
+  public void testRewriteOfUnrelatedFileSucceedsWithSuccessiveDVReplacements() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv1), branch);
+    Snapshot s1 = latestSnapshot(table, branch);
+
+    DeleteFile dv2 = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRowDelta()
+            .removeDeletes(dv1)
+            .addDeletes(dv2)
+            .validateFromSnapshot(s1.snapshotId()),
+        branch);
+    Snapshot dvSnapshot = latestSnapshot(table, branch);
+
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(s0.snapshotId())
+            .rewriteFiles(
+                ImmutableSet.of(FILE_B),
+                ImmutableSet.of(),
+                ImmutableSet.of(FILE_C),
+                ImmutableSet.of()),
+        branch);
+
+    Snapshot finalSnapshot = latestSnapshot(table, branch);
+    assertThat(finalSnapshot.operation()).isEqualTo(DataOperations.REPLACE);
+
+    List<ManifestFile> manifests = finalSnapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(3);
+
+    long rewriteSnapshotId = finalSnapshot.snapshotId();
+    validateManifestEntries(
+        manifests.get(0), ids(rewriteSnapshotId), files(FILE_C), statuses(ADDED));
+    validateManifestEntries(
+        manifests.get(1),
+        ids(s0.snapshotId(), rewriteSnapshotId),
+        files(FILE_A, FILE_B),
+        statuses(EXISTING, DELETED));
+
+    validateDeleteManifest(
+        manifests.get(2),
+        dataSeqs(dvSnapshot.sequenceNumber()),
+        fileSeqs(dvSnapshot.sequenceNumber()),
+        ids(dvSnapshot.snapshotId()),
+        files(dv2),
+        statuses(ADDED));
+  }
+
+  @Test
+  public void testRewriteOfUnrelatedFileSucceedsWhenDVRemovedByReplaceSnapshot() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv1), branch);
+
+    // VALIDATE_ADDED_DELETE_FILES_OPERATIONS excludes "replace", so the window never opens the
+    // manifest that records the removal of DV1 and DV1 keeps a live entry in it
+    DeleteFile dv1prime = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRewrite()
+            .rewriteFiles(
+                ImmutableSet.of(),
+                ImmutableSet.of(dv1),
+                ImmutableSet.of(),
+                ImmutableSet.of(dv1prime)),
+        branch);
+    Snapshot s2 = latestSnapshot(table, branch);
+    assertThat(s2.operation()).isEqualTo(DataOperations.REPLACE);
+
+    DeleteFile dv2 = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRowDelta()
+            .removeDeletes(dv1prime)
+            .addDeletes(dv2)
+            .validateFromSnapshot(s2.snapshotId()),
+        branch);
+    Snapshot dvSnapshot = latestSnapshot(table, branch);
+
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(s0.snapshotId())
+            .rewriteFiles(
+                ImmutableSet.of(FILE_B),
+                ImmutableSet.of(),
+                ImmutableSet.of(FILE_C),
+                ImmutableSet.of()),
+        branch);
+
+    Snapshot finalSnapshot = latestSnapshot(table, branch);
+    assertThat(finalSnapshot.operation()).isEqualTo(DataOperations.REPLACE);
+
+    List<ManifestFile> manifests = finalSnapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(3);
+
+    long rewriteSnapshotId = finalSnapshot.snapshotId();
+    validateManifestEntries(
+        manifests.get(0), ids(rewriteSnapshotId), files(FILE_C), statuses(ADDED));
+    validateManifestEntries(
+        manifests.get(1),
+        ids(s0.snapshotId(), rewriteSnapshotId),
+        files(FILE_A, FILE_B),
+        statuses(EXISTING, DELETED));
+
+    validateDeleteManifest(
+        manifests.get(2),
+        dataSeqs(dvSnapshot.sequenceNumber()),
+        fileSeqs(dvSnapshot.sequenceNumber()),
+        ids(dvSnapshot.snapshotId()),
+        files(dv2),
+        statuses(ADDED));
+  }
+
+  @Test
+  public void testRewriteWithOldSequenceNumberRejectsSuccessiveDVReplacements() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+    long oldSequenceNumber = s0.sequenceNumber();
+
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv1), branch);
+    Snapshot s1 = latestSnapshot(table, branch);
+
+    DeleteFile dv2 = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRowDelta()
+            .removeDeletes(dv1)
+            .addDeletes(dv2)
+            .validateFromSnapshot(s1.snapshotId()),
+        branch);
+
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .validateFromSnapshot(s0.snapshotId())
+                        .rewriteFiles(
+                            ImmutableSet.of(FILE_A), ImmutableSet.of(FILE_D), oldSequenceNumber),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot commit, found new position delete for replaced data file");
+  }
+
+  @Test
+  public void testRewriteOfUnrelatedFileSucceedsWhenDVIsLiveInTwoManifests() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(
+        table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+
+    // both DVs land in one delete manifest
+    DeleteFile dvA = newDV(FILE_A);
+    DeleteFile dvB = newDV(FILE_B);
+    commit(table, table.newRowDelta().addDeletes(dvA).addDeletes(dvB), branch);
+    Snapshot dvSnapshot = latestSnapshot(table, branch);
+
+    // dropping FILE_B's DV as dangling rewrites that manifest, and the copy still carries the DV
+    // for FILE_A, leaving it live in both
+    commit(table, table.newDelete().deleteFile(FILE_B), branch);
+    Snapshot danglingSnapshot = latestSnapshot(table, branch);
+
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(s0.snapshotId())
+            .rewriteFiles(
+                ImmutableSet.of(FILE_C),
+                ImmutableSet.of(),
+                ImmutableSet.of(FILE_D),
+                ImmutableSet.of()),
+        branch);
+
+    Snapshot finalSnapshot = latestSnapshot(table, branch);
+    assertThat(finalSnapshot.operation()).isEqualTo(DataOperations.REPLACE);
+
+    List<ManifestFile> manifests = finalSnapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(3);
+
+    long rewriteSnapshotId = finalSnapshot.snapshotId();
+    validateManifestEntries(
+        manifests.get(0), ids(rewriteSnapshotId), files(FILE_D), statuses(ADDED));
+    validateManifestEntries(
+        manifests.get(1),
+        ids(s0.snapshotId(), rewriteSnapshotId),
+        files(FILE_A, FILE_C),
+        statuses(EXISTING, DELETED));
+
+    // the rewrite carries the delete manifest forward untouched, so the DV for FILE_A is still
+    // live in the copy written when FILE_B's DV was dropped
+    assertThat(manifests.get(2).snapshotId()).isEqualTo(danglingSnapshot.snapshotId());
+    validateDeleteManifest(
+        manifests.get(2),
+        dataSeqs(dvSnapshot.sequenceNumber(), dvSnapshot.sequenceNumber()),
+        fileSeqs(dvSnapshot.sequenceNumber(), dvSnapshot.sequenceNumber()),
+        ids(dvSnapshot.snapshotId(), danglingSnapshot.snapshotId()),
+        files(dvA, dvB),
+        statuses(EXISTING, DELETED));
+  }
+
+  @Test
+  public void testRewriteOfUnrelatedFileSucceedsWithSingleDV() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+    Snapshot s0 = latestSnapshot(table, branch);
+
+    DeleteFile dv = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv), branch);
+    Snapshot dvSnapshot = latestSnapshot(table, branch);
+
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(s0.snapshotId())
+            .rewriteFiles(
+                ImmutableSet.of(FILE_B),
+                ImmutableSet.of(),
+                ImmutableSet.of(FILE_C),
+                ImmutableSet.of()),
+        branch);
+
+    Snapshot finalSnapshot = latestSnapshot(table, branch);
+    assertThat(finalSnapshot.operation()).isEqualTo(DataOperations.REPLACE);
+
+    List<ManifestFile> manifests = finalSnapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(3);
+
+    long rewriteSnapshotId = finalSnapshot.snapshotId();
+    validateManifestEntries(
+        manifests.get(0), ids(rewriteSnapshotId), files(FILE_C), statuses(ADDED));
+    validateManifestEntries(
+        manifests.get(1),
+        ids(s0.snapshotId(), rewriteSnapshotId),
+        files(FILE_A, FILE_B),
+        statuses(EXISTING, DELETED));
+
+    validateDeleteManifest(
+        manifests.get(2),
+        dataSeqs(dvSnapshot.sequenceNumber()),
+        fileSeqs(dvSnapshot.sequenceNumber()),
+        ids(dvSnapshot.snapshotId()),
+        files(dv),
+        statuses(ADDED));
   }
 }

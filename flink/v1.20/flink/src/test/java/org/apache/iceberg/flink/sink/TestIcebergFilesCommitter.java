@@ -58,9 +58,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestWriter;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotRef;
@@ -69,31 +66,29 @@ import org.apache.iceberg.TestBase;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.TestHelpers;
 import org.apache.iceberg.flink.TestTableLoader;
-import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.io.FileWriterFactory;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.ThreadPools;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}, branch = {2}")
 public class TestIcebergFilesCommitter extends TestBase {
   private static final Configuration CONF = new Configuration();
 
   private File flinkManifestFolder;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat format;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}, branch = {2}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {1, FileFormat.AVRO, SnapshotRef.MAIN_BRANCH},
@@ -121,7 +116,7 @@ public class TestIcebergFilesCommitter extends TestBase {
         .commit();
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxnWithoutDataFiles() throws Exception {
     long checkpointId = 0;
     long timestamp = 0;
@@ -152,7 +147,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMaxContinuousEmptyCommits() throws Exception {
     table.updateProperties().set(MAX_CONTINUOUS_EMPTY_COMMITS, "3").commit();
 
@@ -179,7 +174,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     return new FlinkWriteResult(checkpointId, WriteResult.builder().addDataFiles(dataFile).build());
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTxn() throws Exception {
     // Test with 3 continues checkpoints:
     //   1. snapshotState for checkpoint#1
@@ -222,7 +217,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testOrderedEventsBetweenCheckpoints() throws Exception {
     // It's possible that two checkpoints happen in the following orders:
     //   1. snapshotState for checkpoint#1;
@@ -276,7 +271,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDisorderedEventsBetweenCheckpoints() throws Exception {
     // It's possible that the two checkpoints happen in the following orders:
     //   1. snapshotState for checkpoint#1;
@@ -330,7 +325,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRecoveryFromValidSnapshot() throws Exception {
     long checkpointId = 0;
     long timestamp = 0;
@@ -393,7 +388,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRecoveryFromSnapshotWithoutCompletedNotification() throws Exception {
     // We've two steps in checkpoint: 1. snapshotState(ckp); 2. notifyCheckpointComplete(ckp). It's
     // possible that we
@@ -493,7 +488,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testStartAnotherJobToWriteSameTable() throws Exception {
     long checkpointId = 0;
     long timestamp = 0;
@@ -560,7 +555,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleJobsWriteSameTable() throws Exception {
     long timestamp = 0;
     List<RowData> tableRows = Lists.newArrayList();
@@ -599,7 +594,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleSinksRecoveryFromValidSnapshot() throws Exception {
     long checkpointId = 0;
     long timestamp = 0;
@@ -701,7 +696,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testBoundedStream() throws Exception {
     JobID jobId = new JobID();
     OperatorID operatorId;
@@ -731,7 +726,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testFlinkManifests() throws Exception {
     long timestamp = 0;
     final long checkpoint = 10;
@@ -776,7 +771,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFiles() throws Exception {
     assumeThat(formatVersion)
         .as("Only support equality-delete in format v2 or later.")
@@ -850,7 +845,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitTwoCheckpointsInSingleTxn() throws Exception {
     assumeThat(formatVersion)
         .as("Only support equality-delete in format v2 or later.")
@@ -926,7 +921,7 @@ public class TestIcebergFilesCommitter extends TestBase {
    *
    * @throws Exception Exception
    */
-  @TestTemplate
+  @Test
   public void testCommitMultipleCheckpointsForV2Table() throws Exception {
     assumeThat(formatVersion)
         .as("Only support equality-delete in format v2 or later.")
@@ -980,7 +975,7 @@ public class TestIcebergFilesCommitter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSpecEvolution() throws Exception {
     long timestamp = 0;
     int checkpointId = 0;
@@ -1092,14 +1087,6 @@ public class TestIcebergFilesCommitter extends TestBase {
       FileWriterFactory<RowData> writerFactory, String filename, List<RowData> deletes)
       throws IOException {
     return SimpleDataUtil.writeEqDeleteFile(table, table.spec(), filename, writerFactory, deletes);
-  }
-
-  private DeleteFile writePosDeleteFile(
-      FileAppenderFactory<RowData> appenderFactory,
-      String filename,
-      List<Pair<CharSequence, Long>> positions)
-      throws IOException {
-    return SimpleDataUtil.writePosDeleteFile(table, format, filename, appenderFactory, positions);
   }
 
   private FileWriterFactory<RowData> createWriterFactory() {

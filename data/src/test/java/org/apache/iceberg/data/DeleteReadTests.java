@@ -33,8 +33,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -52,9 +50,14 @@ import org.apache.iceberg.util.StructLikeSet;
 import org.apache.iceberg.util.StructProjection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public abstract class DeleteReadTests {
   // Schema passed to create tables
   public static final Schema SCHEMA =
@@ -90,12 +93,12 @@ public abstract class DeleteReadTests {
   private List<Record> dateRecords = null;
   protected DataFile dataFile = null;
 
-  @Parameter protected FileFormat format;
+  @Parameter(0)
+  protected FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected int formatVersion;
 
-  @Parameters(name = "fileFormat = {0}")
   public static Object[][] parameters() {
     return new Object[][] {
       new Object[] {FileFormat.PARQUET, 2},
@@ -226,7 +229,7 @@ public abstract class DeleteReadTests {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletes() throws IOException {
     Schema deleteRowSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(deleteRowSchema);
@@ -254,7 +257,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDateDeletes() throws IOException {
     initDateTable();
 
@@ -303,7 +306,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletesWithRequiredEqColumn() throws IOException {
     Schema deleteRowSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(deleteRowSchema);
@@ -340,7 +343,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletesSpanningMultipleDataFiles() throws IOException {
     // Add another DataFile with common values
     GenericRecord record = GenericRecord.create(table.schema());
@@ -384,7 +387,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(7L);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletes() throws IOException {
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
@@ -414,7 +417,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testMultiplePosDeleteFiles() throws IOException {
     assumeThat(formatVersion)
         .as("Can't write multiple delete files with formatVersion >= 3")
@@ -463,7 +466,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPositionAndEqualityDeletes() throws IOException {
     Schema dataSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(dataSchema);
@@ -510,7 +513,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleEqualityDeleteSchemas() throws IOException {
     Schema dataSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(dataSchema);
@@ -554,7 +557,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteByNull() throws IOException {
     // data is required in the test table; make it optional for this test
     table.updateSchema().makeColumnOptional("data").commit();
@@ -595,7 +598,7 @@ public abstract class DeleteReadTests {
     checkDeleteCount(1L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteBinaryColumn() throws IOException {
     writeOptionalTestDataFile();
 
@@ -609,7 +612,7 @@ public abstract class DeleteReadTests {
     testEqualityDeletes(equalityDeletes, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteStructColumn() throws IOException {
     writeOptionalTestDataFile();
 

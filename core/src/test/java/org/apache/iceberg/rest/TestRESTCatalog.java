@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -70,6 +71,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestCatalogUtil;
 import org.apache.iceberg.Transaction;
 import org.apache.iceberg.UpdatePartitionSpec;
@@ -80,6 +82,8 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableCommit;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.encryption.EncryptingFileIO;
+import org.apache.iceberg.encryption.UnitestKMS;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -89,7 +93,9 @@ import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.exceptions.ServiceFailureException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.FileIOTrackerTestUtil;
 import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.io.SupportsStorageCredentials;
 import org.apache.iceberg.metrics.CommitReport;
@@ -132,6 +138,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -166,6 +173,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     private final HTTPHeaders contextHeaders;
     private final java.util.concurrent.ConcurrentMap<String, RuntimeException>
         simulateFailureOnFirstSuccessByKey = new java.util.concurrent.ConcurrentHashMap<>();
+    // Records the Idempotency-Key value seen on every mutation request, in arrival order.
+    private final List<String> observedMutationIdempotencyKeys = new CopyOnWriteArrayList<>();
 
     HeaderValidatingAdapter(
         Catalog catalog, HTTPHeaders catalogHeaders, HTTPHeaders contextHeaders) {
@@ -192,6 +201,11 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
           key,
           new CommitStateUnknownException(
               new RuntimeException("simulated transient 503 after success")));
+    }
+
+    /** Returns all Idempotency-Key values observed on mutation requests, in arrival order. */
+    public List<String> observedMutationIdempotencyKeys() {
+      return observedMutationIdempotencyKeys;
     }
 
     @Override
@@ -233,13 +247,16 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               handleRequest(
                   routeAndVars.first(), vars.build(), request, responseType, responseHeaders);
 
-          // For tests: simulate a transient 503 after the first successful mutation for a key.
+          // For tests: record observed keys and simulate transient failures for keyed mutations.
           Optional<HTTPHeaders.HTTPHeader> keyHeader =
               request.headers().firstEntry(RESTUtil.IDEMPOTENCY_KEY_HEADER);
           boolean isMutation =
               request.method() == HTTPMethod.POST || request.method() == HTTPMethod.DELETE;
           if (isMutation && keyHeader.isPresent()) {
             String key = keyHeader.get().value();
+            // Record every Idempotency-Key seen on a mutation (including retries) so tests can
+            // assert that all transport attempts carry the identical key.
+            observedMutationIdempotencyKeys.add(key);
             RuntimeException failure = simulateFailureOnFirstSuccessByKey.remove(key);
             if (failure != null) {
               throw failure;
@@ -431,6 +448,11 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     // https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html#uri-path-canonicalization
     // for additional details
     return false;
+  }
+
+  @Override
+  protected boolean supportsVariant() {
+    return true;
   }
 
   /* RESTCatalog specific tests */
@@ -1294,6 +1316,57 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     assertThat(refsTable.currentSnapshot()).isEqualTo(table.currentSnapshot());
     assertThat(refsTable.snapshots()).hasSize(numSnapshots);
     assertThat(refsTable.history()).hasSize(numSnapshots);
+  }
+
+  @Test
+  public void loadTablePropagatesRemoteSigningConfig() throws IOException {
+    RemoteSigningConfig signingConfig =
+        ImmutableRemoteSigningConfig.builder().putProperties("k", "v").build();
+
+    RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
+
+    // Inject signing config into load table responses
+    Mockito.doAnswer(
+            invocation -> {
+              LoadTableResponse response = (LoadTableResponse) invocation.callRealMethod();
+              return LoadTableResponse.builder()
+                  .withTableMetadata(response.tableMetadata())
+                  .addAllConfig(response.config())
+                  .withRemoteSigningConfig(signingConfig)
+                  .build();
+            })
+        .when(adapter)
+        .execute(
+            matches(HTTPMethod.GET, RESOURCE_PATHS.table(TABLE)),
+            eq(LoadTableResponse.class),
+            any(),
+            any());
+
+    RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter);
+    catalog.initialize(
+        "test",
+        ImmutableMap.of(
+            CatalogProperties.URI,
+            "ignored",
+            CatalogProperties.FILE_IO_IMPL,
+            "org.apache.iceberg.inmemory.InMemoryFileIO"));
+
+    if (requiresNamespaceCreate()) {
+      catalog.createNamespace(TABLE.namespace());
+    }
+
+    catalog.createTable(TABLE, SCHEMA);
+
+    Table table = catalog.loadTable(TABLE);
+    FileIO io = table.io();
+
+    assertThat(io.properties())
+        .containsEntry(
+            RESTCatalogProperties.REMOTE_SIGNING_CONFIG,
+            RemoteSigningConfigParser.toJson(signingConfig));
+
+    catalog.close();
   }
 
   @SuppressWarnings("MethodLength")
@@ -2565,10 +2638,12 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               UpdateTableRequest body = (UpdateTableRequest) req.body();
               MetadataUpdate.AddSnapshot addSnapshot =
                   (MetadataUpdate.AddSnapshot) body.updates().get(0);
-              assertThatThrownBy(
-                      () -> table.io().newInputFile(addSnapshot.snapshot().manifestListLocation()))
-                  .isInstanceOf(NotFoundException.class)
-                  .hasMessageContaining("No in-memory file found");
+              assertThat(
+                      table
+                          .io()
+                          .newInputFile(addSnapshot.snapshot().manifestListLocation())
+                          .exists())
+                  .isFalse();
             });
   }
 
@@ -2643,14 +2718,13 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               assertThat(appendSnapshot).isPresent();
               MetadataUpdate.AddSnapshot addSnapshot =
                   (MetadataUpdate.AddSnapshot) appendSnapshot.get();
-              assertThatThrownBy(
-                      () ->
-                          catalog
-                              .loadTable(TABLE)
-                              .io()
-                              .newInputFile(addSnapshot.snapshot().manifestListLocation()))
-                  .isInstanceOf(NotFoundException.class)
-                  .hasMessageContaining("No in-memory file found");
+              assertThat(
+                      catalog
+                          .loadTable(TABLE)
+                          .io()
+                          .newInputFile(addSnapshot.snapshot().manifestListLocation())
+                          .exists())
+                  .isFalse();
             });
   }
 
@@ -2803,10 +2877,13 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               MetadataUpdate.AddSnapshot addSnapshot =
                   (MetadataUpdate.AddSnapshot) appendSnapshot.get();
               String manifestListLocation = addSnapshot.snapshot().manifestListLocation();
-              assertThatThrownBy(
-                      () -> catalog.loadTable(TABLE).io().newInputFile(manifestListLocation))
-                  .isInstanceOf(NotFoundException.class)
-                  .hasMessageContaining("No in-memory file found");
+              assertThat(
+                      catalog
+                          .loadTable(TABLE)
+                          .io()
+                          .newInputFile(addSnapshot.snapshot().manifestListLocation())
+                          .exists())
+                  .isFalse();
             });
   }
 
@@ -3167,7 +3244,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
           FileIO fileIO,
           TableMetadata current,
           Set<Endpoint> supportedEndpoints) {
-        super(client, path, () -> customHeaders, fileIO, current, supportedEndpoints);
+        super(client, path, () -> customHeaders, fileIO, null, current, supportedEndpoints);
         customTableOpsCalled.set(true);
       }
 
@@ -3185,6 +3262,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
             path,
             () -> customHeaders,
             fileIO,
+            null,
             updateType,
             createChanges,
             current,
@@ -3209,7 +3287,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
           Supplier<Map<String, String>> mutationHeaders,
           FileIO fileIO,
           TableMetadata current,
-          Set<Endpoint> supportedEndpoints) {
+          Set<Endpoint> supportedEndpoints,
+          Map<String, String> readQueryParams) {
         RESTTableOperations ops =
             new CustomRESTTableOperations(
                 restClient, path, mutationHeaders, fileIO, current, supportedEndpoints);
@@ -3421,30 +3500,48 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     IdempotentEnv env = idempotentEnv(key, ns, "t_idemp");
     CreateTableRequest req = createReq(env.ident);
 
-    // First attempt: server finalizes success but responds 503
-    assertThatThrownBy(
-            () ->
-                env.http.post(
-                    ResourcePaths.forCatalogProperties(ImmutableMap.of()).tables(ns),
-                    req,
-                    LoadTableResponse.class,
-                    env.headers,
-                    ErrorHandlers.tableErrorHandler()))
-        .isInstanceOf(RuntimeException.class)
-        .hasMessageContaining("simulated transient 503");
-
-    // Verify request shape (method, path, headers including Idempotency-Key)
-    verifyCreatePost(ns, env.headers);
-
-    // Retry with same key: server should replay 200 OK
-    LoadTableResponse replay =
+    // The client auto-retries the keyed POST on 503; the server replays the finalized 200, so
+    // the call succeeds transparently without the caller needing to retry manually.
+    LoadTableResponse response =
         env.http.post(
             ResourcePaths.forCatalogProperties(ImmutableMap.of()).tables(ns),
             req,
             LoadTableResponse.class,
             env.headers,
             ErrorHandlers.tableErrorHandler());
-    assertThat(replay).isNotNull();
+    assertThat(response).isNotNull();
+
+    // Verify request shape (method, path, headers including Idempotency-Key)
+    verifyCreatePost(ns, env.headers);
+  }
+
+  @Test
+  public void testIdempotentCreateRetryCarriesSameKey() {
+    // Pin the invariant: when the client auto-retries a keyed POST (503-then-200), every transport
+    // attempt must carry the identical Idempotency-Key so the server can replay the cached result.
+    String key = "idemp-same-key-retry";
+    adapterForRESTServer.simulate503OnFirstSuccessForKey(key);
+    Namespace ns = Namespace.of("ns_samekey");
+    IdempotentEnv env = idempotentEnv(key, ns, "t_samekey");
+    CreateTableRequest req = createReq(env.ident);
+
+    // Trigger the 503-then-200 retry cycle; the call must succeed transparently.
+    LoadTableResponse response =
+        env.http.post(
+            ResourcePaths.forCatalogProperties(ImmutableMap.of()).tables(ns),
+            req,
+            LoadTableResponse.class,
+            env.headers,
+            ErrorHandlers.tableErrorHandler());
+    assertThat(response).isNotNull();
+
+    // The adapter must have observed the Idempotency-Key on exactly 2 transport attempts
+    // (initial attempt + one auto-retry) and both values must be identical.
+    List<String> observedKeys =
+        adapterForRESTServer.observedMutationIdempotencyKeys().stream()
+            .filter(k -> k.equals(key))
+            .collect(Collectors.toList());
+    assertThat(observedKeys).hasSize(2);
   }
 
   @Test
@@ -3988,6 +4085,287 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
       catalog.close();
       overwriteCatalog.close();
     }
+  }
+
+  @Test
+  public void testLoadTableWithSpecialChars() {
+    Namespace ns1 = Namespace.of("ns 1 ?=-+");
+    Namespace ns2 = Namespace.of("ns 1 ?=-+", "ns 2 ?=-+");
+
+    if (requiresNamespaceCreate()) {
+      restCatalog.createNamespace(ns1);
+      restCatalog.createNamespace(ns2);
+    }
+
+    TableIdentifier t1 = TableIdentifier.of(ns2, "table 1 ?=-+");
+
+    restCatalog.buildTable(t1, SCHEMA).create();
+    assertThat(restCatalog.tableExists(t1)).as("Table should exist").isTrue();
+
+    Table table = restCatalog.loadTable(t1);
+
+    String metadataFileLocation =
+        ((HasTableOperations) table).operations().current().metadataFileLocation();
+    assertThat(metadataFileLocation).contains("ns 1 ?=-+/ns 2 ?=-+/table 1 ?=-+");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "X-Iceberg-Access-Delegation, vended-credentials",
+    "X-Iceberg-Access-Delegation, remote-signing",
+    "X-Iceberg-Access-Delegation, 'none,vended-credentials'",
+    "x-iceberg-access-delegation, vended-credentials"
+  })
+  void clientKmsRejectsAccessDelegation(String header, String accessDelegation) {
+    assertThatThrownBy(
+            () ->
+                catalogWithConfig(
+                    ConfigResponse.builder().build(),
+                    ImmutableMap.of(
+                        CatalogProperties.ENCRYPTION_KMS_IMPL,
+                        UnitestKMS.class.getName(),
+                        "header." + header,
+                        accessDelegation)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot request access delegation with a client-side KMS: header.%s=%s "
+                + "(must be none or unset)",
+            header, accessDelegation);
+  }
+
+  @Test
+  void clientKmsRejectsAccessDelegationFromServerConfig() {
+    assertThatThrownBy(
+            () ->
+                catalogWithConfig(
+                    ConfigResponse.builder()
+                        .withOverride("header.X-Iceberg-Access-Delegation", "vended-credentials")
+                        .build(),
+                    ImmutableMap.of(
+                        CatalogProperties.ENCRYPTION_KMS_IMPL, UnitestKMS.class.getName())))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot request access delegation with a client-side KMS: "
+                + "header.X-Iceberg-Access-Delegation=vended-credentials (must be none or unset)");
+  }
+
+  @Test
+  void clientKmsTypeRejectsAccessDelegation() {
+    // the check runs before the KMS client is created, so the AWS client isn't needed here
+    assertThatThrownBy(
+            () ->
+                catalogWithConfig(
+                    ConfigResponse.builder().build(),
+                    ImmutableMap.of(
+                        CatalogProperties.ENCRYPTION_KMS_TYPE,
+                        CatalogProperties.ENCRYPTION_KMS_TYPE_AWS,
+                        "header.X-Iceberg-Access-Delegation",
+                        "vended-credentials")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot request access delegation with a client-side KMS: "
+                + "header.X-Iceberg-Access-Delegation=vended-credentials (must be none or unset)");
+  }
+
+  @Test
+  void clientKmsAllowsNoAccessDelegation() {
+    assertThatCode(
+            () ->
+                catalogWithConfig(
+                        ConfigResponse.builder().build(),
+                        ImmutableMap.of(
+                            CatalogProperties.ENCRYPTION_KMS_IMPL,
+                            UnitestKMS.class.getName(),
+                            "header.X-Iceberg-Access-Delegation",
+                            "none"))
+                    .close())
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void accessDelegationAllowedWithoutClientKms() {
+    assertThatCode(
+            () ->
+                catalogWithConfig(
+                        ConfigResponse.builder().build(),
+                        ImmutableMap.of("header.X-Iceberg-Access-Delegation", "vended-credentials"))
+                    .close())
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void createTransactionRejectsSettingKeyId() throws IOException {
+    try (RESTCatalog catalog = catalogWithKms()) {
+      catalog.createNamespace(TBL.namespace());
+      Transaction create =
+          catalog
+              .buildTable(TBL, SCHEMA)
+              .withProperty(TableProperties.FORMAT_VERSION, "3")
+              .createTransaction();
+      create
+          .updateProperties()
+          .set(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+          .commit();
+
+      assertThatThrownBy(create::commitTransaction)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Cannot change key ID in a create transaction");
+      assertThat(catalog.tableExists(TBL)).isFalse();
+    }
+  }
+
+  @Test
+  void createTransactionRejectsRemovingKeyId() throws IOException {
+    try (RESTCatalog catalog = catalogWithKms()) {
+      catalog.createNamespace(TBL.namespace());
+      Transaction create =
+          catalog
+              .buildTable(TBL, SCHEMA)
+              .withProperty(TableProperties.FORMAT_VERSION, "3")
+              .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+              .createTransaction();
+      create.updateProperties().remove(TableProperties.ENCRYPTION_TABLE_KEY).commit();
+
+      assertThatThrownBy(create::commitTransaction)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Cannot change key ID in a create transaction");
+      assertThat(catalog.tableExists(TBL)).isFalse();
+    }
+  }
+
+  @Test
+  void createTransactionRejectsInvalidDataKeyLength() throws IOException {
+    try (RESTCatalog catalog = catalogWithKms()) {
+      catalog.createNamespace(TBL.namespace());
+
+      assertThatThrownBy(
+              () ->
+                  catalog
+                      .buildTable(TBL, SCHEMA)
+                      .withProperty(TableProperties.FORMAT_VERSION, "3")
+                      .withProperty(
+                          TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+                      .withProperty(TableProperties.ENCRYPTION_DEK_LENGTH, "17")
+                      .createTransaction())
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Invalid data key length: 17 (must be 16, 24, or 32)");
+    }
+  }
+
+  @Test
+  void loadTableWithoutKmsRejectsEncryptedTable() throws IOException {
+    try (RESTCatalog catalog = catalogWithKms();
+        RESTCatalog catalogWithoutKms =
+            catalogWithConfig(ConfigResponse.builder().build(), Map.of())) {
+      catalog.createNamespace(TBL.namespace());
+      catalog
+          .buildTable(TBL, SCHEMA)
+          .withProperty(TableProperties.FORMAT_VERSION, "3")
+          .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+          .create();
+
+      assertThatThrownBy(() -> catalogWithoutKms.loadTable(TBL))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageStartingWith(
+              "Cannot create encryption manager without a key management client");
+    }
+  }
+
+  @Test
+  void encryptedTableSharingCatalogFileIOIsNotTracked() throws IOException {
+    try (RESTCatalog catalog = catalogWithKms()) {
+      catalog.createNamespace(TBL.namespace());
+      Table created =
+          catalog
+              .buildTable(TBL, SCHEMA)
+              .withProperty(TableProperties.FORMAT_VERSION, "3")
+              .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+              .create();
+      Table loaded = catalog.loadTable(TBL);
+      assertThat(created.io()).isInstanceOf(EncryptingFileIO.class);
+
+      // the tracker closes a tracked FileIO when its table is garbage collected, so tracking these
+      // tables would close the catalog's FileIO
+      assertThat(FileIOTrackerTestUtil.trackedOperations(catalog.sessionCatalog().fileIOTracker()))
+          .doesNotContain(
+              ((HasTableOperations) created).operations(),
+              ((HasTableOperations) loaded).operations());
+    }
+  }
+
+  @Test
+  void encryptedTableWithOwnFileIOIsTracked() throws IOException {
+    List<FileIO> createdFileIOs = new CopyOnWriteArrayList<>();
+    try (RESTCatalog catalog =
+        new RESTCatalog(config -> new RESTCatalogAdapter(backendCatalog)) {
+          @Override
+          protected RESTSessionCatalog newSessionCatalog(
+              Function<Map<String, String>, RESTClient> clientBuilder) {
+            return new RESTSessionCatalog(
+                clientBuilder,
+                (context, properties) -> {
+                  FileIO fileIO = Mockito.spy(new InMemoryFileIO());
+                  fileIO.initialize(properties);
+                  createdFileIOs.add(fileIO);
+                  return fileIO;
+                });
+          }
+        }) {
+      catalog.initialize(
+          "test", Map.of(CatalogProperties.ENCRYPTION_KMS_IMPL, UnitestKMS.class.getName()));
+      assertThat(createdFileIOs).as("Catalog FileIO").hasSize(1);
+      catalog.createNamespace(TBL.namespace());
+      catalog
+          .buildTable(TBL, SCHEMA)
+          .withProperty(TableProperties.FORMAT_VERSION, "3")
+          .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+          .create();
+      // with an ioBuilder set, the table gets its own FileIO
+      List<FileIO> tableFileIOs = List.copyOf(createdFileIOs.subList(1, createdFileIOs.size()));
+      assertThat(tableFileIOs).isNotEmpty();
+
+      // closing the tracker closes tracked FileIOs, as garbage collecting their tables does
+      catalog.sessionCatalog().fileIOTracker().close();
+
+      Awaitility.await("table FileIOs get closed")
+          .atMost(5, TimeUnit.SECONDS)
+          .untilAsserted(() -> tableFileIOs.forEach(fileIO -> Mockito.verify(fileIO).close()));
+    }
+  }
+
+  private RESTCatalog catalogWithKms() {
+    return catalogWithConfig(
+        ConfigResponse.builder().build(),
+        ImmutableMap.of(CatalogProperties.ENCRYPTION_KMS_IMPL, UnitestKMS.class.getName()));
+  }
+
+  private RESTCatalog catalogWithConfig(
+      ConfigResponse configResponse, Map<String, String> properties) {
+    RESTCatalogAdapter adapter =
+        new RESTCatalogAdapter(backendCatalog) {
+          @Override
+          public <T extends RESTResponse> T execute(
+              HTTPRequest request,
+              Class<T> responseType,
+              Consumer<ErrorResponse> errorHandler,
+              Consumer<Map<String, String>> responseHeaders) {
+            if (ResourcePaths.config().equals(request.path())) {
+              return castResponse(responseType, configResponse);
+            }
+
+            return super.execute(request, responseType, errorHandler, responseHeaders);
+          }
+        };
+
+    RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter);
+    catalog.initialize(
+        "test",
+        ImmutableMap.<String, String>builder()
+            .put(CatalogProperties.FILE_IO_IMPL, "org.apache.iceberg.inmemory.InMemoryFileIO")
+            .putAll(properties)
+            .buildOrThrow());
+    return catalog;
   }
 
   private RESTCatalog catalog(RESTCatalogAdapter adapter) {

@@ -25,9 +25,6 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
@@ -35,13 +32,13 @@ import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}, Partitioned = {2}")
 public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
 
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}, Partitioned = {2}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {2, FileFormat.AVRO, false},
@@ -57,10 +54,10 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
   private static final long SMALL_FILE_SIZE = 2L;
   private static final String PARTITION_VALUE = "aaa";
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat fileFormat;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean partitioned;
 
   private StructLike partition = null;
@@ -86,7 +83,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     this.fileFactory = OutputFileFactory.builderFor(table, 1, 1).format(fileFormat).build();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDataWriterNoRecords() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     RollingDataWriter<T> writer =
@@ -100,7 +97,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().dataFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDataWriterSplitData() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     RollingDataWriter<T> writer =
@@ -122,7 +119,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().dataFiles()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testRollingEqualityDeleteWriterNoRecords() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -143,7 +140,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingEqualityDeleteWriterSplitDeletes() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -170,7 +167,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingPositionDeleteWriterNoRecords() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     RollingPositionDeleteWriter<T> writer =
@@ -188,7 +185,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingPositionDeleteWriterSplitDeletes() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     RollingPositionDeleteWriter<T> writer =
@@ -198,7 +195,7 @@ public abstract class TestRollingFileWriters<T> extends WriterTestBase<T> {
     List<PositionDelete<T>> deletes =
         Lists.newArrayListWithExpectedSize(4 * FILE_SIZE_CHECK_ROWS_DIVISOR);
     for (int index = 0; index < 4 * FILE_SIZE_CHECK_ROWS_DIVISOR; index++) {
-      deletes.add(positionDelete("path/to/data/file-1.parquet", index, null));
+      deletes.add(positionDelete("path/to/data/file-1.parquet", index));
     }
 
     try (RollingPositionDeleteWriter<T> closeableWriter = writer) {

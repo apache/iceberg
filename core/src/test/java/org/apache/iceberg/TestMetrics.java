@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -61,13 +62,17 @@ import org.apache.iceberg.types.Types.TimeType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Tests for Metrics. */
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public abstract class TestMetrics {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return ALL_VERSIONS;
   }
@@ -149,7 +154,7 @@ public abstract class TestMetrics {
 
   protected abstract OutputFile createOutputFile() throws IOException;
 
-  @TestTemplate
+  @Test
   public void testMetricsForRepeatedValues() throws IOException {
     Record record = GenericRecord.create(SIMPLE_SCHEMA);
     record.setField("booleanCol", true);
@@ -183,7 +188,7 @@ public abstract class TestMetrics {
     assertCounts(13, 2L, 0L, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForTopLevelFields() throws IOException {
     Record firstRecord = GenericRecord.create(SIMPLE_SCHEMA);
     firstRecord.setField("booleanCol", true);
@@ -258,7 +263,7 @@ public abstract class TestMetrics {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForGeospatialTypes() throws IOException {
     // Geometry and geography are only written by the Parquet path; other formats do not support
     // the geo types yet.
@@ -276,20 +281,27 @@ public abstract class TestMetrics {
     first.setField("geog", wkbPoint(-5, 40));
     Record second = GenericRecord.create(schema);
     second.setField("id", 2L);
-    // both geo columns are left null
+    second.setField("geom", wkbPoint(-5, 40));
+    // geog on the second row is left null
 
     Metrics metrics = getMetrics(schema, first, second);
     assertThat(metrics.recordCount()).isEqualTo(2L);
 
-    // geometry and geography keep value/null counts but no bounds: lexicographic WKB min/max is not
-    // meaningful, so bounds are intentionally skipped (spatial bounds are a separate follow-up).
-    assertCounts(2, 2L, 1L, metrics);
-    assertBounds(2, Types.GeometryType.crs84(), null, null, metrics);
+    // geometry bounds are the XY bounding box of all values: min corner (-5, 10), max corner
+    // (30, 40). The null geography row leaves geography with value/null counts but no bounds
+    // (geography bounds are a separate follow-up).
+    assertCounts(2, 2L, 0L, metrics);
+    assertBounds(
+        2,
+        Types.GeometryType.crs84(),
+        GeospatialBound.createXY(-5, 10),
+        GeospatialBound.createXY(30, 40),
+        metrics);
     assertCounts(3, 2L, 1L, metrics);
     assertBounds(3, Types.GeographyType.crs84(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForDecimals() throws IOException {
     Schema schema =
         new Schema(
@@ -312,7 +324,7 @@ public abstract class TestMetrics {
     assertBounds(3, DecimalType.of(22, 2), new BigDecimal("5.80"), new BigDecimal("5.80"), metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNestedStructFields() throws IOException {
     Metrics metrics = getMetrics(NESTED_SCHEMA, buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
@@ -333,7 +345,7 @@ public abstract class TestMetrics {
     assertBounds(7, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsModeForNestedStructFields() throws IOException {
     Map<String, String> properties =
         ImmutableMap.of(
@@ -341,7 +353,7 @@ public abstract class TestMetrics {
             MetricsModes.None.get().toString(),
             TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "nestedStructCol.longCol",
             MetricsModes.Full.get().toString());
-    MetricsConfig config = MetricsConfig.from(properties, NESTED_SCHEMA, null);
+    MetricsConfig config = MetricsTestUtil.from(properties, NESTED_SCHEMA);
 
     Metrics metrics = getMetrics(NESTED_SCHEMA, config, buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
@@ -365,7 +377,7 @@ public abstract class TestMetrics {
     return record;
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForListAndMapElements() throws IOException {
     StructType structType =
         StructType.of(
@@ -398,7 +410,7 @@ public abstract class TestMetrics {
     assertBounds(7, structType, null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNullColumns() throws IOException {
     Schema schema = new Schema(optional(1, "intCol", IntegerType.get()));
     Record firstRecord = GenericRecord.create(schema);
@@ -412,7 +424,7 @@ public abstract class TestMetrics {
     assertBounds(1, IntegerType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNaNColumns() throws IOException {
     Metrics metrics = getMetrics(FLOAT_DOUBLE_ONLY_SCHEMA, NAN_ONLY_RECORD, NAN_ONLY_RECORD);
     assertThat(metrics.recordCount()).isEqualTo(2L);
@@ -423,7 +435,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueAtFront() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -439,7 +451,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueInMiddle() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -455,7 +467,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnBoundsWithNaNValueAtEnd() throws IOException {
     Metrics metrics =
         getMetrics(
@@ -471,7 +483,7 @@ public abstract class TestMetrics {
     assertBounds(2, DoubleType.get(), 3.4D, 7.8D, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForTopLevelWithMultipleRowGroup() throws Exception {
     assumeThat(supportsSmallRowGroups())
         .as("Skip test for formats that do not support small row groups")
@@ -526,7 +538,7 @@ public abstract class TestMetrics {
         6, Types.DecimalType.of(10, 2), new BigDecimal("2.00"), new BigDecimal("201.00"), metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForNestedStructFieldsWithMultipleRowGroup() throws IOException {
     assumeThat(supportsSmallRowGroups())
         .as("Skip test for formats that do not support small row groups")
@@ -578,13 +590,13 @@ public abstract class TestMetrics {
     assertBounds(7, DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testNoneMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
             NESTED_SCHEMA,
-            MetricsConfig.from(
-                ImmutableMap.of("write.metadata.metrics.default", "none"), NESTED_SCHEMA, null),
+            MetricsTestUtil.from(
+                ImmutableMap.of("write.metadata.metrics.default", "none"), NESTED_SCHEMA),
             buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
     assertThat(metrics.columnSizes()).isEmpty();
@@ -600,13 +612,13 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testCountsMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
             NESTED_SCHEMA,
-            MetricsConfig.from(
-                ImmutableMap.of("write.metadata.metrics.default", "counts"), NESTED_SCHEMA, null),
+            MetricsTestUtil.from(
+                ImmutableMap.of("write.metadata.metrics.default", "counts"), NESTED_SCHEMA),
             buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
     assertThat(metrics.columnSizes()).doesNotContainValue(null);
@@ -623,13 +635,13 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testFullMetricsMode() throws IOException {
     Metrics metrics =
         getMetrics(
             NESTED_SCHEMA,
-            MetricsConfig.from(
-                ImmutableMap.of("write.metadata.metrics.default", "full"), NESTED_SCHEMA, null),
+            MetricsTestUtil.from(
+                ImmutableMap.of("write.metadata.metrics.default", "full"), NESTED_SCHEMA),
             buildNestedTestRecord());
     assertThat(metrics.recordCount()).isEqualTo(1L);
     assertThat(metrics.columnSizes()).doesNotContainValue(null);
@@ -651,7 +663,7 @@ public abstract class TestMetrics {
     assertBounds(7, Types.DoubleType.get(), null, null, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateStringMetricsMode() throws IOException {
     String colName = "str_to_truncate";
     Schema singleStringColSchema = new Schema(required(1, colName, Types.StringType.get()));
@@ -663,10 +675,9 @@ public abstract class TestMetrics {
     Metrics metrics =
         getMetrics(
             singleStringColSchema,
-            MetricsConfig.from(
+            MetricsTestUtil.from(
                 ImmutableMap.of("write.metadata.metrics.default", "truncate(10)"),
-                singleStringColSchema,
-                null),
+                singleStringColSchema),
             record);
 
     CharBuffer expectedMinBound = CharBuffer.wrap("Lorem ipsu");
@@ -678,7 +689,7 @@ public abstract class TestMetrics {
     assertBounds(1, Types.StringType.get(), expectedMinBound, expectedMaxBound, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateBinaryMetricsMode() throws IOException {
     String colName = "bin_to_truncate";
     Schema singleBinaryColSchema = new Schema(required(1, colName, Types.BinaryType.get()));
@@ -690,10 +701,9 @@ public abstract class TestMetrics {
     Metrics metrics =
         getMetrics(
             singleBinaryColSchema,
-            MetricsConfig.from(
+            MetricsTestUtil.from(
                 ImmutableMap.of("write.metadata.metrics.default", "truncate(5)"),
-                singleBinaryColSchema,
-                null),
+                singleBinaryColSchema),
             record);
 
     ByteBuffer expectedMinBounds = ByteBuffer.wrap(new byte[] {0x1, 0x2, 0x3, 0x4, 0x5});
@@ -705,7 +715,7 @@ public abstract class TestMetrics {
     assertBounds(1, Types.BinaryType.get(), expectedMinBounds, expectedMaxBounds, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testSortedColumnMetrics() throws IOException {
     SortOrder sortOrder =
         SortOrder.builderFor(SIMPLE_SCHEMA)
@@ -765,7 +775,7 @@ public abstract class TestMetrics {
     assertBounds(8, DateType.get(), 1500, 3000, metrics);
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsForSortedNestedStructFields() throws IOException {
     SortOrder sortOrder =
         SortOrder.builderFor(NESTED_SCHEMA)

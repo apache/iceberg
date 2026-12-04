@@ -25,8 +25,6 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -38,13 +36,10 @@ import org.apache.iceberg.spark.SparkSessionCatalog;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
-import org.joda.time.DateTime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTimestampWithoutZone extends CatalogTestBase {
 
   private static final String NEW_TABLE_NAME = "created_table";
@@ -60,7 +55,6 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
           row(2L, toLocalDateTime("2021-01-01T00:00:00.0"), toTimestamp("2021-02-01T00:00:00.0")),
           row(3L, toLocalDateTime("2021-01-01T00:00:00.0"), toTimestamp("2021-02-01T00:00:00.0")));
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -112,7 +106,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
   8
    */
 
-  @TestTemplate
+  @Test
   public void testAppendTimestampWithoutZone() {
     // Both NTZ
     sql(
@@ -126,7 +120,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
                     toLocalDateTime("2021-02-01T00:00:00.0")))));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendTimestampWithZone() {
     // Both TZ
     sql(
@@ -140,7 +134,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
                     toTimestamp("2021-02-01T00:00:00.0")))));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateAsSelectWithTimestampWithoutZone() {
     sql("INSERT INTO %s VALUES %s", tableName, rowToSqlValues(values));
 
@@ -156,7 +150,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", NEW_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNewTableShouldHaveTimestampWithZoneIcebergType() {
     sql("INSERT INTO %s VALUES %s", tableName, rowToSqlValues(values));
 
@@ -176,7 +170,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
     assertFieldsType(createdTable.schema(), Types.TimestampType.withZone(), "tsz");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNewTableShouldHaveTimestampWithoutZoneIcebergType() {
     spark
         .sessionState()
@@ -201,7 +195,7 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
   }
 
   private Timestamp toTimestamp(String value) {
-    return new Timestamp(DateTime.parse(value).getMillis());
+    return Timestamp.valueOf(LocalDateTime.parse(value));
   }
 
   private LocalDateTime toLocalDateTime(String value) {

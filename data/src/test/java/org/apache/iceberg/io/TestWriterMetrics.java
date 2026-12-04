@@ -33,8 +33,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SortOrder;
@@ -50,11 +48,13 @@ import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public abstract class TestWriterMetrics<T> {
 
   private static final int FORMAT_V2 = 2;
@@ -84,7 +84,6 @@ public abstract class TestWriterMetrics<T> {
   protected TestTables.TestTable table = null;
   private OutputFileFactory fileFactory = null;
 
-  @Parameters(name = "fileFormat = {0}")
   public static List<Object> parameters() {
     return Arrays.asList(FileFormat.ORC, FileFormat.PARQUET);
   }
@@ -114,7 +113,7 @@ public abstract class TestWriterMetrics<T> {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void verifySortedColMetric() throws Exception {
     T row = toRow(3, "3", true, 3L);
     DataWriter dataWriter =
@@ -144,7 +143,7 @@ public abstract class TestWriterMetrics<T> {
         .isEqualTo(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeleteMetrics() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table);
     EncryptedOutputFile outputFile = fileFactory.newOutputFile();
@@ -152,9 +151,8 @@ public abstract class TestWriterMetrics<T> {
         writerFactory.newPositionDeleteWriter(outputFile, table.spec(), null);
 
     try {
-      T deletedRow = toRow(3, "3", true, 3L);
       PositionDelete<T> positionDelete = PositionDelete.create();
-      positionDelete.set("File A", 1, deletedRow);
+      positionDelete.set("File A", 1);
       deleteWriter.write(positionDelete);
     } finally {
       deleteWriter.close();
@@ -183,7 +181,7 @@ public abstract class TestWriterMetrics<T> {
     checkRowStatistics(upperBounds);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeleteMetricsCoveringMultipleDataFiles() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table);
     EncryptedOutputFile outputFile = fileFactory.newOutputFile();
@@ -193,10 +191,10 @@ public abstract class TestWriterMetrics<T> {
     try {
       PositionDelete<T> positionDelete = PositionDelete.create();
 
-      positionDelete.set("File A", 1, toRow(3, "3", true, 3L));
+      positionDelete.set("File A", 1);
       deleteWriter.write(positionDelete);
 
-      positionDelete.set("File B", 1, toRow(3, "3", true, 3L));
+      positionDelete.set("File B", 1);
       deleteWriter.write(positionDelete);
 
     } finally {
@@ -210,7 +208,7 @@ public abstract class TestWriterMetrics<T> {
     assertThat(deleteFile.upperBounds()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testMaxColumns() throws IOException {
     int numColumns = TableProperties.METRICS_MAX_INFERRED_COLUMN_DEFAULTS_DEFAULT + 1;
     List<Types.NestedField> fields = Lists.newArrayListWithCapacity(numColumns);
@@ -270,7 +268,7 @@ public abstract class TestWriterMetrics<T> {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMaxColumnsBounded() throws IOException {
     List<Types.NestedField> fields = Arrays.asList(ID_FIELD, DATA_FIELD, STRUCT_FIELD);
 
@@ -307,7 +305,7 @@ public abstract class TestWriterMetrics<T> {
     assertThat(dataFile.upperBounds().keySet().size()).isEqualTo(maxInferredColumns);
   }
 
-  @TestTemplate
+  @Test
   public void testMaxColumnsWithDefaultOverride() throws IOException {
     int numColumns = TableProperties.METRICS_MAX_INFERRED_COLUMN_DEFAULTS_DEFAULT + 1;
     List<Types.NestedField> fields = Lists.newArrayListWithCapacity(numColumns);

@@ -201,6 +201,12 @@ public class TableProperties {
   public static final String PARQUET_COLUMN_STATS_ENABLED_PREFIX =
       "write.parquet.stats-enabled.column.";
 
+  public static final String PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX =
+      "write.parquet.compression-codec.column.";
+
+  public static final String PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX =
+      "write.parquet.compression-level.column.";
+
   public static final String PARQUET_DICT_ENCODING_ENABLED_COLUMN_PREFIX =
       "write.parquet.dict-encoding-enabled.column.";
 
@@ -289,7 +295,7 @@ public class TableProperties {
   public static final String OBJECT_STORE_ENABLED = "write.object-storage.enabled";
   public static final boolean OBJECT_STORE_ENABLED_DEFAULT = false;
 
-  // Excludes the partition values in the path when set to true and object store is enabled
+  // Includes the partition values in the path when set to true and object store is enabled
   public static final String WRITE_OBJECT_STORE_PARTITIONED_PATHS =
       "write.object-storage.partitioned-paths";
   public static final boolean WRITE_OBJECT_STORE_PARTITIONED_PATHS_DEFAULT = true;
@@ -320,16 +326,6 @@ public class TableProperties {
   public static final String WRITE_PARTITION_SUMMARY_LIMIT = "write.summary.partition-limit";
   public static final int WRITE_PARTITION_SUMMARY_LIMIT_DEFAULT = 0;
 
-  /**
-   * @deprecated will be removed in 1.12.0, writing manifest lists is always enabled
-   */
-  @Deprecated public static final String MANIFEST_LISTS_ENABLED = "write.manifest-lists.enabled";
-
-  /**
-   * @deprecated will be removed in 1.12.0, writing manifest lists is always enabled
-   */
-  @Deprecated public static final boolean MANIFEST_LISTS_ENABLED_DEFAULT = true;
-
   public static final String METADATA_COMPRESSION = "write.metadata.compression-codec";
   public static final String METADATA_COMPRESSION_DEFAULT = "none";
 
@@ -349,6 +345,23 @@ public class TableProperties {
   public static final String METRICS_MODE_COLUMN_CONF_PREFIX = "write.metadata.metrics.column.";
   public static final String DEFAULT_WRITE_METRICS_MODE = "write.metadata.metrics.default";
   public static final String DEFAULT_WRITE_METRICS_MODE_DEFAULT = "truncate(16)";
+
+  /**
+   * Prefixes of table properties that are keyed by column name.
+   *
+   * <p>Properties with these prefixes are renamed or removed when the column is renamed or dropped.
+   * New per-column properties must be added to this set.
+   */
+  public static final Set<String> COLUMN_PROPERTY_PREFIXES =
+      ImmutableSet.of(
+          METRICS_MODE_COLUMN_CONF_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_FPP_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_NDV_PREFIX,
+          PARQUET_COLUMN_STATS_ENABLED_PREFIX,
+          PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX,
+          PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX,
+          PARQUET_DICT_ENCODING_ENABLED_COLUMN_PREFIX);
 
   public static final String DEFAULT_NAME_MAPPING = "schema.name-mapping.default";
 

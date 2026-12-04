@@ -33,8 +33,6 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -54,9 +52,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.UUIDUtil;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}, fileFormat={2}")
 class TestFlinkUuidType extends CatalogTestBase {
   private static final String TABLE_NAME = "test_table";
   private static final long TARGET_FILE_SIZE = 128 * 1024 * 1024;
@@ -69,15 +70,14 @@ class TestFlinkUuidType extends CatalogTestBase {
   private Table icebergTable;
   @TempDir private Path warehouseDir;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private FileFormat fileFormat;
 
-  @Parameters(name = "catalogName={0}, baseNamespace={1}, fileFormat={2}")
   protected static List<Object[]> parameters() {
     return Arrays.asList(
-        new Object[] {"testhadoop", Namespace.empty(), FileFormat.PARQUET},
-        new Object[] {"testhadoop", Namespace.empty(), FileFormat.AVRO},
-        new Object[] {"testhadoop", Namespace.empty(), FileFormat.ORC});
+        new Object[] {CatalogType.HADOOP, Namespace.empty(), FileFormat.PARQUET},
+        new Object[] {CatalogType.HADOOP, Namespace.empty(), FileFormat.AVRO},
+        new Object[] {CatalogType.HADOOP, Namespace.empty(), FileFormat.ORC});
   }
 
   @Override
@@ -90,7 +90,7 @@ class TestFlinkUuidType extends CatalogTestBase {
   }
 
   /** Writes UUID via Generic writer, reads via Flink. */
-  @TestTemplate
+  @Test
   void uuidWrittenByGenericWriter() throws Exception {
     icebergTable =
         validationCatalog.createTable(
@@ -131,7 +131,7 @@ class TestFlinkUuidType extends CatalogTestBase {
   }
 
   /** Writes UUID via Flink TaskWriter, reads via Generic reader. */
-  @TestTemplate
+  @Test
   void writeUuidViaFlinkWriter() throws Exception {
     icebergTable =
         validationCatalog.createTable(
@@ -173,7 +173,7 @@ class TestFlinkUuidType extends CatalogTestBase {
   }
 
   /** Writes UUID via SQL INSERT, reads via Generic reader. */
-  @TestTemplate
+  @Test
   void sqlInsertUuid() throws Exception {
     icebergTable =
         validationCatalog.createTable(

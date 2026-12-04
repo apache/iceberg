@@ -42,9 +42,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Partitioning;
@@ -63,11 +60,13 @@ import org.apache.iceberg.actions.RewritePositionDeleteFiles.Result;
 import org.apache.iceberg.actions.SizeBasedFileRewritePlanner;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -86,10 +85,12 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, fileFormat = {3}")
 public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
 
   private static final String TABLE_NAME = "test_table";
@@ -108,7 +109,6 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
   private static final int SCALE = 4000;
   private static final int DELETES_SCALE = 1000;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, fileFormat = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -120,7 +120,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private FileFormat format;
 
   @AfterEach
@@ -129,7 +129,38 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
+  void rewriteRejectsPositionDeletesWithRowData() throws Exception {
+    Table table = createTableUnpartitioned(1, SCALE);
+    List<DataFile> dataFiles = TestHelpers.dataFiles(table);
+    assertThat(dataFiles).hasSize(1);
+
+    GenericRecord row = GenericRecord.create(table.schema());
+    GenericRecord posDeleteWithRow =
+        GenericRecord.create(DeleteSchemaUtil.posDeleteSchema(table.schema()));
+    posDeleteWithRow.set(0, dataFiles.get(0).location());
+    posDeleteWithRow.set(1, 0L);
+    posDeleteWithRow.set(2, row);
+
+    OutputFile out =
+        table.io().newOutputFile(table.location() + "/data/legacy-row-deletes.parquet");
+    DeleteFile legacyDeletes =
+        FileHelpers.testOnlyPosDeleteFileWithRow(
+            table, out, null, ImmutableList.of(posDeleteWithRow));
+    table.newRowDelta().addDeletes(legacyDeletes).commit();
+
+    assertThatThrownBy(
+            () ->
+                SparkActions.get(spark)
+                    .rewritePositionDeletes(table)
+                    .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+                    .execute())
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot rewrite position deletes with row data for data file");
+  }
+
+  @Test
   public void testEmptyTable() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").build();
     Table table =
@@ -141,12 +172,12 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(result.addedDeleteFilesCount()).as("No added delete files").isZero();
   }
 
-  @TestTemplate
+  @Test
   public void testFileGranularity() throws Exception {
     checkDeleteGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionGranularity() throws Exception {
     checkDeleteGranularity(DeleteGranularity.PARTITION);
   }
@@ -177,7 +208,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(result.addedDeleteFilesCount()).isEqualTo(expectedDeleteFilesCount);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitioned() throws Exception {
     Table table = createTableUnpartitioned(2, SCALE);
     List<DataFile> dataFiles = TestHelpers.dataFiles(table);
@@ -210,7 +241,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteAll() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -248,7 +279,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteFilter() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -307,7 +338,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteToSmallerTarget() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -344,7 +375,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveDanglingDeletes() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -389,7 +420,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(actualDeletes).as("New position deletes").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveDanglingDVsAfterCompaction() {
     sql(
         "create table %s (s string, id string) PARTITIONED BY (bucket(8, id)) "
@@ -434,7 +465,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(result.removedDeleteFilesCount()).isEqualTo(deleteFilesBefore.size());
   }
 
-  @TestTemplate
+  @Test
   public void testValidDVsAreNotRemovedDuringDanglingDeletesRemoval() {
     sql(
         "create table %s (s string, id string) PARTITIONED BY (bucket(8, id)) "
@@ -478,7 +509,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(result.removedDeleteFilesCount()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testSomePartitionsDanglingDeletes() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -531,7 +562,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteFilterRemoveDangling() throws Exception {
     Table table = createTablePartitioned(4, 2, SCALE);
 
@@ -579,7 +610,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletesFiltered, allDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionEvolutionAdd() throws Exception {
     Table table = createTableUnpartitioned(2, SCALE);
     List<DataFile> unpartitionedDataFiles = TestHelpers.dataFiles(table);
@@ -631,7 +662,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionEvolutionRemove() throws Exception {
     Table table = createTablePartitioned(2, 2, SCALE);
     List<DataFile> dataFilesUnpartitioned = TestHelpers.dataFiles(table);
@@ -678,7 +709,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaEvolution() throws Exception {
     Table table = createTablePartitioned(2, 2, SCALE);
     List<DataFile> dataFiles = TestHelpers.dataFiles(table);
@@ -726,7 +757,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotProperty() throws Exception {
     Table table = createTableUnpartitioned(2, SCALE);
     List<DataFile> dataFiles = TestHelpers.dataFiles(table);
@@ -759,7 +790,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertThat(table.currentSnapshot().summary()).containsKeys(commitMetricsKeys);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManyColumns() throws Exception {
     List<Types.NestedField> fields =
         Lists.newArrayList(Types.NestedField.required(0, "id", Types.LongType.get()));
@@ -824,7 +855,7 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     assertEquals("Position deletes must match", expectedDeletes, actualDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteV2PositionDeletesToV3DVs() throws IOException {
     Table table = createTableUnpartitioned(2, SCALE);
     List<DataFile> dataFiles = TestHelpers.dataFiles(table);

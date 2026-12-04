@@ -46,10 +46,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeWrapper;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMetadataTableScans extends MetadataTableScanTestBase {
 
   private void preparePartitionedTable(boolean transactional) {
@@ -98,7 +96,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     preparePartitionedTableData(false);
   }
 
-  @TestTemplate
+  @Test
   public void manifestsTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -121,7 +119,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void manifestsTableAlwaysIgnoresResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -139,7 +137,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void metadataTableUUID() {
     Table manifestsTable = new ManifestsTable(table);
 
@@ -151,7 +149,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isNotEqualTo(table.uuid());
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -174,7 +172,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesTableHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -188,7 +186,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateTaskScanResiduals(scan2, true);
   }
 
-  @TestTemplate
+  @Test
   public void manifestEntriesTableHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -205,7 +203,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateTaskScanResiduals(scan2, true);
   }
 
-  @TestTemplate
+  @Test
   public void manifestEntriesTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -228,7 +226,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableDataFileContentEq() {
     preparePartitionedTable();
 
@@ -251,7 +249,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableDataFileContentNotEq() {
     // Write position and equality deletes into the same delete manifest.
     preparePartitionedTable(true);
@@ -289,7 +287,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(allManifestPaths);
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableDataFileContentIn() {
     preparePartitionedTable();
     Table entriesTable = new ManifestEntriesTable(table);
@@ -326,7 +324,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableDataFileContentNotIn() {
     // Write position and equality deletes into the same delete manifest.
     preparePartitionedTable(true);
@@ -375,7 +373,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(allManifestPaths);
   }
 
-  @TestTemplate
+  @Test
   public void allDataFilesTableHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -389,7 +387,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateTaskScanResiduals(scan2, true);
   }
 
-  @TestTemplate
+  @Test
   public void allDataFilesTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -412,7 +410,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void allEntriesTableHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -426,7 +424,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateTaskScanResiduals(scan2, true);
   }
 
-  @TestTemplate
+  @Test
   public void allEntriesTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -449,7 +447,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableWithDroppedPartition() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -473,7 +471,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableHonorsIgnoreResiduals() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -490,7 +488,26 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateTaskScanResiduals(scan2, true);
   }
 
-  @TestTemplate
+  @Test
+  public void allManifestsTablePreservesSnapshotPruningWhenIgnoringResiduals() throws IOException {
+    // Snapshots 1,2,3,4
+    preparePartitionedTableData();
+
+    Table allManifestsTable = new AllManifestsTable(table);
+    TableScan scan =
+        allManifestsTable
+            .newScan()
+            .filter(Expressions.equal("reference_snapshot_id", 2L))
+            .ignoreResiduals();
+
+    assertThat(scannedPaths(scan))
+        .as("Snapshot pruning should be preserved when residuals are ignored")
+        .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L));
+
+    validateTaskScanResiduals(scan, true);
+  }
+
+  @Test
   public void allManifestsTableNegatedPredicateOnNonSnapshotColumn() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -506,7 +523,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 2L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableNotEqualPredicateOnNonSnapshotColumn() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -522,7 +539,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 2L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableNegatedOrPredicate() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -556,7 +573,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableNegatedAndPredicate() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -589,7 +606,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 2L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableNegatedSnapshotOnlyPredicate() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -613,7 +630,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanNoFilter() {
     preparePartitionedTable();
 
@@ -642,7 +659,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanWithProjection() {
     preparePartitionedTable();
 
@@ -667,7 +684,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableReusesPartitionDataSchema() {
     preparePartitionedTable();
 
@@ -684,7 +701,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(partitionSchemas).allSatisfy(schema -> assertThat(schema).isSameAs(expectedSchema));
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanNoStats() {
     table.newFastAppend().appendFile(FILE_WITH_STATS).commit();
 
@@ -701,7 +718,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanAndFilter() {
     preparePartitionedTable();
 
@@ -723,7 +740,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 0);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanLtFilter() {
     preparePartitionedTable();
 
@@ -746,7 +763,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 1);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanOrFilter() {
     preparePartitionedTable();
 
@@ -772,7 +789,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsScanNotFilter() {
     preparePartitionedTable();
     Table partitionsTable = new PartitionsTable(table);
@@ -791,7 +808,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanInFilter() {
     preparePartitionedTable();
 
@@ -811,7 +828,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanNotNullFilter() {
     preparePartitionedTable();
 
@@ -833,7 +850,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 3);
   }
 
-  @TestTemplate
+  @Test
   public void filesTableScanWithDroppedPartition() throws IOException {
     preparePartitionedTable();
 
@@ -879,7 +896,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void deleteFilesTableSelection() throws IOException {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isNotEqualTo(1);
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -907,7 +924,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(scan.schema().asStruct()).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void filesTableReadableMetricsSchema() {
     Table filesTable = new FilesTable(table);
     Types.StructType actual = filesTable.newScan().schema().select("readable_metrics").asStruct();
@@ -994,7 +1011,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(actual).as("Dynamic schema for readable_metrics should match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableReadableMetricsSchema() {
     Table entriesTable = new ManifestEntriesTable(table);
     Types.StructType actual = entriesTable.newScan().schema().select("readable_metrics").asStruct();
@@ -1081,7 +1098,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(actual).as("Dynamic schema for readable_metrics should match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionAdditive() {
     preparePartitionedTable();
 
@@ -1146,7 +1163,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionRemoval() {
     preparePartitionedTable();
 
@@ -1225,7 +1242,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void partitionColumnNamedPartition() throws Exception {
     TestTables.clearTables();
 
@@ -1276,7 +1293,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     validateSingleFieldPartition(entries, 0);
   }
 
-  @TestTemplate
+  @Test
   public void allDataFilesTableScanWithPlanExecutor() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -1301,7 +1318,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void allEntriesTableScanWithPlanExecutor() throws IOException {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -1326,7 +1343,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void partitionsTableScanWithPlanExecutor() {
     preparePartitionedTable();
 
@@ -1358,7 +1375,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotGt() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1372,7 +1389,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotGte() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1386,7 +1403,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotLt() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1400,7 +1417,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 2L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotLte() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1414,7 +1431,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 2L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotEq() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1428,7 +1445,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotNotEq() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1442,7 +1459,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotIn() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1456,7 +1473,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 3L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotNotIn() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1470,7 +1487,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotAnd() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1489,7 +1506,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotOr() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1508,7 +1525,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 2L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void allManifestsTableSnapshotNot() {
     // Snapshots 1,2,3,4
     preparePartitionedTableData();
@@ -1524,7 +1541,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(expectedManifestListPaths(table.snapshots(), 1L, 3L, 4L));
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesWithFilter() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isNotEqualTo(1);
     preparePartitionedTable();
@@ -1578,12 +1595,12 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .containsEntry(MetadataColumns.FILE_PATH.fieldId(), fileBDeletes().location());
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesBaseTableFilterManifestLevel() {
     positionDeletesBaseTableFilter(false);
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesBaseTableFilterEntriesLevel() {
     positionDeletesBaseTableFilter(true);
   }
@@ -1648,7 +1665,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .containsEntry(MetadataColumns.FILE_PATH.fieldId(), fileADeletes().location());
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesWithBaseTableFilterNot() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isEqualTo(2);
     // use identity rather than bucket partition spec,
@@ -1731,7 +1748,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .containsEntry(MetadataColumns.FILE_PATH.fieldId(), path1);
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesResiduals() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isNotEqualTo(1);
     preparePartitionedTable();
@@ -1760,7 +1777,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(residualPred.literal()).isEqualTo(Literal.of(1));
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesUnpartitioned() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isNotEqualTo(1);
     table.updateSpec().removeField(Expressions.bucket("data", BUCKETS_NUMBER)).commit();
@@ -1839,7 +1856,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(scanTask2Partition).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void positionDeletesManyColumns() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isNotEqualTo(1);
     UpdateSchema updateSchema = table.updateSchema();
@@ -1893,7 +1910,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertThat(scanTasks.get(1).file().location()).isEqualTo(delete2.location());
   }
 
-  @TestTemplate
+  @Test
   public void filesTableEstimateSize() throws Exception {
     preparePartitionedTable(true);
 
@@ -1907,7 +1924,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableEstimateSize() throws Exception {
     preparePartitionedTable(true);
 
@@ -1915,7 +1932,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     assertEstimatedRowCount(new AllEntriesTable(table), 4);
   }
 
-  @TestTemplate
+  @Test
   public void metadataTableScansOnBranch() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.manageSnapshots().createBranch("testBranch").commit();
@@ -1960,7 +1977,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void deleteFilesTableScanOnBranch() throws IOException {
     assumeThat(formatVersion).as("Delete files are not supported by V1 Tables").isGreaterThan(1);
 
@@ -1979,7 +1996,7 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void notEqualReturnsEqualityDeletesFromMixedDeleteManifest() throws IOException {
     assumeThat(formatVersion).as("Only V2+ tables support deletes").isGreaterThanOrEqualTo(2);
 

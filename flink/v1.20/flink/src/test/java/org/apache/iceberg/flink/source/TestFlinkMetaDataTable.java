@@ -46,8 +46,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
 import org.apache.iceberg.MetricsUtil;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -70,25 +68,25 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}, isPartition={2}")
 public class TestFlinkMetaDataTable extends CatalogTestBase {
   private static final String TABLE_NAME = "test_table";
   private final FileFormat format = FileFormat.AVRO;
   private @TempDir Path temp;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private Boolean isPartition;
 
-  @Parameters(name = "catalogName={0}, baseNamespace={1}, isPartition={2}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
 
     for (Boolean isPartition : new Boolean[] {true, false}) {
-      String catalogName = "testhadoop";
-      Namespace baseNamespace = Namespace.of("default");
-      parameters.add(new Object[] {catalogName, baseNamespace, isPartition});
+      parameters.add(new Object[] {CatalogType.HADOOP, Namespace.of("default"), isPartition});
     }
     return parameters;
   }
@@ -131,7 +129,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshots() {
     String sql = String.format("SELECT * FROM %s$snapshots ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -155,7 +153,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testHistory() {
     String sql = String.format("SELECT * FROM %s$history ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -179,7 +177,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifests() {
     String sql = String.format("SELECT * FROM %s$manifests ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -215,7 +213,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testAllManifests() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 
@@ -253,7 +251,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnPartitionedTable() throws IOException {
     assumeThat(isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -336,7 +334,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     assumeThat(isPartition).isTrue();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -433,7 +431,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesUnpartitioned() throws Exception {
     assumeThat(isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -507,7 +505,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesPartitioned() throws Exception {
     assumeThat(!isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -592,7 +590,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataLogEntries() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 
@@ -667,7 +665,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotReferencesMetatable() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 

@@ -35,7 +35,6 @@ import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotChanges;
@@ -53,18 +52,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class TestMetadataTableReadableMetrics extends CatalogTestBase {
   private static final String TABLE_NAME = "test_table";
 
-  @Parameters(name = "catalogName={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
-    String catalogName = "testhive";
-    Namespace baseNamespace = Namespace.empty();
-    parameters.add(new Object[] {catalogName, baseNamespace});
+    parameters.add(new Object[] {CatalogType.HIVE, Namespace.empty()});
     return parameters;
   }
 
@@ -214,7 +210,7 @@ public class TestMetadataTableReadableMetrics extends CatalogTestBase {
     return values;
   }
 
-  @TestTemplate
+  @Test
   public void testPrimitiveColumns() throws Exception {
     Table table = createPrimitiveTable();
     List<Row> result = sql("SELECT readable_metrics FROM %s$files", TABLE_NAME);
@@ -316,7 +312,7 @@ public class TestMetadataTableReadableMetrics extends CatalogTestBase {
     TestHelpers.assertRows(result, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSelectPrimitiveValues() throws Exception {
     createPrimitiveTable();
 
@@ -335,7 +331,7 @@ public class TestMetadataTableReadableMetrics extends CatalogTestBase {
         ImmutableList.of(Row.of(4L, 0)));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectNestedValues() throws Exception {
     createNestedTable();
     TestHelpers.assertRows(
@@ -346,7 +342,7 @@ public class TestMetadataTableReadableMetrics extends CatalogTestBase {
         ImmutableList.of(Row.of(0L, 3L)));
   }
 
-  @TestTemplate
+  @Test
   public void testNestedValues() throws Exception {
     createNestedTable();
     List<Row> result = sql("SELECT readable_metrics FROM %s$files", TABLE_NAME);
