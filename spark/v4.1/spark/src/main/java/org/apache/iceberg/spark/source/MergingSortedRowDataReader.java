@@ -77,7 +77,6 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
   private final List<RowDataReader> fileReaders;
   private final ProjectingInternalRow projectingRow;
   private final InheritedTaskMetrics inheritedMetrics = new InheritedTaskMetrics();
-  private final ScanTimer scanTimer = new ScanTimer();
   private InternalRow current;
   private FileBlock currentBlock;
 
@@ -133,8 +132,6 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
     UnsafeProjection deepCopyProjection =
         UnsafeProjection.create(SparkSchemaUtil.convert(mergeReadSchema));
 
-    // timed here rather than summed per file, as all files are open for the whole merge
-    scanTimer.start();
     this.resources = new CloseableGroup();
     resources.setSuppressCloseFailure(true);
     this.fileReaders =
@@ -242,7 +239,6 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
   @Override
   public boolean next() throws IOException {
     if (!mergedIterator.hasNext()) {
-      scanTimer.stop();
       return false;
     }
 
@@ -269,20 +265,21 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
   @Override
   public void close() throws IOException {
     resources.close();
-    scanTimer.stop();
   }
 
   @Override
   public CustomTaskMetric[] currentMetricsValues() {
     long totalDeletes = 0L;
+    long totalScanDurationNanos = 0L;
     for (RowDataReader reader : fileReaders) {
       totalDeletes += reader.counter().get();
+      totalScanDurationNanos += reader.scanDurationNanos();
     }
 
     return inheritedMetrics.addTo(
         new TaskNumSplits(fileReaders.size()),
         new TaskNumDeletes(totalDeletes),
-        new TaskScanDuration(scanTimer.elapsedNanos()));
+        new TaskScanDuration(totalScanDurationNanos));
   }
 
   @Override
