@@ -182,6 +182,90 @@ public class TestTransaction extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "3");
   }
 
+  @Test
+  public void testRetryWithCommittedManifestRewrittenByFilter() {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    Snapshot snapshotAB = table.currentSnapshot();
+
+    Transaction txn = table.newTransaction();
+    txn.newDelete().deleteFile(FILE_B).commit();
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    ManifestFile firstAttempt = uncommitted.get(0);
+
+    // the manifest of FILE_A and FILE_B is committed, so the retry reuses its rewritten copy
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(2);
+    ManifestFile rewritten = manifests.get(1);
+    assertThat(rewritten.path()).isEqualTo(firstAttempt.path());
+    assertThat(rewritten.sequenceNumber()).isEqualTo(table.currentSnapshot().sequenceNumber());
+    assertThat(rewritten.minSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+
+    List<ManifestEntry<DataFile>> entries = entries(rewritten);
+    assertThat(entries)
+        .extracting(entry -> entry.file().location(), ManifestEntry::status)
+        .containsExactly(
+            tuple(FILE_A.location(), Status.EXISTING), tuple(FILE_B.location(), Status.DELETED));
+    ManifestEntry<DataFile> entryA = entries.get(0);
+    assertThat(entryA.dataSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+    assertThat(entryA.file().firstRowId()).isEqualTo(snapshotAB.firstRowId());
+
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
+  }
+
+  @Test
+  public void testRetryWithCommittedManifestsRewrittenByMerge() {
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2").commit();
+    table.newFastAppend().appendFile(FILE_A).commit();
+    Snapshot snapshotA = table.currentSnapshot();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    Snapshot snapshotB = table.currentSnapshot();
+
+    // FILE_D is not in the table, so the delete only merges the committed manifests
+    Transaction txn = table.newTransaction();
+    txn.newDelete().deleteFile(FILE_D).commit();
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    ManifestFile firstAttempt = uncommitted.get(0);
+
+    // a commit to another branch advances the sequence number without changing main's manifests,
+    // so the retry merges the same bin and reuses the merged manifest
+    table.manageSnapshots().createBranch("audit").commit();
+    table.newFastAppend().appendFile(FILE_C).toBranch("audit").commit();
+    txn.commitTransaction();
+
+    Snapshot snapshot = table.currentSnapshot();
+    List<ManifestFile> manifests = snapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+    ManifestFile merged = manifests.get(0);
+    assertThat(merged.path()).isEqualTo(firstAttempt.path());
+    assertThat(merged.sequenceNumber()).isEqualTo(snapshot.sequenceNumber());
+
+    assertThat(entries(merged))
+        .extracting(
+            entry -> entry.file().location(),
+            ManifestEntry::status,
+            ManifestEntry::dataSequenceNumber,
+            entry -> entry.file().firstRowId())
+        .containsExactlyInAnyOrder(
+            tuple(
+                FILE_A.location(),
+                Status.EXISTING,
+                snapshotA.sequenceNumber(),
+                snapshotA.firstRowId()),
+            tuple(
+                FILE_B.location(),
+                Status.EXISTING,
+                snapshotB.sequenceNumber(),
+                snapshotB.firstRowId()));
+
+    assertThat(snapshot.summary()).containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "2");
+  }
+
   private List<ManifestEntry<DataFile>> entries(ManifestFile manifest) {
     try (ManifestReader<DataFile> reader =
         ManifestFiles.read(manifest, table.io(), table.specs())) {
