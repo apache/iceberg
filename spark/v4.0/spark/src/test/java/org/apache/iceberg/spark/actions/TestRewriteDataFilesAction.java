@@ -2430,9 +2430,7 @@ public class TestRewriteDataFilesAction extends TestBase {
 
   protected void shouldHaveMultipleFiles(Table table) {
     int numFiles = Iterables.size(table.newScan().planFiles());
-    assertThat(numFiles)
-        .as(String.format("Should have multiple files, had %d", numFiles))
-        .isGreaterThan(1);
+    assertThat(numFiles).as("Should have multiple files, had %d", numFiles).isGreaterThan(1);
   }
 
   protected void shouldHaveFiles(Table table, int numExpected) {

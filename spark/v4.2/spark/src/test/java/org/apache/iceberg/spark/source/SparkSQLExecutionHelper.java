@@ -46,7 +46,7 @@ public class SparkSQLExecutionHelper {
     Option<SQLPlanMetric> sqlPlanMetric =
         lastExecution.metrics().find(metric -> metric.name().equals(metricName));
     assertThat(sqlPlanMetric.isDefined())
-        .as(String.format("Metric '%s' not found in last execution", metricName))
+        .as("Metric '%s' not found in last execution", metricName)
         .isTrue();
     long metricId = sqlPlanMetric.get().accumulatorId();
 
@@ -62,9 +62,7 @@ public class SparkSQLExecutionHelper {
 
     assertThat(exec.metricValues()).as("Metric values were not finalized").isNotNull();
     String metricValue = exec.metricValues().get(metricId).getOrElse(null);
-    assertThat(metricValue)
-        .as(String.format("Metric '%s' was not finalized", metricName))
-        .isNotNull();
+    assertThat(metricValue).as("Metric '%s' was not finalized", metricName).isNotNull();
     return metricValue;
   }
 }
