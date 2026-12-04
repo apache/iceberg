@@ -327,9 +327,8 @@ public class TestTableEncryption extends CatalogTestBase {
 
     assertThatThrownBy(() -> validationCatalog.loadTable(tableIdent))
         .hasMessageContaining(
-            String.format(
-                "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
-                metadataFile));
+            "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
+            metadataFile);
   }
 
   @Test

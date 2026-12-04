@@ -195,6 +195,7 @@ CloseableIterable<FileScanTask> planFiles();
 - Use `@ParameterizedTest` instead of looping over inputs; a loop hides which input failed and skips the rest.
 - If a few inputs expect a different outcome, branch on the input rather than adding a separate test.
 - JUnit 5 + AssertJ: `@Test`, `assertThat`, `assertThatThrownBy`.
+- Pass format arguments directly to AssertJ message assertions: `hasMessage("Invalid %s", value)`, not `hasMessage(String.format("Invalid %s", value))`.
 - Avoid using `test` prefixes for newly added tests.
 - `waitUntilAfter` for time-dependent tests. Separate tests over combined.
 

@@ -405,9 +405,8 @@ public class TestJdbcSnowflakeClient {
     assertThatExceptionOfType(NoSuchNamespaceException.class)
         .isThrownBy(() -> snowflakeClient.listSchemas(SnowflakeIdentifier.ofDatabase("DB_1")))
         .withMessageContaining(
-            String.format(
-                "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                errorCode))
+            "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
+            errorCode)
         .withCause(injectedException);
   }
 
@@ -600,9 +599,8 @@ public class TestJdbcSnowflakeClient {
     assertThatExceptionOfType(NoSuchNamespaceException.class)
         .isThrownBy(() -> snowflakeClient.listIcebergTables(SnowflakeIdentifier.ofDatabase("DB_1")))
         .withMessageContaining(
-            String.format(
-                "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                errorCode))
+            "Identifier not found: 'DATABASE: 'DB_1''. Underlying exception: 'SQL exception with Error Code %d'",
+            errorCode)
         .withCause(injectedException);
   }
 
@@ -625,9 +623,8 @@ public class TestJdbcSnowflakeClient {
             () ->
                 snowflakeClient.listIcebergTables(SnowflakeIdentifier.ofSchema("DB_1", "SCHEMA_1")))
         .withMessageContaining(
-            String.format(
-                "Identifier not found: 'SCHEMA: 'DB_1.SCHEMA_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                errorCode))
+            "Identifier not found: 'SCHEMA: 'DB_1.SCHEMA_1''. Underlying exception: 'SQL exception with Error Code %d'",
+            errorCode)
         .withCause(injectedException);
   }
 
@@ -794,9 +791,8 @@ public class TestJdbcSnowflakeClient {
                 snowflakeClient.loadTableMetadata(
                     SnowflakeIdentifier.ofTable("DB_1", "SCHEMA_1", "TABLE_1")))
         .withMessageContaining(
-            String.format(
-                "Identifier not found: 'TABLE: 'DB_1.SCHEMA_1.TABLE_1''. Underlying exception: 'SQL exception with Error Code %d'",
-                errorCode))
+            "Identifier not found: 'TABLE: 'DB_1.SCHEMA_1.TABLE_1''. Underlying exception: 'SQL exception with Error Code %d'",
+            errorCode)
         .withCause(injectedException);
   }
 

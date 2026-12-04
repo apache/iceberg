@@ -260,7 +260,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining(
-            String.format("The view `%s` cannot be displayed due to invalid view text", viewName));
+            "The view `%s` cannot be displayed due to invalid view text", viewName);
   }
 
   @Test
@@ -1128,8 +1128,7 @@ public class TestViews extends ExtensionsTestBase {
                     viewName, catalogName, NAMESPACE, functionName, tableName))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining("Cannot resolve function")
-        .hasMessageContaining(
-            String.format("`%s`.`%s`.`%s`", catalogName, NAMESPACE, functionName));
+        .hasMessageContaining("`%s`.`%s`.`%s`", catalogName, NAMESPACE, functionName);
 
     // TEMP Function can't be referenced using schema.name
     assertThatThrownBy(
