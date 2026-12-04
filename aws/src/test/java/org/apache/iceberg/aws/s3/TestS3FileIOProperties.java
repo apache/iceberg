@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -568,6 +569,65 @@ public class TestS3FileIOProperties {
 
     RetryPolicy retryPolicy = builder.overrideConfiguration().retryPolicy().get();
     assertThat(retryPolicy.numRetries()).as("retries was not set").isEqualTo(999);
+  }
+
+  @Test
+  public void testApiCallAttemptTimeoutNotSetByDefault() {
+    S3FileIOProperties s3FileIOProperties = new S3FileIOProperties(Maps.newHashMap());
+    assertThat(s3FileIOProperties.s3ApiCallAttemptTimeoutMs()).isNull();
+
+    S3ClientBuilder builder = S3Client.builder();
+    s3FileIOProperties.applyRetryConfigurations(builder);
+
+    assertThat(builder.overrideConfiguration().apiCallAttemptTimeout()).isEmpty();
+    assertThat(builder.overrideConfiguration().retryPolicy()).isPresent();
+  }
+
+  @Test
+  public void testApplyApiCallAttemptTimeout() {
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS, "120000");
+    properties.put(S3FileIOProperties.S3_RETRY_NUM_RETRIES, "7");
+    S3FileIOProperties s3FileIOProperties = new S3FileIOProperties(properties);
+
+    S3ClientBuilder builder = S3Client.builder();
+    s3FileIOProperties.applyRetryConfigurations(builder);
+
+    ClientOverrideConfiguration config = builder.overrideConfiguration();
+    assertThat(config.apiCallAttemptTimeout()).hasValue(Duration.ofMillis(120_000));
+    assertThat(config.retryPolicy().get().numRetries())
+        .as("retry policy should still be applied")
+        .isEqualTo(7);
+  }
+
+  @Test
+  public void testApiCallAttemptTimeoutPreservesExistingOverrideConfiguration() {
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS, "5000");
+    S3FileIOProperties s3FileIOProperties = new S3FileIOProperties(properties);
+
+    S3ClientBuilder builder =
+        S3Client.builder()
+            .overrideConfiguration(
+                ClientOverrideConfiguration.builder()
+                    .apiCallTimeout(Duration.ofMinutes(10))
+                    .build());
+    s3FileIOProperties.applyRetryConfigurations(builder);
+
+    ClientOverrideConfiguration config = builder.overrideConfiguration();
+    assertThat(config.apiCallTimeout()).hasValue(Duration.ofMinutes(10));
+    assertThat(config.apiCallAttemptTimeout()).hasValue(Duration.ofMillis(5000));
+  }
+
+  @Test
+  public void testInvalidApiCallAttemptTimeout() {
+    for (String value : new String[] {"0", "-1"}) {
+      Map<String, String> properties = Maps.newHashMap();
+      properties.put(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS, value);
+      assertThatThrownBy(() -> new S3FileIOProperties(properties))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining(S3FileIOProperties.S3_API_CALL_ATTEMPT_TIMEOUT_MS);
+    }
   }
 
   @Test

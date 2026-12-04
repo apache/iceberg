@@ -409,6 +409,18 @@ workloads with exceptionally high throughput against tables that S3 has not yet 
 | s3.retry.min-wait-ms | 2s      | Minimum wait time to retry a S3 operation.                                            |
 | s3.retry.max-wait-ms | 20s     | Maximum wait time to retry a S3 read operation.                                       |
 
+### S3 API Call Attempt Timeout
+
+By default, a single S3 request attempt is not bounded in time. HTTP client socket timeouts only apply to reads, so an
+attempt whose connection silently stops accepting data while the request body is being sent, for example a part of a
+multipart upload, blocks until the operating system gives up on the connection. With default Linux settings
+(`net.ipv4.tcp_retries2 = 15`) that takes about 15 minutes. Setting an attempt timeout makes the AWS SDK abort such an
+attempt and retry it on a new connection, using the retry settings above.
+
+| Property                       | Default | Description                                                                                                                              |
+|--------------------------------|---------|------------------------------------------------------------------------------------------------------------------------------------------|
+| s3.api-call-attempt-timeout-ms | not set | Maximum time in milliseconds for a single S3 API call attempt. Must be larger than the slowest expected successful attempt, such as the upload of the largest multipart part. |
+
 ### S3 Strong Consistency
 
 In November 2020, S3 announced [strong consistency](https://aws.amazon.com/s3/consistency/) for all read operations, and Iceberg is updated to fully leverage this feature.

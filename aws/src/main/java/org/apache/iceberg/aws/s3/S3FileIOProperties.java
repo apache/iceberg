@@ -488,6 +488,23 @@ public class S3FileIOProperties implements Serializable {
   public static final long S3_RETRY_MAX_WAIT_MS_DEFAULT = 20_000; // 20 seconds
 
   /**
+   * Maximum time in milliseconds a single S3 API call attempt may take before the SDK aborts it and
+   * retries according to the configured retry policy. See {@link
+   * ClientOverrideConfiguration#apiCallAttemptTimeout()}.
+   *
+   * <p>This bounds attempts that stop making progress without an error, for example a request whose
+   * TCP connection silently stops being acknowledged while the request body is being written.
+   * Socket timeouts on the HTTP client only apply to reads, so without this setting such an attempt
+   * blocks until the operating system gives up on the connection, which takes about 15 minutes with
+   * default Linux settings.
+   *
+   * <p>The timeout applies to every attempt of every S3 call made by this client, so it must be
+   * larger than the slowest expected successful attempt, for example the upload of the largest part
+   * of a multipart upload. Not set by default.
+   */
+  public static final String S3_API_CALL_ATTEMPT_TIMEOUT_MS = "s3.api-call-attempt-timeout-ms";
+
+  /**
    * Controls whether to list prefixes as directories for S3 Directory buckets Defaults value is
    * true, where it will add the "/"
    *
@@ -545,6 +562,7 @@ public class S3FileIOProperties implements Serializable {
   private int s3RetryNumRetries;
   private long s3RetryMinWaitMs;
   private long s3RetryMaxWaitMs;
+  private Long s3ApiCallAttemptTimeoutMs;
 
   private boolean s3DirectoryBucketListPrefixAsDirectory;
   private final Map<String, String> allProperties;
@@ -584,6 +602,7 @@ public class S3FileIOProperties implements Serializable {
     this.s3RetryNumRetries = S3_RETRY_NUM_RETRIES_DEFAULT;
     this.s3RetryMinWaitMs = S3_RETRY_MIN_WAIT_MS_DEFAULT;
     this.s3RetryMaxWaitMs = S3_RETRY_MAX_WAIT_MS_DEFAULT;
+    this.s3ApiCallAttemptTimeoutMs = null;
     this.s3DirectoryBucketListPrefixAsDirectory =
         S3_DIRECTORY_BUCKET_LIST_PREFIX_AS_DIRECTORY_DEFAULT;
     this.isS3AnalyticsAcceleratorEnabled = S3_ANALYTICS_ACCELERATOR_ENABLED_DEFAULT;
@@ -700,6 +719,13 @@ public class S3FileIOProperties implements Serializable {
         PropertyUtil.propertyAsLong(properties, S3_RETRY_MIN_WAIT_MS, S3_RETRY_MIN_WAIT_MS_DEFAULT);
     this.s3RetryMaxWaitMs =
         PropertyUtil.propertyAsLong(properties, S3_RETRY_MAX_WAIT_MS, S3_RETRY_MAX_WAIT_MS_DEFAULT);
+    this.s3ApiCallAttemptTimeoutMs =
+        PropertyUtil.propertyAsNullableLong(properties, S3_API_CALL_ATTEMPT_TIMEOUT_MS);
+    Preconditions.checkArgument(
+        s3ApiCallAttemptTimeoutMs == null || s3ApiCallAttemptTimeoutMs > 0,
+        "%s must be positive, but was %s",
+        S3_API_CALL_ATTEMPT_TIMEOUT_MS,
+        s3ApiCallAttemptTimeoutMs);
     this.s3DirectoryBucketListPrefixAsDirectory =
         PropertyUtil.propertyAsBoolean(
             properties,
@@ -963,6 +989,10 @@ public class S3FileIOProperties implements Serializable {
     this.s3RetryMaxWaitMs = s3RetryMaxWaitMs;
   }
 
+  public Long s3ApiCallAttemptTimeoutMs() {
+    return s3ApiCallAttemptTimeoutMs;
+  }
+
   public long s3RetryTotalWaitMs() {
     return (long) s3RetryNumRetries() * s3RetryMaxWaitMs();
   }
@@ -1089,6 +1119,10 @@ public class S3FileIOProperties implements Serializable {
         null != builder.overrideConfiguration()
             ? builder.overrideConfiguration().toBuilder()
             : ClientOverrideConfiguration.builder();
+
+    if (s3ApiCallAttemptTimeoutMs != null) {
+      configBuilder.apiCallAttemptTimeout(Duration.ofMillis(s3ApiCallAttemptTimeoutMs));
+    }
 
     builder.overrideConfiguration(
         configBuilder
