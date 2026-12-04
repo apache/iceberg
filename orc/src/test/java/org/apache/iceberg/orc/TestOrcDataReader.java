@@ -224,4 +224,47 @@ public class TestOrcDataReader implements WithAssertions {
   private static Stream<Types.TimestampNanoType> timestampNanoTypes() {
     return Stream.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone());
   }
+
+  @Test
+  public void testNotEqualWithAllNullColumn() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.optional(2, "a", Types.IntegerType.get()));
+
+    OutputFile nullFile = Files.localOutput(File.createTempFile("all-null-", ".orc", temp));
+
+    GenericRecord record = GenericRecord.create(schema);
+
+    try (FileAppender<Record> writer =
+        ORC.write(nullFile)
+            .schema(schema)
+            .createWriterFunc(GenericOrcWriter::buildWriter)
+            .overwrite()
+            .build()) {
+      writer.add(record.copy("id", 1L));
+      writer.add(record.copy("id", 2L));
+    }
+
+    try (CloseableIterable<Record> reader =
+        ORC.read(nullFile.toInputFile())
+            .project(schema)
+            .createReaderFunc(fileSchema -> GenericOrcReader.buildReader(schema, fileSchema))
+            .build()) {
+      assertThat(Lists.newArrayList(reader))
+          .extracting(row -> row.getField("id"))
+          .containsExactly(1L, 2L);
+    }
+
+    try (CloseableIterable<Record> reader =
+        ORC.read(nullFile.toInputFile())
+            .project(schema)
+            .createReaderFunc(fileSchema -> GenericOrcReader.buildReader(schema, fileSchema))
+            .filter(Expressions.not(Expressions.equal("a", 7)))
+            .build()) {
+      assertThat(Lists.newArrayList(reader))
+          .extracting(row -> row.getField("id"))
+          .containsExactly(1L, 2L);
+    }
+  }
 }
