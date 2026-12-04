@@ -492,12 +492,6 @@ public class S3FileIOProperties implements Serializable {
    * retries according to the configured retry policy. See {@link
    * ClientOverrideConfiguration#apiCallAttemptTimeout()}.
    *
-   * <p>This bounds attempts that stop making progress without an error, for example a request whose
-   * TCP connection silently stops being acknowledged while the request body is being written.
-   * Socket timeouts on the HTTP client only apply to reads, so without this setting such an attempt
-   * blocks until the operating system gives up on the connection, which takes about 15 minutes with
-   * default Linux settings.
-   *
    * <p>The timeout applies to every attempt of every S3 call made by this client, so it must be
    * larger than the slowest expected successful attempt, for example the upload of the largest part
    * of a multipart upload. Not set by default.
