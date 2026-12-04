@@ -139,6 +139,11 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     this.projection = SparkSchemaUtil.prune(projection, requestedDataType, filter(), caseSensitive);
   }
 
+  private boolean selectsPartitions(Expression bound) {
+    return table.specs().values().stream()
+        .allMatch(spec -> ExpressionUtil.selectsPartitions(bound, spec, caseSensitive));
+  }
+
   // logic necessary for SupportsPushDownV2Filters
   public Predicate[] pushPredicates(Predicate[] predicates) {
     // there are 3 kinds of filters:
@@ -158,15 +163,16 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     for (Predicate predicate : predicates) {
       try {
         Expression expr = SparkV2Filters.convert(predicate);
+        Expression bound = null;
 
         if (expr != null) {
           // try binding the expression to ensure it can be pushed down
-          Binder.bind(projection.asStruct(), expr, caseSensitive);
+          bound = Binder.bind(projection.asStruct(), expr, caseSensitive);
           expressions.add(expr);
           pushablePredicates.add(predicate);
         }
 
-        if (expr == null || !ExpressionUtil.selectsPartitions(expr, table, caseSensitive)) {
+        if (expr == null || !selectsPartitions(bound)) {
           postScanPredicates.add(predicate);
         } else {
           LOG.info("Evaluating completely on Iceberg side: {}", predicate);
