@@ -40,6 +40,7 @@ import org.apache.iceberg.puffin.Puffin;
 import org.apache.iceberg.puffin.PuffinWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.spark.JobGroupInfo;
 import org.apache.iceberg.types.Types;
@@ -56,6 +57,7 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
 
   private final Table table;
   private List<String> columns;
+  private List<String> snapshotColumns;
   private Snapshot snapshot;
 
   ComputeTableStatsSparkAction(SparkSession spark, Table table) {
@@ -91,7 +93,7 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
       LOG.info("No snapshot to compute stats for table {}", table.name());
       return EMPTY_RESULT;
     }
-    validateColumns();
+    this.snapshotColumns = snapshotColumns();
     JobGroupInfo info = newJobGroupInfo("COMPUTE-TABLE-STATS", jobDesc());
     return withJobGroupInfo(info, this::doExecute);
   }
@@ -126,7 +128,7 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
   }
 
   private List<Blob> generateNDVBlobs() {
-    return NDVSketchUtil.generateBlobs(spark(), table, snapshot, columns());
+    return NDVSketchUtil.generateBlobs(spark(), table, snapshot, snapshotColumns);
   }
 
   private List<String> columns() {
@@ -141,18 +143,36 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
     return columns;
   }
 
-  private void validateColumns() {
-    Schema schema = table.schemas().get(snapshot.schemaId());
-    Preconditions.checkArgument(!columns().isEmpty(), "No columns found to compute stats");
+  private List<String> snapshotColumns() {
+    Schema snapshotSchema = table.schemas().get(snapshot.schemaId());
+    Schema currentSchema = table.schema();
+    List<String> resolved = Lists.newArrayListWithExpectedSize(columns().size());
+
     for (String columnName : columns()) {
-      Types.NestedField field = schema.findField(columnName);
-      Preconditions.checkArgument(field != null, "Can't find column %s in %s", columnName, schema);
+      Types.NestedField field = snapshotSchema.findField(columnName);
+      String snapshotName = columnName;
+      if (field == null) {
+        Types.NestedField currentField = currentSchema.findField(columnName);
+        if (currentField != null) {
+          field = snapshotSchema.findField(currentField.fieldId());
+          if (field != null) {
+            snapshotName = snapshotSchema.findColumnName(field.fieldId());
+          }
+        }
+      }
+
+      Preconditions.checkArgument(
+          field != null, "Can't find column %s in %s", columnName, snapshotSchema);
       Preconditions.checkArgument(
           field.type().isPrimitiveType(),
           "Can't compute stats on non-primitive type column: %s (%s)",
           columnName,
           field.type());
+      resolved.add(snapshotName);
     }
+
+    Preconditions.checkArgument(!resolved.isEmpty(), "No columns found to compute stats");
+    return resolved;
   }
 
   private String appIdentifier() {
