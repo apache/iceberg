@@ -591,7 +591,8 @@ final class JdbcUtil {
 
             return sql.executeUpdate();
           }
-        });
+        },
+        false);
   }
 
   static int updateTable(
@@ -711,7 +712,8 @@ final class JdbcUtil {
 
             return sql.executeUpdate();
           }
-        });
+        },
+        false);
   }
 
   static int doCommitCreateTable(
