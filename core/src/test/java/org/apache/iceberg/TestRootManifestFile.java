@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.io.FileIO;
-import org.apache.iceberg.io.InputFile;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -169,19 +167,14 @@ class TestRootManifestFile {
     Mockito.when(snapshot.rootManifestLocation()).thenReturn("metadata/root.parquet");
     Mockito.when(snapshot.snapshotId()).thenReturn(SNAPSHOT_ID);
     Mockito.when(snapshot.sequenceNumber()).thenReturn(SEQUENCE_NUMBER);
+    Mockito.when(snapshot.rootSizeInBytes()).thenReturn(LENGTH);
     Mockito.when(snapshot.firstRowId()).thenReturn(FIRST_ROW_ID);
 
-    String resolved = "s3://bucket/db/table/metadata/root.parquet";
-    FileIO io = Mockito.mock(FileIO.class);
-    InputFile input = Mockito.mock(InputFile.class);
-    Mockito.when(io.newInputFile(resolved)).thenReturn(input);
-    Mockito.when(input.getLength()).thenReturn(LENGTH);
-
-    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table", io);
+    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table");
 
     assertThat(root.path())
         .as("relative root location should resolve against the table location")
-        .isEqualTo(resolved);
+        .isEqualTo("s3://bucket/db/table/metadata/root.parquet");
     assertThat(root.length()).isEqualTo(LENGTH);
     assertThat(root.snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(root.sequenceNumber()).isEqualTo(SEQUENCE_NUMBER);
@@ -195,10 +188,7 @@ class TestRootManifestFile {
     Mockito.when(snapshot.timestampMillis())
         .thenReturn(TimeUnit.MICROSECONDS.toMillis(SNAPSHOT_TIMESTAMP_MICROS));
 
-    FileIO io = Mockito.mock(FileIO.class);
-    Mockito.when(io.newInputFile(LOCATION)).thenReturn(Mockito.mock(InputFile.class));
-
-    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table", io);
+    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table");
 
     assertThat(root.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
   }
@@ -208,9 +198,7 @@ class TestRootManifestFile {
     Snapshot snapshot = Mockito.mock(Snapshot.class);
     Mockito.when(snapshot.keyId()).thenReturn("key-123");
 
-    assertThatThrownBy(
-            () ->
-                RootManifestFile.from(snapshot, "s3://bucket/db/table", Mockito.mock(FileIO.class)))
+    assertThatThrownBy(() -> RootManifestFile.from(snapshot, "s3://bucket/db/table"))
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Encrypted v4 root manifests are not supported");
   }

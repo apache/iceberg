@@ -302,7 +302,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   protected record NewSnapshotMetadata(
       String manifestListLocation,
       String rootManifestLocation,
-      long rootFileSize,
+      Long rootFileSize,
       Long assignedRowIds,
       Set<String> manifestLocations) {
     private String rootLocation() {
@@ -359,7 +359,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     Long assignedRowIds = base.formatVersion() >= 3 ? writer.nextRowId() - base.nextRowId() : null;
 
     return new NewSnapshotMetadata(
-        manifestList.location(), null, writer.length(), assignedRowIds, manifestLocations);
+        manifestList.location(), null, null, assignedRowIds, manifestLocations);
   }
 
   @Override
@@ -415,6 +415,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         base.currentSchemaId(),
         result.manifestListLocation(),
         result.rootManifestLocation(),
+        result.rootFileSize(),
         nextRowId,
         assignedRows,
         manifestListEncryptionKeys != null ? manifestListEncryptionKeys.fileKey().keyId() : null);
@@ -1017,7 +1018,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   private static Set<String> readManifestLocations(
       Snapshot snapshot, String tableLocation, FileIO io) {
     if (snapshot.rootManifestLocation() != null) {
-      ManifestFile root = RootManifestFile.from(snapshot, tableLocation, io);
+      ManifestFile root = RootManifestFile.from(snapshot, tableLocation);
       return Sets.newHashSet(V4ManifestReader.readManifestLocations(root, io));
     } else {
       return Sets.newHashSet(Iterables.transform(snapshot.allManifests(io), ManifestFile::path));

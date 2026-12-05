@@ -97,7 +97,7 @@ public class DataTableScan extends BaseTableScan {
   }
 
   private FilePlanner newFilePlanner(Snapshot snapshot) {
-    ManifestFile root = RootManifestFile.from(snapshot, table().location(), table().io());
+    ManifestFile root = RootManifestFile.from(snapshot, table().location());
     FilePlanner planner =
         new FilePlanner(table().io(), root, tableSchema(), specs())
             .filterData(filter())
