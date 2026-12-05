@@ -117,7 +117,7 @@ public class BaseTable
 
   @Override
   public IncrementalChangelogScan newIncrementalChangelogScan() {
-    return new BaseIncrementalChangelogScan(this);
+    return new BaseIncrementalChangelogScan(this).metricsReporter(reporter);
   }
 
   @Override
