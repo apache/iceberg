@@ -41,6 +41,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters) {
+
     super(
         spark,
         table,
@@ -53,7 +54,6 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         null);
     this.startSnapshotId = readConf.startSnapshotId();
     this.endSnapshotId = readConf.endSnapshotId();
-    tasks();
   }
 
   @Override

@@ -827,7 +827,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @TestTemplate
-  void createChangelogView_preservesSnapshotAtCreation() {
+  void createChangelogView_includesLaterCommits() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
         () -> {
@@ -840,18 +840,28 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
                   catalogName, tableName, startSnapshotId, UPDATE_OPTIONS);
           String viewName = (String) result.get(0)[0];
 
-          sql("INSERT INTO %s VALUES (3, 'e')", tableName);
-
           assertThat(
                   spark
-                      .sql("SELECT id, data, _change_type, _change_ordinal FROM " + viewName)
+                      .table(viewName)
+                      .select("id", "data", "_change_type", "_change_ordinal")
                       .collectAsList())
               .containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
+
+          sql("INSERT INTO %s VALUES (3, 'e')", tableName);
+
+          List<Row> expectedRows = Lists.newArrayList(UPDATE_ROWS);
+          expectedRows.add(RowFactory.create(3, "e", INSERT, 2));
+          assertThat(
+                  spark
+                      .table(viewName)
+                      .select("id", "data", "_change_type", "_change_ordinal")
+                      .collectAsList())
+              .containsExactlyInAnyOrderElementsOf(expectedRows);
         });
   }
 
   @TestTemplate
-  void createChangelogView_emptyTableRemainsEmpty() {
+  void createChangelogView_emptyTableIncludesLaterCommits() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
         () -> {
@@ -862,9 +872,39 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
               sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
           String viewName = (String) result.get(0)[0];
 
+          assertThat(spark.table(viewName).collectAsList()).isEmpty();
+
           sql("INSERT INTO %s VALUES (1, 'a')", tableName);
 
-          assertThat(spark.table(viewName).collectAsList()).isEmpty();
+          assertThat(spark.table(viewName).select("id", "data", "_change_type").collectAsList())
+              .containsExactly(RowFactory.create(1, "a", INSERT));
+        });
+  }
+
+  @TestTemplate
+  void createChangelogView_respectsEndSnapshotAfterLaterCommits() {
+    withSQLConf(
+        CHANGELOG_GROUPING_CONF,
+        () -> {
+          long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
+          overwriteChangelogRows();
+          long endSnapshotId =
+              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+          List<Object[]> result =
+              sql(
+                  "CALL %s.system.create_changelog_view(table => '%s', "
+                      + "options => map('start-snapshot-id', '%s', 'end-snapshot-id', '%s'), %s)",
+                  catalogName, tableName, startSnapshotId, endSnapshotId, UPDATE_OPTIONS);
+          String viewName = (String) result.get(0)[0];
+
+          sql("INSERT INTO %s VALUES (3, 'e')", tableName);
+
+          assertThat(
+                  spark
+                      .table(viewName)
+                      .select("id", "data", "_change_type", "_change_ordinal")
+                      .collectAsList())
+              .containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
         });
   }
 
