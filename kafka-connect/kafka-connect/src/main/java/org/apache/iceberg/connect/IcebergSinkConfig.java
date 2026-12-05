@@ -87,6 +87,9 @@ public class IcebergSinkConfig extends AbstractConfig {
   private static final int COMMIT_INTERVAL_MS_DEFAULT = 300_000;
   private static final String COMMIT_TIMEOUT_MS_PROP = "iceberg.control.commit.timeout-ms";
   private static final int COMMIT_TIMEOUT_MS_DEFAULT = 30_000;
+  private static final String COMMIT_STARTUP_GRACE_MS_PROP =
+      "iceberg.control.commit.startup-grace-ms";
+  private static final int COMMIT_STARTUP_GRACE_MS_DEFAULT = 15_000;
   private static final String COMMIT_THREADS_PROP = "iceberg.control.commit.threads";
   private static final String CONNECT_GROUP_ID_PROP = "iceberg.connect.group-id";
   private static final String TRANSACTIONAL_PREFIX_PROP =
@@ -223,6 +226,13 @@ public class IcebergSinkConfig extends AbstractConfig {
         COMMIT_TIMEOUT_MS_DEFAULT,
         Importance.MEDIUM,
         "Coordinator time to wait for worker responses before committing, in millis");
+    configDef.define(
+        COMMIT_STARTUP_GRACE_MS_PROP,
+        ConfigDef.Type.INT,
+        COMMIT_STARTUP_GRACE_MS_DEFAULT,
+        Importance.LOW,
+        "Minimum time a coordinator waits after it starts before requesting a commit, when "
+            + "continuing the commit interval of a previous coordinator, in millis");
     configDef.define(
         COMMIT_THREADS_PROP,
         ConfigDef.Type.INT,
@@ -436,6 +446,10 @@ public class IcebergSinkConfig extends AbstractConfig {
 
   public int commitTimeoutMs() {
     return getInt(COMMIT_TIMEOUT_MS_PROP);
+  }
+
+  public int commitStartupGraceMs() {
+    return getInt(COMMIT_STARTUP_GRACE_MS_PROP);
   }
 
   public int commitThreads() {
