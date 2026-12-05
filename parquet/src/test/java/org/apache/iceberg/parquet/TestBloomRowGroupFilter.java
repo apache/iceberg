@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
 import java.util.Random;
@@ -55,9 +56,13 @@ import org.apache.avro.generic.GenericData.Record;
 import org.apache.avro.generic.GenericRecordBuilder;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.avro.AvroSchemaUtil;
+import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.inmemory.InMemoryOutputFile;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
@@ -69,16 +74,26 @@ import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.LongType;
 import org.apache.iceberg.types.Types.StringType;
 import org.apache.iceberg.types.Types.UUIDType;
+import org.apache.iceberg.util.DecimalUtil;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.BloomFilterReader;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetOutputFormat;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.MessageTypeParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestBloomRowGroupFilter {
 
@@ -1206,5 +1221,318 @@ public class TestBloomRowGroupFilter {
                 SCHEMA, equal("incompatible-name", new BigDecimal("1234.56")))
             .shouldRead(parquetSchema, rowGroupMetadata, bloomStore);
     assertThat(shouldRead).as("Should not read: decimal outside range").isFalse();
+  }
+
+  @Test
+  void binaryDecimalWithBloomFilter() throws IOException {
+    Schema readSchema = new Schema(optional(1, "dec", Types.DecimalType.of(10, 2)));
+    MessageType fileType =
+        MessageTypeParser.parseMessageType(
+            "message table { optional binary dec (DECIMAL(10, 2)) = 1; }");
+    BigDecimal minimalPos = new BigDecimal("12.34");
+    BigDecimal paddedPos = new BigDecimal("56.78");
+    BigDecimal paddedNeg = new BigDecimal("-12.34");
+    InputFile inputFile =
+        writeBinaryDecimalFile(
+            fileType,
+            Binary.fromConstantByteArray(minimalPos.unscaledValue().toByteArray()),
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(10, 2, paddedPos, new byte[8])),
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(10, 2, paddedNeg, new byte[8])));
+
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", minimalPos))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", paddedPos))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", paddedNeg))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", new BigDecimal("12.3"))))
+        .isTrue();
+
+    assertThat(readDecimals(inputFile, readSchema, equal("dec", paddedPos)))
+        .containsExactly(minimalPos, paddedPos, paddedNeg);
+    assertThat(readDecimals(inputFile, readSchema, equal("dec", paddedNeg)))
+        .containsExactly(minimalPos, paddedPos, paddedNeg);
+  }
+
+  @Test
+  void binaryDecimalSkipsUnrepresentableLiterals() throws IOException {
+    Schema readSchema = new Schema(optional(1, "dec", Types.DecimalType.of(18, 2)));
+    MessageType fileType =
+        MessageTypeParser.parseMessageType(
+            "message table { optional binary dec (DECIMAL(10, 2)) = 1; }");
+    InputFile inputFile =
+        writeBinaryDecimalFile(
+            fileType,
+            Binary.fromConstantByteArray(new BigDecimal("12.34").unscaledValue().toByteArray()));
+
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", new BigDecimal("12.345"))))
+        .isFalse();
+    assertThat(
+            evalSingleRowGroup(inputFile, readSchema, equal("dec", new BigDecimal("123456789.01"))))
+        .isFalse();
+  }
+
+  @Test
+  void nonMinimalFixedDecimalWithBloomFilter() throws IOException {
+    Schema readSchema = new Schema(optional(1, "dec", Types.DecimalType.of(20, 2)));
+    MessageType fileType =
+        MessageTypeParser.parseMessageType(
+            "message table { optional fixed_len_byte_array(16) dec (DECIMAL(20, 2)) = 1; }");
+    BigDecimal pos = new BigDecimal("12.34");
+    BigDecimal neg = new BigDecimal("-12.34");
+    BigDecimal zero = new BigDecimal("0.00");
+    BigDecimal absentInBounds = new BigDecimal("5.00");
+    InputFile inputFile =
+        writeBinaryDecimalFile(
+            fileType,
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(20, 2, pos, new byte[16])),
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(20, 2, neg, new byte[16])),
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(20, 2, zero, new byte[16])));
+
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", pos))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", neg))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", zero))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", absentInBounds))).isFalse();
+
+    assertThat(readDecimals(inputFile, readSchema, equal("dec", neg)))
+        .containsExactly(pos, neg, zero);
+    assertThat(readDecimals(inputFile, readSchema, equal("dec", absentInBounds))).isEmpty();
+  }
+
+  private static List<Types.DecimalType> decimalTypes() {
+    return List.of(
+        Types.DecimalType.of(9, 2), Types.DecimalType.of(18, 2), Types.DecimalType.of(30, 2));
+  }
+
+  @ParameterizedTest
+  @MethodSource("decimalTypes")
+  void decimalExactRescalingMatches(Types.DecimalType decimalType) throws IOException {
+    Schema decSchema = new Schema(optional(1, "dec", decimalType));
+    InputFile inputFile =
+        writeIcebergDecimalFile(
+            decSchema, new BigDecimal("0.00"), new BigDecimal("12.50"), new BigDecimal("-12.50"));
+
+    assertThat(evalSingleRowGroup(inputFile, decSchema, equal("dec", new BigDecimal("12.5"))))
+        .isTrue();
+    assertThat(evalSingleRowGroup(inputFile, decSchema, equal("dec", new BigDecimal("-12.5"))))
+        .isTrue();
+    assertThat(evalSingleRowGroup(inputFile, decSchema, equal("dec", new BigDecimal("12.500"))))
+        .isTrue();
+    assertThat(evalSingleRowGroup(inputFile, decSchema, equal("dec", BigDecimal.ZERO))).isTrue();
+    assertThat(evalSingleRowGroup(inputFile, decSchema, equal("dec", new BigDecimal("0E+100"))))
+        .isTrue();
+  }
+
+  private static List<Arguments> inexactScaleLiterals() {
+    return List.of(
+        Arguments.of("int_decimal", new BigDecimal("77.775")),
+        Arguments.of("int_decimal", new BigDecimal("0.005")),
+        Arguments.of("long_decimal", new BigDecimal("88.885")),
+        Arguments.of("fixed_decimal", new BigDecimal("99.995")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("inexactScaleLiterals")
+  void decimalInexactScaleSkipsRowGroup(String column, BigDecimal literal) {
+    assertThat(
+            new ParquetBloomRowGroupFilter(SCHEMA, equal(column, literal))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isFalse();
+  }
+
+  private static List<Arguments> precisionOverflowCases() {
+    return List.of(
+        Arguments.of(
+            25,
+            "int_decimal",
+            18,
+            new BigDecimal("77.77"),
+            new BigDecimal("12.34"),
+            new BigDecimal("1234567.89")),
+        Arguments.of(
+            25,
+            "int_decimal",
+            18,
+            new BigDecimal("77.77"),
+            new BigDecimal("12.34"),
+            new BigDecimal("1E+100000")),
+        Arguments.of(
+            26,
+            "long_decimal",
+            38,
+            new BigDecimal("88.88"),
+            new BigDecimal("12.34"),
+            new BigDecimal("1234567890123.45")),
+        Arguments.of(
+            27,
+            "fixed_decimal",
+            38,
+            new BigDecimal("99.99"),
+            new BigDecimal("12.34"),
+            new BigDecimal("1234567890123456789012345678901234.56")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("precisionOverflowCases")
+  void widenedDecimalSkipsPrecisionOverflowLiterals(
+      int id,
+      String column,
+      int readPrecision,
+      BigDecimal matchingLiteral,
+      BigDecimal absentLiteral,
+      BigDecimal overflowLiteral) {
+    Schema widenedSchema = new Schema(optional(id, column, Types.DecimalType.of(readPrecision, 2)));
+
+    assertThat(
+            new ParquetBloomRowGroupFilter(widenedSchema, equal(column, overflowLiteral))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isFalse();
+    assertThat(
+            new ParquetBloomRowGroupFilter(
+                    widenedSchema, in(column, matchingLiteral, overflowLiteral))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isTrue();
+    assertThat(
+            new ParquetBloomRowGroupFilter(
+                    widenedSchema, in(column, absentLiteral, overflowLiteral))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isFalse();
+  }
+
+  @Test
+  void widenedFixedDecimalInPredicateThroughReader() throws IOException {
+    Schema fileDecSchema = new Schema(optional(1, "dec", Types.DecimalType.of(20, 2)));
+    Schema readDecSchema = new Schema(optional(1, "dec", Types.DecimalType.of(30, 2)));
+    BigDecimal low = new BigDecimal("1.00");
+    BigDecimal mid = new BigDecimal("50.00");
+    BigDecimal high = new BigDecimal("100.00");
+    BigDecimal evolvedOverflow = new BigDecimal("1234567890123456789012.34");
+    InputFile fixedDecFile = writeIcebergDecimalFile(fileDecSchema, low, mid, high);
+
+    assertThat(readDecimals(fixedDecFile, readDecSchema, in("dec", mid, evolvedOverflow)))
+        .containsExactly(low, mid, high);
+    assertThat(
+            readDecimals(
+                fixedDecFile, readDecSchema, in("dec", new BigDecimal("25.00"), evolvedOverflow)))
+        .isEmpty();
+  }
+
+  private static List<Arguments> truncatedCollisionCases() {
+    return List.of(
+        Arguments.of(
+            25,
+            "int_decimal",
+            18,
+            new BigDecimal("77.77"),
+            BigDecimal.valueOf(7777L + (1L << 32), 2)),
+        Arguments.of(
+            26,
+            "long_decimal",
+            38,
+            new BigDecimal("88.88"),
+            new BigDecimal(BigInteger.valueOf(8888L).add(BigInteger.ONE.shiftLeft(64)), 2)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("truncatedCollisionCases")
+  void widenedIntegerAndLongDecimalSkipsTruncatedCollisions(
+      int id,
+      String column,
+      int readPrecision,
+      BigDecimal matchingLiteral,
+      BigDecimal collisionLiteral) {
+    Schema widenedSchema = new Schema(optional(id, column, Types.DecimalType.of(readPrecision, 2)));
+
+    assertThat(
+            new ParquetBloomRowGroupFilter(widenedSchema, equal(column, collisionLiteral))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isFalse();
+    assertThat(
+            new ParquetBloomRowGroupFilter(widenedSchema, equal(column, matchingLiteral))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isTrue();
+  }
+
+  @Test
+  void unannotatedColumnMappedToDecimalReadsConservatively() throws IOException {
+    Schema readSchema = new Schema(optional(1, "dec", Types.DecimalType.of(18, 2)));
+    MessageType unannotatedType =
+        MessageTypeParser.parseMessageType(
+            "message table { optional fixed_len_byte_array(8) dec = 1; }");
+    InputFile inputFile =
+        writeBinaryDecimalFile(
+            unannotatedType,
+            Binary.fromConstantByteArray(
+                DecimalUtil.toReusedFixLengthBytes(18, 2, new BigDecimal("12.34"), new byte[8])));
+
+    assertThat(evalSingleRowGroup(inputFile, readSchema, equal("dec", new BigDecimal("99.99"))))
+        .isTrue();
+  }
+
+  private static InputFile writeIcebergDecimalFile(Schema schema, BigDecimal... values)
+      throws IOException {
+    InMemoryOutputFile outputFile = new InMemoryOutputFile();
+    try (FileAppender<Record> appender =
+        Parquet.write(outputFile)
+            .schema(schema)
+            .set(ParquetOutputFormat.ENABLE_DICTIONARY, "false")
+            .set(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + "dec", "true")
+            .build()) {
+      GenericRecordBuilder builder = new GenericRecordBuilder(convert(schema, "table"));
+      for (BigDecimal value : values) {
+        builder.set("dec", value);
+        appender.add(builder.build());
+      }
+    }
+
+    return outputFile.toInputFile();
+  }
+
+  private static InputFile writeBinaryDecimalFile(MessageType fileType, Binary... values)
+      throws IOException {
+    InMemoryOutputFile outputFile = new InMemoryOutputFile();
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(ParquetIO.file(outputFile))
+            .withType(fileType)
+            .withDictionaryEncoding(false)
+            .withBloomFilterEnabled("dec", true)
+            .build()) {
+      SimpleGroupFactory groups = new SimpleGroupFactory(fileType);
+      for (Binary value : values) {
+        writer.write(groups.newGroup().append("dec", value));
+      }
+    }
+
+    return outputFile.toInputFile();
+  }
+
+  private static boolean evalSingleRowGroup(InputFile inputFile, Schema readSchema, Expression expr)
+      throws IOException {
+    try (ParquetFileReader reader = ParquetFileReader.open(ParquetIO.file(inputFile))) {
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      BloomFilterReader bloomReader = reader.getBloomFilterDataReader(rowGroup);
+      return new ParquetBloomRowGroupFilter(readSchema, expr)
+          .shouldRead(fileSchema, rowGroup, bloomReader);
+    }
+  }
+
+  private static List<BigDecimal> readDecimals(
+      InputFile inputFile, Schema readSchema, Expression filter) throws IOException {
+    List<BigDecimal> results = Lists.newArrayList();
+    try (CloseableIterable<StructLike> reader =
+        Parquet.read(inputFile)
+            .project(readSchema)
+            .createReaderFunc(GenericParquetReaders::buildReader)
+            .filter(filter)
+            .build()) {
+      for (StructLike row : reader) {
+        results.add(row.get(0, BigDecimal.class));
+      }
+    }
+
+    return results;
   }
 }
