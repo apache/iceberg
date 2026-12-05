@@ -370,14 +370,17 @@ class Literals {
     public <T> Literal<T> to(Type type) {
       switch (type.typeId()) {
         case FLOAT:
-          if ((double) Float.MAX_VALUE < value()) {
+          // Values are rounded to the nearest float. A double that is slightly beyond
+          // +/-Float.MAX_VALUE but rounds to it is in range, for example Float.toString of
+          // Float.MAX_VALUE ("3.4028235E38") parsed as a double. Only values that round to an
+          // infinite float are out of range.
+          float floatValue = value().floatValue();
+          if (floatValue == Float.POSITIVE_INFINITY) {
             return aboveMax();
-          } else if ((double) -Float.MAX_VALUE > value()) {
-            // Compare with -Float.MAX_VALUE because it is the most negative float value.
-            // Float.MIN_VALUE is the smallest non-negative floating point value.
+          } else if (floatValue == Float.NEGATIVE_INFINITY) {
             return belowMin();
           }
-          return (Literal<T>) new FloatLiteral(value().floatValue());
+          return (Literal<T>) new FloatLiteral(floatValue);
         case DOUBLE:
           return (Literal<T>) this;
         case DECIMAL:
