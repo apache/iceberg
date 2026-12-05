@@ -518,7 +518,9 @@ public class TestOverwriteWithValidation extends TestBase {
 
   @Test
   public void testOverwriteIncompatibleExpirationValidated() {
-    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch); // id 1
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch);
 
     Snapshot baseSnapshot = latestSnapshot(table, branch);
     OverwriteFiles overwrite =
@@ -529,11 +531,12 @@ public class TestOverwriteWithValidation extends TestBase {
             .conflictDetectionFilter(EXPRESSION_DAY_2)
             .validateNoConflictingData();
 
-    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch); // id 2
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+    long appendSnapshotId = latestSnapshot(table, branch).snapshotId();
 
-    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch); // id 3
+    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch);
 
-    table.expireSnapshots().expireSnapshotId(2L).commit();
+    table.expireSnapshots().expireSnapshotId(appendSnapshotId).commit();
     long committedSnapshotId = latestSnapshot(table, branch).snapshotId();
 
     assertThatThrownBy(() -> commit(table, overwrite, branch))
@@ -545,6 +548,7 @@ public class TestOverwriteWithValidation extends TestBase {
 
   @Test
   public void testOverwriteIncompatibleBaseExpirationEmptyTableValidated() {
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
     assertThat(latestSnapshot(table, branch)).isNull();
 
     OverwriteFiles overwrite =
@@ -554,11 +558,12 @@ public class TestOverwriteWithValidation extends TestBase {
             .conflictDetectionFilter(EXPRESSION_DAY_2)
             .validateNoConflictingData();
 
-    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch); // id 1
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+    long appendSnapshotId = latestSnapshot(table, branch).snapshotId();
 
-    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch); // id 2
+    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch);
 
-    table.expireSnapshots().expireSnapshotId(1L).commit();
+    table.expireSnapshots().expireSnapshotId(appendSnapshotId).commit();
     long committedSnapshotId = latestSnapshot(table, branch).snapshotId();
 
     assertThatThrownBy(() -> commit(table, overwrite, branch))
