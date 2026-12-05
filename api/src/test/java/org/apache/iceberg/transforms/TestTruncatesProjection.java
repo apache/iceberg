@@ -33,11 +33,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.Evaluator;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Literal;
@@ -521,6 +524,190 @@ public class TestTruncatesProjection {
             evalProjection(
                 spec, greaterThanOrEqual("value", sourceValue(type, minimum)), true, null))
         .isFalse();
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
+  void inclusiveProjectionsNeverDropMatchingValues(Type type, long minimum, long maximum) {
+    for (int width : TruncateTestUtil.WIDTHS) {
+      assertInclusiveProjections(type, minimum, maximum, width);
+    }
+  }
+
+  private static void assertInclusiveProjections(Type type, long minimum, long maximum, int width) {
+    Schema schema = new Schema(optional(1, "value", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    Function<Object, Object> transform = TruncateTestUtil.boundTransform(spec, type);
+    long[] boundaries = TruncateTestUtil.boundaryValues(minimum, maximum, width);
+    long[] values = TruncateTestUtil.sampleValues(boundaries, minimum, maximum);
+
+    for (long boundary : boundaries) {
+      for (UnboundPredicate<?> filter : TruncateTestUtil.comparisonPredicates(type, boundary)) {
+        assertInclusiveProjection(type, width, schema, spec, transform, filter, values);
+      }
+    }
+  }
+
+  private static void assertInclusiveProjection(
+      Type type,
+      int width,
+      Schema schema,
+      PartitionSpec spec,
+      Function<Object, Object> transform,
+      UnboundPredicate<?> filter,
+      long[] values) {
+    Evaluator predicate = new Evaluator(schema.asStruct(), filter, true);
+    Evaluator inclusive =
+        new Evaluator(spec.partitionType(), Projections.inclusive(spec).project(filter), true);
+
+    for (long value : values) {
+      Object source = TruncateTestUtil.sourceValue(type, value);
+      if (predicate.eval(TestHelpers.Row.of(source))) {
+        Object partition = transform.apply(source);
+        assertThat(inclusive.eval(TestHelpers.Row.of(partition)))
+            .as("inclusive projection of %s at width %s must include %s", filter, width, value)
+            .isTrue();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
+  void strictProjectionsNeverAcceptNonMatchingValues(Type type, long minimum, long maximum) {
+    for (int width : TruncateTestUtil.WIDTHS) {
+      assertStrictProjections(type, minimum, maximum, width);
+    }
+  }
+
+  private static void assertStrictProjections(Type type, long minimum, long maximum, int width) {
+    Schema schema = new Schema(optional(1, "value", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    Function<Object, Object> transform = TruncateTestUtil.boundTransform(spec, type);
+    long[] boundaries = TruncateTestUtil.boundaryValues(minimum, maximum, width);
+    long[] values = TruncateTestUtil.sampleValues(boundaries, minimum, maximum);
+
+    for (long boundary : boundaries) {
+      for (UnboundPredicate<?> filter : TruncateTestUtil.comparisonPredicates(type, boundary)) {
+        assertStrictProjection(type, width, schema, spec, transform, filter, values);
+      }
+    }
+  }
+
+  private static void assertStrictProjection(
+      Type type,
+      int width,
+      Schema schema,
+      PartitionSpec spec,
+      Function<Object, Object> transform,
+      UnboundPredicate<?> filter,
+      long[] values) {
+    Evaluator predicate = new Evaluator(schema.asStruct(), filter, true);
+    Evaluator strict =
+        new Evaluator(spec.partitionType(), Projections.strict(spec).project(filter), true);
+
+    for (long value : values) {
+      Object source = TruncateTestUtil.sourceValue(type, value);
+      if (!predicate.eval(TestHelpers.Row.of(source))) {
+        Object partition = transform.apply(source);
+        assertThat(strict.eval(TestHelpers.Row.of(partition)))
+            .as("strict projection of %s at width %s must reject %s", filter, width, value)
+            .isFalse();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
+  void strictLessThanRejectsNullPartitions(Type type, long minimum, long maximum) {
+    Schema schema = new Schema(optional(1, "value", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", 3).build();
+
+    assertThat(
+            evalProjection(
+                spec, lessThan("value", TruncateTestUtil.sourceValue(type, 0)), true, null))
+        .isFalse();
+    assertThat(
+            evalProjection(
+                spec, lessThanOrEqual("value", TruncateTestUtil.sourceValue(type, 0)), true, null))
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
+  void legacyProjectionsAgreeWithExpressionProjections(Type type, long minimum, long maximum) {
+    for (int width : TruncateTestUtil.WIDTHS) {
+      assertLegacyProjections(type, minimum, maximum, width);
+    }
+  }
+
+  private static void assertLegacyProjections(Type type, long minimum, long maximum, int width) {
+    Schema schema = new Schema(optional(1, "value", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    PartitionField field = spec.fields().get(0);
+    Transform<Object, Object> transform = TruncateTestUtil.unboundTransform(spec);
+    Function<Object, Object> boundTransform = TruncateTestUtil.boundTransform(spec, type);
+    long[] boundaries = TruncateTestUtil.boundaryValues(minimum, maximum, width);
+    long[] values = TruncateTestUtil.sampleValues(boundaries, minimum, maximum);
+
+    for (long boundary : boundaries) {
+      for (UnboundPredicate<?> filter : TruncateTestUtil.comparisonPredicates(type, boundary)) {
+        assertLegacyProjection(
+            type, width, schema, spec, field, transform, boundTransform, filter, values);
+      }
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void assertLegacyProjection(
+      Type type,
+      int width,
+      Schema schema,
+      PartitionSpec spec,
+      PartitionField field,
+      Transform<Object, Object> transform,
+      Function<Object, Object> boundTransform,
+      UnboundPredicate<?> filter,
+      long[] values) {
+    BoundPredicate<Object> boundFilter =
+        (BoundPredicate<Object>) filter.bind(schema.asStruct(), true);
+
+    assertLegacyProjection(
+        type, width, spec, field, transform, boundTransform, filter, values, boundFilter, true);
+    assertLegacyProjection(
+        type, width, spec, field, transform, boundTransform, filter, values, boundFilter, false);
+  }
+
+  private static void assertLegacyProjection(
+      Type type,
+      int width,
+      PartitionSpec spec,
+      PartitionField field,
+      Transform<Object, Object> transform,
+      Function<Object, Object> boundTransform,
+      UnboundPredicate<?> filter,
+      long[] values,
+      BoundPredicate<Object> boundFilter,
+      boolean strict) {
+    UnboundPredicate<Object> legacy =
+        strict
+            ? transform.projectStrict(field.name(), boundFilter)
+            : transform.project(field.name(), boundFilter);
+    Expression expression = transform.project(field.name(), boundFilter, strict);
+
+    if (legacy == null) {
+      assertThat(expression).isNotInstanceOf(UnboundPredicate.class);
+      return;
+    }
+
+    assertThat(expression).isInstanceOf(UnboundPredicate.class);
+    Evaluator legacyEvaluator = new Evaluator(spec.partitionType(), legacy, true);
+    Evaluator expressionEvaluator = new Evaluator(spec.partitionType(), expression, true);
+    for (long value : values) {
+      Object partition = boundTransform.apply(TruncateTestUtil.sourceValue(type, value));
+      assertThat(legacyEvaluator.eval(TestHelpers.Row.of(partition)))
+          .as("legacy projection of %s at width %s", filter, width)
+          .isEqualTo(expressionEvaluator.eval(TestHelpers.Row.of(partition)));
+    }
   }
 
   @Test

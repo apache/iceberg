@@ -29,11 +29,13 @@ import static org.apache.iceberg.expressions.Expressions.notStartsWith;
 import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.expressions.Evaluator;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ResidualEvaluator;
 import org.apache.iceberg.expressions.StrictMetricsEvaluator;
@@ -244,6 +246,56 @@ public class TestTruncatesResiduals {
     DataFile file = new TestHelpers.TestDataFile("file.parquet", TestHelpers.Row.of(wrapped), 10);
 
     assertThat(new StrictMetricsEvaluator(schema, residual).eval(file)).isFalse();
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
+  void residualsNeverContradictSourceValues(Type type, long minimum, long maximum) {
+    for (int width : TruncateTestUtil.WIDTHS) {
+      assertResiduals(type, minimum, maximum, width);
+    }
+  }
+
+  private static void assertResiduals(Type type, long minimum, long maximum, int width) {
+    Schema schema = new Schema(Types.NestedField.optional(50, "value", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    Function<Object, Object> transform = TruncateTestUtil.boundTransform(spec, type);
+    long[] boundaries = TruncateTestUtil.boundaryValues(minimum, maximum, width);
+    long[] values = TruncateTestUtil.sampleValues(boundaries, minimum, maximum);
+
+    for (long boundary : boundaries) {
+      for (UnboundPredicate<?> filter : TruncateTestUtil.comparisonPredicates(type, boundary)) {
+        assertResiduals(type, width, schema, spec, transform, filter, values);
+      }
+    }
+  }
+
+  private static void assertResiduals(
+      Type type,
+      int width,
+      Schema schema,
+      PartitionSpec spec,
+      Function<Object, Object> transform,
+      UnboundPredicate<?> filter,
+      long[] values) {
+    Evaluator predicate = new Evaluator(schema.asStruct(), filter, true);
+    ResidualEvaluator residualEvaluator = ResidualEvaluator.of(spec, filter, true);
+
+    for (long value : values) {
+      Object source = TruncateTestUtil.sourceValue(type, value);
+      Object partition = transform.apply(source);
+      Expression residual = residualEvaluator.residualFor(TestHelpers.Row.of(partition));
+
+      if (predicate.eval(TestHelpers.Row.of(source))) {
+        assertThat(residual.op())
+            .as("residual of %s at width %s must not reject matching %s", filter, width, value)
+            .isNotEqualTo(Expression.Operation.FALSE);
+      } else {
+        assertThat(residual.op())
+            .as("residual of %s at width %s must not accept non-matching %s", filter, width, value)
+            .isNotEqualTo(Expression.Operation.TRUE);
+      }
+    }
   }
 
   @Test
