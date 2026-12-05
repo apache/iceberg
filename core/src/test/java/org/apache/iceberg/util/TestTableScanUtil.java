@@ -31,7 +31,9 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MergeableScanTask;
 import org.apache.iceberg.MockFileScanTask;
@@ -52,6 +54,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 public class TestTableScanUtil {
@@ -130,6 +134,71 @@ public class TestTableScanUtil {
           .as("Scan tasks detail in combined task check failed")
           .isEqualTo(expectedCombinedTasks.get(i).files());
     }
+  }
+
+  @ParameterizedTest(name = "deleteContent = {0}, shareEqualityDeletes = {1}")
+  @CsvSource({"EQUALITY_DELETES, false", "POSITION_DELETES, true", "EQUALITY_DELETES, true"})
+  public void testPlanSharedDeletes(FileContent deleteContent, boolean shareEqualityDeletes) {
+    DeleteFile sharedDelete =
+        (deleteContent == FileContent.EQUALITY_DELETES
+                ? FileMetadata.deleteFileBuilder(SPEC1).ofEqualityDeletes()
+                : FileMetadata.deleteFileBuilder(SPEC1).ofPositionDeletes())
+            .withPath("/path/to/shared-delete.parquet")
+            .withFileSizeInBytes(10L)
+            .withRecordCount(2)
+            .build();
+    DataFile data1 =
+        DataFiles.builder(SPEC1)
+            .withPath("/path/to/data-1.parquet")
+            .withFileSizeInBytes(400L)
+            .withRecordCount(1)
+            .build();
+    DataFile data2 =
+        DataFiles.builder(SPEC1)
+            .withPath("/path/to/data-2.parquet")
+            .withFileSizeInBytes(390L)
+            .withRecordCount(1)
+            .build();
+    DataFile data3 =
+        DataFiles.builder(SPEC1)
+            .withPath("/path/to/data-3.parquet")
+            .withFileSizeInBytes(100L)
+            .withRecordCount(1)
+            .build();
+
+    List<FileScanTask> tasks =
+        ImmutableList.of(
+            new MockFileScanTask(data1, TEST_SCHEMA, SPEC1),
+            new MockFileScanTask(data2, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1),
+            new MockFileScanTask(data3, new DeleteFile[] {sharedDelete}, TEST_SCHEMA, SPEC1));
+
+    // A task weighs max(bytes, files * 100), where 100 is the open file cost.
+    // data-2 (max(400, 200) = 400) does not fit next to data-1 (400), so it starts a second bin.
+    // data-3 weighs max(110, 200) = 200 with the delete and max(100, 100) = 100 without it.
+    // data-3 fits next to data-1 only if the delete is wrongly counted as loaded there,
+    // either by the first bin when it rejected data-2 or by a weighter shared across bins.
+    // With an equality delete file and sharing enabled, data-3 fits next to data-2 (400 + 100),
+    // otherwise it starts a third bin (400 + 200).
+    List<List<String>> expected =
+        deleteContent == FileContent.EQUALITY_DELETES && shareEqualityDeletes
+            ? ImmutableList.of(
+                ImmutableList.of(data1.location()),
+                ImmutableList.of(data2.location(), data3.location()))
+            : ImmutableList.of(
+                ImmutableList.of(data1.location()),
+                ImmutableList.of(data2.location()),
+                ImmutableList.of(data3.location()));
+
+    assertFileScanTaskGroups(
+        TableScanUtil.planTasks(
+            CloseableIterable.withNoopClose(tasks), 500L, 2, 100L, shareEqualityDeletes),
+        expected);
+    assertFileScanTaskGroups(
+        TableScanUtil.planTaskGroups(tasks, 500L, 2, 100L, shareEqualityDeletes), expected);
+    assertFileScanTaskGroups(
+        TableScanUtil.planTaskGroups(
+            tasks, 500L, 2, 100L, SPEC1.partitionType(), shareEqualityDeletes),
+        expected);
   }
 
   @Test
@@ -442,6 +511,16 @@ public class TestTableScanUtil {
     Mockito.when(task.sizeBytes()).thenReturn(sizeBytes);
     Mockito.when(task.filesCount()).thenReturn(1);
     return task;
+  }
+
+  private static void assertFileScanTaskGroups(
+      Iterable<? extends ScanTaskGroup<FileScanTask>> groups, List<List<String>> expected) {
+    List<List<String>> actual = Lists.newArrayList();
+    for (ScanTaskGroup<FileScanTask> group : groups) {
+      actual.add(group.tasks().stream().map(task -> task.file().location()).toList());
+    }
+
+    assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
   }
 
   private static class TestStructLike implements StructLike {
