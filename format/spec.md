@@ -1262,7 +1262,7 @@ Entries in the root manifest must have a non-null `snapshot_timestamp`:
 * MODIFIED entries must set it to the snapshot's timestamp when data in live rows is updated, and preserve the original value otherwise.
 * Any other entry must preserve the original value.
 
-When reading a leaf manifest, `snapshot_timestamp` is inherited by replacing `null` with the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. This includes manifests written before v4 once they are listed in a root manifest; see [Row Lineage for Upgraded Tables](#row-lineage-for-upgraded-tables).
+When reading a leaf manifest, `snapshot_timestamp` is inherited by replacing `null` with the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. This ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
 
 ##### First Row ID Inheritance
 
