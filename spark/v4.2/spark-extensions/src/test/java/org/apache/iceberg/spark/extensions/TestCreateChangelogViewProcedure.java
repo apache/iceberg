@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.iceberg.ChangelogOperation;
+import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -783,6 +784,27 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         });
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createChangelogView_ordinalNameCollisionUsesPartitionGrouping(boolean aqeEnabled) {
+    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
+    conf.put(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled));
+    withSQLConf(
+        conf,
+        () -> {
+          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
+          Table table = validationCatalog.loadTable(tableIdent);
+          table
+              .updateSpec()
+              .renameField("id_bucket", MetadataColumns.CHANGE_ORDINAL.name())
+              .commit();
+          sql("REFRESH TABLE %s", tableName);
+          overwriteChangelogRows();
+          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
+          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(1);
+        });
+  }
+
   @Test
   void createChangelogView_bucketedCarryoversAvoidShuffle() {
     assertGroupedChangelog(
@@ -915,6 +937,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
       String options,
       List<Row> expectedRows,
       int expectedShuffles) {
+
     Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
     conf.putAll(confOverrides);
     withSQLConf(
