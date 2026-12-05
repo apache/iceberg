@@ -20,6 +20,7 @@ package org.apache.iceberg.hive;
 
 import static org.apache.iceberg.TableProperties.FORMAT_VERSION;
 import static org.apache.iceberg.TableProperties.HIVE_LOCK_ENABLED;
+import static org.apache.iceberg.TableProperties.METADATA_PREVIOUS_VERSIONS_MAX;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -503,6 +504,34 @@ public class TestHiveCommits extends HiveTableTestBase {
     assertThat(metadataFileCount(ops.current()))
         .as("New metadata files should not exist")
         .isEqualTo(2);
+  }
+
+  @Test
+  void noLockModifiedUnknownWhenBaseEvicted() throws TException, InterruptedException {
+    Table table = catalog.loadTable(TABLE_IDENTIFIER);
+    table.updateProperties().set(METADATA_PREVIOUS_VERSIONS_MAX, "1").commit();
+    HiveTableOperations ops = (HiveTableOperations) ((HasTableOperations) table).operations();
+    TableMetadata base = ops.refresh();
+    TableMetadata metadata =
+        TableMetadata.buildFrom(base).setProperties(ImmutableMap.of("ours", "1")).build();
+
+    HiveTableOperations spyOps = spy(ops);
+    doReturn(new NoLock()).when(spyOps).lockObject(any());
+    doAnswer(
+            i -> {
+              ops.persistTable(i.getArgument(0), true, i.getArgument(2));
+              // Two later commits push both this commit and its base out of the metadata log
+              table.updateProperties().set("first", "1").commit();
+              table.updateProperties().set("second", "2").commit();
+              throw new RuntimeException(
+                  "MetaException(message:The table has been modified. The parameter value for key 'metadata_location' is");
+            })
+        .when(spyOps)
+        .persistTable(any(), anyBoolean(), any());
+
+    assertThatThrownBy(() -> spyOps.commit(base, metadata))
+        .isInstanceOf(CommitStateUnknownException.class)
+        .hasMessageStartingWith("MetaException(message:The table has been modified");
   }
 
   @Test
