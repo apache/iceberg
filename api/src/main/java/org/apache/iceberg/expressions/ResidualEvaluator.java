@@ -19,15 +19,14 @@
 package org.apache.iceberg.expressions;
 
 import java.io.Serializable;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+import java.util.concurrent.ConcurrentMap;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.StructLike;
-import org.apache.iceberg.expressions.ExpressionVisitors.BoundExpressionVisitor;
+import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.transforms.Transform;
-import org.apache.iceberg.util.NaNUtil;
 
 /**
  * Finds the residuals for an {@link Expression} the partitions in the given {@link PartitionSpec}.
@@ -93,10 +92,61 @@ public class ResidualEvaluator implements Serializable {
   private final Expression expr;
   private final boolean caseSensitive;
 
+  private transient ConcurrentMap<UnboundPredicate<?>, Expression> boundPredicates;
+  private transient ConcurrentMap<ProjectionKey, ProjectionEvaluators> projectionEvaluators;
+
   private ResidualEvaluator(PartitionSpec spec, Expression expr, boolean caseSensitive) {
     this.spec = spec;
     this.expr = expr;
     this.caseSensitive = caseSensitive;
+  }
+
+  private ConcurrentMap<UnboundPredicate<?>, Expression> boundPredicates() {
+    if (boundPredicates == null) {
+      boundPredicates = Maps.newConcurrentMap();
+    }
+
+    return boundPredicates;
+  }
+
+  private ConcurrentMap<ProjectionKey, ProjectionEvaluators> projectionEvaluators() {
+    if (projectionEvaluators == null) {
+      projectionEvaluators = Maps.newConcurrentMap();
+    }
+
+    return projectionEvaluators;
+  }
+
+  private record ProjectionKey(BoundPredicate<?> predicate, PartitionField field) {}
+
+  private class ProjectionEvaluators {
+    private final Evaluator strict;
+    private final Evaluator inclusive;
+
+    private ProjectionEvaluators(Expression strictProjection, Expression inclusiveProjection) {
+      this.strict =
+          strictProjection != null
+              ? new Evaluator(spec.partitionType(), strictProjection, caseSensitive)
+              : null;
+      this.inclusive =
+          inclusiveProjection != null
+              ? new Evaluator(spec.partitionType(), inclusiveProjection, caseSensitive)
+              : null;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private <T> ProjectionEvaluators projectionEvaluators(
+      BoundPredicate<T> pred, PartitionField part) {
+    Transform<T, ?> transform = (Transform<T, ?>) part.transform();
+
+    return projectionEvaluators()
+        .computeIfAbsent(
+            new ProjectionKey(pred, part),
+            key ->
+                new ProjectionEvaluators(
+                    transform.project(part.name(), pred, true),
+                    transform.project(part.name(), pred, false)));
   }
 
   /**
@@ -109,7 +159,7 @@ public class ResidualEvaluator implements Serializable {
     return new ResidualVisitor().eval(partitionData);
   }
 
-  private class ResidualVisitor extends BoundExpressionVisitor<Expression> {
+  private class ResidualVisitor extends ExpressionVisitor<Expression> {
     private StructLike struct;
 
     private Expression eval(StructLike dataStruct) {
@@ -143,89 +193,6 @@ public class ResidualEvaluator implements Serializable {
     }
 
     @Override
-    public <T> Expression isNull(BoundReference<T> ref) {
-      return (ref.eval(struct) == null) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression notNull(BoundReference<T> ref) {
-      return (ref.eval(struct) != null) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression isNaN(BoundReference<T> ref) {
-      return NaNUtil.isNaN(ref.eval(struct)) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression notNaN(BoundReference<T> ref) {
-      return NaNUtil.isNaN(ref.eval(struct)) ? alwaysFalse() : alwaysTrue();
-    }
-
-    @Override
-    public <T> Expression lt(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) < 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression ltEq(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) <= 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression gt(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) > 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression gtEq(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) >= 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression eq(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) == 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression notEq(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) != 0) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression in(BoundReference<T> ref, Set<T> literalSet) {
-      T value = ref.eval(struct);
-      return value != null && literalSet.contains(value) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression notIn(BoundReference<T> ref, Set<T> literalSet) {
-      T value = ref.eval(struct);
-      return value == null || !literalSet.contains(value) ? alwaysTrue() : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression startsWith(BoundReference<T> ref, Literal<T> lit) {
-      return ((String) ref.eval(struct)).startsWith((String) lit.value())
-          ? alwaysTrue()
-          : alwaysFalse();
-    }
-
-    @Override
-    public <T> Expression notStartsWith(BoundReference<T> ref, Literal<T> lit) {
-      return ((String) ref.eval(struct)).startsWith((String) lit.value())
-          ? alwaysFalse()
-          : alwaysTrue();
-    }
-
-    @Override
-    @SuppressWarnings("unchecked")
     public <T> Expression predicate(BoundPredicate<T> pred) {
       // Get the strict projection and inclusive projection of this predicate in partition data,
       // then use them to determine whether to return the original predicate. The strict projection
@@ -234,43 +201,20 @@ public class ResidualEvaluator implements Serializable {
       // returns false iff the original predicate would have returned false, so the predicate can
       // also be eliminated if the inclusive projection evaluates to false.
 
-      // If there is no strict projection or if it evaluates to false, then return the predicate.
       List<PartitionField> parts = spec.getFieldsBySourceId(pred.ref().fieldId());
       if (parts == null) {
         return pred; // not associated inclusive a partition field, can't be evaluated
       }
 
       for (PartitionField part : parts) {
+        ProjectionEvaluators projections = projectionEvaluators(pred, part);
 
-        // checking the strict projection
-        Expression strictProjection =
-            ((Transform<T, ?>) part.transform()).project(part.name(), pred, true);
-        Expression strictResult = null;
-
-        if (strictProjection != null) {
-          strictResult =
-              new Evaluator(spec.partitionType(), strictProjection, caseSensitive).eval(struct)
-                  ? alwaysTrue()
-                  : alwaysFalse();
-        }
-
-        if (strictResult != null && strictResult.op() == Expression.Operation.TRUE) {
+        if (projections.strict != null && projections.strict.eval(struct)) {
           // If strict is true, returning true
           return Expressions.alwaysTrue();
         }
 
-        // checking the inclusive projection
-        Expression inclusiveProjection =
-            ((Transform<T, ?>) part.transform()).project(part.name(), pred, false);
-        Expression inclusiveResult = null;
-        if (inclusiveProjection != null) {
-          inclusiveResult =
-              new Evaluator(spec.partitionType(), inclusiveProjection, caseSensitive).eval(struct)
-                  ? alwaysTrue()
-                  : alwaysFalse();
-        }
-
-        if (inclusiveResult != null && inclusiveResult.op() == Expression.Operation.FALSE) {
+        if (projections.inclusive != null && !projections.inclusive.eval(struct)) {
           // If inclusive is false, returning false
           return Expressions.alwaysFalse();
         }
@@ -282,7 +226,9 @@ public class ResidualEvaluator implements Serializable {
 
     @Override
     public <T> Expression predicate(UnboundPredicate<T> pred) {
-      Expression bound = pred.bind(spec.schema().asStruct(), caseSensitive);
+      Expression bound =
+          boundPredicates()
+              .computeIfAbsent(pred, p -> p.bind(spec.schema().asStruct(), caseSensitive));
 
       if (bound instanceof BoundPredicate) {
         Expression boundResidual = predicate((BoundPredicate<?>) bound);
