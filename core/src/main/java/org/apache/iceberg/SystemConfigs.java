@@ -82,8 +82,8 @@ public class SystemConfigs {
           Integer::parseUnsignedInt);
 
   /**
-   * Maximum allowed clock skew, in milliseconds, between the local clock and metadata timestamps.
-   * Metadata timestamps more than this far in the future are rejected.
+   * Maximum permitted backward timestamp step, in milliseconds, when committing table metadata.
+   * Configure this property before its first use in the JVM.
    */
   public static final ConfigEntry<Long> COMMIT_ALLOWED_CLOCK_SKEW_MS =
       new ConfigEntry<>(

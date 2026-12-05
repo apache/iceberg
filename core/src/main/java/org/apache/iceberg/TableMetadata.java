@@ -368,6 +368,11 @@ public class TableMetadata implements Serializable {
     this.nextRowId = nextRowId;
 
     long allowedClockSkewMillis = SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.value();
+    Preconditions.checkArgument(
+        allowedClockSkewMillis >= 0,
+        "Invalid %s: %s (must be non-negative)",
+        SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey(),
+        allowedClockSkewMillis);
 
     HistoryEntry last = null;
     for (HistoryEntry logEntry : snapshotLog) {
