@@ -32,7 +32,9 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class SchemaParser {
 
@@ -60,7 +62,7 @@ public class SchemaParser {
   private static final String ELEMENT_REQUIRED = "element-required";
   private static final String VALUE_REQUIRED = "value-required";
 
-  private static void toJson(Types.StructType struct, JsonGenerator generator) throws IOException {
+  private static void toJson(Types.StructType struct, JsonWriter generator) throws IOException {
     toJson(struct, null, null, generator);
   }
 
@@ -68,7 +70,7 @@ public class SchemaParser {
       Types.StructType struct,
       Integer schemaId,
       Set<Integer> identifierFieldIds,
-      JsonGenerator generator)
+      JsonWriter generator)
       throws IOException {
     generator.writeStartObject();
 
@@ -110,7 +112,7 @@ public class SchemaParser {
     generator.writeEndObject();
   }
 
-  static void toJson(Types.ListType list, JsonGenerator generator) throws IOException {
+  static void toJson(Types.ListType list, JsonWriter generator) throws IOException {
     generator.writeStartObject();
 
     generator.writeStringField(TYPE, LIST);
@@ -123,7 +125,7 @@ public class SchemaParser {
     generator.writeEndObject();
   }
 
-  static void toJson(Types.MapType map, JsonGenerator generator) throws IOException {
+  static void toJson(Types.MapType map, JsonWriter generator) throws IOException {
     generator.writeStartObject();
 
     generator.writeStringField(TYPE, MAP);
@@ -140,7 +142,7 @@ public class SchemaParser {
     generator.writeEndObject();
   }
 
-  static void toJson(Type type, JsonGenerator generator) throws IOException {
+  static void toJson(Type type, JsonWriter generator) throws IOException {
     if (type.isPrimitiveType() || type.isVariantType()) {
       generator.writeString(type.toString());
     } else {
@@ -161,7 +163,16 @@ public class SchemaParser {
     }
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(Schema, JsonWriter)}
+   *     instead.
+   */
+  @Deprecated
   public static void toJson(Schema schema, JsonGenerator generator) throws IOException {
+    toJson(schema, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(Schema schema, JsonWriter generator) throws IOException {
     toJson(schema.asStruct(), schema.schemaId(), schema.identifierFieldIds(), generator);
   }
 
@@ -170,16 +181,16 @@ public class SchemaParser {
   }
 
   public static String toJson(Schema schema, boolean pretty) {
-    return JsonUtil.generate(
+    return JsonUtil.generateJson(
         gen -> toJson(schema.asStruct(), schema.schemaId(), schema.identifierFieldIds(), gen),
         pretty);
   }
 
-  private static Type typeFromJson(JsonNode json) {
+  private static Type typeFromJson(JsonTree json) {
     if (json.isTextual()) {
       return Types.fromTypeName(json.asText());
     } else if (json.isObject()) {
-      JsonNode typeObj = json.get(TYPE);
+      JsonTree typeObj = json.get(TYPE);
       if (typeObj != null) {
         String type = typeObj.asText();
         if (STRUCT.equals(type)) {
@@ -195,7 +206,7 @@ public class SchemaParser {
     throw new IllegalArgumentException("Cannot parse type from json: " + json);
   }
 
-  private static Literal<?> defaultFromJson(String defaultField, Type type, JsonNode json) {
+  private static Literal<?> defaultFromJson(String defaultField, Type type, JsonTree json) {
     if (json.has(defaultField)) {
       Object value = SingleValueParser.fromJson(type, json.get(defaultField));
       if (type instanceof Types.TimestampNanoType) {
@@ -218,15 +229,15 @@ public class SchemaParser {
     }
   }
 
-  private static Types.StructType structFromJson(JsonNode json) {
-    JsonNode fieldArray = JsonUtil.get(FIELDS, json);
+  private static Types.StructType structFromJson(JsonTree json) {
+    JsonTree fieldArray = JsonUtil.get(FIELDS, json);
     Preconditions.checkArgument(
         fieldArray.isArray(), "Cannot parse struct fields from non-array: %s", fieldArray);
 
     List<Types.NestedField> fields = Lists.newArrayListWithExpectedSize(fieldArray.size());
-    Iterator<JsonNode> iterator = fieldArray.elements();
+    Iterator<JsonTree> iterator = fieldArray.elements();
     while (iterator.hasNext()) {
-      JsonNode field = iterator.next();
+      JsonTree field = iterator.next();
       Preconditions.checkArgument(
           field.isObject(), "Cannot parse struct field from non-object: %s", field);
 
@@ -252,7 +263,7 @@ public class SchemaParser {
     return Types.StructType.of(fields);
   }
 
-  private static Types.ListType listFromJson(JsonNode json) {
+  private static Types.ListType listFromJson(JsonTree json) {
     int elementId = JsonUtil.getInt(ELEMENT_ID, json);
     Type elementType = typeFromJson(JsonUtil.get(ELEMENT, json));
     boolean isRequired = JsonUtil.getBool(ELEMENT_REQUIRED, json);
@@ -264,7 +275,7 @@ public class SchemaParser {
     }
   }
 
-  private static Types.MapType mapFromJson(JsonNode json) {
+  private static Types.MapType mapFromJson(JsonTree json) {
     int keyId = JsonUtil.getInt(KEY_ID, json);
     Type keyType = typeFromJson(JsonUtil.get(KEY, json));
 
@@ -280,7 +291,15 @@ public class SchemaParser {
     }
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static Schema fromJson(JsonNode json) {
+    return fromJson(JsonUtil.wrap(json));
+  }
+
+  public static Schema fromJson(JsonTree json) {
     Type type = typeFromJson(json);
     Preconditions.checkArgument(
         type.isNestedType() && type.asNestedType().isStructType(),
@@ -300,6 +319,6 @@ public class SchemaParser {
       Caffeine.newBuilder().weakValues().build();
 
   public static Schema fromJson(String json) {
-    return SCHEMA_CACHE.get(json, jsonKey -> JsonUtil.parse(json, SchemaParser::fromJson));
+    return SCHEMA_CACHE.get(json, jsonKey -> SchemaParser.fromJson(JsonUtil.parseJson(json)));
   }
 }
