@@ -24,12 +24,13 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIAL
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -39,6 +40,8 @@ import com.google.auth.oauth2.OAuth2CredentialsWithRefresh;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.StorageBatch;
+import com.google.cloud.storage.StorageBatchResult;
 import com.google.cloud.storage.StorageException;
 import com.google.cloud.storage.contrib.nio.testing.LocalStorageHelper;
 import java.io.IOException;
@@ -66,7 +69,6 @@ import org.apache.iceberg.io.ResolvingFileIO;
 import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -83,19 +85,24 @@ public class TestGCSFileIO {
   @SuppressWarnings("unchecked")
   @BeforeEach
   public void before() {
-    // LocalStorageHelper doesn't support batch operations, so mock that here
+    // LocalStorageHelper doesn't support batch operations; emulate storage.batch() over the fake.
     doAnswer(
-            invoke -> {
-              Iterable<BlobId> iter = invoke.getArgument(0);
-              List<Boolean> answer = Lists.newArrayList();
-              iter.forEach(
-                  blobId -> {
-                    answer.add(storage.delete(blobId));
-                  });
-              return answer;
+            batchInvoke -> {
+              StorageBatch batch = mock(StorageBatch.class);
+              doAnswer(
+                      deleteInvoke -> {
+                        BlobId blobId = deleteInvoke.getArgument(0);
+                        boolean deleted = storage.delete(blobId);
+                        StorageBatchResult<Boolean> result = mock(StorageBatchResult.class);
+                        when(result.get()).thenReturn(deleted);
+                        return result;
+                      })
+                  .when(batch)
+                  .delete(any(BlobId.class));
+              return batch;
             })
         .when(storage)
-        .delete(any(Iterable.class));
+        .batch();
 
     io = new GCSFileIO(() -> storage);
   }
@@ -194,35 +201,110 @@ public class TestGCSFileIO {
   }
 
   @Test
-  @SuppressWarnings("unchecked")
-  public void testDeleteFilesThrowsBulkDeletionFailureException() {
-    Storage failing = mock(Storage.class);
-    when(failing.delete(any(Iterable.class)))
-        .thenThrow(new StorageException(403, "forbidden", "forbidden", null));
+  public void testDeleteFilesIdempotentWhenAlreadyGone() {
+    Iterable<String> deletes =
+        () ->
+            ImmutableList.of(gsUri("gone/data1.dat"), gsUri("gone/data2.dat")).stream().iterator();
 
-    try (GCSFileIO failingIo = new GCSFileIO(() -> failing)) {
-      assertThatThrownBy(() -> failingIo.deleteFiles(ImmutableList.of(gsUri("a"), gsUri("b"))))
-          .isInstanceOf(BulkDeletionFailureException.class)
-          .hasMessageContaining("2");
+    assertThatCode(() -> io.deleteFiles(deletes)).doesNotThrowAnyException();
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  public void testDeleteFilesThrowsOnAccessDenied() {
+    StorageException accessDenied = new StorageException(403, "forbidden");
+    doAnswer(
+            batchInvoke -> {
+              StorageBatch batch = mock(StorageBatch.class);
+              StorageBatchResult<Boolean> result = mock(StorageBatchResult.class);
+              when(result.get()).thenThrow(accessDenied);
+              when(batch.delete(any(BlobId.class))).thenReturn(result);
+              return batch;
+            })
+        .when(storage)
+        .batch();
+
+    Iterable<String> deletes =
+        () -> ImmutableList.of(gsUri("forbidden/data.dat")).stream().iterator();
+
+    assertThatThrownBy(() -> io.deleteFiles(deletes))
+        .isInstanceOf(BulkDeletionFailureException.class)
+        .hasMessage("Failed to delete 1 files");
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  public void testDeleteFilesThrowsWhenBatchSubmitFails() {
+    doAnswer(
+            batchInvoke -> {
+              StorageBatch batch = mock(StorageBatch.class);
+              when(batch.delete(any(BlobId.class))).thenReturn(mock(StorageBatchResult.class));
+              doThrow(new StorageException(503, "unavailable")).when(batch).submit();
+              return batch;
+            })
+        .when(storage)
+        .batch();
+
+    Iterable<String> deletes =
+        () ->
+            ImmutableList.of(gsUri("down/data1.dat"), gsUri("down/data2.dat")).stream().iterator();
+
+    assertThatThrownBy(() -> io.deleteFiles(deletes))
+        .isInstanceOf(BulkDeletionFailureException.class)
+        .hasMessage("Failed to delete 2 files");
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  public void testDeleteFilesPropagatesCancellation() {
+    doAnswer(
+            batchInvoke -> {
+              StorageBatch batch = mock(StorageBatch.class);
+              when(batch.delete(any(BlobId.class))).thenReturn(mock(StorageBatchResult.class));
+              doThrow(new StorageException(0, "Read timed out")).when(batch).submit();
+              return batch;
+            })
+        .when(storage)
+        .batch();
+
+    Iterable<String> deletes =
+        () ->
+            ImmutableList.of(gsUri("cancel/data1.dat"), gsUri("cancel/data2.dat")).stream()
+                .iterator();
+
+    Thread.currentThread().interrupt();
+    try {
+      assertThatThrownBy(() -> io.deleteFiles(deletes))
+          .isInstanceOf(StorageException.class)
+          .hasMessage("Read timed out");
+    } finally {
+      Thread.interrupted();
     }
   }
 
-  @Test
   @SuppressWarnings("unchecked")
+  @Test
   public void testDeleteFilesAttemptsRemainingBatchesAfterFailure() {
+    StorageBatch failingBatch = mock(StorageBatch.class);
+    when(failingBatch.delete(any(BlobId.class))).thenReturn(mock(StorageBatchResult.class));
+    doThrow(new StorageException(403, "forbidden")).when(failingBatch).submit();
+
+    StorageBatchResult<Boolean> deleted = mock(StorageBatchResult.class);
+    when(deleted.get()).thenReturn(true);
+    StorageBatch succeedingBatch = mock(StorageBatch.class);
+    when(succeedingBatch.delete(any(BlobId.class))).thenReturn(deleted);
+
     Storage failing = mock(Storage.class);
-    when(failing.delete(any(Iterable.class)))
-        .thenThrow(new StorageException(403, "forbidden", "forbidden", null))
-        .thenReturn(ImmutableList.of(true));
+    when(failing.batch()).thenReturn(failingBatch, succeedingBatch);
 
     try (GCSFileIO failingIo = new GCSFileIO(() -> failing)) {
       failingIo.initialize(ImmutableMap.of(GCPProperties.GCS_DELETE_BATCH_SIZE, "1"));
       assertThatThrownBy(() -> failingIo.deleteFiles(ImmutableList.of(gsUri("a"), gsUri("b"))))
           .isInstanceOf(BulkDeletionFailureException.class)
-          .hasMessageContaining("1");
+          .hasMessage("Failed to delete 1 files");
     }
 
-    verify(failing, times(2)).delete(any(Iterable.class));
+    verify(succeedingBatch).submit();
   }
 
   @Test
