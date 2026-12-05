@@ -127,7 +127,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
       Map<Integer, List<PartitionScanTask>> tasksByOrdinal =
           tasks().stream()
               .collect(Collectors.groupingBy(task -> ((ChangelogScanTask) task).changeOrdinal()));
-      Types.StructType keyType = groupingKeyType();
+      PartitionData keyTemplate = new PartitionData(groupingKeyType());
       List<ScanTaskGroup<PartitionScanTask>> plannedTaskGroups = Lists.newArrayList();
 
       for (Map.Entry<Integer, List<PartitionScanTask>> entry : tasksByOrdinal.entrySet()) {
@@ -140,7 +140,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
                 super.groupingKeyType());
 
         for (ScanTaskGroup<PartitionScanTask> group : partitionGroups) {
-          PartitionData key = new PartitionData(keyType);
+          PartitionData key = keyTemplate.copy();
           for (int pos = 0; pos < group.groupingKey().size(); pos++) {
             key.set(pos, group.groupingKey().get(pos, Object.class));
           }
@@ -208,6 +208,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   private boolean groupByChangeOrdinal() {
     return groupByChangeOrdinal
         && !super.groupingKeyType().fields().isEmpty()
+        && super.groupingKeyType().field(MetadataColumns.CHANGE_ORDINAL.name()) == null
         && projection().findField(MetadataColumns.CHANGE_ORDINAL.name()) != null;
   }
 }
