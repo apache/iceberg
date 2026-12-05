@@ -20,8 +20,10 @@ package org.apache.iceberg.gcp.gcs;
 
 import com.google.api.gax.rpc.FixedHeaderProvider;
 import com.google.auth.Credentials;
+import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ImpersonatedCredentials;
+import com.google.auth.oauth2.OAuth2CredentialsWithRefresh;
 import com.google.cloud.NoCredentials;
 import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageOptions;
@@ -152,8 +154,7 @@ class PrefixedStorage implements AutoCloseable {
     // in most cases the convenient way, especially in GCP.
     // See javadoc of com.google.auth.oauth2.GoogleCredentials.getApplicationDefault()
     if (properties.oauth2Token().isPresent()) {
-      return GCPAuthUtils.oauth2CredentialsFromGcpProperties(
-          properties, storagePrefix, closeableGroup);
+      return oauth2Credentials(properties);
     } else if (properties.noAuth()) {
       // Explicitly allow "no credentials" for testing purposes
       return NoCredentials.getInstance();
@@ -162,6 +163,25 @@ class PrefixedStorage implements AutoCloseable {
     } else {
       return null;
     }
+  }
+
+  private Credentials oauth2Credentials(GCPProperties properties) {
+    if (properties.oauth2RefreshCredentialsEnabled()
+        && properties.oauth2RefreshCredentialsEndpoint().isPresent()) {
+      OAuth2RefreshCredentialsHandler refreshHandler =
+          OAuth2RefreshCredentialsHandler.create(properties.properties(), storagePrefix);
+      closeableGroup.addCloseable(refreshHandler);
+      AccessToken accessToken =
+          new AccessToken(
+              properties.oauth2Token().get(), properties.oauth2TokenExpiresAt().orElse(null));
+
+      return OAuth2CredentialsWithRefresh.newBuilder()
+          .setAccessToken(accessToken)
+          .setRefreshHandler(refreshHandler)
+          .build();
+    }
+
+    return GCPAuthUtils.oauth2CredentialsFromGcpProperties(properties, closeableGroup);
   }
 
   private Credentials buildImpersonatedCredentials(GCPProperties properties) {

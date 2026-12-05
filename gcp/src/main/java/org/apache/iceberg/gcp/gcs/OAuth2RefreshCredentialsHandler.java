@@ -126,12 +126,7 @@ public class OAuth2RefreshCredentialsHandler
     return create(properties, null);
   }
 
-  /**
-   * Creates a handler for the storage client of the given prefix. When the catalog returns more
-   * than one GCS credential, the handler uses the one with the longest prefix that the storage
-   * prefix starts with. If the storage prefix is null, the handler expects a single GCS credential.
-   */
-  public static OAuth2RefreshCredentialsHandler create(
+  static OAuth2RefreshCredentialsHandler create(
       Map<String, String> properties, String storagePrefix) {
     return new OAuth2RefreshCredentialsHandler(properties, storagePrefix);
   }
