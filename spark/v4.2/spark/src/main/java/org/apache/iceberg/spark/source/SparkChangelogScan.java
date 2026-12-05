@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -42,6 +41,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.expressions.Expressions;
@@ -109,10 +109,10 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         super.groupingKeyType().fields().stream()
             .map(field -> fieldsById.get(field.fieldId()))
             .collect(Collectors.toList());
-    Transform[] partitionTransforms = Spark3Util.toTransforms(schema(), fields);
-    Transform[] transforms = Arrays.copyOf(partitionTransforms, partitionTransforms.length + 1);
-    transforms[partitionTransforms.length] =
-        Expressions.identity(MetadataColumns.CHANGE_ORDINAL.name());
+    Transform[] transforms =
+        ArrayUtil.add(
+            Spark3Util.toTransforms(schema(), fields),
+            Expressions.identity(MetadataColumns.CHANGE_ORDINAL.name()));
     return new KeyGroupedPartitioning(transforms, taskGroups().size());
   }
 
