@@ -39,8 +39,11 @@ import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Conversions;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestRewriteManifests extends TestBase {
@@ -68,6 +71,142 @@ public class TestRewriteManifests extends TestBase {
 
     validateManifestEntries(
         manifests.get(0), ids(appendId), files(FILE_A), statuses(ManifestEntry.Status.EXISTING));
+  }
+
+  @Test
+  public void testRewriteManifestsPrunesColumnStats() throws IOException {
+    Table table = load();
+
+    table
+        .updateProperties()
+        .set("write.metadata.metrics.column.id", "counts")
+        .set("write.metadata.metrics.column.data", "none")
+        .commit();
+
+    int idFieldId = table.schema().findField("id").fieldId();
+    int dataFieldId = table.schema().findField("data").fieldId();
+    table.newFastAppend().appendFile(fileWithStats(idFieldId, dataFieldId)).commit();
+
+    table.rewriteManifests().pruneColumnStats().commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
+      DataFile file = reader.iterator().next();
+      assertThat(file.columnSizes()).containsOnlyKeys(idFieldId);
+      assertThat(file.valueCounts()).containsOnlyKeys(idFieldId);
+      assertThat(file.nullValueCounts()).containsOnlyKeys(idFieldId);
+      assertThat(file.nanValueCounts()).containsOnlyKeys(idFieldId);
+      assertThat(file.lowerBounds()).isNullOrEmpty();
+      assertThat(file.upperBounds()).isNullOrEmpty();
+    }
+  }
+
+  @Test
+  public void testPruneColumnStatsWithoutClusterByRewritesAllManifests() throws IOException {
+    Table table = load();
+
+    table
+        .updateProperties()
+        .set("write.metadata.metrics.column.id", "counts")
+        .set("write.metadata.metrics.column.data", "none")
+        .commit();
+
+    int idFieldId = table.schema().findField("id").fieldId();
+    int dataFieldId = table.schema().findField("data").fieldId();
+    table
+        .newFastAppend()
+        .appendFile(
+            fileWithStats("/path/to/data-prune-1.parquet", "data_bucket=0", idFieldId, dataFieldId))
+        .commit();
+    table
+        .newFastAppend()
+        .appendFile(
+            fileWithStats("/path/to/data-prune-2.parquet", "data_bucket=1", idFieldId, dataFieldId))
+        .commit();
+
+    assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(2);
+
+    table.rewriteManifests().pruneColumnStats().commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+
+    int fileCount = 0;
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
+      for (DataFile file : reader) {
+        fileCount += 1;
+        assertThat(file.columnSizes()).containsOnlyKeys(idFieldId);
+        assertThat(file.valueCounts()).containsOnlyKeys(idFieldId);
+        assertThat(file.nullValueCounts()).containsOnlyKeys(idFieldId);
+        assertThat(file.nanValueCounts()).containsOnlyKeys(idFieldId);
+        assertThat(file.lowerBounds()).isNullOrEmpty();
+        assertThat(file.upperBounds()).isNullOrEmpty();
+      }
+    }
+
+    assertThat(fileCount).isEqualTo(2);
+  }
+
+  @Test
+  public void testPruneColumnStatsKeepsOrderPreservingPartitionColumn() throws IOException {
+    Table table = load();
+
+    table.updateSpec().removeField("data_bucket").addField("data").commit();
+    table
+        .updateProperties()
+        .set("write.metadata.metrics.column.id", "counts")
+        .set("write.metadata.metrics.column.data", "none")
+        .commit();
+
+    int idFieldId = table.schema().findField("id").fieldId();
+    int dataFieldId = table.schema().findField("data").fieldId();
+    table.newFastAppend().appendFile(fileWithStats(idFieldId, dataFieldId)).commit();
+
+    table.rewriteManifests().pruneColumnStats().commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
+      DataFile file = reader.iterator().next();
+      assertThat(file.columnSizes()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.valueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.nullValueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.nanValueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.lowerBounds()).containsOnlyKeys(dataFieldId);
+      assertThat(file.upperBounds()).containsOnlyKeys(dataFieldId);
+    }
+  }
+
+  private static DataFile fileWithStats(int idFieldId, int dataFieldId) {
+    return fileWithStats("/path/to/data-to-prune.parquet", "data_bucket=0", idFieldId, dataFieldId);
+  }
+
+  private static DataFile fileWithStats(
+      String path, String partitionPath, int idFieldId, int dataFieldId) {
+    return DataFiles.builder(SPEC)
+        .withPath(path)
+        .withPartitionPath(partitionPath)
+        .withFileSizeInBytes(350)
+        .withMetrics(
+            new Metrics(
+                10L,
+                ImmutableMap.of(idFieldId, 100L, dataFieldId, 200L),
+                ImmutableMap.of(idFieldId, 90L, dataFieldId, 180L),
+                ImmutableMap.of(idFieldId, 10L, dataFieldId, 20L),
+                ImmutableMap.of(idFieldId, 0L, dataFieldId, 0L),
+                ImmutableMap.of(
+                    idFieldId, Conversions.toByteBuffer(Types.IntegerType.get(), 1),
+                    dataFieldId, Conversions.toByteBuffer(Types.StringType.get(), "a")),
+                ImmutableMap.of(
+                    idFieldId, Conversions.toByteBuffer(Types.IntegerType.get(), 5),
+                    dataFieldId, Conversions.toByteBuffer(Types.StringType.get(), "z"))))
+        .build();
   }
 
   @Test
