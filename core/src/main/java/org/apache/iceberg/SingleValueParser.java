@@ -226,9 +226,18 @@ public class SingleValueParser {
 
     while (keyIter.hasNext()) {
       Object key = fromJson(keyType, keyIter.next());
+      Preconditions.checkArgument(key != null, "Cannot parse %s value: null map key", type);
       Preconditions.checkArgument(
           !map.containsKey(key), "Cannot parse default as a %s value: duplicate key %s", type, key);
-      map.put(key, fromJson(valueType, valueIter.next()));
+
+      Object value = fromJson(valueType, valueIter.next());
+      Preconditions.checkArgument(
+          value != null || type.asMapType().isValueOptional(),
+          "Cannot parse %s value: null required map value for key %s",
+          type,
+          key);
+
+      map.put(key, value);
     }
 
     return map;

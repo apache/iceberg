@@ -156,6 +156,38 @@ public class TestSingleValueParser {
   }
 
   @Test
+  public void testNullMapKey() {
+    Type expectedType =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [null], \"values\": [1]}";
+    assertThatThrownBy(() -> defaultValueParseAndUnParseRoundTrip(expectedType, defaultJson))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("null map key");
+  }
+
+  @Test
+  public void testNullValueForRequiredMapValue() {
+    Type expectedType =
+        Types.MapType.ofRequired(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [\"a\"], \"values\": [null]}";
+    assertThatThrownBy(() -> defaultValueParseAndUnParseRoundTrip(expectedType, defaultJson))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("null required map value for key a");
+  }
+
+  @Test
+  public void testNullValueForOptionalMapValue() {
+    Type expectedType =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [\"a\"], \"values\": [null]}";
+
+    Map<String, Integer> expected = new HashMap<>();
+    expected.put("a", null);
+
+    assertThat(SingleValueParser.fromJson(expectedType, defaultJson)).isEqualTo(expected);
+  }
+
+  @Test
   public void testInvalidDecimal() {
     Type expectedType = Types.DecimalType.of(5, 2);
     String defaultJson = "123.456";
