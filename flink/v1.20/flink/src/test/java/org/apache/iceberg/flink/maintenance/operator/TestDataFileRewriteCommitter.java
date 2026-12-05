@@ -22,11 +22,11 @@ import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.executeR
 import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.planDataFileRewrite;
 import static org.apache.iceberg.metrics.CommitMetricsResult.TOTAL_DATA_FILES;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
@@ -42,10 +42,12 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.actions.RewriteDataFilesCommitManager.CommitService;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
 
 class TestDataFileRewriteCommitter extends OperatorTestBase {
   @Test
@@ -246,22 +248,19 @@ class TestDataFileRewriteCommitter extends OperatorTestBase {
             0,
             tableLoader(),
             SnapshotRef.MAIN_BRANCH);
-    OneInputStreamOperatorTestHarness<DataFileRewriteRunner.ExecutedGroup, Trigger> testHarness =
-        new OneInputStreamOperatorTestHarness<>(committer);
-    testHarness.open();
-    testHarness.processElement(rewritten.get(0), EVENT_TIME);
-    committer.failOnCollect();
+    try (MockedConstruction<CommitService> services = mockConstruction(CommitService.class);
+        OneInputStreamOperatorTestHarness<DataFileRewriteRunner.ExecutedGroup, Trigger>
+            testHarness = new OneInputStreamOperatorTestHarness<>(committer)) {
+      testHarness.open();
+      testHarness.processElement(rewritten.get(0), EVENT_TIME);
+      doThrow(new IllegalStateException("Commit service failed to close"))
+          .when(services.constructed().get(0))
+          .close();
+      committer.failOnCollect();
 
-    // an interrupt makes closing the commit service fail
-    Thread.currentThread().interrupt();
-    try {
       assertThatThrownBy(() -> testHarness.processWatermark(EVENT_TIME))
           .hasMessage("Output failed");
-    } finally {
-      Thread.interrupted();
     }
-
-    assertThatNoException().isThrownBy(testHarness::close);
   }
 
   private static class OutputFailingCommitter extends DataFileRewriteCommitter {
