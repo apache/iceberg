@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.types;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.function.Supplier;
@@ -28,6 +30,7 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
   private final Schema visitingSchema;
   private final Schema baseSchema;
   private final TypeUtil.NextID nextId;
+  private final Deque<Boolean> forceFreshIds = new ArrayDeque<>();
 
   AssignFreshIds(TypeUtil.NextID nextId) {
     this.visitingSchema = null;
@@ -49,6 +52,10 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
   }
 
   private int idFor(int currentId, Type type) {
+    if (forceFreshIds.contains(Boolean.TRUE)) {
+      return nextId.get(type);
+    }
+
     String fullName = name(currentId);
     if (baseSchema != null && fullName != null) {
       Types.NestedField baseField = baseSchema.findField(fullName);
@@ -77,8 +84,20 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
       return TypeUtil.isPromotionAllowed(baseType, type.asPrimitiveType());
     }
 
-    return baseType.typeId() == type.typeId()
-        && (type.isStructType() || type.isListType() || type.isMapType());
+    if (baseType.typeId() != type.typeId()) {
+      return false;
+    }
+
+    if (type.isListType()) {
+      return canReuseId(baseType.asListType().elementType(), type.asListType().elementType());
+    }
+
+    if (type.isMapType()) {
+      return canReuseId(baseType.asMapType().keyType(), type.asMapType().keyType())
+          && canReuseId(baseType.asMapType().valueType(), type.asMapType().valueType());
+    }
+
+    return type.isStructType();
   }
 
   private String name(int id) {
@@ -111,7 +130,13 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
     for (int i = 0; i < length; i += 1) {
       Types.NestedField field = fields.get(i);
       int newId = newIds.get(i);
-      Type type = TypeUtil.applyAssignedId(newId, types.next());
+      Type type;
+      forceFreshIds.push(newId != field.fieldId());
+      try {
+        type = TypeUtil.applyAssignedId(newId, types.next());
+      } finally {
+        forceFreshIds.pop();
+      }
       newFields.add(Types.NestedField.from(field).withId(newId).ofType(type).build());
     }
 
@@ -126,7 +151,13 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
   @Override
   public Type list(Types.ListType list, Supplier<Type> future) {
     int newId = idFor(list.elementId(), list.elementType());
-    Type elementType = TypeUtil.applyAssignedId(newId, future.get());
+    Type elementType;
+    forceFreshIds.push(newId != list.elementId());
+    try {
+      elementType = TypeUtil.applyAssignedId(newId, future.get());
+    } finally {
+      forceFreshIds.pop();
+    }
     if (list.isElementOptional()) {
       return Types.ListType.ofOptional(newId, elementType);
     } else {
@@ -138,8 +169,20 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
   public Type map(Types.MapType map, Supplier<Type> keyFuture, Supplier<Type> valueFuture) {
     int newKeyId = idFor(map.keyId(), map.keyType());
     int newValueId = idFor(map.valueId(), map.valueType());
-    Type keyType = TypeUtil.applyAssignedId(newKeyId, keyFuture.get());
-    Type valueType = TypeUtil.applyAssignedId(newValueId, valueFuture.get());
+    Type keyType;
+    forceFreshIds.push(newKeyId != map.keyId());
+    try {
+      keyType = TypeUtil.applyAssignedId(newKeyId, keyFuture.get());
+    } finally {
+      forceFreshIds.pop();
+    }
+    Type valueType;
+    forceFreshIds.push(newValueId != map.valueId());
+    try {
+      valueType = TypeUtil.applyAssignedId(newValueId, valueFuture.get());
+    } finally {
+      forceFreshIds.pop();
+    }
     if (map.isValueOptional()) {
       return Types.MapType.ofOptional(newKeyId, newValueId, keyType, valueType);
     } else {
