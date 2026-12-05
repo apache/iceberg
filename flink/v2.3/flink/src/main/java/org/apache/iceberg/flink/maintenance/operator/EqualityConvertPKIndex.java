@@ -128,6 +128,12 @@ public class EqualityConvertPKIndex
   private transient Counter indexedKeyNumCounter;
   private transient Counter eagerlyEvictedKeyNumCounter;
 
+  // For the per-subtask summary logs that replace logging each key: the highest index generation
+  // this subtask has seen, and the number of keys that changed generation since.
+  private transient int subtaskIndex;
+  private transient Long summaryGeneration;
+  private transient long generationChangedKeyNum;
+
   private final boolean stagingOnTargetBranch;
 
   public EqualityConvertPKIndex(boolean stagingOnTargetBranch) {
@@ -148,6 +154,7 @@ public class EqualityConvertPKIndex
     indexedKeyNumCounter = getRuntimeContext().getMetricGroup().counter(INDEXED_KEY_NUM_METRIC);
     eagerlyEvictedKeyNumCounter =
         getRuntimeContext().getMetricGroup().counter(EAGERLY_EVICTED_KEY_NUM_METRIC);
+    subtaskIndex = getRuntimeContext().getTaskInfo().getIndexOfThisSubtask();
   }
 
   @Override
@@ -162,7 +169,10 @@ public class EqualityConvertPKIndex
           return;
         }
 
-        LOG.info(
+        // Runs per key: on every index rebuild for each key of the table, and for each new key.
+        logGenerationSummary(cmd);
+        generationChangedKeyNum++;
+        LOG.debug(
             "Index generation changed from {} to {} (snapshot {}), clearing state",
             storedGeneration,
             cmd.indexGeneration(),
@@ -210,6 +220,22 @@ public class EqualityConvertPKIndex
     }
   }
 
+  /** Logs once per subtask and higher index generation, instead of once per key. */
+  private void logGenerationSummary(IndexCommand cmd) {
+    Long generation = cmd.indexGeneration();
+    if (generation != null && (summaryGeneration == null || generation > summaryGeneration)) {
+      LOG.info(
+          "Subtask {} starts index generation {} (snapshot {}), {} keys changed generation since "
+              + "the last summary",
+          subtaskIndex,
+          generation,
+          cmd.mainSnapshotId(),
+          generationChangedKeyNum);
+      summaryGeneration = generation;
+      generationChangedKeyNum = 0;
+    }
+  }
+
   @Override
   public void processBroadcastElement(IndexCommand cmd, Context ctx, Collector<DVPosition> out) {
     Preconditions.checkArgument(
@@ -219,16 +245,26 @@ public class EqualityConvertPKIndex
 
     final long broadcastGeneration = cmd.indexGeneration();
     try {
+      long[] keyNums = new long[2]; // keys seen, keys evicted
       ctx.applyToKeyedState(
           INDEX_GENERATION_DESCRIPTOR,
           (key, generationState) -> {
+            keyNums[0]++;
             Long storedGeneration = generationState.value();
             if (storedGeneration != null && storedGeneration < broadcastGeneration) {
               clearKeyState();
               generationState.clear();
               eagerlyEvictedKeyNumCounter.inc();
+              keyNums[1]++;
             }
           });
+      LOG.info(
+          "Subtask {} evicted {} of {} keys older than index generation {} (snapshot {})",
+          subtaskIndex,
+          keyNums[1],
+          keyNums[0],
+          broadcastGeneration,
+          cmd.mainSnapshotId());
     } catch (Exception e) {
       LOG.error("PKIndex failed to apply CLEAR_INDEX for snapshot {}", cmd.mainSnapshotId(), e);
       ctx.output(TaskResultAggregator.ERROR_STREAM, e);
