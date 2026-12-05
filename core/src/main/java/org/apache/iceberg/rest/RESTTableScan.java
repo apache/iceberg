@@ -39,6 +39,9 @@ import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.TableScanContext;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.encryption.EncryptingFileIO;
+import org.apache.iceberg.encryption.EncryptionManager;
+import org.apache.iceberg.encryption.PlaintextEncryptionManager;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.StorageCredential;
@@ -242,7 +245,11 @@ class RESTTableScan extends DataTableScan {
                 .map(c -> StorageCredential.create(c.prefix(), c.config()))
                 .collect(Collectors.toList()));
     FILEIO_TRACKER.put(this, ioForScan);
-    return ioForScan;
+    // as with table().io(), read encrypted tables' files through an encrypting FileIO
+    EncryptionManager encryption = table().encryption();
+    return encryption instanceof PlaintextEncryptionManager
+        ? ioForScan
+        : EncryptingFileIO.combine(ioForScan, encryption);
   }
 
   private CloseableIterable<FileScanTask> fetchPlanningResult() {
