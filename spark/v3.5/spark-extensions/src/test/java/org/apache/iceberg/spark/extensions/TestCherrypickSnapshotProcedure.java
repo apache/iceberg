@@ -153,6 +153,65 @@ public class TestCherrypickSnapshotProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  public void testCherrypickOverwriteWithPositionDeletes() {
+    assertCherrypickOverwriteWithDeletes(2);
+  }
+
+  @Test
+  public void testCherrypickOverwriteWithDeletionVectors() {
+    assertCherrypickOverwriteWithDeletes(3);
+  }
+
+  private void assertCherrypickOverwriteWithDeletes(int formatVersion) {
+    sql(
+        "CREATE TABLE %s (id INT, p INT) USING iceberg "
+            + "PARTITIONED BY (p) TBLPROPERTIES "
+            + "('format-version'='%d', 'write.delete.mode'='merge-on-read')",
+        tableName, formatVersion);
+
+    String key = "spark.sql.sources.partitionOverwriteMode";
+    String previous = spark.conf().get(key);
+    spark.conf().set(key, "dynamic");
+
+    try {
+      sql("INSERT INTO %s VALUES (1, 1), (2, 1)", tableName);
+      sql("ALTER TABLE %s CREATE BRANCH b", tableName);
+      sql("INSERT OVERWRITE %s.branch_b VALUES (1, 1), (2, 1), (3, 1)", tableName);
+
+      Table table = validationCatalog.loadTable(tableIdent);
+      table.refresh();
+      long branchSnapshotId = table.refs().get("b").snapshotId();
+
+      sql("DELETE FROM %s WHERE id = 2", tableName);
+      table.refresh();
+      long mainSnapshotId = table.currentSnapshot().snapshotId();
+
+      assertEquals(
+          "Deleted row must not be visible",
+          ImmutableList.of(row(1)),
+          sql("SELECT id FROM %s ORDER BY id", tableName));
+
+      assertThatThrownBy(
+              () ->
+                  sql(
+                      "CALL %s.system.cherrypick_snapshot('%s', %dL)",
+                      catalogName, tableIdent, branchSnapshotId))
+          .isInstanceOf(ValidationException.class)
+          .hasMessageStartingWith("Cannot cherry-pick replace partitions with changed partition");
+
+      table.refresh();
+      assertThat(table.currentSnapshot().snapshotId()).isEqualTo(mainSnapshotId);
+
+      assertEquals(
+          "Rejected cherry-pick must not resurrect deleted rows",
+          ImmutableList.of(row(1)),
+          sql("SELECT id FROM %s ORDER BY id", tableName));
+    } finally {
+      spark.conf().set(key, previous);
+    }
+  }
+
+  @Test
   public void testCherrypickInvalidSnapshot() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
