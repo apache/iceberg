@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
 import org.apache.iceberg.common.DynConstructors;
+import org.apache.iceberg.io.BaseFileIO;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.CredentialSupplier;
 import org.apache.iceberg.io.DelegateFileIO;
@@ -92,7 +93,7 @@ import software.amazon.awssdk.services.s3.paginators.ListObjectVersionsIterable;
  * schemes s3a, s3n, https are also treated as s3 file paths. Using this FileIO with other schemes
  * will result in {@link org.apache.iceberg.exceptions.ValidationException}.
  */
-public class S3FileIO
+public class S3FileIO extends BaseFileIO
     implements CredentialSupplier,
         DelegateFileIO,
         SupportsRecoveryOperations,
@@ -149,22 +150,29 @@ public class S3FileIO
   }
 
   @Override
-  public InputFile newInputFile(String path) {
+  protected InputFile newInputFileForLocation(String path) {
     return S3InputFile.fromLocation(path, clientForStoragePath(path), metrics);
   }
 
   @Override
-  public InputFile newInputFile(String path, long length) {
+  protected InputFile newInputFileForLocation(String path, long length) {
     return S3InputFile.fromLocation(path, length, clientForStoragePath(path), metrics);
   }
 
   @Override
+  protected MetricsContext metrics() {
+    return metrics;
+  }
+
+  @Override
   public OutputFile newOutputFile(String path) {
+    checkNotHttpLocation("write", path);
     return S3OutputFile.fromLocation(path, clientForStoragePath(path), metrics);
   }
 
   @Override
   public void deleteFile(String path) {
+    checkNotHttpLocation("delete", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3FileIOProperties s3FileIOProperties = client.s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
@@ -201,6 +209,7 @@ public class S3FileIO
    */
   @Override
   public void deleteFiles(Iterable<String> paths) throws BulkDeletionFailureException {
+    checkNotHttpLocations("delete", paths);
     S3FileIOProperties s3FileIOProperties = clientForStoragePath(ROOT_PREFIX).s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
       Tasks.foreach(paths)
@@ -329,6 +338,7 @@ public class S3FileIO
 
   @Override
   public Iterable<FileInfo> listPrefix(String prefix) {
+    checkNotHttpLocation("list", prefix);
     PrefixedS3Client client = clientForStoragePath(prefix);
 
     S3URI uri = new S3URI(prefix, client.s3FileIOProperties().bucketToAccessPointMapping());
@@ -363,6 +373,7 @@ public class S3FileIO
    */
   @Override
   public void deletePrefix(String prefix) {
+    checkNotHttpLocation("delete", prefix);
     deleteFiles(() -> Streams.stream(listPrefix(prefix)).map(FileInfo::location).iterator());
   }
 
@@ -506,8 +517,8 @@ public class S3FileIO
 
   @Override
   public void initialize(Map<String, String> props) {
+    super.initialize(props);
     this.properties = SerializableMap.copyOf(props);
-
     this.createStack =
         PropertyUtil.propertyAsBoolean(properties, "init-creation-stacktrace", true)
             ? Thread.currentThread().getStackTrace()
@@ -552,6 +563,8 @@ public class S3FileIO
         refreshFuture.cancel(true);
         refreshFuture = null;
       }
+
+      super.close();
     }
   }
 
@@ -572,6 +585,7 @@ public class S3FileIO
 
   @Override
   public boolean recoverFile(String path) {
+    checkNotHttpLocation("recover", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
     ListObjectVersionsIterable response =
