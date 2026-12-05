@@ -30,8 +30,11 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
+import org.apache.iceberg.spark.Spark3Util;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
@@ -243,7 +246,13 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   }
 
   private Map<String, String> options(ProcedureInput input) {
-    return input.asStringMap(OPTIONS_PARAM, ImmutableMap.of());
+    Map<String, String> options =
+        Maps.newHashMap(input.asStringMap(OPTIONS_PARAM, ImmutableMap.of()));
+    options.put(
+        SparkReadOptions.CHANGELOG_GROUP_BY_CHANGE_ORDINAL,
+        Boolean.toString(
+            Spark3Util.extensionsEnabled(spark()) && !input.asBoolean(NET_CHANGES, false)));
+    return options;
   }
 
   private String viewName(ProcedureInput input, String tableName) {
