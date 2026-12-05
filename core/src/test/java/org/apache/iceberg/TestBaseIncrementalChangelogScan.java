@@ -258,6 +258,21 @@ public class TestBaseIncrementalChangelogScan
         .hasMessage("Delete files are currently not supported in changelog scans");
   }
 
+  @Test
+  public void testScanReportsToTableReporter() {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    ScanPlanningAndReportingTestBase.TestMetricsReporter reporter =
+        new ScanPlanningAndReportingTestBase.TestMetricsReporter();
+    table.combineMetricsReporter(reporter);
+
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.newFastAppend().appendFile(FILE_B).commit();
+
+    assertThat(plan(newScan().fromSnapshotExclusive(1L))).hasSize(1);
+    assertThat(reporter.lastReport()).isNotNull();
+  }
+
   // plans tasks and reorders them to have deterministic order
   private List<ChangelogScanTask> plan(IncrementalChangelogScan scan) {
     try (CloseableIterable<ChangelogScanTask> tasks = scan.planFiles()) {

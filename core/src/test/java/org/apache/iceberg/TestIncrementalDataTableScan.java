@@ -348,5 +348,35 @@ public class TestIncrementalDataTableScan extends TestBase {
         .isGreaterThan(Duration.ZERO);
     assertThat(report.scanMetrics().resultDataFiles().value()).isEqualTo(1);
     assertThat(report.scanMetrics().scannedDataManifests().value()).isEqualTo(1);
+    assertThat(report.scanMetrics().totalDataManifests().value()).isEqualTo(1);
+  }
+
+  @Test
+  public void testScanMetricsCountSkippedManifests() throws IOException {
+    ScanPlanningAndReportingTestBase.TestMetricsReporter reporter =
+        new ScanPlanningAndReportingTestBase.TestMetricsReporter();
+
+    add(table.newAppend(), files("A")); // 1
+    add(table.newAppend(), files("B")); // 2
+
+    IncrementalAppendScan scan =
+        table
+            .newIncrementalAppendScan()
+            .fromSnapshotInclusive(1L)
+            .filter(Expressions.equal("data", "k"))
+            .metricsReporter(reporter);
+
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+      assertThat(tasks).isEmpty();
+    }
+
+    ScanReport report = reporter.lastReport();
+    assertThat(report.scanMetrics().totalDataManifests().value()).isEqualTo(2);
+    assertThat(report.scanMetrics().scannedDataManifests().value()).isEqualTo(0);
+    assertThat(report.scanMetrics().skippedDataManifests().value()).isEqualTo(2);
+    assertThat(report.scanMetrics().totalDataManifests().value())
+        .isEqualTo(
+            report.scanMetrics().scannedDataManifests().value()
+                + report.scanMetrics().skippedDataManifests().value());
   }
 }

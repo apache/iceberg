@@ -73,6 +73,8 @@ class BaseIncrementalAppendScan
             .filter(manifestFile -> snapshotIds.contains(manifestFile.snapshotId()))
             .toSet();
 
+    scanMetrics().totalDataManifests().increment((long) manifests.size());
+
     ManifestGroup manifestGroup =
         new ManifestGroup(table().io(), manifests)
             .caseSensitive(isCaseSensitive())
