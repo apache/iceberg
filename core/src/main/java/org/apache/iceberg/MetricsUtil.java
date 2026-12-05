@@ -91,23 +91,31 @@ public class MetricsUtil {
    * @param metrics the metrics to prune
    * @return a new metrics object retaining only the stats permitted by the metrics configuration
    */
-  public static Metrics pruneColumnStats(
-      Schema schema, MetricsConfig metricsConfig, Metrics metrics) {
+  static Metrics pruneColumnStats(Schema schema, MetricsConfig metricsConfig, Metrics metrics) {
+    return pruneColumnStats(metrics, columnModes(schema, metricsConfig));
+  }
+
+  static Map<Integer, MetricsModes.MetricsMode> columnModes(
+      Schema schema, MetricsConfig metricsConfig) {
+    Map<Integer, MetricsModes.MetricsMode> modes = Maps.newHashMap();
+    for (Integer fieldId : TypeUtil.indexById(schema.asStruct()).keySet()) {
+      modes.put(fieldId, metricsConfig.columnMode(fieldId));
+    }
+    return modes;
+  }
+
+  static Metrics pruneColumnStats(
+      Metrics metrics, Map<Integer, MetricsModes.MetricsMode> columnModes) {
     Set<Integer> allStatsExcludedIds = Sets.newHashSet();
     Set<Integer> boundsExcludedIds = Sets.newHashSet();
 
-    for (int fieldId : fieldIdsWithStats(metrics)) {
-      String columnName = schema.findColumnName(fieldId);
-      if (columnName == null) {
-        continue;
-      }
-
-      MetricsModes.MetricsMode mode = metricsConfig.columnMode(columnName);
+    for (Map.Entry<Integer, MetricsModes.MetricsMode> entry : columnModes.entrySet()) {
+      MetricsModes.MetricsMode mode = entry.getValue();
       if (mode instanceof MetricsModes.None) {
-        allStatsExcludedIds.add(fieldId);
-        boundsExcludedIds.add(fieldId);
+        allStatsExcludedIds.add(entry.getKey());
+        boundsExcludedIds.add(entry.getKey());
       } else if (mode instanceof MetricsModes.Counts) {
-        boundsExcludedIds.add(fieldId);
+        boundsExcludedIds.add(entry.getKey());
       }
     }
 
@@ -120,23 +128,6 @@ public class MetricsUtil {
         copyWithoutKeys(metrics.lowerBounds(), boundsExcludedIds),
         copyWithoutKeys(metrics.upperBounds(), boundsExcludedIds),
         copyWithoutKeys(metrics.originalTypes(), boundsExcludedIds));
-  }
-
-  private static Set<Integer> fieldIdsWithStats(Metrics metrics) {
-    Set<Integer> fieldIds = Sets.newHashSet();
-    addKeys(fieldIds, metrics.columnSizes());
-    addKeys(fieldIds, metrics.valueCounts());
-    addKeys(fieldIds, metrics.nullValueCounts());
-    addKeys(fieldIds, metrics.nanValueCounts());
-    addKeys(fieldIds, metrics.lowerBounds());
-    addKeys(fieldIds, metrics.upperBounds());
-    return fieldIds;
-  }
-
-  private static void addKeys(Set<Integer> fieldIds, Map<Integer, ?> map) {
-    if (map != null) {
-      fieldIds.addAll(map.keySet());
-    }
   }
 
   private static <K, V> Map<K, V> copyWithoutKeys(Map<K, V> map, Set<K> keys) {

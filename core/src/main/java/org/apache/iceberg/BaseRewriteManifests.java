@@ -69,8 +69,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   private Predicate<ManifestFile> predicate;
 
   private boolean pruneColumnStats = false;
-  private Schema tableSchema;
-  private MetricsConfig metricsConfig;
+  private Map<Integer, MetricsModes.MetricsMode> columnModes;
 
   private final SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
 
@@ -367,9 +366,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
     }
 
     TableMetadata current = ops().current();
-    this.tableSchema = current.schema();
-    this.metricsConfig =
-        MetricsConfig.from(current.properties(), current.schema(), current.sortOrder());
+    this.columnModes = MetricsUtil.columnModes(current.schema(), MetricsConfig.forTable(current));
   }
 
   private DataFile prunedFile(DataFile file) {
@@ -382,7 +379,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
             file.nanValueCounts(),
             file.lowerBounds(),
             file.upperBounds());
-    Metrics prunedMetrics = MetricsUtil.pruneColumnStats(tableSchema, metricsConfig, fileMetrics);
+    Metrics prunedMetrics = MetricsUtil.pruneColumnStats(fileMetrics, columnModes);
     return DataFiles.builder(specsById.get(file.specId()))
         .copy(file)
         .withMetrics(prunedMetrics)
