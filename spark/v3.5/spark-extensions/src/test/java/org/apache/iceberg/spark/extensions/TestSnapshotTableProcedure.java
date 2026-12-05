@@ -83,6 +83,40 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  public void testSnapshotRejectsUnsupportedSourceColumnDefaults() throws IOException {
+    assumeThat(catalogName).isNotEqualTo("spark_catalog");
+    String location = Files.createTempDirectory(temp, "column-defaults").toString();
+
+    sql("CREATE TABLE %s (id INT) USING parquet LOCATION '%s'", SOURCE_NAME, location);
+    sql("INSERT INTO TABLE %s VALUES (1)", SOURCE_NAME);
+    sql("ALTER TABLE %s ADD COLUMN c INT DEFAULT 7", SOURCE_NAME);
+    sql("INSERT INTO TABLE %s (id) VALUES (2)", SOURCE_NAME);
+
+    List<Object[]> expected = ImmutableList.of(row(1, 7), row(2, 7));
+
+    assertEquals(
+        "Source table must apply the column default",
+        expected,
+        sql("SELECT id, c FROM %s ORDER BY id", SOURCE_NAME));
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                scalarSql(
+                    "CALL %s.system.snapshot('%s', '%s')", catalogName, SOURCE_NAME, tableName))
+        .hasStackTraceContaining("Cannot import Spark table")
+        .hasStackTraceContaining("column defaults");
+
+    assertThat(spark.catalog().tableExists(tableName))
+        .as("Rejected snapshot must not create a destination table")
+        .isFalse();
+
+    assertEquals(
+        "Source data must remain unchanged after rejection",
+        expected,
+        sql("SELECT id, c FROM %s ORDER BY id", SOURCE_NAME));
+  }
+
+  @Test
   public void testSnapshotWithProperties() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(

@@ -33,6 +33,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.spark.sql.AnalysisException;
+import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -68,6 +69,30 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
 
     sql("DROP TABLE IF EXISTS %s", tableName + "_BACKUP_");
+  }
+
+  @Test
+  public void testMigrateRejectsDefaultsBeforeRenamingSource() {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+
+    SparkSession source = spark.newSession();
+    source.conf().unset("spark.sql.catalog.spark_catalog");
+
+    source.sql("CREATE TABLE %s (id INT) USING parquet".formatted(tableName));
+    source.sql("INSERT INTO %s VALUES (1)".formatted(tableName));
+    source.sql("ALTER TABLE %s ADD COLUMN c INT DEFAULT 7".formatted(tableName));
+
+    assertThat(source.sql("SELECT c FROM " + tableName).first().getInt(0)).isEqualTo(7);
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> scalarSql("CALL %s.system.migrate('%s')", catalogName, tableName))
+        .hasStackTraceContaining("column defaults");
+
+    assertThat(source.sql("SELECT c FROM " + tableName).first().getInt(0)).isEqualTo(7);
+
+    assertThat(source.catalog().tableExists(tableName + "_BACKUP_"))
+        .as("Rejected migration must not create a backup table")
+        .isFalse();
   }
 
   @Test
