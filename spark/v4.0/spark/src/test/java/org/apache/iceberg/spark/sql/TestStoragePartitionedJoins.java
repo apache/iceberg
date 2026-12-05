@@ -22,18 +22,26 @@ import static org.apache.iceberg.PlanningMode.DISTRIBUTED;
 import static org.apache.iceberg.PlanningMode.LOCAL;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkSchemaUtil;
@@ -45,6 +53,8 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
+import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
@@ -52,6 +62,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import scala.jdk.javaapi.CollectionConverters;
 
 @ParameterizedClass(
     name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
@@ -129,6 +140,61 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
   public void removeTables() {
     sql("DROP TABLE IF EXISTS %s", tableName);
     sql("DROP TABLE IF EXISTS %s", tableName(OTHER_TABLE_NAME));
+  }
+
+  @Test
+  void runtimeFilteringWithTrailingPartitionKey() {
+    sql(
+        "CREATE TABLE %s (store_id INT, dept_id INT, data STRING) USING iceberg "
+            + "PARTITIONED BY (store_id, dept_id) TBLPROPERTIES (%s)",
+        tableName, tablePropsAsString(TABLE_PROPERTIES));
+    configurePlanningMode(tableName, planningMode);
+    sql(
+        "INSERT INTO %s VALUES (100, 1, 'aa'), (100, 2, 'ab'), (200, 1, 'ac'), (200, 3, 'ad')",
+        tableName);
+    sql(
+        "CREATE TABLE %s (dept_id INT, data STRING) USING iceberg "
+            + "PARTITIONED BY (dept_id) TBLPROPERTIES (%s)",
+        tableName(OTHER_TABLE_NAME), tablePropsAsString(TABLE_PROPERTIES));
+    configurePlanningMode(tableName(OTHER_TABLE_NAME), planningMode);
+    sql("INSERT INTO %s VALUES (1, 'x'), (2, 'y'), (3, 'x')", tableName(OTHER_TABLE_NAME));
+    // The runtime filter keeps dept_id 1 and 3, so the query only succeeds if it skips the file of
+    // dept_id 2, which is deleted from disk but still in the table metadata
+    deleteNotMatchingFiles(Expressions.in("dept_id", 1, 3), 1);
+
+    String query =
+        String.format(
+            "SELECT /*+ MERGE(t1, t2) */ t1.store_id, t1.dept_id, t1.data, t2.data "
+                + "FROM %s t1 JOIN %s t2 ON t1.dept_id = t2.dept_id "
+                + "WHERE t2.data = 'x' ORDER BY t1.store_id, t1.dept_id, t1.data",
+            tableName, tableName(OTHER_TABLE_NAME));
+
+    withSQLConf(
+        ImmutableMap.of(
+            SQLConf.DYNAMIC_PARTITION_PRUNING_ENABLED().key(), "true",
+            SQLConf.DYNAMIC_PARTITION_PRUNING_REUSE_BROADCAST_ONLY().key(), "false",
+            SQLConf.DYNAMIC_PARTITION_PRUNING_FALLBACK_FILTER_RATIO().key(), "10"),
+        () -> {
+          withSQLConf(
+              ENABLED_SPJ_SQL_CONF,
+              () -> {
+                Dataset<Row> df = spark.sql(query);
+                SparkPlan plan = df.queryExecution().executedPlan();
+                assertThat(CollectionConverters.asJava(plan.collectLeaves()))
+                    .anySatisfy(
+                        leaf -> {
+                          assertThat(leaf).isInstanceOf(BatchScanExec.class);
+                          BatchScanExec scan = (BatchScanExec) leaf;
+                          assertThat(scan.runtimeFilters().isEmpty()).isFalse();
+                          assertThat(scan.spjParams().joinKeyPositions().isDefined()).isTrue();
+                          assertThat(
+                                  CollectionConverters.asJava(
+                                      scan.spjParams().joinKeyPositions().get()))
+                              .containsExactly(1);
+                        });
+              });
+          assertPartitioningAwarePlan(2, 4, query);
+        });
   }
 
   // TODO: add tests for truncate transforms once SPARK-40295 is released
@@ -773,6 +839,39 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
             + "ORDER BY t1.id, t1.int_col, t1.dep, t2.id, t2.int_col, t2.dep",
         tableName,
         otherTableName);
+  }
+
+  // Deletes the data files of the table that the filter doesn't match from disk, keeping them in
+  // the table metadata, so that a query that reads one of them fails.
+  private void deleteNotMatchingFiles(Expression filter, int expectedDeletedFileCount) {
+    Table table = validationCatalog.loadTable(tableIdent);
+    FileIO io = table.io();
+
+    Set<String> matchingFileLocations = Sets.newHashSet();
+    try (CloseableIterable<FileScanTask> files = table.newScan().filter(filter).planFiles()) {
+      for (FileScanTask file : files) {
+        matchingFileLocations.add(file.file().location());
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+
+    Set<String> deletedFileLocations = Sets.newHashSet();
+    try (CloseableIterable<FileScanTask> files = table.newScan().planFiles()) {
+      for (FileScanTask file : files) {
+        String location = file.file().location();
+        if (!matchingFileLocations.contains(location)) {
+          io.deleteFile(location);
+          deletedFileLocations.add(location);
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+
+    assertThat(deletedFileLocations)
+        .as("Deleted unexpected number of files")
+        .hasSize(expectedDeletedFileCount);
   }
 
   private void checkJoin(String sourceColumnName, String sourceColumnType, String transform)
