@@ -151,6 +151,38 @@ public class TestRewriteManifests extends TestBase {
     assertThat(fileCount).isEqualTo(2);
   }
 
+  @Test
+  public void testPruneColumnStatsKeepsOrderPreservingPartitionColumn() throws IOException {
+    Table table = load();
+
+    table.updateSpec().removeField("data_bucket").addField("data").commit();
+    table
+        .updateProperties()
+        .set("write.metadata.metrics.column.id", "counts")
+        .set("write.metadata.metrics.column.data", "none")
+        .commit();
+
+    int idFieldId = table.schema().findField("id").fieldId();
+    int dataFieldId = table.schema().findField("data").fieldId();
+    table.newFastAppend().appendFile(fileWithStats(idFieldId, dataFieldId)).commit();
+
+    table.rewriteManifests().pruneColumnStats().commit();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
+      DataFile file = reader.iterator().next();
+      assertThat(file.columnSizes()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.valueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.nullValueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.nanValueCounts()).containsOnlyKeys(idFieldId, dataFieldId);
+      assertThat(file.lowerBounds()).containsOnlyKeys(dataFieldId);
+      assertThat(file.upperBounds()).containsOnlyKeys(dataFieldId);
+    }
+  }
+
   private static DataFile fileWithStats(int idFieldId, int dataFieldId) {
     return fileWithStats("/path/to/data-to-prune.parquet", "data_bucket=0", idFieldId, dataFieldId);
   }
