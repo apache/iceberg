@@ -149,7 +149,14 @@ class BaseUpdatePartitionSpec implements UpdatePartitionSpec {
         continue;
       }
 
-      if (current.fieldId() == field.fieldId() || current.name().equals(field.name())) {
+      if (current.fieldId() == field.fieldId()
+          || (current.name().equals(field.name()) && !isVoidTransform(current))) {
+        return false;
+      }
+    }
+
+    for (PartitionField added : adds) {
+      if (added.fieldId() == field.fieldId()) {
         return false;
       }
     }

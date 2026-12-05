@@ -706,6 +706,25 @@ public class TestUpdatePartitionSpec extends TestBase {
             field -> field.name().equals("p") && field.transform().toString().equals("identity"));
   }
 
+  @Test
+  public void testReAddDroppedPartitionFieldReusesId() {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    Schema schema = new Schema(Types.NestedField.required(1, "p", Types.IntegerType.get()));
+    TestTables.clearTables();
+    TestTables.TestTable table =
+        create(schema, PartitionSpec.builderFor(schema).identity("p").build());
+
+    PartitionField original = table.spec().fields().get(0);
+    table.updateSpec().removeField("p").commit();
+    table.updateSpec().addField("p").commit();
+
+    PartitionField added = table.spec().fields().get(0);
+    assertThat(added.fieldId()).isEqualTo(original.fieldId());
+    assertThat(added.name()).isEqualTo(original.name());
+    assertThat(added.transform()).isEqualTo(original.transform());
+  }
+
   private static int id(String name) {
     return SCHEMA.findField(name).fieldId();
   }
