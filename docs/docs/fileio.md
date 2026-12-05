@@ -39,3 +39,7 @@ Different FileIO implementations are used depending on the type of storage. Iceb
 - Object Service Storage (including https)
 - Dell Enterprise Cloud Storage
 - Hadoop (adapts any Hadoop FileSystem implementation)
+
+## CanonicalUriFileIO
+
+`org.apache.iceberg.io.canonicaluri.CanonicalUriFileIO` maps canonical locations in table metadata to physical storage URIs at read and write time. See [Canonical URI FileIO](canonical-uri-fileio.md) for configuration, mapping rules, and operation behavior.
