@@ -21,7 +21,7 @@ package org.apache.iceberg;
 import java.util.Set;
 import org.apache.iceberg.expressions.Expression;
 
-public interface ProducerActions {
+interface ProducerActions {
   void appendDataFile(DataFile file);
 
   void appendDataFileAtSeq(DataFile file, long dataSequenceNumber);
