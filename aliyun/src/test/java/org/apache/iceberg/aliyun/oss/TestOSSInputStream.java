@@ -119,11 +119,11 @@ public class TestOSSInputStream extends AliyunOSSTestBase {
     writeOSSData(uri, expected);
 
     try (SeekableInputStream in = new OSSInputStream(ossClient().get(), uri)) {
-      int bytesRead = in.read(actual, 0, dataSize + 1);
+      int bytesRead = in.read(actual, 0, actual.length);
       assertThat(bytesRead).isEqualTo(dataSize);
       assertThat(Arrays.copyOfRange(actual, 0, bytesRead)).isEqualTo(expected);
 
-      assertThat(in.read(actual, 0, 10)).isEqualTo(EOF);
+      assertThat(in.read(actual, 0, actual.length)).isEqualTo(EOF);
       assertThat(in.getPos()).isEqualTo(dataSize);
     }
   }
