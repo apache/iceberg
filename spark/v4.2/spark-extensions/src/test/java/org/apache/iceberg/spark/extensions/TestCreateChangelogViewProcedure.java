@@ -43,6 +43,8 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   private static final String DELETE = ChangelogOperation.DELETE.name();
@@ -62,9 +64,6 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
           "false",
           SQLConf.PARTITION_OVERWRITE_MODE().key(),
           "static");
-
-  private static final Map<String, String> AQE_ENABLED =
-      Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "true");
 
   private static final Map<String, String> SINGLE_SPLIT_TABLE_PROPERTIES =
       Map.of(
@@ -758,24 +757,30 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
             "Identifier field is required as table contains unorderable columns: [data]");
   }
 
-  @Test
-  void createChangelogView_bucketedUpdatesAvoidShuffle() {
-    assertGroupedChangelog(Map.of(), "bucket(8, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createChangelogView_bucketedUpdatesAvoidShuffle(boolean aqeEnabled) {
+    assertGroupedChangelog(
+        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled)),
+        "bucket(8, id)",
+        UPDATE_OPTIONS,
+        UPDATE_ROWS,
+        0);
   }
 
-  @Test
-  void createChangelogView_bucketedUpdatesWithAqeAvoidShuffle() {
-    assertGroupedChangelog(AQE_ENABLED, "bucket(8, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
-  }
-
-  @Test
-  void createChangelogView_singleBucketProcessesCommitsSeparately() {
-    assertIndependentChangelogCommits(Map.of());
-  }
-
-  @Test
-  void createChangelogView_singleBucketWithAqeProcessesCommitsSeparately() {
-    assertIndependentChangelogCommits(AQE_ENABLED);
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createChangelogView_singleBucketProcessesCommitsSeparately(boolean aqeEnabled) {
+    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
+    conf.put(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled));
+    withSQLConf(
+        conf,
+        () -> {
+          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
+          overwriteChangelogRows();
+          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
+          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(2);
+        });
   }
 
   @Test
@@ -812,14 +817,15 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         1);
   }
 
-  @Test
-  void createChangelogView_mutablePartitionColumnRetainsShuffle() {
-    assertGroupedChangelog(Map.of(), "bucket(8, id), data", UPDATE_OPTIONS, UPDATE_ROWS, 1);
-  }
-
-  @Test
-  void createChangelogView_mutablePartitionColumnWithAqeRetainsShuffle() {
-    assertGroupedChangelog(AQE_ENABLED, "bucket(8, id), data", UPDATE_OPTIONS, UPDATE_ROWS, 1);
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createChangelogView_mutablePartitionColumnRetainsShuffle(boolean aqeEnabled) {
+    assertGroupedChangelog(
+        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled)),
+        "bucket(8, id), data",
+        UPDATE_OPTIONS,
+        UPDATE_ROWS,
+        1);
   }
 
   @Test
@@ -850,23 +856,13 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
                   catalogName, tableName, startSnapshotId, UPDATE_OPTIONS);
           String viewName = (String) result.get(0)[0];
 
-          assertThat(
-                  spark
-                      .table(viewName)
-                      .select("id", "data", "_change_type", "_change_ordinal")
-                      .collectAsList())
-              .containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
+          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
 
           sql("INSERT INTO %s VALUES (3, 'e')", tableName);
 
           List<Row> expectedRows = Lists.newArrayList(UPDATE_ROWS);
           expectedRows.add(RowFactory.create(3, "e", INSERT, 2));
-          assertThat(
-                  spark
-                      .table(viewName)
-                      .select("id", "data", "_change_type", "_change_ordinal")
-                      .collectAsList())
-              .containsExactlyInAnyOrderElementsOf(expectedRows);
+          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(expectedRows);
         });
   }
 
@@ -909,12 +905,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
 
           sql("INSERT INTO %s VALUES (3, 'e')", tableName);
 
-          assertThat(
-                  spark
-                      .table(viewName)
-                      .select("id", "data", "_change_type", "_change_ordinal")
-                      .collectAsList())
-              .containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
+          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
         });
   }
 
@@ -971,16 +962,10 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     return changes;
   }
 
-  private void assertIndependentChangelogCommits(Map<String, String> confOverrides) {
-    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
-    conf.putAll(confOverrides);
-    withSQLConf(
-        conf,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
-          overwriteChangelogRows();
-          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
-          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(2);
-        });
+  private List<Row> changelogRows(String viewName) {
+    return spark
+        .table(viewName)
+        .select("id", "data", "_change_type", "_change_ordinal")
+        .collectAsList();
   }
 }
