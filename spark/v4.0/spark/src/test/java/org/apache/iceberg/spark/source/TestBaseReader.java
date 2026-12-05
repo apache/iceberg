@@ -25,10 +25,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -49,10 +51,15 @@ import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.data.RandomData;
 import org.apache.iceberg.types.Types;
+import org.apache.spark.sql.vectorized.ColumnVector;
+import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class TestBaseReader {
+
+  private static final long PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
+  private static final long ROW_PAUSE_NANOS = TimeUnit.MICROSECONDS.toNanos(50);
 
   @TempDir private Path temp;
 
@@ -243,6 +250,141 @@ public class TestBaseReader {
             .as("Iterator should not be created eagerly for tasks")
             .isFalse();
       }
+    }
+  }
+
+  private static class PausingRowReader extends BaseReader<Integer, FileScanTask> {
+    private final long openPauseNanos;
+    private final long rowPauseNanos;
+
+    PausingRowReader(
+        Table table, List<FileScanTask> tasks, long openPauseNanos, long rowPauseNanos) {
+      super(table, table.io(), new BaseCombinedScanTask(tasks), null, null, false, true);
+      this.openPauseNanos = openPauseNanos;
+      this.rowPauseNanos = rowPauseNanos;
+    }
+
+    @Override
+    protected Stream<ContentFile<?>> referencedFiles(FileScanTask task) {
+      return Stream.of();
+    }
+
+    @Override
+    protected CloseableIterator<Integer> open(FileScanTask task) {
+      pause(openPauseNanos);
+      return pausing(IntStream.range(0, (int) task.file().recordCount()).iterator(), rowPauseNanos);
+    }
+  }
+
+  private static class PausingBatchReader extends BaseBatchReader<FileScanTask> {
+    private final long batchPauseNanos;
+
+    PausingBatchReader(Table table, List<FileScanTask> tasks, long batchPauseNanos) {
+      super(
+          table, table.io(), new BaseCombinedScanTask(tasks), null, null, false, null, null, true);
+      this.batchPauseNanos = batchPauseNanos;
+    }
+
+    @Override
+    protected Stream<ContentFile<?>> referencedFiles(FileScanTask task) {
+      return Stream.of();
+    }
+
+    @Override
+    protected CloseableIterator<ColumnarBatch> open(FileScanTask task) {
+      ColumnarBatch batch = new ColumnarBatch(new ColumnVector[0], 0);
+      return pausing(
+          Collections.nCopies((int) task.file().recordCount(), batch).iterator(), batchPauseNanos);
+    }
+  }
+
+  @Test
+  void scanDurationExcludesTimeBetweenRows() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    PausingRowReader reader = new PausingRowReader(table, tasks, 0L, 0L);
+
+    assertThat(reader.next()).isTrue();
+    pause(PAUSE_NANOS);
+    assertThat(reader.next()).isTrue();
+    assertThat(reader.next()).isFalse();
+
+    assertThat(reader.scanDurationNanos()).isLessThan(PAUSE_NANOS);
+  }
+
+  @Test
+  void scanDurationCountsEachOpenOnce() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(2, 1);
+    PausingRowReader reader = new PausingRowReader(table, tasks, PAUSE_NANOS, 0L);
+
+    while (reader.next()) {
+      // drain
+    }
+
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, 3 * PAUSE_NANOS);
+  }
+
+  @Test
+  void scanDurationCountsFirstRowOfEachFileOnce() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(2, 1);
+    PausingRowReader reader = new PausingRowReader(table, tasks, 0L, PAUSE_NANOS);
+
+    while (reader.next()) {
+      // drain
+    }
+
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, 3 * PAUSE_NANOS);
+  }
+
+  @Test
+  void scanDurationEstimatesTimeSpentReadingRows() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2000);
+    PausingRowReader reader = new PausingRowReader(table, tasks, 0L, ROW_PAUSE_NANOS);
+
+    long start = System.nanoTime();
+    while (reader.next()) {
+      // drain
+    }
+    long elapsedNanos = System.nanoTime() - start;
+
+    // rows are timed from a random sample, so the estimate is only close to the elapsed time
+    assertThat(reader.scanDurationNanos()).isBetween(elapsedNanos / 4, elapsedNanos * 4);
+  }
+
+  @Test
+  void batchScanDurationCoversEveryCallAndNothingBetween() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(1, 2);
+    PausingBatchReader reader = new PausingBatchReader(table, tasks, PAUSE_NANOS);
+
+    long start = System.nanoTime();
+    assertThat(reader.next()).isTrue();
+    pause(PAUSE_NANOS);
+    assertThat(reader.next()).isTrue();
+    assertThat(reader.next()).isFalse();
+    long elapsedNanos = System.nanoTime() - start;
+
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos - PAUSE_NANOS);
+  }
+
+  private static <T> CloseableIterator<T> pausing(Iterator<T> items, long pauseNanos) {
+    return CloseableIterator.withClose(
+        new Iterator<>() {
+          @Override
+          public boolean hasNext() {
+            return items.hasNext();
+          }
+
+          @Override
+          public T next() {
+            pause(pauseNanos);
+            return items.next();
+          }
+        });
+  }
+
+  private static void pause(long nanos) {
+    long start = System.nanoTime();
+    while (System.nanoTime() - start < nanos) {
+      Thread.onSpinWait();
     }
   }
 
