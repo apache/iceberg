@@ -33,6 +33,7 @@ import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.iceberg.avro.ValueWriter;
 import org.apache.iceberg.flink.FlinkRowData;
 import org.apache.iceberg.types.TypeUtil;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.DecimalUtil;
 
 public class FlinkValueWriters {
@@ -144,7 +145,8 @@ public class FlinkValueWriters {
     @Override
     public void write(TimestampData timestampData, Encoder encoder) throws IOException {
       long nanos =
-          timestampData.getMillisecond() * 1_000_000 + timestampData.getNanoOfMillisecond();
+          DateTimeUtil.nanosFromMillis(
+              timestampData.getMillisecond(), timestampData.getNanoOfMillisecond());
       encoder.writeLong(nanos);
     }
   }
