@@ -758,17 +758,27 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
             "Identifier field is required as table contains unorderable columns: [data]");
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_bucketedUpdatesAvoidShuffle() {
     assertGroupedChangelog(Map.of(), "bucket(8, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_bucketedUpdatesWithAqeAvoidShuffle() {
     assertGroupedChangelog(AQE_ENABLED, "bucket(8, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
   }
 
-  @TestTemplate
+  @Test
+  void createChangelogView_singleBucketProcessesCommitsSeparately() {
+    assertIndependentChangelogCommits(Map.of());
+  }
+
+  @Test
+  void createChangelogView_singleBucketWithAqeProcessesCommitsSeparately() {
+    assertIndependentChangelogCommits(AQE_ENABLED);
+  }
+
+  @Test
   void createChangelogView_bucketedCarryoversAvoidShuffle() {
     assertGroupedChangelog(
         Map.of(),
@@ -782,7 +792,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         0);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_bucketedNetChangesAvoidShuffle() {
     assertGroupedChangelog(
         Map.of(),
@@ -792,7 +802,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         0);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_disabledGroupingRetainsShuffle() {
     assertGroupedChangelog(
         Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "false"),
@@ -802,17 +812,17 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         1);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_mutablePartitionColumnRetainsShuffle() {
     assertGroupedChangelog(Map.of(), "bucket(8, id), data", UPDATE_OPTIONS, UPDATE_ROWS, 1);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_mutablePartitionColumnWithAqeRetainsShuffle() {
     assertGroupedChangelog(AQE_ENABLED, "bucket(8, id), data", UPDATE_OPTIONS, UPDATE_ROWS, 1);
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_incompatibleBucketsRetainShuffle() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
@@ -826,7 +836,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_includesLaterCommits() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
@@ -860,7 +870,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_emptyTableIncludesLaterCommits() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
@@ -881,7 +891,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void createChangelogView_respectsEndSnapshotAfterLaterCommits() {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
@@ -939,8 +949,9 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     sql("INSERT OVERWRITE %s VALUES (1, 'd'), (2, 'b')", tableName);
   }
 
-  private void assertChangelog(
+  private Dataset<Row> assertChangelog(
       long startSnapshotId, String options, List<Row> expectedRows, int expectedShuffles) {
+
     List<Object[]> result =
         sql(
             "CALL %s.system.create_changelog_view(table => '%s', "
@@ -957,5 +968,19 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     assertThat(StringUtils.countMatches(plan.toString(), "Exchange"))
         .as("Number of changelog shuffles in %s", plan)
         .isEqualTo(expectedShuffles);
+    return changes;
+  }
+
+  private void assertIndependentChangelogCommits(Map<String, String> confOverrides) {
+    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
+    conf.putAll(confOverrides);
+    withSQLConf(
+        conf,
+        () -> {
+          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
+          overwriteChangelogRows();
+          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
+          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(2);
+        });
   }
 }

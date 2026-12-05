@@ -373,13 +373,13 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(rightAfterSnap1, null));
   }
 
-  @TestTemplate
+  @Test
   void groupingPreservesChangelogRows() {
     assertChangelogGroupingPreservesResults(
         "SELECT * FROM %s.changes ORDER BY _change_ordinal, _change_type, id");
   }
 
-  @TestTemplate
+  @Test
   void groupingPreservesChangelogAggregation() {
     assertChangelogGroupingPreservesResults(
         "SELECT id, count(*) FROM %s.changes GROUP BY id ORDER BY id");

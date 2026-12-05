@@ -44,6 +44,9 @@ public class SparkReadOptions {
   // End timestamp used in multi-snapshot scans (inclusive)
   public static final String END_TIMESTAMP = "end-timestamp";
 
+  public static final String CHANGELOG_GROUP_BY_CHANGE_ORDINAL =
+      "changelog-group-by-change-ordinal";
+
   // Branch to read from
   public static final String BRANCH = "branch";
 

@@ -33,7 +33,7 @@ import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCatalog {
 
@@ -51,7 +51,7 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   void bucketedUpdatesRetainShuffle() {
     withSQLConf(
         Map.of(
@@ -88,7 +88,7 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
         });
   }
 
-  @TestTemplate
+  @Test
   void includesLaterCommits() {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
     createChangelogView("compute_updates => false");
@@ -102,7 +102,7 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
             RowFactory.create(1, "a", "INSERT"), RowFactory.create(2, "b", "INSERT"));
   }
 
-  @TestTemplate
+  @Test
   void emptyTableIncludesLaterCommits() {
     createChangelogView("compute_updates => false");
 
@@ -113,7 +113,7 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
     assertThat(changelogRows()).containsExactly(RowFactory.create(1, "a", "INSERT"));
   }
 
-  @TestTemplate
+  @Test
   void respectsEndSnapshotAfterLaterCommits() {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
     long endSnapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();

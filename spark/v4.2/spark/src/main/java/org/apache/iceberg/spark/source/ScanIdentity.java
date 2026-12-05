@@ -96,6 +96,7 @@ sealed interface ScanIdentity {
       StructType readSchema,
       String filtersDesc,
       Long startSnapshotId,
-      Long endSnapshotId)
+      Long endSnapshotId,
+      boolean groupByChangeOrdinal)
       implements ScanIdentity {}
 }
