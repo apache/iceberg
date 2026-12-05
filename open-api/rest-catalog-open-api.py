@@ -2116,7 +2116,7 @@ class CreateFunctionRequest(BaseModel):
     )
     definitions: list[FunctionDefinition] = Field(
         ...,
-        description='List of function definition entities. The server assigns `definition-id`, `current-version-id`, and the `version-id` and `timestamp-ms` of each version, replacing any values sent by the client.\n',
+        description="List of function definition entities. The server assigns `definition-id` and each version's `version-id` and `timestamp-ms`, replacing any values sent by the client. `current-version-id` must match a version in the request; the server updates it to that version's new ID.\n",
     )
     properties: dict[str, str] | None = Field(
         None, description='A string-to-string map of properties.'
