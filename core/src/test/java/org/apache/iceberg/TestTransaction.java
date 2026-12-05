@@ -20,11 +20,13 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.mockito.ArgumentMatchers.any;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -46,6 +48,232 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 public class TestTransaction extends TestBase {
+
+  @Test
+  public void testRetryWithUncommittedManifest() {
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    long appendA = txn.table().currentSnapshot().snapshotId();
+    txn.newFastAppend().appendFile(FILE_B).commit();
+
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(2);
+    ManifestFile uncommittedA = uncommitted.get(1);
+    assertThat(uncommittedA.snapshotId()).isEqualTo(appendA);
+
+    // a concurrent commit makes the transaction retry, so FILE_A is committed after FILE_C
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    Snapshot snapshotA = table.snapshot(appendA);
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(3);
+    ManifestFile manifestA = manifests.get(1);
+    assertThat(manifestA.path()).isEqualTo(uncommittedA.path());
+    assertThat(manifestA.sequenceNumber()).isEqualTo(snapshotA.sequenceNumber());
+    assertThat(manifestA.minSequenceNumber()).isEqualTo(snapshotA.sequenceNumber());
+    assertThat(manifestA.firstRowId()).isEqualTo(snapshotA.firstRowId());
+  }
+
+  @Test
+  public void testRetryWithUncommittedManifestNotRewrittenByFilter() {
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    long appendA = txn.table().currentSnapshot().snapshotId();
+    // FILE_D is not in the table, so the manifest of FILE_A is filtered but not rewritten
+    txn.newDelete().deleteFile(FILE_D).commit();
+
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    ManifestFile uncommittedA = uncommitted.get(0);
+    assertThat(uncommittedA.snapshotId()).isEqualTo(appendA);
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    Snapshot snapshotA = table.snapshot(appendA);
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(2);
+    ManifestFile manifestA = manifests.get(0);
+    assertThat(manifestA.path()).isEqualTo(uncommittedA.path());
+    assertThat(manifestA.sequenceNumber()).isEqualTo(snapshotA.sequenceNumber());
+    assertThat(manifestA.minSequenceNumber()).isEqualTo(snapshotA.sequenceNumber());
+    assertThat(manifestA.firstRowId()).isEqualTo(snapshotA.firstRowId());
+  }
+
+  @Test
+  public void testRetryWithUncommittedManifestRewrittenByFilter() {
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    long appendAB = txn.table().currentSnapshot().snapshotId();
+    txn.newDelete().deleteFile(FILE_B).commit();
+    long deleteB = txn.table().currentSnapshot().snapshotId();
+
+    // the manifest of FILE_A and FILE_B was rewritten without FILE_B
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    assertThat(uncommitted.get(0).snapshotId()).isEqualTo(deleteB);
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    Snapshot snapshotAB = table.snapshot(appendAB);
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(2);
+    ManifestFile rewritten = manifests.get(0);
+    assertThat(rewritten.snapshotId()).isEqualTo(deleteB);
+    assertThat(rewritten.minSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+
+    List<ManifestEntry<DataFile>> entries = entries(rewritten);
+    assertThat(entries)
+        .extracting(entry -> entry.file().location(), ManifestEntry::status)
+        .containsExactly(
+            tuple(FILE_A.location(), Status.EXISTING), tuple(FILE_B.location(), Status.DELETED));
+    ManifestEntry<DataFile> entryA = entries.get(0);
+    assertThat(entryA.dataSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+    assertThat(entryA.file().firstRowId()).isEqualTo(snapshotAB.firstRowId());
+    assertThat(entries.get(1).dataSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
+  }
+
+  @Test
+  public void testRetryWithUncommittedManifestsRewrittenByMerge() {
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2").commit();
+
+    Transaction txn = table.newTransaction();
+    txn.newFastAppend().appendFile(FILE_A).commit();
+    long appendA = txn.table().currentSnapshot().snapshotId();
+    txn.newFastAppend().appendFile(FILE_B).commit();
+    long appendB = txn.table().currentSnapshot().snapshotId();
+    assertThat(txn.table().currentSnapshot().allManifests(table.io())).hasSize(2);
+
+    // the delete rewrites the manifest of FILE_B and merges it with the manifest of FILE_A
+    txn.newDelete().deleteFile(FILE_B).commit();
+    long deleteB = txn.table().currentSnapshot().snapshotId();
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    assertThat(uncommitted.get(0).snapshotId()).isEqualTo(deleteB);
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    Snapshot snapshotA = table.snapshot(appendA);
+    Snapshot snapshotB = table.snapshot(appendB);
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+    assertThat(manifests.get(0).snapshotId()).isEqualTo(deleteB);
+
+    List<ManifestEntry<DataFile>> entries = entries(manifests.get(0));
+    assertThat(entries)
+        .extracting(entry -> entry.file().location(), ManifestEntry::status)
+        .containsExactly(
+            tuple(FILE_B.location(), Status.DELETED),
+            tuple(FILE_A.location(), Status.EXISTING),
+            tuple(FILE_C.location(), Status.EXISTING));
+    assertThat(entries.get(0).dataSequenceNumber()).isEqualTo(snapshotB.sequenceNumber());
+    ManifestEntry<DataFile> entryA = entries.get(1);
+    assertThat(entryA.dataSequenceNumber()).isEqualTo(snapshotA.sequenceNumber());
+    assertThat(entryA.file().firstRowId()).isEqualTo(snapshotA.firstRowId());
+
+    // the manifests of FILE_A, FILE_B and FILE_C are each replaced once
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "3");
+  }
+
+  @Test
+  public void testRetryWithCommittedManifestRewrittenByFilter() {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    Snapshot snapshotAB = table.currentSnapshot();
+
+    Transaction txn = table.newTransaction();
+    txn.newDelete().deleteFile(FILE_B).commit();
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    ManifestFile firstAttempt = uncommitted.get(0);
+
+    // the manifest of FILE_A and FILE_B is committed, so the retry reuses its rewritten copy
+    table.newFastAppend().appendFile(FILE_C).commit();
+    txn.commitTransaction();
+
+    List<ManifestFile> manifests = table.currentSnapshot().allManifests(table.io());
+    assertThat(manifests).hasSize(2);
+    ManifestFile rewritten = manifests.get(1);
+    assertThat(rewritten.path()).isEqualTo(firstAttempt.path());
+    assertThat(rewritten.sequenceNumber()).isEqualTo(table.currentSnapshot().sequenceNumber());
+    assertThat(rewritten.minSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+
+    List<ManifestEntry<DataFile>> entries = entries(rewritten);
+    assertThat(entries)
+        .extracting(entry -> entry.file().location(), ManifestEntry::status)
+        .containsExactly(
+            tuple(FILE_A.location(), Status.EXISTING), tuple(FILE_B.location(), Status.DELETED));
+    ManifestEntry<DataFile> entryA = entries.get(0);
+    assertThat(entryA.dataSequenceNumber()).isEqualTo(snapshotAB.sequenceNumber());
+    assertThat(entryA.file().firstRowId()).isEqualTo(snapshotAB.firstRowId());
+
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
+  }
+
+  @Test
+  public void testRetryWithCommittedManifestsRewrittenByMerge() {
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2").commit();
+    table.newFastAppend().appendFile(FILE_A).commit();
+    Snapshot snapshotA = table.currentSnapshot();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    Snapshot snapshotB = table.currentSnapshot();
+
+    // FILE_D is not in the table, so the delete only merges the committed manifests
+    Transaction txn = table.newTransaction();
+    txn.newDelete().deleteFile(FILE_D).commit();
+    List<ManifestFile> uncommitted = txn.table().currentSnapshot().allManifests(table.io());
+    assertThat(uncommitted).hasSize(1);
+    ManifestFile firstAttempt = uncommitted.get(0);
+
+    // a commit to another branch advances the sequence number without changing main's manifests,
+    // so the retry merges the same bin and reuses the merged manifest
+    table.manageSnapshots().createBranch("audit").commit();
+    table.newFastAppend().appendFile(FILE_C).toBranch("audit").commit();
+    txn.commitTransaction();
+
+    Snapshot snapshot = table.currentSnapshot();
+    List<ManifestFile> manifests = snapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(1);
+    ManifestFile merged = manifests.get(0);
+    assertThat(merged.path()).isEqualTo(firstAttempt.path());
+    assertThat(merged.sequenceNumber()).isEqualTo(snapshot.sequenceNumber());
+
+    assertThat(entries(merged))
+        .extracting(
+            entry -> entry.file().location(),
+            ManifestEntry::status,
+            ManifestEntry::dataSequenceNumber,
+            entry -> entry.file().firstRowId())
+        .containsExactlyInAnyOrder(
+            tuple(
+                FILE_A.location(),
+                Status.EXISTING,
+                snapshotA.sequenceNumber(),
+                snapshotA.firstRowId()),
+            tuple(
+                FILE_B.location(),
+                Status.EXISTING,
+                snapshotB.sequenceNumber(),
+                snapshotB.firstRowId()));
+
+    assertThat(snapshot.summary()).containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "2");
+  }
+
+  private List<ManifestEntry<DataFile>> entries(ManifestFile manifest) {
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifest, table.io(), table.specs())) {
+      return Lists.newArrayList(Iterables.transform(reader.entries(), ManifestEntry::copy));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 
   @Test
   public void testEmptyTransaction() {
