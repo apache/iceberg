@@ -33,14 +33,18 @@ import java.util.Set;
 import javax.annotation.Nullable;
 import org.apache.flink.annotation.Internal;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotAncestryValidator;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.flink.FlinkWriteConf;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.util.PropertyUtil;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -141,6 +145,83 @@ public class SinkUtil {
     }
 
     return lastCommittedCheckpointId;
+  }
+
+  /**
+   * Returns the last checkpoint committed by the given sink in the history of {@code head}, or -1
+   * when there is none.
+   */
+  static long maxCommittedCheckpointIdBySink(Table table, Snapshot head, String sinkId) {
+    Snapshot snapshot = head;
+    while (snapshot != null) {
+      Long checkpointId = checkpointCommittedBySink(snapshot, sinkId);
+      if (checkpointId != null) {
+        return checkpointId;
+      }
+
+      Long parentSnapshotId = snapshot.parentId();
+      snapshot = parentSnapshotId != null ? table.snapshot(parentSnapshotId) : null;
+    }
+
+    return INITIAL_CHECKPOINT_ID;
+  }
+
+  /**
+   * Returns the last checkpoint the given sink committed in a snapshot, or null when another writer
+   * committed it. Only the sink id is compared, so that other sinks of the same job do not count.
+   */
+  static Long checkpointCommittedBySink(Snapshot snapshot, String sinkId) {
+    Map<String, String> summary = snapshot.summary();
+    if (!sinkId.equals(summary.get(SINK_ID))) {
+      return null;
+    }
+
+    String value = summary.get(MAX_COMMITTED_CHECKPOINT_ID);
+    return value != null ? Long.parseLong(value) : null;
+  }
+
+  /**
+   * Whether the snapshots committed after {@code fromSnapshotId} up to {@code head} can still be
+   * enumerated. They cannot once {@code fromSnapshotId} stopped being an ancestor of the branch,
+   * typically because it expired.
+   *
+   * @param head the branch head, or null when the branch has no snapshot
+   * @param fromSnapshotId the snapshot to start after, or null for the start of the history
+   */
+  static boolean isTraceable(Table table, Snapshot head, Long fromSnapshotId) {
+    return fromSnapshotId == null
+        || head == null
+        || SnapshotUtil.isAncestorOf(head.snapshotId(), fromSnapshotId, table::snapshot);
+  }
+
+  /**
+   * Returns the snapshots committed after {@code fromSnapshotId} up to and including {@code head},
+   * oldest first. The snapshots have to be {@link #isTraceable traceable}.
+   *
+   * @param head the branch head, which must not be null
+   * @param fromSnapshotId the snapshot to start after, or null for the start of the history
+   */
+  static List<Snapshot> snapshotsSince(Table table, Snapshot head, Long fromSnapshotId) {
+    return Lists.reverse(
+        Lists.newArrayList(
+            SnapshotUtil.ancestorsBetween(table, head.snapshotId(), fromSnapshotId)));
+  }
+
+  static long summaryCount(Snapshot snapshot, String property) {
+    return PropertyUtil.propertyAsLong(snapshot.summary(), property, 0);
+  }
+
+  /** Returns the spec with the given id, refreshing the table once when it is not known yet. */
+  static PartitionSpec spec(Table table, int specId) {
+    PartitionSpec spec = table.specs().get(specId);
+    if (spec == null) {
+      table.refresh();
+      spec = table.specs().get(specId);
+    }
+
+    Preconditions.checkState(
+        spec != null, "Cannot find partition spec %s in table %s", specId, table.name());
+    return spec;
   }
 
   /**
