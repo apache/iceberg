@@ -40,6 +40,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.InvalidProducerEpochException;
 import org.apache.kafka.common.errors.ProducerFencedException;
+import org.apache.kafka.common.errors.TransactionAbortableException;
 import org.apache.kafka.connect.sink.SinkTaskContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +48,7 @@ import org.slf4j.LoggerFactory;
 abstract class Channel {
 
   private static final Logger LOG = LoggerFactory.getLogger(Channel.class);
+  private static final int MAX_TRANSACTION_ATTEMPTS = 3;
 
   private final String controlTopic;
   private final String connectGroupId;
@@ -96,23 +98,31 @@ abstract class Channel {
             .collect(Collectors.toList());
 
     synchronized (producer) {
-      producer.beginTransaction();
-      try {
-        // NOTE: we shouldn't call get() on the future in a transactional context,
-        // see docs for org.apache.kafka.clients.producer.KafkaProducer
-        recordList.forEach(producer::send);
-        if (!sourceOffsets.isEmpty()) {
-          producer.sendOffsetsToTransaction(
-              offsetsToCommit, KafkaUtils.consumerGroupMetadata(context));
-        }
-        producer.commitTransaction();
-      } catch (Exception e) {
+      for (int attempt = 0; attempt < MAX_TRANSACTION_ATTEMPTS; attempt++) {
+        producer.beginTransaction();
         try {
-          producer.abortTransaction();
-        } catch (Exception ex) {
-          LOG.warn("Error aborting producer transaction", ex);
+          // NOTE: we shouldn't call get() on the future in a transactional context,
+          // see docs for org.apache.kafka.clients.producer.KafkaProducer
+          recordList.forEach(producer::send);
+          if (!sourceOffsets.isEmpty()) {
+            producer.sendOffsetsToTransaction(
+                offsetsToCommit, KafkaUtils.consumerGroupMetadata(context));
+          }
+          producer.commitTransaction();
+          return;
+        } catch (TransactionAbortableException e) {
+          abortTransaction(e);
+          if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+            throw e;
+          }
+        } catch (Exception e) {
+          try {
+            producer.abortTransaction();
+          } catch (Exception ex) {
+            LOG.warn("Error aborting producer transaction", ex);
+          }
+          throw e;
         }
-        throw e;
       }
     }
   }
@@ -194,16 +204,24 @@ abstract class Channel {
     if (!offsetsToCommit.isEmpty()) {
       LOG.debug("Committing consumer offsets: {}", offsetsToCommit);
       synchronized (producer) {
-        producer.beginTransaction();
-        try {
-          producer.sendOffsetsToTransaction(offsetsToCommit, consumer.groupMetadata());
-          producer.commitTransaction();
-        } catch (Exception e) {
-          // fenced producers are fatal and can't abort, so only non-fenced producers abort
-          if (!isProducerFenced(e)) {
-            abortTransaction();
+        for (int attempt = 0; attempt < MAX_TRANSACTION_ATTEMPTS; attempt++) {
+          producer.beginTransaction();
+          try {
+            producer.sendOffsetsToTransaction(offsetsToCommit, consumer.groupMetadata());
+            producer.commitTransaction();
+            break;
+          } catch (TransactionAbortableException e) {
+            abortTransaction(e);
+            if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+              throw e;
+            }
+          } catch (Exception e) {
+            // fenced producers are fatal and can't abort, so only non-fenced producers abort
+            if (!isProducerFenced(e)) {
+              abortTransaction();
+            }
+            throw e;
           }
-          throw e;
         }
       }
       offsetsToCommit.forEach(
@@ -222,6 +240,17 @@ abstract class Channel {
       producer.abortTransaction();
     } catch (Exception e) {
       LOG.warn("Error aborting producer transaction", e);
+    }
+  }
+
+  private void abortTransaction(TransactionAbortableException error) {
+    try {
+      producer.abortTransaction();
+    } catch (Exception e) {
+      if (error != e) {
+        error.addSuppressed(e);
+      }
+      throw error;
     }
   }
 
