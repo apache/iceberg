@@ -25,15 +25,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Map;
 import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.spark.sql.DataFrameReader;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
@@ -370,6 +373,18 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(rightAfterSnap1, null));
   }
 
+  @Test
+  void groupingPreservesChangelogRows() {
+    assertChangelogGroupingPreservesResults(
+        "SELECT * FROM %s.changes ORDER BY _change_ordinal, _change_type, id");
+  }
+
+  @Test
+  void groupingPreservesChangelogAggregation() {
+    assertChangelogGroupingPreservesResults(
+        "SELECT id, count(*) FROM %s.changes GROUP BY id ORDER BY id");
+  }
+
   private void createTableWithDefaultRows() {
     createTable();
     insertDefaultRows();
@@ -466,5 +481,40 @@ public class TestChangelogTable extends ExtensionsTestBase {
 
     // Clean up the changelog view
     sql("DROP VIEW IF EXISTS test_changelog_view");
+  }
+
+  private void assertChangelogGroupingPreservesResults(String query) {
+    withSQLConf(
+        Map.of(
+            SparkSQLProperties.PRESERVE_DATA_GROUPING,
+            "false",
+            SparkSQLProperties.READ_ADAPTIVE_SPLIT_SIZE_ENABLED,
+            "true",
+            SQLConf.V2_BUCKETING_ENABLED().key(),
+            "true",
+            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
+            "true",
+            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
+            "false",
+            SQLConf.PARTITION_OVERWRITE_MODE().key(),
+            "static"),
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data STRING) USING iceberg "
+                  + "PARTITIONED BY (bucket(8, id)) TBLPROPERTIES ('%s' = '%d')",
+              tableName, FORMAT_VERSION, formatVersion);
+          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+          sql("INSERT INTO %s VALUES (3, 'c')", tableName);
+          sql("INSERT OVERWRITE %s VALUES (1, 'd'), (2, 'b'), (3, 'c')", tableName);
+
+          List<Object[]> expectedRows = sql(query, tableName);
+          withSQLConf(
+              Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true"),
+              () ->
+                  assertEquals(
+                      "Grouping must preserve changelog results",
+                      expectedRows,
+                      sql(query, tableName)));
+        });
   }
 }
