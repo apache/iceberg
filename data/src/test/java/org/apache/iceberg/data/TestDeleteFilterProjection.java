@@ -61,7 +61,15 @@ public class TestDeleteFilterProjection {
               11,
               "points",
               Types.ListType.ofOptional(
-                  12, Types.StructType.of(optional(13, "x", Types.IntegerType.get())))));
+                  12, Types.StructType.of(optional(13, "x", Types.IntegerType.get())))),
+          optional(
+              14,
+              "props",
+              Types.MapType.ofOptional(
+                  15,
+                  16,
+                  Types.StringType.get(),
+                  Types.StructType.of(optional(17, "v", Types.IntegerType.get())))));
 
   @Test
   public void testTopLevelFieldIsAppended() {
@@ -120,6 +128,19 @@ public class TestDeleteFilterProjection {
   @Test
   public void testFieldNestedInListIsRejected() {
     assertThatThrownBy(() -> requiredSchema(SCHEMA.select("id"), 13))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("only struct parents are supported");
+  }
+
+  @Test
+  public void testFieldNestedInMapIsRejected() {
+    // a field of the map's value struct
+    assertThatThrownBy(() -> requiredSchema(SCHEMA.select("id"), 17))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("only struct parents are supported");
+
+    // the map's key
+    assertThatThrownBy(() -> requiredSchema(SCHEMA.select("id"), 15))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("only struct parents are supported");
   }
