@@ -635,6 +635,63 @@ public abstract class DeleteReadTests {
     testEqualityDeletes(equalityDeletes, expected);
   }
 
+  @Test
+  public void testEqualityDeleteNestedField() throws IOException {
+    writeOptionalTestDataFile();
+    writeNestedFieldEqualityDeletes();
+
+    StructLikeSet expected = rowSetWithoutIds(table, records, 200, 201, 202);
+    StructLikeSet actual = rowSet(tableName, table, "*");
+
+    assertThat(actual).as("Table should contain expected rows").isEqualTo(expected);
+    checkDeleteCount(3L);
+  }
+
+  @Test
+  public void testEqualityDeleteNestedFieldNotProjected() throws IOException {
+    writeOptionalTestDataFile();
+    writeNestedFieldEqualityDeletes();
+
+    StructLikeSet expected = selectColumns(rowSetWithoutIds(table, records, 200, 201, 202), "id");
+    StructLikeSet actual = rowSet(tableName, table, "id");
+
+    if (expectPruned()) {
+      assertThat(actual).as("Table should contain expected rows").isEqualTo(expected);
+    } else {
+      // structData is added by the reader to apply the eq deletes, use StructProjection to remove
+      // it from comparison
+      assertThat(selectColumns(actual, "id"))
+          .as("Table should contain expected rows")
+          .isEqualTo(expected);
+    }
+
+    checkDeleteCount(3L);
+  }
+
+  /** Deletes the rows with ids 200, 201 and 202 by a key nested in a struct. */
+  private void writeNestedFieldEqualityDeletes() throws IOException {
+    Schema deleteRowSchema = table.schema().select("structData.structInnerData");
+    Types.StructType structType = deleteRowSchema.findType("structData").asStructType();
+    List<Record> equalityDeletes = Lists.newArrayList();
+    for (int i = 0; i < 3; i++) {
+      Record structRecord = GenericRecord.create(structType);
+      structRecord.setField("structInnerData", "structInnerData_" + i);
+      Record delete = GenericRecord.create(deleteRowSchema);
+      delete.setField("structData", structRecord);
+      equalityDeletes.add(delete);
+    }
+
+    DeleteFile eqDeletes =
+        FileHelpers.writeDeleteFile(
+            table,
+            Files.localOutput(temp.resolve("junit" + System.nanoTime()).toFile()),
+            Row.of(0),
+            equalityDeletes,
+            deleteRowSchema,
+            deleteRowSchema.findField("structData.structInnerData").fieldId());
+    table.newRowDelta().addDeletes(eqDeletes).commit();
+  }
+
   private void testEqualityDeletes(List<Record> equalityDeletes, StructLikeSet expected)
       throws IOException {
     Preconditions.checkArgument(
