@@ -35,7 +35,6 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
 import org.apache.iceberg.expressions.Expression;
-import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Predicate;
@@ -58,7 +57,6 @@ class ManifestListProducer implements ProducerActions {
 
   private final String tableName;
   private final TableOperations ops;
-  private final Map<Integer, PartitionSpec> specsById;
   private final long snapshotId;
   private final int formatVersion;
   private final boolean canInheritSnapshotId;
@@ -77,7 +75,6 @@ class ManifestListProducer implements ProducerActions {
   private final Map<String, List<DeleteFile>> dvsByReferencedFile = Maps.newLinkedHashMap();
   private final List<ManifestFile> appendManifests = Lists.newArrayList();
   private final List<ManifestFile> rewrittenAppendManifests = Lists.newArrayList();
-  private Expression deleteExpression = Expressions.alwaysFalse();
 
   // cache new data manifests after writing
   private final List<ManifestFile> cachedNewDataManifests = Lists.newLinkedList();
@@ -100,7 +97,6 @@ class ManifestListProducer implements ProducerActions {
     this.tableName = tableName;
     this.ops = ops;
     this.deleteFunc = ops.io()::deleteFile;
-    this.specsById = ops.current().specsById();
     this.snapshotId = snapshotId;
     this.formatVersion = formatVersion;
     boolean snapshotIdInheritanceEnabled =
@@ -195,20 +191,6 @@ class ManifestListProducer implements ProducerActions {
     deleteFilterManager.caseSensitive(isCaseSensitive);
   }
 
-  protected PartitionSpec dataSpec() {
-    Set<Integer> specIds = newDataFilesBySpec.keySet();
-    Preconditions.checkState(
-        !specIds.isEmpty(), "Cannot determine partition specs: no data files have been added");
-    Preconditions.checkState(
-        specIds.size() == 1,
-        "Cannot return a single partition spec: data files with different partition specs have been added");
-    return spec(Iterables.getOnlyElement(specIds));
-  }
-
-  protected Expression rowFilter() {
-    return deleteExpression;
-  }
-
   /**
    * Add a filter to match files to delete. A file will be deleted if all of the rows it contains
    * match this or any other filter passed to this method.
@@ -217,7 +199,6 @@ class ManifestListProducer implements ProducerActions {
    */
   @Override
   public void deleteByRowFilter(Expression expr) {
-    this.deleteExpression = expr;
     filterManager.deleteByRowFilter(expr);
     // if a delete file matches the row filter, then it can be deleted because the rows will also be
     // deleted
@@ -264,7 +245,7 @@ class ManifestListProducer implements ProducerActions {
     appendInternal(Delegates.pendingDataFile(file, dataSequenceNumber));
   }
 
-  public void appendInternal(DataFile file) {
+  private void appendInternal(DataFile file) {
     Preconditions.checkNotNull(file, "Invalid data file: null");
     PartitionSpec spec = spec(file.specId());
     Preconditions.checkArgument(
@@ -281,7 +262,7 @@ class ManifestListProducer implements ProducerActions {
   }
 
   private PartitionSpec spec(int specId) {
-    return specsById.get(specId);
+    return ops.current().spec(specId);
   }
 
   /** Add a delete file to the new snapshot. */
@@ -367,7 +348,7 @@ class ManifestListProducer implements ProducerActions {
         formatVersion,
         manifest.partitionSpecId(),
         toCopy,
-        specsById,
+        ops.current().specsById(),
         newManifestFile,
         snapshotId,
         SnapshotSummary.builder());
@@ -412,7 +393,7 @@ class ManifestListProducer implements ProducerActions {
 
     // retrieve the data files to be deleted from the DataFileFilterManager and pass it to the
     // DeleteFileFilterManager so that it can potentially remove orphaned DVs
-    deleteFilterManager.removeDanglingDeletesFor(deletedFiles);
+    deleteFilterManager.removeDanglingDeletesFor(filterManager.filesToBeDeleted());
 
     List<ManifestFile> filteredDeletes =
         deleteFilterManager.filterManifests(
@@ -424,7 +405,7 @@ class ManifestListProducer implements ProducerActions {
     this.missingDeleteFiles =
         ImmutableList.copyOf(
             Sets.difference(deleteFilterManager.filesToBeDeleted(), deletedDeletes));
-    this.duplicateDeleteCount += deleteFilterManager.duplicateDeleteCount(filtered);
+    this.duplicateDeleteCount += deleteFilterManager.duplicateDeleteCount(filteredDeletes);
 
     // only keep manifests that have live data files or that were written by this commit
     Predicate<ManifestFile> shouldKeep =
@@ -584,21 +565,21 @@ class ManifestListProducer implements ProducerActions {
         dvsByReferencedFile,
         dvOutputLocation,
         ops.io(),
-        specsById,
+        ops.current().specsById(),
         ThreadPools.getDeleteWorkerPool());
   }
 
   private ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-    return ManifestFiles.read(manifest, ops.io(), specsById);
+    return ManifestFiles.read(manifest, ops.io(), ops.current().specsById());
   }
 
   private ManifestReader<DeleteFile> newDeleteManifestReader(ManifestFile manifest) {
-    return ManifestFiles.readDeleteManifest(manifest, ops.io(), specsById);
+    return ManifestFiles.readDeleteManifest(manifest, ops.io(), ops.current().specsById());
   }
 
   private class DataFileFilterManager extends ManifestFilterManager<DataFile> {
     private DataFileFilterManager() {
-      super(specsById, () -> workerPool);
+      super(ops.current().specsById(), () -> workerPool);
     }
 
     @Override
@@ -660,13 +641,13 @@ class ManifestListProducer implements ProducerActions {
     @Override
     protected ManifestReader<DataFile> newManifestReader(
         ManifestFile manifest, boolean isCommitted) {
-      return ManifestFiles.read(manifest, ops.io(), specsById, isCommitted);
+      return ManifestFiles.read(manifest, ops.io(), ops.current().specsById(), isCommitted);
     }
   }
 
   private class DeleteFileFilterManager extends ManifestFilterManager<DeleteFile> {
     private DeleteFileFilterManager() {
-      super(specsById, () -> workerPool);
+      super(ops.current().specsById(), () -> workerPool);
     }
 
     @Override

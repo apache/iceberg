@@ -126,11 +126,12 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
 
   @Override
   public ThisT deleteWith(Consumer<String> deleteCallback) {
+    super.deleteWith(deleteCallback);
+
     if (manifestListProducer != null) {
       manifestListProducer.deleteWith(deleteCallback);
     }
 
-    super.deleteWith(deleteCallback);
     return self();
   }
 
@@ -1024,6 +1025,11 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   @Override
   protected NewSnapshotMetadata writeRootManifest(
       TableMetadata base, Snapshot parent, long sequenceNumber) {
+    ValidationException.check(
+        base.formatVersion() < 4,
+        "Cannot commit to table concurrently upgraded to v%s",
+        base.formatVersion());
+
     for (DeleteFile file : addedDeleteFiles) {
       Preconditions.checkArgument(
           ContentFileUtil.isDV(file),
@@ -1047,11 +1053,6 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
 
   @Override
   public List<ManifestFile> apply(TableMetadata base, Snapshot parent) {
-    ValidationException.check(
-        base.formatVersion() < 4,
-        "Cannot commit to table concurrently upgraded to v%s",
-        base.formatVersion());
-
     List<ManifestFile> manifests = manifestListProducer.apply(base, parent, targetBranch());
 
     List<DataFile> deletedDataFiles = manifestListProducer.deletedDataFiles();

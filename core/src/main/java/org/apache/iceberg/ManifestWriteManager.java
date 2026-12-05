@@ -29,11 +29,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
-import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.exceptions.RuntimeIOException;
-import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -44,10 +41,7 @@ import org.apache.iceberg.util.ThreadPools;
 class ManifestWriteManager {
   static final int MIN_FILE_GROUP_SIZE = 10_000;
 
-  private final int formatVersion;
-  private final FileIO io;
-  private final EncryptionManager encryption;
-  private final Function<String, String> metadataLocationProvider;
+  private final TableOperations ops;
   private final Map<String, String> writerProperties;
   private final long targetManifestSizeBytes;
   private final long snapshotId;
@@ -57,10 +51,7 @@ class ManifestWriteManager {
   private int writePoolParallelism = ThreadPools.WORKER_THREAD_POOL_SIZE;
 
   ManifestWriteManager(TableOperations ops, long snapshotId) {
-    this.formatVersion = ops.current().formatVersion();
-    this.io = ops.io();
-    this.encryption = ops.encryption();
-    this.metadataLocationProvider = ops::metadataFileLocation;
+    this.ops = ops;
     this.writerProperties = manifestWriterProperties(ops.current());
     this.targetManifestSizeBytes =
         ops.current()
@@ -85,16 +76,16 @@ class ManifestWriteManager {
   /** Returns an {@link EncryptedOutputFile} for a new v1-v3 manifest. */
   EncryptedOutputFile newManifestOutputFile() {
     String manifestFileLocation =
-        metadataLocationProvider.apply(
+        ops.metadataFileLocation(
             FileFormat.AVRO.addExtension(commitUUID + "-m" + manifestCount.getAndIncrement()));
-    OutputFile rawOutputFile = io.newOutputFile(manifestFileLocation);
-    return encryption.encrypt(rawOutputFile);
+    OutputFile rawOutputFile = ops.io().newOutputFile(manifestFileLocation);
+    return ops.encryption().encrypt(rawOutputFile);
   }
 
   /** Returns a {@link ManifestWriter} for data files. */
   ManifestWriter<DataFile> newManifestWriter(PartitionSpec spec) {
     return ManifestFiles.write(
-        formatVersion, spec, newManifestOutputFile(), snapshotId, writerProperties);
+        ops.current().formatVersion(), spec, newManifestOutputFile(), snapshotId, writerProperties);
   }
 
   /**
@@ -118,7 +109,7 @@ class ManifestWriteManager {
   /** Returns a {@link ManifestWriter} for delete files. */
   ManifestWriter<DeleteFile> newDeleteManifestWriter(PartitionSpec spec) {
     return ManifestFiles.writeDeleteManifest(
-        formatVersion, spec, newManifestOutputFile(), snapshotId, writerProperties);
+        ops.current().formatVersion(), spec, newManifestOutputFile(), snapshotId, writerProperties);
   }
 
   /**
