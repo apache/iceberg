@@ -39,6 +39,17 @@ case class AddPartitionFieldExec(
   override protected def run(): Seq[InternalRow] = {
     catalog.loadTable(ident) match {
       case iceberg: SparkTable =>
+        if (name.isDefined) {
+          val duplicate = iceberg.table.spec().fields().stream()
+            .anyMatch(field => field.name().equalsIgnoreCase(name.get))
+
+          if (duplicate) {
+            throw new IllegalArgumentException(
+              s"Cannot add partition field with name '${name.get}': a partition field with a " +
+                "name that differs only in case already exists")
+          }
+        }
+
         iceberg.table
           .updateSpec()
           .addField(name.orNull, Spark3Util.toIcebergTerm(transform))
