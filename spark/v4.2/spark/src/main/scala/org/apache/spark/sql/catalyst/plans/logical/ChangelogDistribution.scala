@@ -40,7 +40,7 @@ object ChangelogDistribution {
       val keys = df.select(columns: _*).queryExecution.analyzed.output
       ClassicDataset.ofRows(
         df.sparkSession.asInstanceOf[ClassicSparkSession],
-        ChangelogDistribution(keys, df.queryExecution.optimizedPlan))
+        ChangelogDistribution(keys, df.queryExecution.analyzed))
     } else {
       df.repartition(columns: _*)
     }
