@@ -433,6 +433,35 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
         .contains(FILE_C.location(), FILE_B.location());
   }
 
+  @Test
+  void incrementalScanPlanningTreatsStartSnapshotAsExclusive() {
+    configurePlanningBehavior(TestPlanningBehavior.Builder::synchronous);
+    Table table = restTableFor(restCatalog, "incremental_start_exclusive");
+    setParserContext(table);
+
+    table.newAppend().appendFile(FILE_B).commit();
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    table.newAppend().appendFile(FILE_C).commit();
+    long endSnapshotId = table.currentSnapshot().snapshotId();
+
+    // CatalogHandlers.planTableScan is the REST fixture path; start-snapshot-id is exclusive.
+    PlanTableScanResponse response =
+        CatalogHandlers.planTableScan(
+            backendCatalog,
+            TableIdentifier.of(NS, "incremental_start_exclusive"),
+            PlanTableScanRequest.builder()
+                .withStartSnapshotId(startSnapshotId)
+                .withEndSnapshotId(endSnapshotId)
+                .build(),
+            scan -> false,
+            scan -> 100);
+
+    assertThat(response.planStatus()).isEqualTo(PlanStatus.COMPLETED);
+    assertThat(response.fileScanTasks())
+        .extracting(task -> task.file().location())
+        .containsExactly(FILE_C.location());
+  }
+
   @ParameterizedTest
   @EnumSource(PlanningMode.class)
   void remoteScanPlanningWithPositionDeletes(
