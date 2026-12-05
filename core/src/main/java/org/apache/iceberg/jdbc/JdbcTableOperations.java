@@ -21,6 +21,7 @@ package org.apache.iceberg.jdbc;
 import java.sql.DataTruncation;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLRecoverableException;
 import java.sql.SQLTimeoutException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.SQLWarning;
@@ -32,6 +33,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.io.FileIO;
@@ -126,6 +128,9 @@ class JdbcTableOperations extends BaseMetastoreTableOperations {
       throw new UncheckedSQLException(e, "Database Connection timeout");
     } catch (SQLTransientConnectionException | SQLNonTransientConnectionException e) {
       throw new UncheckedSQLException(e, "Database Connection failed");
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
     } catch (DataTruncation e) {
       throw new UncheckedSQLException(e, "Database data truncation error");
     } catch (SQLWarning e) {
