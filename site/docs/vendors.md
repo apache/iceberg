@@ -42,10 +42,11 @@ AWS and Azure, and as well as an on-premises solution.
 CelerData provides commercial offerings for [StarRocks](https://www.starrocks.io/), a distributed MPP SQL engine for enterprise analytics on Iceberg. With its fully vectorized technology, local caching, and intelligent materialized view, StarRocks delivers sub-second query latency for both batch and real-time analytics. CelerData offers both an [enterprise deployment](https://celerdata.com/celerdata-enterprise) and a [cloud service](https://celerdata.com/celerdata-cloud) to help customers use StarRocks more smoothly. Learn more about how to query Iceberg with StarRocks [here](https://docs.starrocks.io/en-us/latest/data_source/catalog/iceberg_catalog).
 
 ### [ClickHouse](https://clickhouse.com/)
-ClickHouse is a column-oriented database that enables its users to generate powerful analytics, using SQL queries, in real-time. ClickHouse integrates well with Iceberg and offers two options to work with it:
+ClickHouse is an open-source, column-oriented database for real-time analytics with SQL. It reads and writes Apache Iceberg tables of format versions 1, 2 and 3 stored in Amazon S3, Google Cloud Storage, Azure Blob Storage, HDFS or the local filesystem, and offers three ways to work with them:
 
-1. Via Iceberg [table function](https://clickhouse.com/docs/en/sql-reference/table-functions/iceberg): Provides a read-only table-like interface to Apache Iceberg tables in Amazon S3.
-2. Via the Iceberg [table engine](https://clickhouse.com/docs/en/engines/table-engines/integrations/iceberg): An engine that provides a read-only integration with existing Apache Iceberg tables in Amazon S3.
+1. Iceberg [table functions](https://clickhouse.com/docs/reference/functions/table-functions/iceberg): query an Iceberg table by its path without creating any objects in ClickHouse, optionally reading it in parallel across a cluster.
+2. The Iceberg [table engine](https://clickhouse.com/docs/reference/engines/table-engines/integrations/iceberg): a persistent table over an Iceberg table, with partition pruning, time travel, schema evolution, position and equality deletes, and deletion vectors on read, plus `INSERT`, `ALTER TABLE ... DELETE` and `ALTER TABLE ... UPDATE` (writes are in beta).
+3. The `DataLakeCatalog` [database engine](https://clickhouse.com/docs/reference/engines/database-engines/datalake): exposes the tables of an Iceberg REST catalog, AWS Glue, Amazon S3 Tables, Unity Catalog, Hive Metastore, Google BigLake, Snowflake Horizon or Microsoft OneLake as a ClickHouse database.
 
 ### [Cloudera](http://cloudera.com)
 
