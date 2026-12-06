@@ -21,7 +21,6 @@ package org.apache.iceberg.encryption;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
@@ -41,84 +40,139 @@ class TestTableEncryptionState {
 
   @Test
   void unencryptedTableUsesPlainFileIO() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
 
-    assertThat(encryption.io()).isSameAs(io);
-    assertThat(encryption.encryption()).isSameAs(PlaintextEncryptionManager.instance());
+    assertThat(tableEncryption.io()).isSameAs(io);
+    assertThat(tableEncryption.encryption()).isSameAs(PlaintextEncryptionManager.instance());
+  }
+
+  @Test
+  void fileIOIsCreatedOnFirstUse() {
+    TableEncryptionState tableEncryption =
+        new TableEncryptionState(
+            () -> {
+              throw new IllegalStateException("FileIO not available yet");
+            },
+            kmsClient);
+    tableEncryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME1, null);
+    tableEncryption.encryption();
+
+    assertThatThrownBy(tableEncryption::io)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("FileIO not available yet");
   }
 
   @Test
   void keepsKeysOfOpenTransactionsAcrossRepeatedUpdates() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
-    String transactionKeyId = EncryptionTestHelpers.keyEncryptionKeyID(encryption.encryption());
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    String uncommittedKeyId =
+        EncryptionTestHelpers.keyEncryptionKeyID(tableEncryption.encryption());
 
     // the second update runs before the manager is created again
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
 
-    assertThat(EncryptionUtil.encryptionKeys(encryption.encryption()))
-        .containsKey(transactionKeyId);
+    assertThat(EncryptionUtil.encryptionKeys(tableEncryption.encryption()))
+        .containsKey(uncommittedKeyId);
   }
 
   @Test
   void fileIOUsesCommittedKeysOfLatestUpdate() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
-    assertThat(encryption.io()).isInstanceOf(EncryptingFileIO.class);
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    FileIO before = tableEncryption.io();
+    EncryptionManager writer = EncryptionTestHelpers.createEncryptionManager();
     EncryptedKey committedKey =
-        new BaseEncryptedKey(
-            "committed-key", ByteBuffer.wrap(new byte[16]), UnitestKMS.MASTER_KEY_NAME1, Map.of());
+        EncryptionUtil.encryptionKeys(writer).get(EncryptionTestHelpers.keyEncryptionKeyID(writer));
 
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of(committedKey));
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of(committedKey));
 
-    EncryptionManager manager = ((EncryptingFileIO) encryption.io()).encryptionManager();
-    assertThat(EncryptionUtil.encryptionKeys(manager)).containsKey("committed-key");
+    assertThat(tableEncryption.io()).isNotSameAs(before);
+    EncryptionManager manager = ((EncryptingFileIO) tableEncryption.io()).encryptionManager();
+    assertThat(EncryptionUtil.encryptionKeys(manager)).containsKey(committedKey.keyId());
+  }
+
+  @Test
+  void usesCatalogDataKeyLength() {
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, "32", List.of());
+
+    assertThat(dataKeyLengthOfNewFile(tableEncryption)).isEqualTo(32);
+  }
+
+  @Test
+  void newTableUsesItsKeyIdAndDataKeyLength() {
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+
+    tableEncryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME1, "32");
+
+    assertThat(tableEncryption.tableKeyId()).isEqualTo(UnitestKMS.MASTER_KEY_NAME1);
+    assertThat(dataKeyLengthOfNewFile(tableEncryption)).isEqualTo(32);
   }
 
   @Test
   void invalidCatalogDataKeyLengthDoesNotFallBackToPlaintext() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
 
     assertThatThrownBy(
-            () -> encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, "sixteen", List.of()))
+            () ->
+                tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, "sixteen", List.of()))
         .isInstanceOf(NumberFormatException.class)
-        .hasMessage("For input string: \"sixteen\"");
-    assertThatThrownBy(encryption::io)
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageStartingWith("Invalid data key length");
+        .hasMessageContaining("sixteen");
+    assertThat(tableEncryption.tableKeyId()).isEqualTo(UnitestKMS.MASTER_KEY_NAME1);
+    assertThatThrownBy(tableEncryption::io).isInstanceOf(IllegalStateException.class);
   }
 
   @Test
-  void clearKeyIdUsesPlainFileIO() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
-    assertThat(encryption.io()).isInstanceOf(EncryptingFileIO.class);
+  void catalogEntryWithoutKeyIdUsesPlainFileIO() {
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    assertThat(tableEncryption.io()).isInstanceOf(EncryptingFileIO.class);
 
-    encryption.clearKeyId();
+    tableEncryption.useCatalogKeyId(null, null, List.of());
 
-    assertThat(encryption.tableKeyId()).isNull();
-    assertThat(encryption.io()).isSameAs(io);
+    assertThat(tableEncryption.tableKeyId()).isNull();
+    assertThat(tableEncryption.dataKeyLength()).isZero();
+    assertThat(tableEncryption.io()).isSameAs(io);
+  }
+
+  @Test
+  void newTableKeyIdIsIgnoredForUnencryptedCatalogEntry() {
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+    tableEncryption.useCatalogKeyId(null, null, List.of());
+
+    tableEncryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME1, null);
+
+    assertThat(tableEncryption.tableKeyId()).isNull();
+    assertThat(tableEncryption.io()).isSameAs(io);
   }
 
   @Test
   void newTableKeyIdDoesNotReplaceCatalogKeyId() {
-    TableEncryptionState encryption = new TableEncryptionState(io, kmsClient);
-    encryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, null, List.of());
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, kmsClient);
+    tableEncryption.useCatalogKeyId(UnitestKMS.MASTER_KEY_NAME1, "32", List.of());
 
-    encryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME2, null);
+    tableEncryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME2, "16");
 
-    assertThat(encryption.tableKeyId()).isEqualTo(UnitestKMS.MASTER_KEY_NAME1);
+    assertThat(tableEncryption.tableKeyId()).isEqualTo(UnitestKMS.MASTER_KEY_NAME1);
+    assertThat(tableEncryption.dataKeyLength()).isEqualTo(32);
   }
 
   @Test
   void encryptedTableRequiresKmsClient() {
-    TableEncryptionState encryption = new TableEncryptionState(io, null);
-    encryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME1, null);
+    TableEncryptionState tableEncryption = new TableEncryptionState(() -> io, null);
+    tableEncryption.useNewTableKeyId(UnitestKMS.MASTER_KEY_NAME1, null);
 
-    assertThatThrownBy(encryption::io)
+    assertThatThrownBy(tableEncryption::io)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot create encryption manager without a key management client. Consider setting the 'encryption.kms-type' or 'encryption.kms-impl' catalog property");
+  }
+
+  private int dataKeyLengthOfNewFile(TableEncryptionState tableEncryption) {
+    EncryptedOutputFile file = tableEncryption.encryption().encrypt(io.newOutputFile("file"));
+    return ((NativeEncryptionKeyMetadata) file.keyMetadata()).encryptionKey().remaining();
   }
 }

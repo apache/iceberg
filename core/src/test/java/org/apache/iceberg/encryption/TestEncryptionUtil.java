@@ -110,6 +110,13 @@ public class TestEncryptionUtil {
   }
 
   @Test
+  void validateKeyIdUnchangedAcceptsNewTable() {
+    TableMetadata metadata = tableMetadata(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA"));
+
+    assertThatNoException().isThrownBy(() -> EncryptionUtil.validateKeyIdUnchanged(null, metadata));
+  }
+
+  @Test
   void validateKeyIdUnchangedAcceptsSameKeyId() {
     TableMetadata base = tableMetadata(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA"));
     TableMetadata metadata =

@@ -87,7 +87,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
       String table) {
     this.conf = conf;
     this.metaClients = metaClients;
-    this.tableEncryption = new TableEncryptionState(fileIO, keyManagementClient);
+    this.tableEncryption = new TableEncryptionState(() -> fileIO, keyManagementClient);
     this.fullName = catalogName + "." + database + "." + table;
     this.catalogName = catalogName;
     this.database = database;
@@ -154,6 +154,8 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
 
     refreshFromMetadataLocation(metadataLocation, metadataRefreshMaxRetries);
 
+    // TODO: also pass an entry without a key ID, so that an existing unencrypted table can't take
+    // a key ID from uncommitted metadata, see https://github.com/apache/iceberg/pull/18798
     if (tableKeyIdFromHMS != null) {
       checkIntegrityForEncryption(tableKeyIdFromHMS, dekLengthFromHMS, metadataHashFromHMS);
 
@@ -497,8 +499,6 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   }
 
   private void encryptionPropsFromMetadata(Map<String, String> tableProperties) {
-    // TODO: take encryption properties of an existing table only from HMS, see
-    // https://github.com/apache/iceberg/pull/18798
     tableEncryption.useNewTableKeyId(
         tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY),
         tableProperties.get(TableProperties.ENCRYPTION_DEK_LENGTH));

@@ -211,6 +211,7 @@ public class EncryptionUtil {
    *
    * @param base table metadata the commit is based on, or null for a new table
    * @param metadata table metadata being committed
+   * @throws IllegalArgumentException if the commit adds, removes or changes the table key ID
    */
   public static void validateKeyIdUnchanged(TableMetadata base, TableMetadata metadata) {
     if (base == null) {

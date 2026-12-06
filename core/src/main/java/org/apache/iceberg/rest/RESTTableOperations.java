@@ -156,7 +156,7 @@ class RESTTableOperations implements TableOperations {
     this.readHeaders = readHeaders;
     this.mutationHeaders = mutationHeaders;
     this.io = io;
-    this.tableEncryption = new TableEncryptionState(io, keyManagementClient);
+    this.tableEncryption = new TableEncryptionState(() -> io, keyManagementClient);
     this.updateType = updateType;
     this.createChanges = createChanges;
     this.replaceBase = current;
@@ -354,16 +354,10 @@ class RESTTableOperations implements TableOperations {
     }
 
     // the REST server's response is the catalog's record of the table key ID
-    Map<String, String> tableProperties = metadata.properties();
-    String tableKeyId = tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY);
-    if (tableKeyId != null) {
-      tableEncryption.useCatalogKeyId(
-          tableKeyId,
-          tableProperties.get(TableProperties.ENCRYPTION_DEK_LENGTH),
-          metadata.encryptionKeys());
-    } else {
-      tableEncryption.clearKeyId();
-    }
+    tableEncryption.useCatalogKeyId(
+        metadata.property(TableProperties.ENCRYPTION_TABLE_KEY, null),
+        metadata.property(TableProperties.ENCRYPTION_DEK_LENGTH, null),
+        metadata.encryptionKeys());
   }
 
   private TableMetadata updateCurrentMetadata(LoadTableResponse response) {
