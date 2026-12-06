@@ -262,10 +262,7 @@ class RESTTableOperations implements TableOperations {
       boolean encryptionKeyAdded =
           !base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
               && metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY);
-      Preconditions.checkArgument(
-          !encryptionKeyAdded,
-          "Cannot add key ID to an existing table: set %s when creating the table",
-          TableProperties.ENCRYPTION_TABLE_KEY);
+      Preconditions.checkArgument(!encryptionKeyAdded, "Cannot add key ID to an existing table");
 
       boolean encryptionKeyUnchanged =
           Objects.equals(
