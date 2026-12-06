@@ -29,6 +29,7 @@ import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ExpressionVisitors;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.types.Type;
@@ -49,7 +50,9 @@ class ExpressionToSearchArgument
     Map<Integer, String> idToColumnName =
         ORCSchemaUtil.idToOrcName(ORCSchemaUtil.convert(readSchema));
     SearchArgument.Builder builder = SearchArgumentFactory.newBuilder();
-    ExpressionVisitors.visit(expr, new ExpressionToSearchArgument(builder, idToColumnName))
+    // Rewrite negations before conversion to preserve Iceberg's null semantics.
+    ExpressionVisitors.visit(
+            Expressions.rewriteNot(expr), new ExpressionToSearchArgument(builder, idToColumnName))
         .invoke();
     return builder.build();
   }
