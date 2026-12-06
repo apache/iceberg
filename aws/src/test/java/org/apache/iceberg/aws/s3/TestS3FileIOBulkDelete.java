@@ -60,7 +60,7 @@ class TestS3FileIOBulkDelete {
       fileIO = null;
     }
 
-    PerCredentialClientFactory.clients.clear();
+    PerCredentialClientFactory.CLIENTS.clear();
   }
 
   @Test
@@ -99,9 +99,9 @@ class TestS3FileIOBulkDelete {
   }
 
   private S3FileIO fileIO(S3Client rootClient, S3Client clientA, S3Client clientB) {
-    PerCredentialClientFactory.clients.put("root", rootClient);
-    PerCredentialClientFactory.clients.put("access-key-a", clientA);
-    PerCredentialClientFactory.clients.put("access-key-b", clientB);
+    PerCredentialClientFactory.CLIENTS.put("root", rootClient);
+    PerCredentialClientFactory.CLIENTS.put("access-key-a", clientA);
+    PerCredentialClientFactory.CLIENTS.put("access-key-b", clientB);
 
     S3FileIO s3FileIO = new S3FileIO();
     s3FileIO.initialize(
@@ -146,14 +146,14 @@ class TestS3FileIOBulkDelete {
   }
 
   public static class PerCredentialClientFactory implements AwsClientFactory {
-    private static final Map<String, S3Client> clients = Maps.newHashMap();
+    private static final Map<String, S3Client> CLIENTS = Maps.newHashMap();
 
     private Map<String, String> properties;
 
     @Override
     public S3Client s3() {
       String accessKeyId = properties.get(S3FileIOProperties.ACCESS_KEY_ID);
-      return clients.get(accessKeyId == null ? "root" : accessKeyId);
+      return CLIENTS.get(accessKeyId == null ? "root" : accessKeyId);
     }
 
     @Override
@@ -177,8 +177,8 @@ class TestS3FileIOBulkDelete {
     }
 
     @Override
-    public void initialize(Map<String, String> properties) {
-      this.properties = properties;
+    public void initialize(Map<String, String> props) {
+      this.properties = props;
     }
   }
 }
