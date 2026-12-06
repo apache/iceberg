@@ -117,7 +117,7 @@ org.checkerframework:checker-compat-qual:2.5
 org.checkerframework:checker-qual:3.49
 org.codehaus.mojo:animal-sniffer-annotations:1.27
 org.codehaus.woodstox:stax2-api:4.3
-org.conscrypt:conscrypt-openjdk-uber:2.8
+org.conscrypt:conscrypt-openjdk-uber:2.10
 org.json:json:20260719
 org.jspecify:jspecify:1.0
 org.threeten:threeten-extra:1.8
