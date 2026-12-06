@@ -315,11 +315,13 @@ public class TestBaseReader {
     List<FileScanTask> tasks = createFileScanTasks(2, 1);
     PausingRowReader reader = new PausingRowReader(table, tasks, PAUSE_NANOS, 0L);
 
+    long start = System.nanoTime();
     while (reader.next()) {
       // drain
     }
+    long elapsedNanos = System.nanoTime() - start;
 
-    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, 3 * PAUSE_NANOS);
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos + PAUSE_NANOS);
   }
 
   @Test
@@ -327,11 +329,13 @@ public class TestBaseReader {
     List<FileScanTask> tasks = createFileScanTasks(2, 1);
     PausingRowReader reader = new PausingRowReader(table, tasks, 0L, PAUSE_NANOS);
 
+    long start = System.nanoTime();
     while (reader.next()) {
       // drain
     }
+    long elapsedNanos = System.nanoTime() - start;
 
-    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, 3 * PAUSE_NANOS);
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos + PAUSE_NANOS);
   }
 
   @Test
@@ -346,7 +350,7 @@ public class TestBaseReader {
     long elapsedNanos = System.nanoTime() - start;
 
     // rows are timed from a random sample, so the estimate is only close to the elapsed time
-    assertThat(reader.scanDurationNanos()).isBetween(elapsedNanos / 4, elapsedNanos * 4);
+    assertThat(reader.scanDurationNanos()).isBetween(elapsedNanos / 2, elapsedNanos * 2);
   }
 
   @Test
