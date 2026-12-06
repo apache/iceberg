@@ -23,8 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.exceptions.ValidationException;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestOSSURI {
   @Test
@@ -108,12 +109,11 @@ public class TestOSSURI {
     assertThat(uri.toString()).isEqualTo(location);
   }
 
-  @Test
-  public void testValidSchemes() {
-    for (String scheme : Lists.newArrayList("https", "oss")) {
-      OSSURI uri = new OSSURI(scheme + "://bucket/path/to/file");
-      assertThat(uri.bucket()).isEqualTo("bucket");
-      assertThat(uri.key()).isEqualTo("path/to/file");
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"https", "oss"})
+  public void validSchemes(String scheme) {
+    OSSURI uri = new OSSURI(scheme + "://bucket/path/to/file");
+    assertThat(uri.bucket()).isEqualTo("bucket");
+    assertThat(uri.key()).isEqualTo("path/to/file");
   }
 }

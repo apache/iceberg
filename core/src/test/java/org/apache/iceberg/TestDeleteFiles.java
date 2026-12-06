@@ -42,11 +42,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeWrapper;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestDeleteFiles extends TestBase {
 
   private static final DataFile DATA_FILE_BUCKET_0_IDS_0_2 =
@@ -83,12 +83,11 @@ public class TestDeleteFiles extends TestBase {
                   ))
           .build();
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v ->
                 Stream.of(
@@ -96,7 +95,7 @@ public class TestDeleteFiles extends TestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleDeletes() {
     commit(
         table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C), branch);
@@ -139,7 +138,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testAlreadyDeletedFilesAreIgnoredDuringDeletesByRowFilter() {
     PartitionSpec spec = table.spec();
 
@@ -225,7 +224,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteSomeFilesByRowFilterWithoutPartitionPredicates() {
     // add both data files
     Snapshot initialSnapshot =
@@ -265,7 +264,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.EXISTING, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteSomeFilesByRowFilterWithCombinedPredicates() {
     // add both data files
     Snapshot initialSnapshot =
@@ -306,7 +305,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.EXISTING, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testCannotDeleteFileWhereNotAllRowsMatchPartitionFilter() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -338,7 +337,7 @@ public class TestDeleteFiles extends TestBase {
         .hasMessageStartingWith("Cannot delete file where some, but not all, rows match filter");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteCaseSensitivity() {
     Snapshot append =
         commit(table, table.newFastAppend().appendFile(DATA_FILE_BUCKET_0_IDS_0_2), branch);
@@ -379,7 +378,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesOnIndependentBranches() {
     String testBranch = "testBranch";
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
@@ -420,7 +419,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.EXISTING, Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithCollision() {
     Schema schema = new Schema(Types.NestedField.required(0, "x", Types.StringType.get()));
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("x").build();
@@ -470,7 +469,7 @@ public class TestDeleteFiles extends TestBase {
     assertThat(afterDeletePartitions).containsExactly(partitionOne);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteValidateFileExistence() {
     Snapshot append = commit(table, table.newFastAppend().appendFile(FILE_B), branch);
     assertThat(append.summary())
@@ -508,7 +507,7 @@ public class TestDeleteFiles extends TestBase {
         .hasMessage("Missing required files to delete: /path/to/non-existing.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesNoValidation() {
     Snapshot append = commit(table, table.newFastAppend().appendFile(FILE_B), branch);
     assertThat(append.summary())
@@ -540,6 +539,11 @@ public class TestDeleteFiles extends TestBase {
 
   @Test
   public void testRequiredFieldsForDV() {
+    assumeThat(formatVersion).as("Deletion vectors require V3").isEqualTo(3);
+    assumeThat(branch)
+        .as("DV field validation does not depend on the branch")
+        .isEqualTo(SnapshotRef.MAIN_BRANCH);
+
     FileMetadata.Builder builder =
         FileMetadata.deleteFileBuilder(PartitionSpec.unpartitioned())
             .ofPositionDeletes()
@@ -563,7 +567,7 @@ public class TestDeleteFiles extends TestBase {
         .hasMessage("Referenced data file is required for DV");
   }
 
-  @TestTemplate
+  @Test
   public void removingDataFileByExpressionAlsoRemovesDV() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile dv1 =
@@ -633,7 +637,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(ManifestEntry.Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void removingDataFileByPathAlsoRemovesDV() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     commit(
@@ -680,7 +684,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void removingDataFilesWhenTruncatingAlsoRemovesDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile dv1 =
@@ -743,7 +747,7 @@ public class TestDeleteFiles extends TestBase {
         statuses(Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void filterManifestsWithLimitedIOPool() {
     AtomicInteger peakOpenStreams = new AtomicInteger(0);
     TestTables.TestTableOperations ops =

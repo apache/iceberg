@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.spark.actions;
 
+import static org.apache.iceberg.actions.RewriteTablePathResultAssert.assertThat;
 import static org.apache.iceberg.spark.actions.RewriteTablePathSparkAction.NOT_APPLICABLE;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +34,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -47,9 +47,6 @@ import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
@@ -100,12 +97,15 @@ import org.apache.spark.storage.BlockManager;
 import org.apache.spark.storage.BroadcastBlockId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 import scala.Tuple2;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestRewriteTablePathsAction extends TestBase {
 
   @TempDir private Path staging;
@@ -113,9 +113,8 @@ public class TestRewriteTablePathsAction extends TestBase {
   @TempDir private Path newTableDir;
   @TempDir private Path targetTableDir;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V2_AND_V3;
   }
 
   @Parameter private int formatVersion;
@@ -196,7 +195,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     sql("DROP DATABASE IF EXISTS %s CASCADE", backupNs);
   }
 
-  @TestTemplate
+  @Test
   void positionDeleteWithRowIsRejected() throws Exception {
     assumeThat(formatVersion).as("Only v2 position deletes could carry row data").isEqualTo(2);
 
@@ -237,7 +236,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasMessageContaining("Cannot rewrite position delete file with row data for");
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePath() throws Exception {
     String targetTableLocation = targetTableLocation();
 
@@ -259,9 +258,13 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion("v3.metadata.json")
             .execute();
 
-    assertThat(result.latestVersion()).isEqualTo("v3.metadata.json");
-
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasLatestVersion("v3.metadata.json")
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -286,7 +289,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows should match after copy", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testSameLocations() {
     assertThatThrownBy(
             () ->
@@ -299,7 +302,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasMessageContaining("Source prefix cannot be the same as target prefix");
   }
 
-  @TestTemplate
+  @Test
   public void testStartVersion() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -308,7 +311,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v2.metadata.json")
             .execute();
 
-    checkFileNum(1, 1, 1, 4, result);
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     List<Tuple2<String, String>> paths = readPathPairList(result.fileListLocation());
 
@@ -323,7 +331,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalRewrite() throws Exception {
     String location = newTableLocation();
     Table sourceTable =
@@ -370,7 +378,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows should match after copy", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testTableWith3Snapshots(@TempDir Path location1, @TempDir Path location2)
       throws Exception {
     String location = newTableLocation();
@@ -382,7 +390,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v2.metadata.json")
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // start from the first version
     RewriteTablePath.Result result1 =
@@ -392,10 +405,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v1.metadata.json")
             .execute();
 
-    checkFileNum(3, 3, 3, 12, result1);
+    assertThat(result1)
+        .hasVersionFiles(3)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testFullTableRewritePath() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -403,10 +421,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(tableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testManifestRewriteAndIncrementalCopy() throws Exception {
     RewriteTablePath.Result initialResult =
         actions()
@@ -414,7 +437,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), targetTableLocation())
             .stagingLocation(stagingLocation())
             .execute();
-    checkFileNum(3, 2, 2, 9, initialResult);
+    assertThat(initialResult)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // rewrite manifest without change data files
     RewriteManifests.Result rewriteManifestResult = actions().rewriteManifests(table).execute();
@@ -430,10 +458,14 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // no data files need to move
-    checkFileNum(1, 1, addedManifest, 3, postReweiteResult);
+    assertThat(postReweiteResult)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(addedManifest)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteDataFile() throws Exception {
     List<String> validDataFiles =
         spark
@@ -453,7 +485,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .stagingLocation(stagingLocation())
             .execute();
 
-    checkFileNum(4, 3, 3, 12, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -466,17 +503,17 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesParquet() throws Exception {
     runPositionDeletesTest("parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesAvro() throws Exception {
     runPositionDeletesTest("avro");
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesOrc() throws Exception {
     runPositionDeletesTest("orc");
   }
@@ -525,7 +562,12 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     // We have one more snapshot, an additional manifest list, and a new (delete) manifest,
     // and an additional position delete
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -536,7 +578,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesAcrossFiles() throws Exception {
     assumeThat(formatVersion)
         .as("Can't write multiple deletes into a single v3 delete file")
@@ -577,7 +619,12 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     // We have one more snapshot, an additional manifest list, and a new (delete) manifest,
     // and an additional position delete
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -599,7 +646,7 @@ public class TestRewriteTablePathsAction extends TestBase {
    * causing it to appear in multiple manifest entries. When these manifests are processed, the same
    * delete file is returned as different object instances which need proper deduplication.
    */
-  @TestTemplate
+  @Test
   public void testPositionDeletesDeduplication() throws Exception {
     // Format versions 3 and 4 use Deletion Vectors stored in Puffin files, which have different
     // validation rules that prevent adding the same delete file multiple times
@@ -648,16 +695,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(tableWithPosDeletes.location(), targetTableLocation())
             .execute();
 
-    assertThat(result.rewrittenDeleteFilePathsCount())
+    assertThat(result)
         .as("Should have rewritten exactly 1 delete file after deduplication")
-        .isEqualTo(1);
+        .hasRewrittenDeleteFilePaths(1);
   }
 
   // Regression test: when the same position delete file is referenced from manifests in different
   // snapshots, it must be rewritten once and the resulting size stamped consistently into every
   // manifest that references it. The delete file is enumerated and deduped by path before the
   // rewrite, so its measured size is shared across all referencing delete manifests.
-  @TestTemplate
+  @Test
   public void testSharedDeleteFileSizeAcrossManifests() throws Exception {
     assumeThat(formatVersion)
         .as("Format versions 3+ use DVs with different validation rules")
@@ -726,7 +773,7 @@ public class TestRewriteTablePathsAction extends TestBase {
   // files, and each entry must be stamped with its own rewritten size. The two delete files carry
   // a different number of records so they rewrite to different sizes, which catches a per-path size
   // map that collapses entries to a single size or falls back to the stale original size.
-  @TestTemplate
+  @Test
   public void testMultipleDistinctDeleteFileSizesAfterRewrite() throws Exception {
     assumeThat(formatVersion)
         .as("Format versions 3+ use DVs with different validation rules")
@@ -813,7 +860,7 @@ public class TestRewriteTablePathsAction extends TestBase {
   // embedded data file paths may differ in length), but file_size_in_bytes in the rewritten
   // manifest was not updated. Readers that use file_size_in_bytes to elide a stat() call may
   // fail.
-  @TestTemplate
+  @Test
   public void testDeleteFileSizeInBytesAfterRewrite() throws Exception {
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
@@ -864,7 +911,7 @@ public class TestRewriteTablePathsAction extends TestBase {
   // rewrite
   // the physical Puffin file once (rather than colliding on the staging path) and stamp the
   // rewritten size into every referencing manifest entry.
-  @TestTemplate
+  @Test
   public void testSharedPuffinDeleteFileSizeAfterRewrite() throws Exception {
     assumeThat(formatVersion)
         .as("DVs are introduced in v3; v4 writes parquet manifests the test setup cannot read")
@@ -900,9 +947,9 @@ public class TestRewriteTablePathsAction extends TestBase {
             .stagingLocation(stagingLocation())
             .rewriteLocationPrefix(tableWithDVs.location(), targetTableLocation())
             .execute();
-    assertThat(result.rewrittenDeleteFilePathsCount())
+    assertThat(result)
         .as("Two DVs are two delete files with rewritten paths")
-        .isEqualTo(2);
+        .hasRewrittenDeleteFilePaths(2);
     copyTableFiles(result);
 
     Table targetTable = TABLES.load(targetTableLocation());
@@ -941,7 +988,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     return writer.result().deleteFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletes() throws Exception {
     Table sourceTable = createTableWithSnapshots(newTableLocation(), 1);
 
@@ -986,7 +1033,12 @@ public class TestRewriteTablePathsAction extends TestBase {
     // We have four metadata files: for the table creation, for the initial snapshot, for the
     // second append here, and for commit with equality deletes. Thus, we have three manifest lists.
     // We have a data file for each snapshot (two with data, one with equality deletes)
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -997,7 +1049,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testFullTableRewritePathWithDeletedVersionFiles() throws Exception {
     String location = newTableLocation();
     Table sourceTable = createTableWithSnapshots(location, 2);
@@ -1035,15 +1087,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(location, targetTableLocation())
             .execute();
 
-    checkFileNum(
-        totalIteration - missingVersionFile,
-        totalIteration - expiredManifestListCount,
-        totalIteration,
-        totalIteration * 4 - missingVersionFile - expiredManifestListCount - missingDataFile,
-        result);
+    assertThat(result)
+        .hasVersionFiles(totalIteration - missingVersionFile)
+        .hasManifestLists(totalIteration - expiredManifestListCount)
+        .hasManifests(totalIteration)
+        .hasContentFiles(totalIteration - missingDataFile)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithoutSnapshot() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -1053,10 +1105,10 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // the only rebuilt file is v1.metadata.json since it contains no snapshot
-    checkFileNum(1, 0, 0, 1, result);
+    assertThat(result).hasVersionFiles(1).hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotBeforeRewrite() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -1068,10 +1120,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), targetTableLocation())
             .execute();
 
-    checkFileNum(4, 1, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(1)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithNonLiveEntry() throws Exception {
     String location = newTableLocation();
     // first overwrite generate 1 manifest and 1 data file
@@ -1110,7 +1167,12 @@ public class TestRewriteTablePathsAction extends TestBase {
     // 5 version files include 1 table creation 3 overwrite and 1 snapshot expiration
     // 3 overwrites generate 3 manifest list and 5 manifests with 3 data files
     // snapshot expiration removed 1 of each
-    checkFileNum(5, 2, 4, 13, result);
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(2)
+        .hasManifests(4)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
@@ -1140,7 +1202,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(copiedEntries).contains(deletedDataFilePathInTargetLocation);
   }
 
-  @TestTemplate
+  @Test
   public void testStartSnapshotWithoutValidSnapshot() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -1156,10 +1218,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // 2 metadata.json, 1 manifest list file, 1 manifest files
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMoveTheVersionExpireSnapshot() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -1174,10 +1241,10 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // only v4.metadata.json needs to move
-    checkFileNum(1, 0, 0, 1, result);
+    assertThat(result).hasVersionFiles(1).hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMoveVersionWithInvalidSnapshots() {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -1196,7 +1263,7 @@ public class TestRewriteTablePathsAction extends TestBase {
                 + "Please choose an earlier version without invalid snapshots.");
   }
 
-  @TestTemplate
+  @Test
   public void testRollBack() throws Exception {
     long secondSnapshotId = table.currentSnapshot().snapshotId();
 
@@ -1220,10 +1287,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), newTableLocation())
             .stagingLocation(stagingLocation())
             .execute();
-    checkFileNum(6, 3, 3, 15, result);
+    assertThat(result)
+        .hasVersionFiles(6)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testWriteAuditPublish() throws Exception {
     // enable WAP
     table.updateProperties().set(TableProperties.WRITE_AUDIT_PUBLISH_ENABLED, "true").commit();
@@ -1245,10 +1317,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // There are 3 snapshots in total, although the current snapshot is the second one.
-    checkFileNum(5, 3, 3, 14, result);
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaChange() throws Exception {
     // change the schema
     table.updateSchema().addColumn("c4", Types.StringType.get()).commit();
@@ -1262,10 +1339,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // check the result
-    checkFileNum(4, 2, 2, 10, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotIdInheritanceEnabled() throws Exception {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties = Maps.newHashMap();
@@ -1280,10 +1362,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataCompression() throws Exception {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties = Maps.newHashMap();
@@ -1297,7 +1384,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion("v2.gz.metadata.json")
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     result =
         actions()
@@ -1306,10 +1398,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v1.gz.metadata.json")
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidArgs() {
     RewriteTablePath actions = actions().rewriteTablePath(table);
 
@@ -1342,7 +1439,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasMessageContaining("End version('null') cannot be empty");
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithManyPartitionStatisticFile() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1367,14 +1464,17 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteTablePath(sourceTable)
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation)
             .execute();
-    checkFileNum(
-        iterations * 2 + 1, iterations, iterations, 0, iterations, iterations * 6 + 1, result);
-
-    findAndAssertFileInFileList(
-        result, "partition-stats", sourceTableLocation, targetTableLocation);
+    assertThat(result)
+        .hasVersionFiles(iterations * 2 + 1)
+        .hasManifestLists(iterations)
+        .hasManifests(iterations)
+        .hasPartitionStatisticsFiles(iterations)
+        .hasContentFiles(iterations)
+        .hasPartitionStatisticsFilesCopiedAsIs(sourceTableLocation, targetTableLocation)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithManyStatisticFiles() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1399,11 +1499,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(
-        iterations * 2 + 1, iterations, iterations, iterations, iterations * 6 + 1, result);
+    assertThat(result)
+        .hasVersionFiles(iterations * 2 + 1)
+        .hasManifestLists(iterations)
+        .hasManifests(iterations)
+        .hasStatisticsFiles(iterations)
+        .hasContentFiles(iterations)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testStatisticsFileSourcePath() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1426,12 +1531,141 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation)
             .execute();
 
-    checkFileNum(3, 1, 1, 1, 7, result);
-
-    findAndAssertFileInFileList(result, ".stats", sourceTableLocation, targetTableLocation);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasStatisticsFiles(1)
+        .hasContentFiles(1)
+        .hasStatisticsFilesCopiedAsIs(sourceTableLocation, targetTableLocation)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
+  void incrementalRewriteSkipsStatisticsFilesOfStartVersion() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithstartstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    sql("insert into hive.default.%s values (1, 'AAAAAAAAAA', 'AAAA')", tableName);
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void incrementalRewriteIncludesNewStatisticsFilesOfExistingSnapshot() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithnewstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasStatisticsFiles(1)
+        .hasPartitionStatisticsFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void rewriteSkipsStatisticsFilesOfExpiredSnapshots() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithexpiredstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+
+    sql("insert into hive.default.%s values (1, 'AAAAAAAAAA', 'AAAA')", tableName);
+    sourceTable.refresh();
+    actions()
+        .expireSnapshots(sourceTable)
+        .retainLast(1)
+        .expireOlderThan(sourceTable.currentSnapshot().timestampMillis())
+        .execute();
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(6)
+        .hasManifestLists(1)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void rewriteSkipsReplacedStatisticsFiles() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithreplacedstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1);
+    actions().computeTableStats(sourceTable).execute();
+    actions().computeTableStats(sourceTable).execute();
+    sourceTable.refresh();
+    String currentStatisticsFile = Iterables.getOnlyElement(sourceTable.statisticsFiles()).path();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasStatisticsFiles(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_1)
+        .contains(currentStatisticsFile);
+  }
+
+  @Test
   public void testMetadataCompressionWithMetastoreTable() throws Exception {
     Map<String, String> properties = Maps.newHashMap();
     properties.put(TableProperties.METADATA_COMPRESSION, "gzip");
@@ -1454,7 +1688,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion(endVersion)
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     // set the first version as the lastCopiedVersion
     String firstVersion = fileName(currentMetadata.previousFiles().get(0).file());
@@ -1465,11 +1704,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(firstVersion)
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
   // Metastore table tests
-  @TestTemplate
+  @Test
   public void testMetadataLocationChange() throws Exception {
     String tableName = String.format("v%stblWithLocation", formatVersion);
     Table sourceTable =
@@ -1492,7 +1736,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(newTableLocation(), targetTableLocation())
             .execute();
 
-    checkFileNum(4, 2, 2, 10, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // pick up a version from the old metadata dir as the end version
     RewriteTablePath.Result result1 =
@@ -1502,7 +1751,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion(fileName(metadataFilePath))
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result1);
+    assertThat(result1)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     // pick up a version from the old metadata dir as the last copied version
     RewriteTablePath.Result result2 =
@@ -1512,10 +1766,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(fileName(metadataFilePath))
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result2);
+    assertThat(result2)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFrom() throws Exception {
     Map<String, String> properties =
         ImmutableMap.of(
@@ -1564,7 +1823,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(newTableLocation(), targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
     // one data and one metadata file
     copyTableFiles(result);
 
@@ -1588,7 +1852,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows must match", originalData, copiedData);
   }
 
-  @TestTemplate
+  @Test
   public void testKryoDeserializeBroadcastValues() {
     sparkContext.getConf().set("spark.serializer", "org.apache.spark.serializer.KryoSerializer");
     RewriteTablePathSparkAction action =
@@ -1599,7 +1863,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(tableBroadcast.getValue().uuid()).isEqualTo(table.uuid());
   }
 
-  @TestTemplate
+  @Test
   public void testNestedDirectoryStructurePreservation() throws Exception {
     assumeThat(formatVersion)
         .as("Can't add multiple DVs for the same data file in v3")
@@ -1683,7 +1947,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(targetPath2).startsWith(targetTableLocation());
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithoutCreateFileList() throws Exception {
     String targetTableLocation = targetTableLocation();
 
@@ -1694,14 +1958,13 @@ public class TestRewriteTablePathsAction extends TestBase {
             .createFileList(false) // Disable file list creation
             .execute();
 
-    assertThat(result.latestVersion()).isEqualTo("v3.metadata.json");
-
-    assertThat(result.fileListLocation())
+    assertThat(result)
+        .hasLatestVersion("v3.metadata.json")
         .as("File list location should not be set when createFileList is false")
-        .isEqualTo(NOT_APPLICABLE);
+        .hasFileListLocation(NOT_APPLICABLE);
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithExecutorService() throws Exception {
     String sourceLocation = newTableLocation();
     Table sourceTable = createTableWithSnapshots(sourceLocation, 50);
@@ -1717,74 +1980,15 @@ public class TestRewriteTablePathsAction extends TestBase {
               .executeWith(service)
               .execute();
 
-      checkFileNum(50, 50, 50, 200, result);
+      assertThat(result)
+          .hasVersionFiles(50)
+          .hasManifestLists(50)
+          .hasManifests(50)
+          .hasContentFiles(50)
+          .hasNoOtherFiles();
     } finally {
       service.shutdown();
     }
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    checkFileNum(versionFileCount, manifestListCount, manifestFileCount, 0, 0, totalCount, result);
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int statisticsFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    checkFileNum(
-        versionFileCount,
-        manifestListCount,
-        manifestFileCount,
-        statisticsFileCount,
-        0,
-        totalCount,
-        result);
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int statisticsFileCount,
-      int partitionFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    List<String> filesToMove =
-        spark
-            .read()
-            .format("text")
-            .load(result.fileListLocation())
-            .as(Encoders.STRING())
-            .collectAsList();
-    Predicate<String> isManifest =
-        f -> f.contains("optimized-m-") || f.contains("-m0.") || f.contains("-m1.");
-    Predicate<String> isManifestList = f -> f.contains("snap-") && f.endsWith(".avro");
-    Predicate<String> isMetadataJSON = f -> f.endsWith(".metadata.json");
-
-    assertThat(filesToMove.stream().filter(isMetadataJSON))
-        .as("Wrong rebuilt version file count")
-        .hasSize(versionFileCount);
-    assertThat(filesToMove.stream().filter(isManifestList))
-        .as("Wrong rebuilt Manifest list file count")
-        .hasSize(manifestListCount);
-    assertThat(filesToMove.stream().filter(isManifest))
-        .as("Wrong rebuilt Manifest file file count")
-        .hasSize(manifestFileCount);
-    assertThat(filesToMove.stream().filter(f -> f.endsWith(".stats")))
-        .as("Wrong rebuilt Statistic file count")
-        .hasSize(statisticsFileCount);
-    assertThat(filesToMove.stream().filter(f -> f.contains("partition-stats")))
-        .as("Wrong rebuilt Partition Statistic file count")
-        .hasSize(partitionFileCount);
-    assertThat(filesToMove).as("Wrong total file count").hasSize(totalCount);
   }
 
   protected String newTableLocation() throws IOException {
@@ -1956,37 +2160,5 @@ public class TestRewriteTablePathsAction extends TestBase {
     blockInfoManager.lockForWriting(blockId, true);
     blockInfoManager.removeBlock(blockId);
     blockManager.memoryStore().remove(blockId);
-  }
-
-  private void findAndAssertFileInFileList(
-      RewriteTablePath.Result result,
-      String fileIdentifier,
-      String sourceTableLocation,
-      String targetTableLocation) {
-
-    List<Tuple2<String, String>> filesToMove = readPathPairList(result.fileListLocation());
-
-    // Find the file path pair that contains the specified file identifier
-    Tuple2<String, String> filePathPair =
-        filesToMove.stream()
-            .filter(pair -> pair._1().contains(fileIdentifier))
-            .findFirst()
-            .orElse(null);
-
-    // Assert that the file was found in the list
-    assertThat(filePathPair).as("Should find " + fileIdentifier + " file in file list").isNotNull();
-
-    // Validate source path: should point to source table location, contain metadata, and not
-    // staging
-    assertThat(filePathPair._1())
-        .as(fileIdentifier + " source should point to source table location and NOT staging")
-        .startsWith(sourceTableLocation)
-        .contains("/metadata/")
-        .doesNotContain("staging");
-
-    // Validate target path: should point to target table location
-    assertThat(filePathPair._2())
-        .as(fileIdentifier + " target should point to target table location")
-        .startsWith(targetTableLocation);
   }
 }

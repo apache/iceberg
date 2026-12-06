@@ -27,22 +27,19 @@ import java.util.List;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}")
 public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
 
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {2, FileFormat.AVRO},
@@ -52,7 +49,7 @@ public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
 
   private static final long TARGET_FILE_SIZE = 128L * 1024 * 1024;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat fileFormat;
 
   private OutputFileFactory fileFactory = null;
@@ -71,7 +68,7 @@ public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
     this.fileFactory = OutputFileFactory.builderFor(table, 1, 1).format(fileFormat).build();
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeltaWithOneDataWriter() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -96,7 +93,7 @@ public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
     assertThat(referencedDataFiles).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeltaInsertOnly() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -132,7 +129,7 @@ public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeltaDeleteOnly() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -188,7 +185,7 @@ public abstract class TestPositionDeltaWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeltaMultipleSpecs() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 

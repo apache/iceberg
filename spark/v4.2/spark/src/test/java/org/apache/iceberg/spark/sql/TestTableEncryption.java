@@ -22,6 +22,7 @@ import static org.apache.iceberg.Files.localInput;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.File;
 import java.io.IOException;
@@ -41,7 +42,6 @@ import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.MetadataTableType;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotChanges;
@@ -57,8 +57,10 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.rest.RESTCatalog;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.actions.SparkActions;
@@ -67,7 +69,7 @@ import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.apache.spark.SparkException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.mockito.internal.util.collections.Iterables;
 
 public class TestTableEncryption extends CatalogTestBase {
@@ -80,13 +82,21 @@ public class TestTableEncryption extends CatalogTestBase {
     return newProps;
   }
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
         SparkCatalogConfig.HIVE.catalogName(),
         SparkCatalogConfig.HIVE.implementation(),
         appendCatalogEncryptionProperties(SparkCatalogConfig.HIVE.properties())
+      },
+      {
+        SparkCatalogConfig.REST.catalogName(),
+        SparkCatalogConfig.REST.implementation(),
+        appendCatalogEncryptionProperties(
+            ImmutableMap.<String, String>builder()
+                .putAll(SparkCatalogConfig.REST.properties())
+                .put(CatalogProperties.URI, restCatalog.properties().get(CatalogProperties.URI))
+                .build())
       }
     };
   }
@@ -108,7 +118,7 @@ public class TestTableEncryption extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName(UNENCRYPTED_TABLE));
   }
 
-  @TestTemplate
+  @Test
   public void testSelect() {
     List<Object[]> expected =
         ImmutableList.of(row(1L, "a", 1.0F), row(2L, "b", 2.0F), row(3L, "c", Float.NaN));
@@ -116,7 +126,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertEquals("Should return all expected rows", expected, sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRejectsRewriteTablePath() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -140,7 +150,7 @@ public class TestTableEncryption extends CatalogTestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testRefresh() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -153,7 +163,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).isNotEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendTransaction() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -170,7 +180,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
   }
 
-  @TestTemplate
+  @Test
   void transactionCanReadAfterTableRefresh() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -192,7 +202,34 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
   }
 
-  @TestTemplate
+  @Test
+  void transactionCanReadAfterMetadataCommits() {
+    validationCatalog.initialize(catalogName, catalogConfig);
+    Table table = validationCatalog.loadTable(tableIdent);
+    List<DataFile> dataFiles = currentDataFiles(table);
+    DataFile file = dataFiles.get(0);
+
+    Transaction transaction = table.newTransaction();
+    transaction.newFastAppend().appendFile(file).commit();
+
+    // Two commits are needed. The second refreshes twice, in updateProperties() and commit(),
+    // without rebuilding the encryption manager in between, and must keep the transaction's
+    // manifest list key.
+    table.updateProperties().set("prop", "first").commit();
+    table.updateProperties().set("prop", "second").commit();
+
+    // Only this read needs the pending manifest list key. commitTransaction() re-applies the
+    // append on the refreshed table and writes a new manifest list.
+    assertThat(SnapshotChanges.builderFor(transaction.table()).build().addedDataFiles())
+        .extracting(DataFile::location)
+        .containsExactly(file.location());
+
+    transaction.commitTransaction();
+
+    assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 1);
+  }
+
+  @Test
   public void testConcurrentAppendTransactions() {
     validationCatalog.initialize(catalogName, catalogConfig);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -213,8 +250,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(currentDataFiles(table)).hasSize(dataFiles.size() + 2);
   }
 
-  // See CatalogTests#testConcurrentReplaceTransactions
-  @TestTemplate
+  @Test
   public void testConcurrentReplaceTransactions() {
     validationCatalog.initialize(catalogName, catalogConfig);
 
@@ -222,7 +258,7 @@ public class TestTableEncryption extends CatalogTestBase {
     DataFile file = currentDataFiles(table).get(0);
     Schema schema = table.schema();
 
-    // Write data for a replace transaction that will be committed later
+    // Begin a replace transaction that will be committed second
     Transaction secondReplace =
         validationCatalog
             .buildTable(tableIdent, schema)
@@ -236,16 +272,19 @@ public class TestTableEncryption extends CatalogTestBase {
             .buildTable(tableIdent, schema)
             .withProperty("encryption.key-id", UnitestKMS.MASTER_KEY_NAME1)
             .replaceTransaction();
-    firstReplace.newFastAppend().appendFile(file).commit();
     firstReplace.commitTransaction();
 
+    // This second replace transaction fails but then retries after refreshing latest metadata.
     secondReplace.commitTransaction();
 
     Table afterSecondReplace = validationCatalog.loadTable(tableIdent);
+
+    // This tests that encryption keys are maintained on refreshing different metadata - if
+    // they are not, the table will be unreadable and this will fail.
     assertThat(currentDataFiles(afterSecondReplace)).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAndDelete() {
     sql("INSERT INTO %s VALUES (4, 'd', 4.0), (5, 'e', 5.0), (6, 'f', float('NaN'))", tableName);
 
@@ -273,12 +312,16 @@ public class TestTableEncryption extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataTamperproofing() throws IOException {
-    ChecksumFileSystem fs = ((ChecksumFileSystem) FileSystem.newInstance(new Configuration()));
-    catalog.initialize(catalogName, catalogConfig);
+    assumeThat(validationCatalog)
+        .as("RESTCatalog does not store metadata file hashes")
+        .isNotInstanceOf(RESTCatalog.class);
 
-    Table table = catalog.loadTable(tableIdent);
+    ChecksumFileSystem fs = ((ChecksumFileSystem) FileSystem.newInstance(new Configuration()));
+    validationCatalog.initialize(catalogName, catalogConfig);
+
+    Table table = validationCatalog.loadTable(tableIdent);
     TableMetadata currentMetadata = ((HasTableOperations) table).operations().current();
     Path metadataFile = new Path(currentMetadata.metadataFileLocation());
     Path previousMetadataFile = new Path(Iterables.firstOf(currentMetadata.previousFiles()).file());
@@ -289,14 +332,13 @@ public class TestTableEncryption extends CatalogTestBase {
     fs.delete(metadataFile, false);
     fs.rename(previousMetadataFile, metadataFile);
 
-    assertThatThrownBy(() -> catalog.loadTable(tableIdent))
+    assertThatThrownBy(() -> validationCatalog.loadTable(tableIdent))
         .hasMessageContaining(
-            String.format(
-                "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
-                metadataFile));
+            "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
+            metadataFile);
   }
 
-  @TestTemplate
+  @Test
   public void testKeyDelete() {
     assertThatThrownBy(
             () -> sql("ALTER TABLE %s UNSET TBLPROPERTIES (`encryption.key-id`)", tableName))
@@ -305,7 +347,7 @@ public class TestTableEncryption extends CatalogTestBase {
             "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot remove key ID from an encrypted table SQLSTATE: 0A000");
   }
 
-  @TestTemplate
+  @Test
   public void testKeyAlter() {
     assertThatThrownBy(
             () -> sql("ALTER TABLE %s SET TBLPROPERTIES ('encryption.key-id'='abcd')", tableName))
@@ -314,7 +356,7 @@ public class TestTableEncryption extends CatalogTestBase {
             "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot modify key ID of an encrypted table SQLSTATE: 0A000");
   }
 
-  @TestTemplate
+  @Test
   public void testRejectedKeyIdOnUnencryptedTable() {
     String unencryptedTable = tableName(UNENCRYPTED_TABLE);
     sql(
@@ -338,7 +380,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRejectedKeyIdInTransactionOnUnencryptedTable() {
     validationCatalog.initialize(catalogName, catalogConfig);
     TableIdentifier identifier = TableIdentifier.of("default", UNENCRYPTED_TABLE);
@@ -372,7 +414,7 @@ public class TestTableEncryption extends CatalogTestBase {
     assertThat(loaded.currentSnapshot().allManifests(loaded.io())).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceKeyChange() {
     // Replacing a table with a different encryption key is disallowed
     assertThatThrownBy(
@@ -384,7 +426,7 @@ public class TestTableEncryption extends CatalogTestBase {
         .hasMessage("Cannot modify key ID of an encrypted table");
   }
 
-  @TestTemplate
+  @Test
   public void testDirectDataFileRead() {
     List<Object[]> dataFileTable =
         sql("SELECT file_path FROM %s.%s", tableName, MetadataTableType.ALL_DATA_FILES);
@@ -412,7 +454,7 @@ public class TestTableEncryption extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestEncryption() throws IOException {
     List<Object[]> manifestFileTable =
         sql("SELECT path FROM %s.%s", tableName, MetadataTableType.MANIFESTS);
@@ -457,7 +499,7 @@ public class TestTableEncryption extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void rewriteManifestsOnEncryptedTables() throws IOException {
     // append a second time, so that there is more than one manifest to rewrite
     sql("INSERT INTO %s VALUES (4, 'd', 4.0), (5, 'e', 5.0), (6, 'f', float('NaN'))", tableName);
@@ -494,7 +536,7 @@ public class TestTableEncryption extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDropTableWithPurge() {
     List<Object[]> dataFileTable =
         sql("SELECT file_path FROM %s.%s", tableName, MetadataTableType.ALL_DATA_FILES);
@@ -508,7 +550,7 @@ public class TestTableEncryption extends CatalogTestBase {
 
     sql("DROP TABLE %s PURGE", tableName);
 
-    assertThat(catalog.tableExists(tableIdent)).as("Table should not exist").isFalse();
+    assertThat(validationCatalog.tableExists(tableIdent)).as("Table should not exist").isFalse();
     assertThat(dataFiles)
         .allSatisfy(filePath -> assertThat(localInput(filePath).exists()).isFalse());
   }

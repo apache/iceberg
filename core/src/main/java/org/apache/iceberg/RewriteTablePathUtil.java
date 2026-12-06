@@ -241,8 +241,8 @@ public class RewriteTablePathUtil {
       TableMetadata metadata, String sourcePrefix, String targetPrefix) {
     List<Snapshot> newSnapshots = Lists.newArrayListWithCapacity(metadata.snapshots().size());
     for (Snapshot snapshot : metadata.snapshots()) {
-      String newManifestListLocation =
-          newPath(snapshot.manifestListLocation(), sourcePrefix, targetPrefix);
+      String manifestList = snapshot.manifestListLocation();
+      String rootManifest = snapshot.rootManifestLocation();
       Snapshot newSnapshot =
           new BaseSnapshot(
               snapshot.sequenceNumber(),
@@ -252,7 +252,8 @@ public class RewriteTablePathUtil {
               snapshot.operation(),
               snapshot.summary(),
               snapshot.schemaId(),
-              newManifestListLocation,
+              manifestList == null ? null : newPath(manifestList, sourcePrefix, targetPrefix),
+              rootManifest == null ? null : newPath(rootManifest, sourcePrefix, targetPrefix),
               snapshot.firstRowId(),
               snapshot.addedRows(),
               snapshot.keyId());
@@ -569,14 +570,8 @@ public class RewriteTablePathUtil {
               + " but was "
               + path);
     }
-    int[] equalityFieldIds = file.equalityFieldIds().stream().mapToInt(Integer::intValue).toArray();
     String newPath = newPath(path, sourcePrefix, targetPrefix);
-    return FileMetadata.deleteFileBuilder(spec)
-        .ofEqualityDeletes(equalityFieldIds)
-        .copy(file)
-        .withPath(newPath)
-        .withSplitOffsets(file.splitOffsets())
-        .build();
+    return FileMetadata.deleteFileBuilder(spec).copy(file).withPath(newPath).build();
   }
 
   private static DeleteFile newPositionDeleteEntry(

@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.CachingCatalog;
 import org.apache.iceberg.CatalogProperties;
@@ -40,6 +41,7 @@ import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TestableCachingCatalog;
 import org.apache.iceberg.catalog.Catalog;
+import org.apache.iceberg.catalog.LoadContext;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -49,6 +51,8 @@ import org.apache.iceberg.util.FakeTicker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestCachingCatalog extends HadoopTableTestBase {
 
@@ -101,8 +105,10 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     assertThat(manifestsMetaTable2.currentSnapshot()).isEqualTo(table.currentSnapshot());
   }
 
-  @Test
-  public void testInvalidateMetadataTablesIfBaseTableIsDropped() throws IOException {
+  @ParameterizedTest
+  @EnumSource(MetadataTableType.class)
+  public void invalidateMetadataTablesIfBaseTableIsDropped(MetadataTableType type)
+      throws IOException {
     Catalog catalog = CachingCatalog.wrap(hadoopCatalog());
 
     // create the original table
@@ -114,12 +120,10 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     // remember the original snapshot
     Snapshot oldSnapshot = table.currentSnapshot();
 
-    // populate the cache with metadata tables
-    for (MetadataTableType type : MetadataTableType.values()) {
-      catalog.loadTable(TableIdentifier.parse(tableIdent + "." + type.name()));
-      catalog.loadTable(
-          TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT)));
-    }
+    // populate the cache with the metadata table
+    catalog.loadTable(TableIdentifier.parse(tableIdent + "." + type.name()));
+    catalog.loadTable(
+        TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT)));
 
     // drop the original table
     catalog.dropTable(tableIdent);
@@ -134,21 +138,15 @@ public class TestCachingCatalog extends HadoopTableTestBase {
 
     assertThat(newSnapshot).as("Snapshots must be different").isNotEqualTo(oldSnapshot);
 
-    // validate metadata tables were correctly invalidated
-    for (MetadataTableType type : MetadataTableType.values()) {
-      TableIdentifier metadataIdent1 = TableIdentifier.parse(tableIdent + "." + type.name());
-      Table metadataTable1 = catalog.loadTable(metadataIdent1);
-      assertThat(metadataTable1.currentSnapshot())
-          .as("Snapshot must be new")
-          .isEqualTo(newSnapshot);
+    // validate the metadata table was correctly invalidated
+    TableIdentifier metadataIdent1 = TableIdentifier.parse(tableIdent + "." + type.name());
+    Table metadataTable1 = catalog.loadTable(metadataIdent1);
+    assertThat(metadataTable1.currentSnapshot()).as("Snapshot must be new").isEqualTo(newSnapshot);
 
-      TableIdentifier metadataIdent2 =
-          TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT));
-      Table metadataTable2 = catalog.loadTable(metadataIdent2);
-      assertThat(metadataTable2.currentSnapshot())
-          .as("Snapshot must be new")
-          .isEqualTo(newSnapshot);
-    }
+    TableIdentifier metadataIdent2 =
+        TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT));
+    Table metadataTable2 = catalog.loadTable(metadataIdent2);
+    assertThat(metadataTable2.currentSnapshot()).as("Snapshot must be new").isEqualTo(newSnapshot);
   }
 
   @Test
@@ -273,6 +271,42 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     table.newAppend().appendFile(FILE_A).commit();
     assertThat(catalog.ageOf(tableIdent)).get().isEqualTo(HALF_OF_EXPIRATION);
     assertThat(catalog.remainingAgeFor(tableIdent)).get().isEqualTo(HALF_OF_EXPIRATION);
+  }
+
+  @Test
+  void contextualLoadBypassesTableCache() throws IOException {
+    ContextTrackingHadoopCatalog underlyingCatalog = contextTrackingHadoopCatalog();
+    TestableCachingCatalog catalog =
+        TestableCachingCatalog.wrap(underlyingCatalog, EXPIRATION_TTL, ticker);
+    Namespace namespace = Namespace.of("db", "ns1", "ns2");
+    TableIdentifier tableIdent = TableIdentifier.of(namespace, "tbl");
+    TableIdentifier viewIdent = TableIdentifier.of(namespace, "view");
+    Table cachedTable = catalog.createTable(tableIdent, SCHEMA, SPEC, ImmutableMap.of());
+
+    LoadContext context = LoadContext.builder().referencedBy(Lists.newArrayList(viewIdent)).build();
+    Table contextualTable = catalog.loadTable(tableIdent, context);
+
+    assertThat(contextualTable).isNotSameAs(cachedTable);
+    assertThat(catalog.cache().asMap()).containsEntry(tableIdent, cachedTable);
+    assertThat(underlyingCatalog.loadContexts()).hasSize(1);
+    assertThat(underlyingCatalog.loadContexts().get(0).referencedBy()).containsExactly(viewIdent);
+  }
+
+  @Test
+  void contextualLoadUsesCanonicalIdentifierWhenCaseInsensitive() throws IOException {
+    ContextTrackingHadoopCatalog underlyingCatalog = contextTrackingHadoopCatalog();
+    Catalog catalog = CachingCatalog.wrap(underlyingCatalog, false, EXPIRATION_TTL.toMillis());
+    Namespace namespace = Namespace.of("db");
+    TableIdentifier tableIdent = TableIdentifier.of(namespace, "tbl");
+    catalog.createTable(tableIdent, SCHEMA, SPEC, ImmutableMap.of());
+
+    LoadContext context =
+        LoadContext.builder()
+            .referencedBy(Lists.newArrayList(TableIdentifier.of(namespace, "view")))
+            .build();
+    catalog.loadTable(TableIdentifier.of(Namespace.of("DB"), "TBL"), context);
+
+    assertThat(underlyingCatalog.loadIdentifiers()).containsExactly(tableIdent);
   }
 
   @Test
@@ -440,5 +474,33 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     return Arrays.stream(MetadataTableType.values())
         .map(type -> TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT)))
         .toArray(TableIdentifier[]::new);
+  }
+
+  private ContextTrackingHadoopCatalog contextTrackingHadoopCatalog() {
+    ContextTrackingHadoopCatalog catalog = new ContextTrackingHadoopCatalog();
+    catalog.setConf(new Configuration());
+    catalog.initialize(
+        "hadoop", ImmutableMap.of(CatalogProperties.WAREHOUSE_LOCATION, tempDir.getAbsolutePath()));
+    return catalog;
+  }
+
+  private static class ContextTrackingHadoopCatalog extends HadoopCatalog {
+    private final List<TableIdentifier> loadIdentifiers = Lists.newArrayList();
+    private final List<LoadContext> loadContexts = Lists.newArrayList();
+
+    @Override
+    public Table loadTable(TableIdentifier identifier, LoadContext context) {
+      loadIdentifiers.add(identifier);
+      loadContexts.add(context);
+      return super.loadTable(identifier);
+    }
+
+    private List<TableIdentifier> loadIdentifiers() {
+      return loadIdentifiers;
+    }
+
+    private List<LoadContext> loadContexts() {
+      return loadContexts;
+    }
   }
 }
