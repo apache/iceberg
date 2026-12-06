@@ -48,6 +48,10 @@ import org.junit.jupiter.api.Test;
 
 public class TestRewriteTablePathUtil extends TestBase {
 
+  protected static List<?> parameters() {
+    return TestHelpers.ALL_VERSIONS;
+  }
+
   @Test
   public void testStagingPathPreservesDirectoryStructure() {
     assumeThat(formatVersion)
@@ -369,19 +373,19 @@ public class TestRewriteTablePathUtil extends TestBase {
   }
 
   @Test
-  void replacePathsRewritesRootManifestLocation() {
-    assumeThat(formatVersion)
-        .as("Path rewriting does not depend on the format version")
-        .isEqualTo(3);
+  void replacePathsRejectsRootManifest() {
+    assumeThat(formatVersion).as("Root manifests require format version 4+").isEqualTo(4);
 
-    String rootManifestPath = "/metadata/root-manifest.parquet";
     String sourcePrefix = "s3://bucket/warehouse/table";
     String targetPrefix = "s3://bucket/restored/table";
-    String sourceRootManifest = sourcePrefix + rootManifestPath;
-    String targetRootManifest = targetPrefix + rootManifestPath;
     TableMetadata metadata =
         TableMetadata.newTableMetadata(
-            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            SortOrder.unsorted(),
+            sourcePrefix,
+            ImmutableMap.of(),
+            formatVersion);
     Snapshot snapshot =
         new BaseSnapshot(
             1 /* sequenceNumber */,
@@ -392,18 +396,18 @@ public class TestRewriteTablePathUtil extends TestBase {
             null /* summary */,
             metadata.currentSchemaId(),
             null /* manifestList */,
-            sourceRootManifest,
-            null /* firstRowId */,
-            null /* addedRows */,
+            sourcePrefix + "/metadata/root-manifest.parquet",
+            1024L /* rootSizeInBytes */,
+            metadata.nextRowId() /* firstRowId */,
+            0L /* addedRows */,
             null /* keyId */);
     TableMetadata withRootManifest =
         TableMetadata.buildFrom(metadata).addSnapshot(snapshot).build();
 
-    TableMetadata replaced =
-        RewriteTablePathUtil.replacePaths(withRootManifest, sourcePrefix, targetPrefix);
-
-    assertThat(replaced.snapshot(snapshot.snapshotId()).rootManifestLocation())
-        .isEqualTo(targetRootManifest);
+    assertThatThrownBy(
+            () -> RewriteTablePathUtil.replacePaths(withRootManifest, sourcePrefix, targetPrefix))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot rewrite paths for snapshot 1: root manifests are not supported");
   }
 
   @Test
@@ -479,8 +483,8 @@ public class TestRewriteTablePathUtil extends TestBase {
   @Test
   public void testRewritingMultiplePositionDeleteEntriesWithinManifestFile() throws IOException {
     assumeThat(formatVersion)
-        .as("Delete files only work for format version 2")
-        .isGreaterThanOrEqualTo(2);
+        .as("Delete manifest rewriting is tested for format versions 2 and 3")
+        .isBetween(2, 3);
 
     String sourcePrefix = "/path/to/";
     String stagingDir = "/staging/";
@@ -518,8 +522,8 @@ public class TestRewriteTablePathUtil extends TestBase {
   public void testRewriteDeleteManifestFallsBackToOriginalSizeForDeletedEntries()
       throws IOException {
     assumeThat(formatVersion)
-        .as("Delete files only work for format version 2+")
-        .isGreaterThanOrEqualTo(2);
+        .as("Delete manifest rewriting is tested for format versions 2 and 3")
+        .isBetween(2, 3);
 
     String sourcePrefix = "/path/to/";
     String targetPrefix = "/path/new/";
@@ -605,6 +609,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRewriteManifestListStampsMeasuredManifestLengths() throws IOException {
+    assumeThat(formatVersion)
+        .as("Manifest list rewriting is tested for format versions 3 and below")
+        .isLessThanOrEqualTo(3);
+
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
     Snapshot snapshot = table.currentSnapshot();
@@ -662,6 +670,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRewriteDataManifestRecordsRewrittenLength() throws IOException {
+    assumeThat(formatVersion)
+        .as("Data manifest rewriting is tested for format versions 3 and below")
+        .isLessThanOrEqualTo(3);
+
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     ManifestFile manifest = table.currentSnapshot().allManifests(table.io()).get(0);
 
