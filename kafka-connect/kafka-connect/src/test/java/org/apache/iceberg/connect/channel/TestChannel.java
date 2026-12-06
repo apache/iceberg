@@ -19,7 +19,11 @@
 package org.apache.iceberg.connect.channel;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.List;
@@ -32,7 +36,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TransactionAbortableException;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.connect.sink.SinkTaskContext;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +66,112 @@ public class TestChannel extends ChannelTestBase {
   }
 
   @Test
+  void retriesAbortableTransaction() {
+    producer = new FailingProducer(new TransactionAbortableException("abortable"), 1, false);
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    assertThatCode(() -> channel.send(event)).doesNotThrowAnyException();
+
+    assertThat(producer.history()).hasSize(1);
+    assertThat(producer.transactionCommitted()).isTrue();
+    assertThat(producer.transactionInFlight()).isFalse();
+  }
+
+  @Test
+  void retriesAbortableTransactionWhenCommittingConsumerOffsets() {
+    producer = new FailingProducer(new TransactionAbortableException("abortable"), 1, false);
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    channel.controlTopicOffsets().put(0, 5L);
+
+    channel.commitConsumerOffsets();
+
+    assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
+        .containsEntry(CTL_TOPIC_PARTITION, new OffsetAndMetadata(5L));
+    assertThat(producer.consumerGroupOffsetsHistory()).hasSize(1);
+  }
+
+  @Test
+  void doesNotAdvanceCommittedOffsetsAfterFailedTransaction() {
+    FailingProducer failingProducer =
+        new FailingProducer(new TransactionAbortableException("abortable"), 3, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    channel.controlTopicOffsets().put(0, 5L);
+
+    assertThat(catchThrowable(channel::commitConsumerOffsets))
+        .isInstanceOf(TransactionAbortableException.class);
+    assertThat(producer.consumerGroupOffsetsHistory()).isEmpty();
+
+    channel.commitConsumerOffsets();
+
+    assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
+        .containsEntry(CTL_TOPIC_PARTITION, new OffsetAndMetadata(5L));
+  }
+
+  @Test
+  void stopsAfterThreeAbortableTransactionAttempts() {
+    FailingProducer failingProducer =
+        new FailingProducer(new TransactionAbortableException("abortable"), 3, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    Throwable failure = catchThrowable(() -> channel.send(event));
+
+    assertThat(failure).isInstanceOf(TransactionAbortableException.class);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(3);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(3);
+    assertThat(failingProducer.history()).isEmpty();
+    assertThat(failingProducer.transactionInFlight()).isFalse();
+  }
+
+  @Test
+  void doesNotRetryNonAbortableTransactionFailure() {
+    IllegalStateException commitFailure = new IllegalStateException("non-retryable");
+    FailingProducer failingProducer = new FailingProducer(commitFailure, 1, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    Throwable failure = catchThrowable(() -> channel.send(event));
+
+    assertThat(failure).isSameAs(commitFailure);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(1);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void doesNotRetryWhenAbortFails() {
+    FailingProducer failingProducer =
+        new FailingProducer(new TransactionAbortableException("abortable"), 1, true);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    Throwable failure = catchThrowable(() -> channel.send(event));
+
+    assertThat(failure).isInstanceOf(TransactionAbortableException.class);
+    assertThat(failure.getSuppressed()).hasSize(1);
+    assertThat(failingProducer.beginAttempts()).isEqualTo(1);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(1);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+    assertThat(failingProducer.transactionInFlight()).isTrue();
+  }
+
+  @Test
   public void committedControlTopicOffsetsDoNotRegressOnReplay() {
     TestChannelImpl channel = startChannel();
 
@@ -71,6 +185,61 @@ public class TestChannel extends ChannelTestBase {
     // coordinator stamps on the snapshot, so a regression here is durable
     assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
         .containsEntry(CTL_TOPIC_PARTITION, new OffsetAndMetadata(5L));
+  }
+
+  private static class FailingProducer extends MockProducer<String, byte[]> {
+    private final RuntimeException commitFailure;
+    private final int failedCommits;
+    private final boolean failAbort;
+    private int beginAttempts;
+    private int commitAttempts;
+    private int abortAttempts;
+
+    FailingProducer(RuntimeException commitFailure, int failedCommits, boolean failAbort) {
+      super(false, new StringSerializer(), new ByteArraySerializer());
+      this.commitFailure = commitFailure;
+      this.failedCommits = failedCommits;
+      this.failAbort = failAbort;
+      initTransactions();
+    }
+
+    @Override
+    public void beginTransaction() {
+      beginAttempts++;
+      super.beginTransaction();
+    }
+
+    @Override
+    public void commitTransaction() {
+      commitAttempts++;
+      if (commitAttempts <= failedCommits) {
+        throw commitFailure;
+      }
+
+      super.commitTransaction();
+    }
+
+    @Override
+    public void abortTransaction() {
+      abortAttempts++;
+      if (failAbort) {
+        throw new IllegalStateException("simulated abort failure");
+      }
+
+      super.abortTransaction();
+    }
+
+    int beginAttempts() {
+      return beginAttempts;
+    }
+
+    int commitAttempts() {
+      return commitAttempts;
+    }
+
+    int abortAttempts() {
+      return abortAttempts;
+    }
   }
 
   @Test
