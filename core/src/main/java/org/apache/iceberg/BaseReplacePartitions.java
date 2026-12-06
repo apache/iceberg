@@ -19,6 +19,7 @@
 package org.apache.iceberg;
 
 import java.util.List;
+import java.util.Map;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.util.PartitionSet;
@@ -27,6 +28,7 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
     implements ReplacePartitions {
 
   private final PartitionSet replacedPartitions;
+  private final Map<Integer, PartitionSpec> specsById;
   private Long startingSnapshotId;
   private boolean validateConflictingData = false;
   private boolean validateConflictingDeletes = false;
@@ -34,7 +36,8 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
   BaseReplacePartitions(String tableName, TableOperations ops) {
     super(tableName, ops);
     set(SnapshotSummary.REPLACE_PARTITIONS_PROP, "true");
-    replacedPartitions = PartitionSet.create(ops.current().specsById());
+    this.specsById = ops.current().specsById();
+    this.replacedPartitions = PartitionSet.create(specsById);
   }
 
   @Override
@@ -51,8 +54,47 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
   public ReplacePartitions addFile(DataFile file) {
     dropPartition(file.specId(), file.partition());
     replacedPartitions.add(file.specId(), file.partition());
+
+    PartitionSpec fileSpec = specsById.get(file.specId());
+
+    for (PartitionSpec spec : specsById.values()) {
+      if (spec.specId() != file.specId()
+          && fileSpec != null
+          && hasEquivalentPartitionLayout(fileSpec, spec)) {
+        dropPartition(spec.specId(), file.partition());
+        replacedPartitions.add(spec.specId(), file.partition());
+      }
+    }
+
     add(file);
     return this;
+  }
+
+  private static boolean hasEquivalentPartitionLayout(PartitionSpec left, PartitionSpec right) {
+    List<PartitionField> leftFields = left.fields();
+    List<PartitionField> rightFields = right.fields();
+
+    if (leftFields.size() != rightFields.size()) {
+      return false;
+    }
+
+    for (int i = 0; i < leftFields.size(); i++) {
+      PartitionField leftField = leftFields.get(i);
+      PartitionField rightField = rightFields.get(i);
+
+      if (leftField.fieldId() != rightField.fieldId()
+          || leftField.sourceId() != rightField.sourceId()
+          || !leftField.transform().equals(rightField.transform())
+          || !left.partitionType()
+              .fields()
+              .get(i)
+              .type()
+              .equals(right.partitionType().fields().get(i).type())) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   @Override
