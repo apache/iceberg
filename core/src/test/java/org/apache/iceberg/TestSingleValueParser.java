@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
@@ -112,6 +114,18 @@ public class TestSingleValueParser {
   }
 
   @Test
+  public void testOptionalNullMapValues() {
+    Types.MapType type =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    Map<String, Integer> value = Maps.newHashMap();
+    value.put("a", null);
+
+    String json = SingleValueParser.toJson(type, value);
+
+    assertThat(SingleValueParser.fromJson(type, json)).isEqualTo(value);
+  }
+
+  @Test
   public void testInvalidFixed() {
     Type expectedType = Types.FixedType.ofLength(2);
     String defaultJson = "\"111ff\"";
@@ -137,6 +151,38 @@ public class TestSingleValueParser {
     assertThatThrownBy(() -> defaultValueParseAndUnParseRoundTrip(expectedType, defaultJson))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith("Cannot parse default as a map<int, string> value");
+  }
+
+  @Test
+  public void testNullMapKey() {
+    Type expectedType =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [null], \"values\": [1]}";
+    assertThatThrownBy(() -> defaultValueParseAndUnParseRoundTrip(expectedType, defaultJson))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("null map key");
+  }
+
+  @Test
+  public void testNullValueForRequiredMapValue() {
+    Type expectedType =
+        Types.MapType.ofRequired(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [\"a\"], \"values\": [null]}";
+    assertThatThrownBy(() -> defaultValueParseAndUnParseRoundTrip(expectedType, defaultJson))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("null required map value for key a");
+  }
+
+  @Test
+  public void testNullValueForOptionalMapValue() {
+    Type expectedType =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.IntegerType.get());
+    String defaultJson = "{\"keys\": [\"a\"], \"values\": [null]}";
+
+    Map<String, Integer> expected = Maps.newHashMap();
+    expected.put("a", null);
+
+    assertThat(SingleValueParser.fromJson(expectedType, defaultJson)).isEqualTo(expected);
   }
 
   @Test
