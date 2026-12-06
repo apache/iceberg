@@ -23,6 +23,7 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.File;
 import java.util.List;
 import java.util.Set;
 import org.apache.iceberg.expressions.Literal;
@@ -35,6 +36,7 @@ import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestSchemaUpdate {
   private static final Schema SCHEMA =
@@ -2232,6 +2234,218 @@ public class TestSchemaUpdate {
     assertThat(newSchema.identifierFieldIds())
         .as("rename should not affect identifier fields")
         .containsExactly(SCHEMA.findField("id").fieldId());
+  }
+
+  @Test
+  public void testRenameNestedIdentifierFields() {
+    Schema baseSchema =
+        new Schema(
+            Types.NestedField.required(
+                1,
+                "s",
+                Types.StructType.of(Types.NestedField.required(2, "id", Types.IntegerType.get()))),
+            Types.NestedField.required(3, "x", Types.IntegerType.get()));
+    Schema schemaWithNestedId = new SchemaUpdate(baseSchema, 3).setIdentifierFields("s.id").apply();
+
+    // Rename nested identifier field leaf
+    Schema renamedLeaf =
+        new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s.id", "id2").apply();
+    assertThat(renamedLeaf.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedLeaf.identifierFieldNames()).containsExactly("s.id2");
+
+    // Rename parent struct of nested identifier field
+    Schema renamedParent = new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s", "r").apply();
+    assertThat(renamedParent.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedParent.identifierFieldNames()).containsExactly("r.id");
+
+    // Rename nested identifier field to match a top-level column name
+    Schema renamedToTopLevel =
+        new SchemaUpdate(schemaWithNestedId, 3).renameColumn("s.id", "x").apply();
+    assertThat(renamedToTopLevel.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedToTopLevel.identifierFieldNames()).containsExactly("s.x");
+
+    // Rename both parent struct and nested leaf in the same UpdateSchema
+    Schema renamedBoth =
+        new SchemaUpdate(schemaWithNestedId, 3)
+            .renameColumn("s", "r")
+            .renameColumn("s.id", "id2")
+            .apply();
+    assertThat(renamedBoth.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedBoth.identifierFieldNames()).containsExactly("r.id2");
+
+    // Case-insensitive rename and explicit setIdentifierFields + rename in same UpdateSchema
+    Schema renamedCaseInsensitive =
+        new SchemaUpdate(schemaWithNestedId, 3)
+            .caseSensitive(false)
+            .renameColumn("S.ID", "id2")
+            .apply();
+    assertThat(renamedCaseInsensitive.identifierFieldIds()).containsExactly(2);
+    assertThat(renamedCaseInsensitive.identifierFieldNames()).containsExactly("s.id2");
+
+    Schema setAndRename =
+        new SchemaUpdate(baseSchema, 3).setIdentifierFields("s.id").renameColumn("s", "r").apply();
+    assertThat(setAndRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setAndRename.identifierFieldNames()).containsExactly("r.id");
+
+    // Rename after caseSensitive(false) with uppercase identifier name
+    Schema setCaseInsensitiveThenRename =
+        new SchemaUpdate(baseSchema, 3)
+            .setIdentifierFields("S.ID")
+            .caseSensitive(false)
+            .renameColumn("s", "r")
+            .apply();
+    assertThat(setCaseInsensitiveThenRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setCaseInsensitiveThenRename.identifierFieldNames()).containsExactly("r.id");
+
+    // Deleting a nested identifier field whose parent was renamed must still fail
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(schemaWithNestedId, 3)
+                    .renameColumn("s", "r")
+                    .deleteColumn("s.id")
+                    .apply())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot delete identifier field");
+  }
+
+  @Test
+  public void testRenameNestedIdentifierFieldsWithCollisionAcrossVersions(@TempDir File tempDir) {
+    Schema baseSchema =
+        new Schema(
+            Types.NestedField.required(
+                1,
+                "s",
+                Types.StructType.of(
+                    Types.NestedField.required(2, "id", Types.IntegerType.get()),
+                    Types.NestedField.required(3, "group_id", Types.IntegerType.get()))));
+
+    // Sibling name collision with staged parent and leaf renames via Table.updateSchema()
+    for (int formatVersion : new int[] {1, 2, 3}) {
+      File tableDir = new File(tempDir, "v" + formatVersion);
+      TestTables.TestTable table =
+          TestTables.create(
+              tableDir,
+              "test_v" + formatVersion,
+              baseSchema,
+              PartitionSpec.unpartitioned(),
+              formatVersion);
+      int originalId = table.schema().findField("s.id").fieldId();
+
+      table
+          .updateSchema()
+          .setIdentifierFields("s.id")
+          .renameColumn("s", "r")
+          .renameColumn("s.id", "old_id")
+          .renameColumn("s.group_id", "id")
+          .commit();
+
+      table.refresh();
+      assertThat(table.schema().identifierFieldIds()).containsExactly(originalId);
+      assertThat(table.schema().identifierFieldNames()).containsExactly("r.old_id");
+    }
+
+    // Swapping sibling names in the same SchemaUpdate keeps the original field ID
+    Schema swapped =
+        new SchemaUpdate(baseSchema, 3)
+            .setIdentifierFields("s.id")
+            .renameColumn("s.id", "group_id")
+            .renameColumn("s.group_id", "id")
+            .apply();
+    assertThat(swapped.identifierFieldIds()).containsExactly(2);
+    assertThat(swapped.identifierFieldNames()).containsExactly("s.group_id");
+
+    // Setting identifier fields after staged renames resolves against the new names
+    Schema setAfterRename =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("s", "r")
+            .renameColumn("s.id", "old_id")
+            .renameColumn("s.group_id", "id")
+            .setIdentifierFields("r.old_id")
+            .apply();
+    assertThat(setAfterRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setAfterRename.identifierFieldNames()).containsExactly("r.old_id");
+  }
+
+  @Test
+  public void testSetIdentifierFieldsBetweenCollidingRenamesAndReAdd() {
+    Schema baseSchema =
+        new Schema(
+            Types.NestedField.required(1, "a", Types.IntegerType.get()),
+            Types.NestedField.required(2, "b", Types.IntegerType.get()),
+            Types.NestedField.required(3, "c", Types.IntegerType.get()));
+
+    // Setting an unrelated identifier field between colliding renames must not fail on duplicates
+    Schema betweenSwap =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("a", "b")
+            .setIdentifierFields("c")
+            .renameColumn("b", "a")
+            .apply();
+    assertThat(betweenSwap.identifierFieldIds()).containsExactly(3);
+    assertThat(betweenSwap.identifierFieldNames()).containsExactly("c");
+
+    // Setting an identifier field by its original name works across staged renames
+    Schema renamedSameField =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("a", "b")
+            .setIdentifierFields("a")
+            .renameColumn("a", "c")
+            .deleteColumn("c")
+            .apply();
+    assertThat(renamedSameField.identifierFieldIds()).containsExactly(1);
+    assertThat(renamedSameField.identifierFieldNames()).containsExactly("c");
+
+    // Deleting a column and re-adding a required replacement succeeds in either call order
+    Schema setBeforeReAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .deleteColumn("b")
+            .setIdentifierFields("b")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("b", Types.IntegerType.get())
+            .apply();
+    assertThat(setBeforeReAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setBeforeReAdd.identifierFieldNames()).containsExactly("b");
+
+    Schema setAfterReAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .deleteColumn("b")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("b", Types.IntegerType.get())
+            .setIdentifierFields("b")
+            .apply();
+    assertThat(setAfterReAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setAfterReAdd.identifierFieldNames()).containsExactly("b");
+
+    // Pending uppercase identifier names with caseSensitive(false) resolve across all call orders
+    Schema setBeforeCaseInsensitiveAndAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .setIdentifierFields("NEW_FIELD")
+            .caseSensitive(false)
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .apply();
+    assertThat(setBeforeCaseInsensitiveAndAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setBeforeCaseInsensitiveAndAdd.identifierFieldNames()).containsExactly("new_field");
+
+    Schema caseInsensitiveBeforeSetAndAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .caseSensitive(false)
+            .setIdentifierFields("NEW_FIELD")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .apply();
+    assertThat(caseInsensitiveBeforeSetAndAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(caseInsensitiveBeforeSetAndAdd.identifierFieldNames()).containsExactly("new_field");
+
+    Schema addBeforeCaseInsensitiveAndSet =
+        new SchemaUpdate(baseSchema, 3)
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .caseSensitive(false)
+            .setIdentifierFields("NEW_FIELD")
+            .apply();
+    assertThat(addBeforeCaseInsensitiveAndSet.identifierFieldIds()).containsExactly(4);
+    assertThat(addBeforeCaseInsensitiveAndSet.identifierFieldNames()).containsExactly("new_field");
   }
 
   @Test
