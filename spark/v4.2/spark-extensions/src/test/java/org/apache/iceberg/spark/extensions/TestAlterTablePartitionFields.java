@@ -669,4 +669,14 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("differs only in case");
   }
+
+  @Test
+  public void testAddPartitionFieldWithImplicitNameDifferingOnlyInCase() {
+    sql("CREATE TABLE %s (id INT, v STRING) USING iceberg", tableName);
+    sql("ALTER TABLE %s ADD PARTITION FIELD id AS V", tableName);
+
+    assertThatThrownBy(() -> sql("ALTER TABLE %s ADD PARTITION FIELD v", tableName))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("differs only in case");
+  }
 }

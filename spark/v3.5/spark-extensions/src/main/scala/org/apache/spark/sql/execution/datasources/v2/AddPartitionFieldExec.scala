@@ -18,6 +18,7 @@
  */
 package org.apache.spark.sql.execution.datasources.v2
 
+import org.apache.iceberg.PartitionField
 import org.apache.iceberg.spark.Spark3Util
 import org.apache.iceberg.spark.source.SparkTable
 import org.apache.spark.sql.catalyst.InternalRow
@@ -39,21 +40,22 @@ case class AddPartitionFieldExec(
   override protected def run(): Seq[InternalRow] = {
     catalog.loadTable(ident) match {
       case iceberg: SparkTable =>
-        if (name.isDefined) {
-          val duplicate = iceberg.table.spec().fields().stream()
-            .anyMatch(field => field.name().equalsIgnoreCase(name.get))
+        val update = iceberg.table.updateSpec()
+        update.addField(name.orNull, Spark3Util.toIcebergTerm(transform))
 
-          if (duplicate) {
-            throw new IllegalArgumentException(
-              s"Cannot add partition field with name '${name.get}': a partition field with a " +
-                "name that differs only in case already exists")
-          }
+        val existingNames = fieldNames(iceberg.table.spec().fields())
+        val duplicate =
+          fieldNames(update.apply().fields())
+            .filterNot(existingNames.contains)
+            .find(addedName => existingNames.exists(_.equalsIgnoreCase(addedName)))
+
+        if (duplicate.isDefined) {
+          throw new IllegalArgumentException(
+            s"Cannot add partition field with name '${duplicate.get}': a partition field with " +
+              "a name that differs only in case already exists")
         }
 
-        iceberg.table
-          .updateSpec()
-          .addField(name.orNull, Spark3Util.toIcebergTerm(transform))
-          .commit()
+        update.commit()
 
       case table =>
         throw new UnsupportedOperationException(
@@ -61,6 +63,15 @@ case class AddPartitionFieldExec(
     }
 
     Nil
+  }
+
+  private def fieldNames(fields: java.util.List[PartitionField]): Seq[String] = {
+    val names = scala.collection.mutable.ArrayBuffer.empty[String]
+    val iterator = fields.iterator()
+    while (iterator.hasNext) {
+      names += iterator.next().name()
+    }
+    names.toSeq
   }
 
   override def simpleString(maxFields: Int): String = {
