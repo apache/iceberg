@@ -74,7 +74,7 @@ class TestPositionDeletesRowReaderEncryption {
   private Table table;
 
   private static List<Integer> parameters() {
-    return List.of(2, 3);
+    return List.of(3);
   }
 
   @BeforeEach

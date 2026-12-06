@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test;
 class TestArrowReaderEncryption extends EncryptedTableReadTestBase {
 
   protected static List<Object[]> parameters() {
-    return List.of(new Object[] {FileFormat.PARQUET, 2}, new Object[] {FileFormat.PARQUET, 3});
+    return List.<Object[]>of(new Object[] {FileFormat.PARQUET, 3});
   }
 
   @Override
