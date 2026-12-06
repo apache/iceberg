@@ -809,6 +809,64 @@ public class TestTypeUtil {
     assertThat(assignedType).isEqualTo(expectedType);
   }
 
+  @Test
+  public void testAssignFreshIdsForcesDescendantsWhenParentChanges() {
+    Schema base =
+        new Schema(
+            optional(
+                1,
+                "points",
+                Types.ListType.ofOptional(
+                    2, Types.StructType.of(optional(3, "x", Types.IntegerType.get())))));
+    Schema replacement =
+        new Schema(
+            optional(1, "points", Types.StructType.of(optional(3, "x", Types.IntegerType.get()))));
+
+    Schema assigned =
+        TypeUtil.assignFreshIds(replacement, base, new AtomicInteger(10)::incrementAndGet);
+
+    assertThat(assigned.findField("points").fieldId()).isNotEqualTo(1);
+    assertThat(assigned.findField("points.x").fieldId()).isNotEqualTo(3);
+  }
+
+  @Test
+  public void testAssignFreshIdsDoesNotReuseListIdForDifferentElementType() {
+    Schema base =
+        new Schema(optional(1, "values", Types.ListType.ofOptional(2, Types.IntegerType.get())));
+    Schema replacement =
+        new Schema(optional(1, "values", Types.ListType.ofOptional(2, Types.DateType.get())));
+
+    Schema assigned =
+        TypeUtil.assignFreshIds(replacement, base, new AtomicInteger(10)::incrementAndGet);
+
+    Types.ListType assignedList = assigned.findField("values").type().asListType();
+    assertThat(assigned.findField("values").fieldId()).isNotEqualTo(1);
+    assertThat(assignedList.elementId()).isNotEqualTo(2);
+  }
+
+  @Test
+  public void testAssignFreshIdsDoesNotReuseMapIdForDifferentValueType() {
+    Schema base =
+        new Schema(
+            optional(
+                1,
+                "values",
+                Types.MapType.ofOptional(2, 3, Types.StringType.get(), Types.IntegerType.get())));
+    Schema replacement =
+        new Schema(
+            optional(
+                1,
+                "values",
+                Types.MapType.ofOptional(2, 3, Types.StringType.get(), Types.DateType.get())));
+
+    Schema assigned =
+        TypeUtil.assignFreshIds(replacement, base, new AtomicInteger(10)::incrementAndGet);
+
+    Types.MapType assignedMap = assigned.findField("values").type().asMapType();
+    assertThat(assigned.findField("values").fieldId()).isNotEqualTo(1);
+    assertThat(assignedMap.valueId()).isNotEqualTo(3);
+  }
+
   @ParameterizedTest
   @MethodSource("testTypes")
   public void testAssignFreshIdsWithType(Type testType) {
