@@ -963,6 +963,28 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
   }
 
   @Test
+  public void testNamespaceExistsWithUnicodeParentPrefix() {
+    Namespace emojiNs = Namespace.of("😀", "eu");
+    Namespace accentedNs = Namespace.of("café", "eu");
+    catalog.createNamespace(emojiNs);
+    catalog.createNamespace(accentedNs);
+    assertThat(catalog.namespaceExists(Namespace.of("😀"))).isTrue();
+    assertThat(catalog.namespaceExists(Namespace.of("café"))).isTrue();
+    assertThat(catalog.namespaceExists(Namespace.of("CAFÉ"))).isFalse();
+
+    try (JdbcCatalog nonStrictCatalog =
+        initCatalog("non_strict_unicode_catalog", ImmutableMap.of())) {
+      nonStrictCatalog.createTable(
+          TableIdentifier.of("😀", "eu", "orders"), SCHEMA, PARTITION_SPEC);
+      nonStrictCatalog.createTable(
+          TableIdentifier.of("café", "eu", "orders"), SCHEMA, PARTITION_SPEC);
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("😀"))).isTrue();
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("café"))).isTrue();
+      assertThat(nonStrictCatalog.namespaceExists(Namespace.of("CAFÉ"))).isFalse();
+    }
+  }
+
+  @Test
   public void testCreateTableInNonExistingParentCaseStrictMode() throws IOException {
     java.nio.file.Path dbFile = this.tableDir.resolve("case_strict.db");
     String dbUri = "jdbc:sqlite:" + dbFile.toAbsolutePath();
