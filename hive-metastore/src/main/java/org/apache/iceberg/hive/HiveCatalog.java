@@ -43,6 +43,7 @@ import org.apache.iceberg.ClientPool;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableOperations;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.Transaction;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.SupportsNamespaces;
@@ -56,6 +57,7 @@ import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.NoSuchViewException;
 import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.iceberg.hadoop.ConfigProperties;
 import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.io.FileIO;
@@ -415,17 +417,53 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
     String fromName = from.name();
 
     try {
-      Table table = clients.run(client -> client.getTable(fromDatabase, fromName));
-      validateTableIsIcebergTableOrView(contentType, table, CatalogUtil.fullTableName(name, from));
+      Table existing = clients.run(client -> client.getTable(fromDatabase, fromName));
+      validateTableIsIcebergTableOrView(
+          contentType, existing, CatalogUtil.fullTableName(name, from));
 
-      table.setDbName(toDatabase);
-      table.setTableName(to.name());
+      boolean lockEnabled =
+          contentType == HiveOperationsBase.ContentType.VIEW
+              ? conf.getBoolean(ConfigProperties.LOCK_HIVE_ENABLED, true)
+              : hiveLockEnabled(existing, conf);
 
-      clients.run(
-          client -> {
-            MetastoreUtil.alterTable(client, fromDatabase, fromName, table);
-            return null;
-          });
+      HiveLock lock =
+          lockEnabled
+              ? new MetastoreLock(conf, clients, name, fromDatabase, fromName)
+              : new NoLock();
+
+      lock.lock();
+      try {
+        Table table = clients.run(client -> client.getTable(fromDatabase, fromName));
+        validateTableIsIcebergTableOrView(
+            contentType, table, CatalogUtil.fullTableName(name, from));
+
+        table.setDbName(toDatabase);
+        table.setTableName(to.name());
+
+        String metadataLocation =
+            contentType == HiveOperationsBase.ContentType.TABLE
+                ? table.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP)
+                : null;
+
+        Map<String, String> renameEnv =
+            lockEnabled || metadataLocation == null
+                ? ImmutableMap.of()
+                : ImmutableMap.of(
+                    HiveOperationsBase.NO_LOCK_EXPECTED_KEY,
+                    BaseMetastoreTableOperations.METADATA_LOCATION_PROP,
+                    HiveOperationsBase.NO_LOCK_EXPECTED_VALUE,
+                    metadataLocation);
+
+        clients.run(
+            client -> {
+              MetastoreUtil.alterTable(client, fromDatabase, fromName, table, renameEnv);
+              return null;
+            });
+
+        lock.ensureActive();
+      } finally {
+        lock.unlock();
+      }
 
       LOG.info("Renamed {} from {}, to {}", contentType.value(), from, to);
 
@@ -452,6 +490,16 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
       Thread.currentThread().interrupt();
       throw new RuntimeException("Interrupted in call to rename", e);
     }
+  }
+
+  private static boolean hiveLockEnabled(Table table, Configuration conf) {
+    String lockProperty = table.getParameters().get(TableProperties.HIVE_LOCK_ENABLED);
+    if (lockProperty != null) {
+      return Boolean.parseBoolean(lockProperty);
+    }
+
+    return conf.getBoolean(
+        ConfigProperties.LOCK_HIVE_ENABLED, TableProperties.HIVE_LOCK_ENABLED_DEFAULT);
   }
 
   private void validateTableIsIcebergTableOrView(
