@@ -863,7 +863,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         DeleteFileIndex.builderFor(ops().io(), deleteManifests)
             .afterSequenceNumber(startingSequenceNumber)
             .caseSensitive(caseSensitive)
-            .specsById(ops().current().specsById());
+            .specsById(ops().current().specsById())
+            .schemasById(ops().current().schemasById());
 
     if (dataFilter != null) {
       builder.filterData(dataFilter);
