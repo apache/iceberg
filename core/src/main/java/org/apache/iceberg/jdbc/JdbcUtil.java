@@ -349,7 +349,7 @@ final class JdbcUtil {
   static final String V0_UNREGISTER_TABLE_SQL =
       V0_DROP_TABLE_SQL + " AND " + BaseMetastoreTableOperations.METADATA_LOCATION_PROP + " = ?";
   private static final String GET_NAMESPACE_SQL =
-      "SELECT "
+      "SELECT DISTINCT "
           + TABLE_NAMESPACE
           + " FROM "
           + CATALOG_TABLE_VIEW_NAME
@@ -357,12 +357,9 @@ final class JdbcUtil {
           + CATALOG_NAME
           + " = ? AND ("
           + TABLE_NAMESPACE
-          + " = ? OR ("
+          + " = ? OR "
           + TABLE_NAMESPACE
-          + " LIKE ? ESCAPE '!' AND SUBSTR("
-          + TABLE_NAMESPACE
-          + ", 1, ?) = ?))"
-          + " LIMIT 1";
+          + " LIKE ? ESCAPE '!')";
   static final String LIST_NAMESPACES_SQL =
       "SELECT DISTINCT "
           + TABLE_NAMESPACE
@@ -441,7 +438,7 @@ final class JdbcUtil {
           + ")"
           + ")";
   static final String GET_NAMESPACE_PROPERTIES_SQL =
-      "SELECT "
+      "SELECT DISTINCT "
           + NAMESPACE_NAME
           + " FROM "
           + NAMESPACE_PROPERTIES_TABLE_NAME
@@ -449,11 +446,9 @@ final class JdbcUtil {
           + CATALOG_NAME
           + " = ? AND ("
           + NAMESPACE_NAME
-          + " = ? OR ("
+          + " = ? OR "
           + NAMESPACE_NAME
-          + " LIKE ? ESCAPE '!' AND SUBSTR("
-          + NAMESPACE_NAME
-          + ", 1, ?) = ?))";
+          + " LIKE ? ESCAPE '!')";
   static final String INSERT_NAMESPACE_PROPERTIES_SQL =
       "INSERT INTO "
           + NAMESPACE_PROPERTIES_TABLE_NAME
@@ -827,50 +822,75 @@ final class JdbcUtil {
     String namespaceEquals = JdbcUtil.namespaceToString(namespace);
     // when namespace has sub-namespace then additionally checking it with LIKE statement.
     // catalog.db can exists as: catalog.db.ns1 or catalog.db.ns1.ns2.
-    // Also verify the exact prefix with SUBSTR + '=' so databases with case-insensitive LIKE
-    // (such as SQLite) still follow the column's equality collation.
+    // Verify candidates in Java because SQL LIKE may be case-insensitive (e.g. SQLite) and SQL
+    // SUBSTR length semantics differ across engines for multi-byte / supplementary characters.
     String namespacePrefix = namespaceEquals + ".";
-    int namespacePrefixLength = namespacePrefix.codePointCount(0, namespacePrefix.length());
     String namespaceStartsWith =
         namespaceEquals.replace("!", "!!").replace("_", "!_").replace("%", "!%") + ".%";
-    if (exists(
+    if (namespaceExists(
         connections,
         GET_NAMESPACE_SQL,
         catalogName,
         namespaceEquals,
         namespaceStartsWith,
-        namespacePrefixLength,
         namespacePrefix)) {
       return true;
     }
 
-    return exists(
+    return namespaceExists(
         connections,
         JdbcUtil.GET_NAMESPACE_PROPERTIES_SQL,
         catalogName,
         namespaceEquals,
         namespaceStartsWith,
-        namespacePrefixLength,
         namespacePrefix);
   }
 
+  @FunctionalInterface
+  private interface RowMatcher {
+    boolean matches(ResultSet rs) throws SQLException;
+  }
+
+  private static boolean exists(JdbcClientPool connections, String sql, String... args) {
+    return exists(connections, sql, rs -> true, args);
+  }
+
+  private static boolean namespaceExists(
+      JdbcClientPool connections,
+      String sql,
+      String catalogName,
+      String namespaceEquals,
+      String namespaceStartsWith,
+      String namespacePrefix) {
+    return exists(
+        connections,
+        sql,
+        rs -> {
+          String candidate = rs.getString(1);
+          return candidate != null
+              && (candidate.equals(namespaceEquals) || candidate.startsWith(namespacePrefix));
+        },
+        catalogName,
+        namespaceEquals,
+        namespaceStartsWith);
+  }
+
   @SuppressWarnings("checkstyle:NestedTryDepth")
-  private static boolean exists(JdbcClientPool connections, String sql, Object... args) {
+  private static boolean exists(
+      JdbcClientPool connections, String sql, RowMatcher rowMatcher, String... args) {
     try {
       return connections.run(
           conn -> {
             try (PreparedStatement preparedStatement = conn.prepareStatement(sql)) {
               for (int pos = 0; pos < args.length; pos += 1) {
-                if (args[pos] instanceof Integer) {
-                  preparedStatement.setInt(pos + 1, (Integer) args[pos]);
-                } else {
-                  preparedStatement.setString(pos + 1, (String) args[pos]);
-                }
+                preparedStatement.setString(pos + 1, args[pos]);
               }
 
               try (ResultSet rs = preparedStatement.executeQuery()) {
-                if (rs.next()) {
-                  return true;
+                while (rs.next()) {
+                  if (rowMatcher.matches(rs)) {
+                    return true;
+                  }
                 }
               }
             }
