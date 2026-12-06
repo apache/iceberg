@@ -33,9 +33,6 @@ import org.apache.flink.types.Row;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
@@ -54,9 +51,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * This tests the distribution mode of Flink sink. Extract them separately since it is unnecessary
@@ -64,7 +63,9 @@ import org.junit.jupiter.api.extension.RegisterExtension;
  * Removing the file format dimension reduces the number of combinations from 12 to 4, which helps
  * reduce test run time.
  */
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "parallelism = {0}, partitioned = {1}, writeParallelism = {2}, isTableSchema = {3}")
+@MethodSource("parameters")
 public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBase {
 
   @RegisterExtension
@@ -77,20 +78,18 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
 
   private final FileFormat format = FileFormat.PARQUET;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private int parallelism;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean partitioned;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private int writeParallelism;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean isTableSchema;
 
-  @Parameters(
-      name = "parallelism = {0}, partitioned = {1}, writeParallelism = {2}, isTableSchema = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       // Remove after the deprecation of TableSchema - BEGIN
@@ -134,7 +133,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     this.tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   public void testShuffleByPartitionWithSchema() throws Exception {
     testWriteRow(parallelism, SimpleDataUtil.FLINK_SCHEMA, DistributionMode.HASH, isTableSchema);
     if (partitioned) {
@@ -144,7 +143,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     }
   }
 
-  @TestTemplate
+  @Test
   public void testJobNoneDistributeMode() throws Exception {
     table
         .updateProperties()
@@ -161,7 +160,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     }
   }
 
-  @TestTemplate
+  @Test
   public void testJobNullDistributionMode() throws Exception {
     table
         .updateProperties()
@@ -177,7 +176,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionWriteMode() throws Exception {
     testWriteRow(parallelism, null, DistributionMode.HASH, isTableSchema);
     if (partitioned) {
@@ -187,7 +186,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     }
   }
 
-  @TestTemplate
+  @Test
   public void testOverrideWriteConfigWithUnknownDistributionMode() {
     Map<String, String> newProps = Maps.newHashMap();
     newProps.put(FlinkWriteOptions.DISTRIBUTION_MODE.key(), "UNRECOGNIZED");
@@ -213,7 +212,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
         .hasMessage("Invalid distribution mode: UNRECOGNIZED");
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithoutSortOrderUnpartitioned() {
     assumeThat(partitioned).isFalse();
 
@@ -245,7 +244,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
             "Invalid write distribution mode: range. Need to define sort order or partition spec.");
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithoutSortOrderPartitioned() throws Exception {
     assumeThat(partitioned).isTrue();
 
@@ -295,7 +294,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     assertThat(snapshots).hasSizeGreaterThanOrEqualTo(numOfCheckpoints);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithNullValue() throws Exception {
     assumeThat(partitioned).isTrue();
 
@@ -345,7 +344,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     assertThat(snapshots).hasSizeGreaterThanOrEqualTo(numOfCheckpoints);
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithSortOrder() throws Exception {
     table
         .updateProperties()
@@ -433,7 +432,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionSketchWithSortOrder() throws Exception {
     table
         .updateProperties()
@@ -511,7 +510,7 @@ public class TestFlinkIcebergSinkDistributionMode extends TestFlinkIcebergSinkBa
   }
 
   /** Test migration from Map stats to Sketch stats */
-  @TestTemplate
+  @Test
   public void testRangeDistributionStatisticsMigration() throws Exception {
     table
         .updateProperties()

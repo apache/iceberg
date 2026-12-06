@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +31,6 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.InclusiveStatsEvaluator;
 import org.apache.iceberg.expressions.Projections;
-import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
@@ -40,6 +41,8 @@ import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTest
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.RestoreColumns;
@@ -58,6 +61,31 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           MetadataColumns.ROW_POSITION.fieldId(), // needed to apply metadata DVs
           TrackedFile.CONTENT_TYPE.fieldId(), // needed for content filtering
           TrackedFile.RECORD_COUNT.fieldId()); // needed for first_row_id assignment and filtering
+
+  /**
+   * Reads leaf manifest locations from a root manifest file.
+   *
+   * @param root a root {@link ManifestFile}
+   * @param io a {@link FileIO}
+   * @return a list of manifest locations tracked by the root manifest
+   */
+  static List<String> readManifestLocations(ManifestFile root, FileIO io) {
+    try (V4ManifestReader reader =
+        builder(root, io, new Schema(), ImmutableMap.of())
+            .metricsConfig(MetricsConfig.getDefault())
+            .select(TrackedFile.CONTENT_TYPE.name(), TrackedFile.LOCATION.name())
+            .build()) {
+      Iterable<TrackedFile> manifests =
+          Iterables.filter(
+              reader,
+              file ->
+                  file.contentType() == FileContent.DATA_MANIFEST
+                      || file.contentType() == FileContent.DELETE_MANIFEST);
+      return Lists.newArrayList(Iterables.transform(manifests, TrackedFile::location));
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read root manifest: " + root.path(), e);
+    }
+  }
 
   static Builder builder(
       ManifestFile manifest, FileIO io, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
@@ -175,7 +203,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         public TrackedFile apply(TrackedFile file) {
           TrackingStruct tracking = (TrackingStruct) file.tracking();
           tracking.inherit(manifest.snapshotId(), manifest.sequenceNumber());
-          if (tracking.assignFirstRowId(nextRowId)) {
+          if (file.contentType() == FileContent.DATA && tracking.assignFirstRowId(nextRowId)) {
             nextRowId += file.recordCount();
           }
 
@@ -272,29 +300,12 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       readBuilder.setCustomType(TrackedFile.CONTENT_STATS_ID, ContentStatsStruct.class);
       for (Types.NestedField fieldStats : statsField.type().asStructType().fields()) {
         readBuilder.setCustomType(fieldStats.fieldId(), FieldStatsStruct.class);
-        registerCustomBoundTypes(readBuilder, fieldStats);
       }
     }
 
     CloseableIterable<TrackedFile> reader = readBuilder.build();
     addCloseable(reader);
     return reader;
-  }
-
-  private static void registerCustomBoundTypes(
-      InternalData.ReadBuilder readBuilder, Types.NestedField fieldStats) {
-    Types.StructType struct = fieldStats.type().asStructType();
-    registerGeoBoundType(readBuilder, struct.field(StatsUtil.LOWER_BOUND_NAME));
-    registerGeoBoundType(readBuilder, struct.field(StatsUtil.UPPER_BOUND_NAME));
-  }
-
-  private static void registerGeoBoundType(
-      InternalData.ReadBuilder readBuilder, Types.NestedField boundField) {
-    // Geometry and geography are the only bound types represented as structs, so a struct bound
-    // is read as GeospatialBound.
-    if (boundField != null && boundField.type().isStructType()) {
-      readBuilder.setCustomType(boundField.fieldId(), GeospatialBound.class);
-    }
   }
 
   // resolves stored locations against the table location
@@ -553,8 +564,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         return RestoreColumns.restore(
             tableManifestSchema,
             requestedProjection,
-            idsToRestore(
-                projectsPartition(includePartition, requestedProjection), requestedProjection));
+            idsToRestore(projectsPartition(includePartition, requestedProjection)));
       }
 
       if (requestedColumns != null) {
@@ -566,7 +576,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         return RestoreColumns.restore(
             tableManifestSchema,
             projection,
-            idsToRestore(projectsPartition(includePartition, projection), projection));
+            idsToRestore(projectsPartition(includePartition, projection)));
       }
 
       return tableManifestSchema;
@@ -577,7 +587,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     }
 
     /** Return a set of manifest field IDs that should be projected. */
-    private Set<Integer> idsToRestore(boolean includePartition, Schema projection) {
+    private Set<Integer> idsToRestore(boolean includePartition) {
       Set<Integer> ids = Sets.newHashSet(REQUIRED_COLUMN_IDS);
 
       // project the full stats struct that corresponds to each field for which stats are needed
@@ -593,34 +603,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         ids.add(TrackedFile.PARTITION_ID);
       }
 
-      // A partial geo bound must be read whole: GeospatialBound positions are fixed and NaN means
-      // absent in the file.
-      addProjectedGeoBounds(projection, ids);
-
       return ids;
-    }
-
-    private static void addProjectedGeoBounds(Schema projection, Set<Integer> ids) {
-      Types.NestedField contentStatsField = projection.findField(TrackedFile.CONTENT_STATS_ID);
-      if (contentStatsField == null || !contentStatsField.type().isStructType()) {
-        return;
-      }
-
-      for (Types.NestedField fieldStats : contentStatsField.type().asStructType().fields()) {
-        if (!fieldStats.type().isStructType()) {
-          continue;
-        }
-
-        Types.StructType struct = fieldStats.type().asStructType();
-        addGeoBoundId(struct.field(StatsUtil.LOWER_BOUND_NAME), ids);
-        addGeoBoundId(struct.field(StatsUtil.UPPER_BOUND_NAME), ids);
-      }
-    }
-
-    private static void addGeoBoundId(Types.NestedField bound, Set<Integer> ids) {
-      if (bound != null && bound.type().isStructType()) {
-        ids.add(bound.fieldId());
-      }
     }
 
     /** Return a set of table field IDs for which stats are needed. */

@@ -26,7 +26,6 @@ import java.io.IOException;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionStatistics;
 import org.apache.iceberg.PartitionStatsHandler;
 import org.apache.iceberg.Table;
@@ -40,10 +39,8 @@ import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -51,14 +48,14 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsInEmptyTable() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     List<Object[]> output = sql("CALL %s.system.rewrite_manifests('%s')", catalogName, tableIdent);
     assertEquals("Procedure output must match", ImmutableList.of(row(0, 0)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifests() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -83,7 +80,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsNoOp() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -107,7 +104,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   void rewriteManifestsWithSessionSnapshotProperty() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -123,7 +120,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
     assertThat(table.currentSnapshot().summary()).containsEntry("key", "session-value");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifestsOnDatePartitionedTableWithJava8APIEnabled() {
     withSQLConf(
         ImmutableMap.of("spark.sql.datetime.java8API.enabled", "true"),
@@ -169,7 +166,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifestsOnTimestampPartitionedTableWithJava8APIEnabled() {
     withSQLConf(
         ImmutableMap.of("spark.sql.datetime.java8API.enabled", "true"),
@@ -219,7 +216,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsWithSnapshotIdInheritance() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -251,7 +248,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsWithoutCaching() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -279,7 +276,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsCaseInsensitiveArgs() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -307,7 +304,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidRewriteManifestsCases() {
     assertThatThrownBy(
             () -> sql("CALL %s.system.rewrite_manifests('n', table => 't')", catalogName))
@@ -342,7 +339,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitionField() {
     sql(
         "CREATE TABLE %s (id int, ts timestamp, day_of_ts date) USING iceberg PARTITIONED BY (day_of_ts)",
@@ -376,7 +373,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s WHERE ts < current_timestamp() order by 1 asc", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestWithSpecId() {
     sql(
         "CREATE TABLE %s (id int, dt string, hr string) USING iceberg PARTITIONED BY (dt)",
@@ -411,7 +408,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         sql("SELECT partition_spec_id FROM %s.manifests order by 1 asc", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithSortBy() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string, category string) USING iceberg PARTITIONED BY (data, category)",
@@ -441,7 +438,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithSortBySingleColumn() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string, category string) USING iceberg PARTITIONED BY (data, category)",
@@ -471,7 +468,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithInvalidSortBy() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -489,7 +486,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasMessageContaining("not found in current partition spec");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithEmptySortBy() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -508,7 +505,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasMessageContaining("no viable alternative at input ')'");
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionStatsIncrementalCompute() throws IOException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",

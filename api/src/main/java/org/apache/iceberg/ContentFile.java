@@ -105,28 +105,14 @@ public interface ContentFile<F> {
   }
 
   /**
-   * Returns map from column ID to the total uncompressed size in memory in bytes of non-null values
-   * if collected, null otherwise.
+   * Returns {@code null} because average value sizes are no longer tracked for content files.
    *
-   * <p>This statistic is not persisted in manifests prior to v4, so it is generally only present on
-   * newly created or written files, and is null for files read back from such manifests.
-   */
-  default Map<Integer, Long> totalBytes() {
-    return null;
-  }
-
-  /**
-   * Returns if collected, map from column ID to its average value size in memory (uncompressed) in
-   * bytes over non-null values, null otherwise.
-   *
-   * <p>This statistic is not persisted in manifests prior to v4, so it is generally only present on
-   * newly created or written files, and is null for files read back from such manifests.
-   *
-   * @deprecated since 1.13.0, will be removed in 2.0.0; use {@link #totalBytes()} instead.
+   * @return null
+   * @deprecated will be removed in 2.0.0
    */
   @Deprecated
   default Map<Integer, Integer> avgValueSizes() {
-    return Metrics.avgValueSizes(totalBytes(), valueCounts(), nullValueCounts());
+    return null;
   }
 
   /**
@@ -194,6 +180,19 @@ public interface ContentFile<F> {
    * status EXISTING or DELETED (older Iceberg versions).
    */
   default Long fileSequenceNumber() {
+    return null;
+  }
+
+  /**
+   * Returns the microsecond timestamp of the snapshot that added or last modified the file's data.
+   *
+   * <p>The value is the snapshot's {@code timestamp-ms} converted to microseconds and is assigned
+   * at commit.
+   *
+   * <p>Returns null if the snapshot timestamp is unknown. This may happen for files in tables with
+   * format version below 4.
+   */
+  default Long lastUpdatedTimestampMicros() {
     return null;
   }
 

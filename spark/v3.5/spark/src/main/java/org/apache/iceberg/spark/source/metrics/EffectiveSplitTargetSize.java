@@ -16,25 +16,32 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.iceberg;
+package org.apache.iceberg.spark.source.metrics;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import org.apache.spark.sql.connector.metric.CustomMetric;
 
-/**
- * The annotation is used to replace Parameterized.Parameters(Junit4) for Junit 5 parameterized
- * tests.
- *
- * <p>This implementation has been taken from Flink repository
- *
- * @see <a
- *     href="https://github.com/apache/flink/blob/master/flink-test-utils-parent/flink-test-utils-junit/src/main/java/org/apache/flink/testutils/junit/extensions/parameterized/Parameters.java">
- *     Parameters</a>
- */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-public @interface Parameters {
-  String name() default "{index}";
+public class EffectiveSplitTargetSize implements CustomMetric {
+
+  public static final String NAME = "effectiveSplitTargetSize";
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public String description() {
+    return "effective split target size (bytes)";
+  }
+
+  @Override
+  public String aggregateTaskMetrics(long[] taskMetrics) {
+    // the driver reports one value per scan, which is not additive
+    long max = 0L;
+    for (long taskMetric : taskMetrics) {
+      max = Math.max(max, taskMetric);
+    }
+
+    return String.valueOf(max);
+  }
 }
