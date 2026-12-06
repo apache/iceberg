@@ -334,7 +334,8 @@ class CommitValidator {
         DeleteFileIndex.builderFor(io, deleteManifests)
             .afterSequenceNumber(startingSequenceNumber)
             .caseSensitive(caseSensitive)
-            .specsById(base.specsById());
+            .specsById(base.specsById())
+            .schemasById(base.schemasById());
 
     if (conflictDetectionFilter != null) {
       builder.filterData(conflictDetectionFilter);
