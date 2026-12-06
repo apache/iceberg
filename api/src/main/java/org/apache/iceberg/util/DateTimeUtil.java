@@ -105,6 +105,25 @@ public class DateTimeUtil {
     return Math.floorDiv(nanos, NANOS_PER_MICRO);
   }
 
+  /**
+   * Converts epoch milliseconds and a normalized nanosecond-of-millisecond component to epoch
+   * nanoseconds.
+   *
+   * @param millis milliseconds since the epoch
+   * @param nanosOfMillisecond nanoseconds within the millisecond, from 0 to 999999
+   * @return nanoseconds since the epoch
+   * @throws ArithmeticException if the result cannot be represented as a long
+   */
+  public static long nanosFromMillis(long millis, int nanosOfMillisecond) {
+    // Avoid intermediate underflow for valid timestamps near Long.MIN_VALUE.
+    if (millis < 0) {
+      return Math.addExact(
+          Math.multiplyExact(millis + 1, 1_000_000L), nanosOfMillisecond - 1_000_000L);
+    }
+
+    return Math.addExact(Math.multiplyExact(millis, 1_000_000L), nanosOfMillisecond);
+  }
+
   public static long microsToNanos(long micros) {
     return Math.multiplyExact(micros, NANOS_PER_MICRO);
   }
