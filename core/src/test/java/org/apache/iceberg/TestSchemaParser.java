@@ -155,4 +155,19 @@ public class TestSchemaParser extends DataTestBase {
     assertThat(serialized.findField("col_with_default").writeDefault())
         .isEqualTo(defaultValue.value());
   }
+
+  @Test
+  public void testIntegralNumericFieldDefaults() {
+    String json =
+        "{\"type\":\"struct\",\"schema-id\":0,\"fields\":["
+            + "{\"id\":1,\"name\":\"f\",\"required\":false,\"type\":\"float\","
+            + "\"initial-default\":1},"
+            + "{\"id\":2,\"name\":\"d\",\"required\":false,\"type\":\"double\","
+            + "\"write-default\":2}]}";
+
+    Schema schema = SchemaParser.fromJson(json);
+
+    assertThat(schema.findField("f").initialDefault()).isEqualTo(1.0f);
+    assertThat(schema.findField("d").writeDefault()).isEqualTo(2.0d);
+  }
 }
