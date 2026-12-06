@@ -419,7 +419,9 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
       validateTableIsIcebergTableOrView(contentType, table, CatalogUtil.fullTableName(name, from));
 
       String metadataLocation =
-          table.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+          contentType == HiveOperationsBase.ContentType.TABLE
+              ? table.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP)
+              : null;
 
       table.setDbName(toDatabase);
       table.setTableName(to.name());
