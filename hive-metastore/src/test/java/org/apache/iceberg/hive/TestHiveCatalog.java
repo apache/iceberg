@@ -33,10 +33,13 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
@@ -45,6 +48,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hive.conf.HiveConf;
+import org.apache.hadoop.hive.metastore.IMetaStoreClient;
 import org.apache.hadoop.hive.metastore.TableType;
 import org.apache.hadoop.hive.metastore.api.Database;
 import org.apache.hadoop.hive.metastore.api.PrincipalType;
@@ -55,6 +59,7 @@ import org.apache.iceberg.BaseMetastoreTableOperations;
 import org.apache.iceberg.CachingCatalog;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.ClientPool;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
@@ -79,6 +84,7 @@ import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
+import org.apache.iceberg.hadoop.ConfigProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -211,6 +217,132 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
     assertThatThrownBy(() -> catalog.renameTable(validFrom, invalidTo))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Invalid identifier: " + invalidTo);
+  }
+
+  @Test
+  public void testRenameDoesNotRevertConcurrentCommit() throws Exception {
+    TableIdentifier from = TableIdentifier.of(DB_NAME, "rename_race");
+    TableIdentifier to = TableIdentifier.of(DB_NAME, "rename_race_renamed");
+
+    catalog.createTable(from, getTestSchema());
+
+    catalog
+        .loadTable(from)
+        .updateProperties()
+        .set(TableProperties.HIVE_LOCK_ENABLED, "false")
+        .commit();
+
+    org.apache.hadoop.hive.metastore.api.Table staleHmsTable =
+        HIVE_METASTORE_EXTENSION.metastoreClient().getTable(DB_NAME, from.name());
+    String staleLocation =
+        staleHmsTable.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+
+    catalog.loadTable(from).updateProperties().set("key1", "value1").commit();
+
+    String committedLocation =
+        HIVE_METASTORE_EXTENSION
+            .metastoreClient()
+            .getTable(DB_NAME, from.name())
+            .getParameters()
+            .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+    assertThat(committedLocation).isNotEqualTo(staleLocation);
+
+    HiveCatalog racingCatalog = initCatalog("racing", ImmutableMap.of());
+    IMetaStoreClient staleClient = spy(HIVE_METASTORE_EXTENSION.metastoreClient());
+    doReturn(staleHmsTable).when(staleClient).getTable(DB_NAME, from.name());
+    setClientPool(racingCatalog, staleClient);
+
+    assertThatThrownBy(() -> racingCatalog.renameTable(from, to))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessageContaining("Failed to rename");
+
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, from.name()))
+        .isTrue();
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, to.name()))
+        .isFalse();
+    assertThat(
+            HIVE_METASTORE_EXTENSION
+                .metastoreClient()
+                .getTable(DB_NAME, from.name())
+                .getParameters()
+                .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP))
+        .isEqualTo(committedLocation);
+  }
+
+  @Test
+  public void testRenameViewDoesNotRevertConcurrentCommit() throws Exception {
+    TableIdentifier from = TableIdentifier.of(DB_NAME, "rename_view_race");
+    TableIdentifier to = TableIdentifier.of(DB_NAME, "rename_view_race_renamed");
+
+    catalog
+        .buildView(from)
+        .withSchema(getTestSchema())
+        .withDefaultNamespace(Namespace.of(DB_NAME))
+        .withQuery("hive", "select * from hivedb.tbl")
+        .create();
+
+    org.apache.hadoop.hive.metastore.api.Table staleHmsTable =
+        HIVE_METASTORE_EXTENSION.metastoreClient().getTable(DB_NAME, from.name());
+    String staleLocation =
+        staleHmsTable.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+
+    catalog.loadView(from).updateProperties().set("key1", "value1").commit();
+
+    String committedLocation =
+        HIVE_METASTORE_EXTENSION
+            .metastoreClient()
+            .getTable(DB_NAME, from.name())
+            .getParameters()
+            .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+    assertThat(committedLocation).isNotEqualTo(staleLocation);
+
+    HiveConf racingConf = new HiveConf(HIVE_METASTORE_EXTENSION.hiveConf());
+    racingConf.setBoolean(ConfigProperties.LOCK_HIVE_ENABLED, false);
+    HiveCatalog racingCatalog =
+        (HiveCatalog)
+            CatalogUtil.loadCatalog(
+                HiveCatalog.class.getName(), "racing_view", ImmutableMap.of(), racingConf);
+    IMetaStoreClient staleClient = spy(HIVE_METASTORE_EXTENSION.metastoreClient());
+    doReturn(staleHmsTable).when(staleClient).getTable(DB_NAME, from.name());
+    setClientPool(racingCatalog, staleClient);
+
+    assertThatThrownBy(() -> racingCatalog.renameView(from, to))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessageContaining("Failed to rename");
+
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, from.name()))
+        .isTrue();
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, to.name()))
+        .isFalse();
+    assertThat(
+            HIVE_METASTORE_EXTENSION
+                .metastoreClient()
+                .getTable(DB_NAME, from.name())
+                .getParameters()
+                .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP))
+        .isEqualTo(committedLocation);
+  }
+
+  private static void setClientPool(HiveCatalog hiveCatalog, IMetaStoreClient client)
+      throws Exception {
+    ClientPool<IMetaStoreClient, TException> pool =
+        new ClientPool<IMetaStoreClient, TException>() {
+          @Override
+          public <R> R run(ClientPool.Action<R, IMetaStoreClient, TException> action)
+              throws TException, InterruptedException {
+            return action.run(client);
+          }
+
+          @Override
+          public <R> R run(ClientPool.Action<R, IMetaStoreClient, TException> action, boolean retry)
+              throws TException, InterruptedException {
+            return action.run(client);
+          }
+        };
+
+    Field clientsField = HiveCatalog.class.getDeclaredField("clients");
+    clientsField.setAccessible(true);
+    clientsField.set(hiveCatalog, pool);
   }
 
   @Test
