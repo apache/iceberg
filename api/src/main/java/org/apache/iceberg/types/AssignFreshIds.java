@@ -100,6 +100,16 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
     return type.isStructType();
   }
 
+  private boolean reusedBaseId(int newId, int currentId, Type type) {
+    String fullName = name(currentId);
+    if (baseSchema == null || fullName == null) {
+      return false;
+    }
+
+    Types.NestedField baseField = baseSchema.findField(fullName);
+    return baseField != null && baseField.fieldId() == newId && canReuseId(baseField.type(), type);
+  }
+
   private String name(int id) {
     if (visitingSchema != null) {
       return visitingSchema.findColumnName(id);
@@ -131,7 +141,7 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
       Types.NestedField field = fields.get(i);
       int newId = newIds.get(i);
       Type type;
-      forceFreshIds.push(newId != field.fieldId());
+      forceFreshIds.push(!reusedBaseId(newId, field.fieldId(), field.type()));
       try {
         type = TypeUtil.applyAssignedId(newId, types.next());
       } finally {
@@ -152,7 +162,7 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
   public Type list(Types.ListType list, Supplier<Type> future) {
     int newId = idFor(list.elementId(), list.elementType());
     Type elementType;
-    forceFreshIds.push(newId != list.elementId());
+    forceFreshIds.push(!reusedBaseId(newId, list.elementId(), list.elementType()));
     try {
       elementType = TypeUtil.applyAssignedId(newId, future.get());
     } finally {
@@ -170,14 +180,14 @@ class AssignFreshIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
     int newKeyId = idFor(map.keyId(), map.keyType());
     int newValueId = idFor(map.valueId(), map.valueType());
     Type keyType;
-    forceFreshIds.push(newKeyId != map.keyId());
+    forceFreshIds.push(!reusedBaseId(newKeyId, map.keyId(), map.keyType()));
     try {
       keyType = TypeUtil.applyAssignedId(newKeyId, keyFuture.get());
     } finally {
       forceFreshIds.pop();
     }
     Type valueType;
-    forceFreshIds.push(newValueId != map.valueId());
+    forceFreshIds.push(!reusedBaseId(newValueId, map.valueId(), map.valueType()));
     try {
       valueType = TypeUtil.applyAssignedId(newValueId, valueFuture.get());
     } finally {
