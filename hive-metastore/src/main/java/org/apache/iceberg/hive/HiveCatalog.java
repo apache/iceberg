@@ -418,12 +418,26 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
       Table table = clients.run(client -> client.getTable(fromDatabase, fromName));
       validateTableIsIcebergTableOrView(contentType, table, CatalogUtil.fullTableName(name, from));
 
+      String metadataLocation =
+          contentType == HiveOperationsBase.ContentType.TABLE
+              ? table.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP)
+              : null;
+
       table.setDbName(toDatabase);
       table.setTableName(to.name());
 
+      Map<String, String> renameEnv =
+          metadataLocation == null
+              ? ImmutableMap.of()
+              : ImmutableMap.of(
+                  HiveOperationsBase.NO_LOCK_EXPECTED_KEY,
+                  BaseMetastoreTableOperations.METADATA_LOCATION_PROP,
+                  HiveOperationsBase.NO_LOCK_EXPECTED_VALUE,
+                  metadataLocation);
+
       clients.run(
           client -> {
-            MetastoreUtil.alterTable(client, fromDatabase, fromName, table);
+            MetastoreUtil.alterTable(client, fromDatabase, fromName, table, renameEnv);
             return null;
           });
 
