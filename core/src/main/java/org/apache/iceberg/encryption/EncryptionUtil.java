@@ -23,9 +23,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ManifestListFile;
+import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.io.OutputFile;
@@ -202,6 +204,25 @@ public class EncryptionUtil {
         encryptor.encrypt(mlkMetadataBytes, keyTimestamp.getBytes(StandardCharsets.UTF_8));
 
     return ByteBuffer.wrap(encryptedKeyMetadata);
+  }
+
+  /**
+   * Validates that a commit to an existing table does not add, remove or change its table key ID.
+   *
+   * @param base table metadata the commit is based on, or null for a new table
+   * @param metadata table metadata being committed
+   */
+  public static void validateKeyIdUnchanged(TableMetadata base, TableMetadata metadata) {
+    if (base == null) {
+      return;
+    }
+
+    String baseKeyId = base.property(TableProperties.ENCRYPTION_TABLE_KEY, null);
+    String newKeyId = metadata.property(TableProperties.ENCRYPTION_TABLE_KEY, null);
+    Preconditions.checkArgument(
+        baseKeyId == null || newKeyId != null, "Cannot remove key ID from an encrypted table");
+    Preconditions.checkArgument(
+        Objects.equals(baseKeyId, newKeyId), "Cannot modify key ID of an encrypted table");
   }
 
   public static void checkCompatibility(Map<String, String> tableProperties, int formatVersion) {

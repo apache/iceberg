@@ -19,6 +19,7 @@
 package org.apache.iceberg.encryption;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
@@ -28,7 +29,14 @@ import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.SortOrder;
+import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestEncryptionUtil {
@@ -67,6 +75,47 @@ public class TestEncryptionUtil {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot set both KMS type (aws) and KMS impl (org.apache.iceberg.aws.AwsKeyManagementClient)");
+  }
+
+  @Test
+  void validateKeyIdUnchangedRejectsRemovedKeyId() {
+    TableMetadata base = tableMetadata(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA"));
+    TableMetadata metadata = base.replaceProperties(Map.of());
+
+    assertThatThrownBy(() -> EncryptionUtil.validateKeyIdUnchanged(base, metadata))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot remove key ID from an encrypted table");
+  }
+
+  @Test
+  void validateKeyIdUnchangedRejectsChangedKeyId() {
+    TableMetadata base = tableMetadata(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA"));
+    TableMetadata metadata =
+        base.replaceProperties(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyB"));
+
+    assertThatThrownBy(() -> EncryptionUtil.validateKeyIdUnchanged(base, metadata))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot modify key ID of an encrypted table");
+  }
+
+  @Test
+  void validateKeyIdUnchangedAcceptsSameKeyId() {
+    TableMetadata base = tableMetadata(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA"));
+    TableMetadata metadata =
+        base.replaceProperties(Map.of(TableProperties.ENCRYPTION_TABLE_KEY, "keyA", "k", "v"));
+
+    assertThatNoException().isThrownBy(() -> EncryptionUtil.validateKeyIdUnchanged(base, metadata));
+  }
+
+  private static TableMetadata tableMetadata(Map<String, String> properties) {
+    Map<String, String> withFormatVersion = Maps.newHashMap(properties);
+    withFormatVersion.put(TableProperties.FORMAT_VERSION, "3");
+    return TableMetadata.newTableMetadata(
+        new Schema(Types.NestedField.required(1, "id", Types.LongType.get())),
+        PartitionSpec.unpartitioned(),
+        SortOrder.unsorted(),
+        "file:/tmp/table",
+        withFormatVersion);
   }
 
   static class UnitTestCustomClassLoader extends ClassLoader {
