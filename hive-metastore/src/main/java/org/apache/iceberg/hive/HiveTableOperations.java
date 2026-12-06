@@ -575,11 +575,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   private void initializeEncryptionProperties(Map<String, String> tableProperties) {
     // An existing table with no key is unencrypted. It must not pick up a key
     // from an uncommitted update.
-    if (currentMetadataLocation() != null) {
-      return;
-    }
-
-    if (tableKeyId == null) {
+    if (tableKeyId == null && currentMetadataLocation() == null) {
       tableKeyId = tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY);
     }
 
