@@ -259,6 +259,14 @@ class RESTTableOperations implements TableOperations {
       Preconditions.checkArgument(
           !encryptionKeyRemoved, "Cannot remove key ID from an encrypted table");
 
+      boolean encryptionKeyAdded =
+          !base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
+              && metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY);
+      Preconditions.checkArgument(
+          !encryptionKeyAdded,
+          "Cannot add key ID to an existing table: set %s when creating the table",
+          TableProperties.ENCRYPTION_TABLE_KEY);
+
       boolean encryptionKeyUnchanged =
           Objects.equals(
               base.properties().get(TableProperties.ENCRYPTION_TABLE_KEY),
