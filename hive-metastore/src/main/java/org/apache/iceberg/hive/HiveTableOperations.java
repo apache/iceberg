@@ -234,7 +234,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   @Override
   protected void doCommit(TableMetadata base, TableMetadata metadata) {
     boolean newTable = base == null;
-    encryptionPropsFromMetadata(metadata.properties());
+    initializeEncryptionProperties(metadata.properties());
 
     String newMetadataLocation = writeNewMetadataIfRequired(newTable, metadata);
 
@@ -502,7 +502,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
 
       @Override
       public FileIO io() {
-        HiveTableOperations.this.encryptionPropsFromMetadata(uncommittedMetadata.properties());
+        HiveTableOperations.this.initializeEncryptionProperties(uncommittedMetadata.properties());
         return HiveTableOperations.this.io();
       }
 
@@ -572,10 +572,9 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
         ConfigProperties.LOCK_HIVE_ENABLED, TableProperties.HIVE_LOCK_ENABLED_DEFAULT);
   }
 
-  private void encryptionPropsFromMetadata(Map<String, String> tableProperties) {
-    // HMS holds the trusted encryption properties of an existing table, loaded in doRefresh.
-    // Uncommitted metadata only sets them for a table being created, so a rejected commit
-    // can't change them.
+  private void initializeEncryptionProperties(Map<String, String> tableProperties) {
+    // An existing table with no key is unencrypted. It must not pick up a key
+    // from an uncommitted update.
     if (currentMetadataLocation() != null) {
       return;
     }
