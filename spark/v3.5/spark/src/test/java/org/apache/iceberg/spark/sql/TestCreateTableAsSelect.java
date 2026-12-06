@@ -28,6 +28,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkCatalogConfig;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -198,6 +199,84 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         .containsEntry("prop1", "newval1")
         .containsEntry("prop2", "val2")
         .containsEntry("prop3", "val3");
+  }
+
+  @Test
+  public void testRTASWithWapBranch() {
+    sql(
+        "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
+        tableName);
+    sql("INSERT INTO %s VALUES (5)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot()).as("Main snapshot must exist before RTAS").isNotNull();
+
+    long mainSnapshotId = table.currentSnapshot().snapshotId();
+
+    table.manageSnapshots().createBranch("audit", mainSnapshotId).commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    spark.conf().set(SparkSQLProperties.WAP_BRANCH, "audit");
+    try {
+      sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName);
+    } finally {
+      spark.conf().unset(SparkSQLProperties.WAP_BRANCH);
+    }
+
+    table.refresh();
+
+    assertThat(table.currentSnapshot())
+        .as("RTAS with WAP must preserve the current main snapshot")
+        .isNotNull();
+
+    assertThat(table.currentSnapshot().snapshotId())
+        .as("RTAS with a WAP branch must not change the main snapshot")
+        .isEqualTo(mainSnapshotId);
+
+    assertEquals(
+        "Main branch must retain its original data",
+        sql("SELECT 5 AS id"),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
+
+    assertEquals(
+        "Audit branch must contain the replacement data",
+        sql("SELECT 2 AS id"),
+        sql("SELECT id FROM %s.branch_audit ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testRTASWithWapId() {
+    sql(
+        "CREATE TABLE %s (id int) USING iceberg " + "TBLPROPERTIES ('write.wap.enabled'='true')",
+        tableName);
+    sql("INSERT INTO %s VALUES (5)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot()).as("Main snapshot must exist before RTAS").isNotNull();
+
+    long mainSnapshotId = table.currentSnapshot().snapshotId();
+
+    spark.conf().set(SparkSQLProperties.WAP_ID, "rtas-audit");
+    try {
+      sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName);
+    } finally {
+      spark.conf().unset(SparkSQLProperties.WAP_ID);
+    }
+
+    table.refresh();
+
+    assertThat(table.currentSnapshot())
+        .as("RTAS with WAP must preserve the current main snapshot")
+        .isNotNull();
+
+    assertThat(table.currentSnapshot().snapshotId())
+        .as("Unpublished RTAS must not change the main snapshot")
+        .isEqualTo(mainSnapshotId);
+
+    assertEquals(
+        "Main branch must retain its original data before publication",
+        sql("SELECT 5 AS id"),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
   }
 
   @Test
