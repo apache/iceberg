@@ -280,7 +280,11 @@ class RESTTableOperations implements TableOperations {
     // TODO: ensure that the HTTP client lib passes HTTP client errors to the error handler
     LoadTableResponse response;
     try {
-      response = client.post(path, request, LoadTableResponse.class, mutationHeaders, errorHandler);
+      response =
+          commitRequest(
+              () ->
+                  client.post(
+                      path, request, LoadTableResponse.class, mutationHeaders, errorHandler));
     } catch (CommitStateUnknownException e) {
       // Lightweight reconciliation for snapshot-add-only updates on transient unknown commit state
       if (updateType == UpdateType.SIMPLE && reconcileOnSimpleUpdate(updates, e)) {
@@ -294,6 +298,18 @@ class RESTTableOperations implements TableOperations {
     this.updateType = UpdateType.SIMPLE;
 
     updateCurrentMetadata(response);
+  }
+
+  /**
+   * Sends a commit request, reporting a request that may have reached the server without a response
+   * as an unknown commit state.
+   */
+  static <T> T commitRequest(Supplier<T> request) {
+    try {
+      return request.get();
+    } catch (UnknownRequestOutcomeException e) {
+      throw new CommitStateUnknownException(e);
+    }
   }
 
   /**

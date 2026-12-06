@@ -33,8 +33,14 @@ import static org.mockserver.model.HttpResponse.response;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.CertificateException;
@@ -42,6 +48,7 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -60,6 +67,7 @@ import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.iceberg.IcebergBuild;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.rest.auth.AuthSession;
@@ -78,6 +86,7 @@ import org.mockserver.configuration.Configuration;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.logging.MockServerLogger;
 import org.mockserver.matchers.Times;
+import org.mockserver.model.HttpError;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.socket.tls.KeyStoreFactory;
@@ -632,6 +641,147 @@ public class TestHTTPClient {
   @Test
   public void validIdempotencyKeyLifetimeIsParsed() {
     assertThat(HTTPClient.parseKeyLifetime("PT30M")).isEqualTo(Duration.ofMinutes(30));
+  }
+
+  @Test
+  void lostKeyedPostReplyFollowedByConnectionRefusalIsUnknownOutcome() throws IOException {
+    assertKeyedPostOutcomeUnknownAfterReply(null);
+  }
+
+  @Test
+  void retriedKeyedPostFollowedByConnectionRefusalIsUnknownOutcome() throws IOException {
+    assertKeyedPostOutcomeUnknownAfterReply(HttpStatus.SC_SERVICE_UNAVAILABLE);
+  }
+
+  /**
+   * Answers one keyed POST with the given status, or drops the connection if null, and stops
+   * listening so that the client's retry is refused.
+   */
+  private static void assertKeyedPostOutcomeUnknownAfterReply(Integer status) throws IOException {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          try (InputStream body = exchange.getRequestBody()) {
+            body.readAllBytes();
+          }
+
+          if (status != null) {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+          }
+
+          server.stop(0);
+        });
+    server.start();
+
+    try (RESTClient client = clientFor(server.getAddress().getPort())) {
+      assertThatThrownBy(
+              () ->
+                  client.post(
+                      "v1/commit",
+                      new Item(0L, "hank"),
+                      Item.class,
+                      ImmutableMap.of(RESTUtil.IDEMPOTENCY_KEY_HEADER, "key"),
+                      ErrorHandlers.defaultErrorHandler()))
+          .isInstanceOf(UnknownRequestOutcomeException.class)
+          .hasMessage("Error occurred while processing POST request")
+          .hasRootCauseInstanceOf(ConnectException.class);
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void readTimeoutIsUnknownOutcome() throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          try (InputStream body = exchange.getRequestBody()) {
+            body.readAllBytes();
+            release.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    server.start();
+
+    try (RESTClient client =
+        clientFor(
+            server.getAddress().getPort(),
+            ImmutableMap.of(HTTPClient.REST_SOCKET_TIMEOUT_MS, "100"))) {
+      assertThatThrownBy(
+              () ->
+                  client.post(
+                      "v1/commit",
+                      new Item(0L, "hank"),
+                      Item.class,
+                      ImmutableMap.of(),
+                      ErrorHandlers.defaultErrorHandler()))
+          .isInstanceOf(UnknownRequestOutcomeException.class)
+          .hasMessage("Error occurred while processing POST request")
+          .hasRootCauseInstanceOf(SocketTimeoutException.class);
+    } finally {
+      release.countDown();
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void malformedResponseIsUnknownOutcome() {
+    mockServer
+        .when(request().withPath("/v1/malformed"), Times.once())
+        .error(
+            HttpError.error()
+                .withResponseBytes(
+                    "HTTP/1.1 200 OK\r\nno-colon-header\r\n\r\n".getBytes(StandardCharsets.UTF_8)));
+
+    assertThatThrownBy(
+            () ->
+                restClient.post(
+                    "v1/malformed",
+                    new Item(0L, "hank"),
+                    Item.class,
+                    ImmutableMap.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(UnknownRequestOutcomeException.class)
+        .hasMessage("Error occurred while processing POST request");
+  }
+
+  @Test
+  void connectionRefusalIsNotUnknownOutcome() throws IOException {
+    int port;
+    try (ServerSocket server = new ServerSocket(0)) {
+      port = server.getLocalPort();
+    }
+
+    try (RESTClient client = clientFor(port)) {
+      assertThatThrownBy(
+              () ->
+                  client.post(
+                      "v1/commit",
+                      new Item(0L, "hank"),
+                      Item.class,
+                      ImmutableMap.of(RESTUtil.IDEMPOTENCY_KEY_HEADER, "key"),
+                      ErrorHandlers.defaultErrorHandler()))
+          .isInstanceOf(RESTException.class)
+          .isNotInstanceOf(UnknownRequestOutcomeException.class)
+          .hasMessage("Error occurred while processing POST request")
+          .hasRootCauseInstanceOf(ConnectException.class);
+    }
+  }
+
+  private static RESTClient clientFor(int port) {
+    return clientFor(port, ImmutableMap.of());
+  }
+
+  private static RESTClient clientFor(int port, Map<String, String> properties) {
+    return HTTPClient.builder(properties)
+        .uri(String.format("http://127.0.0.1:%d", port))
+        .withAuthSession(AuthSession.EMPTY)
+        .build();
   }
 
   public static void testHttpMethodOnSuccess(HttpMethod method) throws JsonProcessingException {
