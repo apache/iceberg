@@ -582,6 +582,44 @@ public class TestPlanTableScanResponseParser {
   }
 
   @Test
+  public void emptyDeleteFileReferences() {
+    PlanTableScanResponse response =
+        PlanTableScanResponseParser.fromJson(
+            "{\"status\":\"completed\","
+                + "\"delete-files\":[{\"spec-id\":0,\"content\":\"position-deletes\","
+                + "\"file-path\":\"/path/to/data-a-deletes.parquet\",\"file-format\":\"parquet\","
+                + "\"partition\":[0],\"file-size-in-bytes\":10,\"record-count\":1}],"
+                + "\"file-scan-tasks\":["
+                + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+                + "\"file-path\":\"/path/to/data-a.parquet\","
+                + "\"file-format\":\"parquet\",\"partition\":[0],"
+                + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+                + "\"delete-file-references\":[]}]"
+                + "}",
+            PARTITION_SPECS_BY_ID,
+            false);
+
+    assertThat(response.fileScanTasks()).hasSize(1);
+    assertThat(response.fileScanTasks().get(0).deletes()).isEmpty();
+
+    PlanTableScanResponse withoutDeleteFiles =
+        PlanTableScanResponseParser.fromJson(
+            "{\"status\":\"completed\","
+                + "\"file-scan-tasks\":["
+                + "{\"data-file\":{\"spec-id\":0,\"content\":\"data\","
+                + "\"file-path\":\"/path/to/data-a.parquet\","
+                + "\"file-format\":\"parquet\",\"partition\":[0],"
+                + "\"file-size-in-bytes\":10,\"record-count\":1,\"sort-order-id\":0},"
+                + "\"delete-file-references\":[]}]"
+                + "}",
+            PARTITION_SPECS_BY_ID,
+            false);
+
+    assertThat(withoutDeleteFiles.fileScanTasks()).hasSize(1);
+    assertThat(withoutDeleteFiles.fileScanTasks().get(0).deletes()).isEmpty();
+  }
+
+  @Test
   public void invalidDeleteFileReferences() {
     String negativeRefWithoutDeleteFilesJson =
         "{\"status\":\"completed\","
