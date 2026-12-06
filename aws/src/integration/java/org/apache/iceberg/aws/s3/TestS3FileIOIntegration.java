@@ -38,6 +38,7 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsClientFactory;
 import org.apache.iceberg.aws.AwsIntegTestUtil;
+import org.apache.iceberg.io.FileInfo;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -609,6 +610,24 @@ public class TestS3FileIOIntegration {
 
     long totalFiles = scaleSizes.stream().mapToLong(Integer::longValue).sum();
     assertThat(s3FileIO.listPrefix(listPrefix)).hasSize((int) totalFiles);
+  }
+
+  @Test
+  public void prefixListWithAccessPointReturnsBucketLocations() throws Exception {
+    requireAccessPointSupport();
+    S3FileIO s3FileIO = new S3FileIO(clientFactory::s3);
+    s3FileIO.initialize(
+        ImmutableMap.of(
+            S3FileIOProperties.ACCESS_POINTS_PREFIX + bucketName,
+            testAccessPointARN(AwsIntegTestUtil.testRegion(), accessPointName)));
+    String listPrefix =
+        String.format("s3://%s/%s/%s/", bucketName, prefix, "prefix-list-access-point-test");
+    String location = listPrefix + "file.txt";
+    s3FileIO.newOutputFile(location).create().close();
+
+    assertThat(s3FileIO.listPrefix(listPrefix))
+        .extracting(FileInfo::location)
+        .containsExactly(location);
   }
 
   @SuppressWarnings("DangerousParallelStreamUsage")
