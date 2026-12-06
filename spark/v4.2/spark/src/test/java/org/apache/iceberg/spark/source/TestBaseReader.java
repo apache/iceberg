@@ -88,9 +88,20 @@ public class TestBaseReader {
   // Keeps track of iterator closure.
   private static class ClosureTrackingReader extends BaseReader<Integer, FileScanTask> {
     private final Map<String, CloseableIntegerRange> tracker = Maps.newHashMap();
+    private final boolean trackPerCall;
 
     ClosureTrackingReader(Table table, List<FileScanTask> tasks) {
+      this(table, tasks, true);
+    }
+
+    ClosureTrackingReader(Table table, List<FileScanTask> tasks, boolean trackPerCall) {
       super(table, table.io(), new BaseCombinedScanTask(tasks), null, false, true);
+      this.trackPerCall = trackPerCall;
+    }
+
+    @Override
+    protected boolean trackPerCallScanDuration() {
+      return trackPerCall;
     }
 
     @Override
@@ -243,6 +254,34 @@ public class TestBaseReader {
             .as("Iterator should not be created eagerly for tasks")
             .isFalse();
       }
+    }
+  }
+
+  @Test
+  public void testTaskBoundaryScanDuration() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(3, 5);
+
+    try (ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks, false)) {
+      int count = 0;
+      while (reader.next()) {
+        assertThat(reader.get()).isNotNull();
+        count++;
+      }
+      assertThat(count).isEqualTo(15);
+      assertThat(reader.scanDurationNanos()).isGreaterThan(0L);
+    }
+
+    // Early close mid-task should still record elapsed task duration
+    try (ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks, false)) {
+      assertThat(reader.next()).isTrue();
+      reader.close();
+      assertThat(reader.scanDurationNanos()).isGreaterThan(0L);
+    }
+
+    // Empty task group should record zero duration
+    try (ClosureTrackingReader reader = new ClosureTrackingReader(table, List.of(), false)) {
+      assertThat(reader.next()).isFalse();
+      assertThat(reader.scanDurationNanos()).isZero();
     }
   }
 
