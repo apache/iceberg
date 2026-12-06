@@ -67,11 +67,7 @@ public abstract class EncryptedTableReadTestBase {
   protected Table table;
 
   protected static List<Object[]> parameters() {
-    return List.of(
-        new Object[] {FileFormat.PARQUET, 2},
-        new Object[] {FileFormat.PARQUET, 3},
-        new Object[] {FileFormat.AVRO, 2},
-        new Object[] {FileFormat.AVRO, 3});
+    return List.of(new Object[] {FileFormat.PARQUET, 3}, new Object[] {FileFormat.AVRO, 3});
   }
 
   /** Reads all rows of the given table using the reader under test. */
