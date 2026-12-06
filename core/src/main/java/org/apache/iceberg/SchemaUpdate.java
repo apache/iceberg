@@ -396,28 +396,29 @@ class SchemaUpdate implements UpdateSchema {
   }
 
   private void resolveIdentifierFieldNames(Collection<String> names) {
-    if (names.isEmpty()) {
-      return;
-    }
-
-    Types.StructType currentStruct =
-        updates.isEmpty() && deletes.isEmpty() && parentToAddedIds.isEmpty()
-            ? schema.asStruct()
-            : TypeUtil.visit(schema, new ApplyChanges(deletes, updates, parentToAddedIds, moves))
-                .asNestedType()
-                .asStructType();
-    Map<String, Integer> currentNameToId =
-        caseSensitive
-            ? TypeUtil.indexByName(currentStruct)
-            : TypeUtil.indexByLowerCaseName(currentStruct);
     for (String name : names) {
-      Integer existingId = currentNameToId.get(caseSensitivityAwareName(name));
-      if (existingId != null) {
-        identifierFieldIds.add(existingId);
+      Integer addedId = addedNameToId.get(caseSensitivityAwareName(name));
+      if (addedId != null) {
+        identifierFieldIds.add(addedId);
+        continue;
+      }
+
+      Types.NestedField field = findField(name);
+      if (field != null && !isDeleted(field.fieldId())) {
+        identifierFieldIds.add(field.fieldId());
       } else {
         identifierFieldNames.add(name);
       }
     }
+  }
+
+  private boolean isDeleted(int fieldId) {
+    for (Integer currentId = fieldId; currentId != null; currentId = idToParent.get(currentId)) {
+      if (deletes.contains(currentId)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private boolean isAdded(String name) {
@@ -566,12 +567,6 @@ class SchemaUpdate implements UpdateSchema {
 
     for (Integer id : identifierFieldIds) {
       validateIdentifierFieldNotDeleted(schema.findField(id), schema, deletes, idToParent);
-    }
-
-    for (String name : identifierFieldNames) {
-      Types.NestedField field =
-          caseSensitive ? schema.findField(name) : schema.caseInsensitiveFindField(name);
-      validateIdentifierFieldNotDeleted(field, schema, deletes, idToParent);
     }
 
     // apply schema changes

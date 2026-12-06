@@ -2367,6 +2367,88 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  public void testSetIdentifierFieldsBetweenCollidingRenamesAndReAdd() {
+    Schema baseSchema =
+        new Schema(
+            Types.NestedField.required(1, "a", Types.IntegerType.get()),
+            Types.NestedField.required(2, "b", Types.IntegerType.get()),
+            Types.NestedField.required(3, "c", Types.IntegerType.get()));
+
+    // Setting an unrelated identifier field between colliding renames must not fail on duplicates
+    Schema betweenSwap =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("a", "b")
+            .setIdentifierFields("c")
+            .renameColumn("b", "a")
+            .apply();
+    assertThat(betweenSwap.identifierFieldIds()).containsExactly(3);
+    assertThat(betweenSwap.identifierFieldNames()).containsExactly("c");
+
+    // Setting an identifier field by its original name works across staged renames
+    Schema renamedSameField =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("a", "b")
+            .setIdentifierFields("a")
+            .renameColumn("a", "c")
+            .deleteColumn("c")
+            .apply();
+    assertThat(renamedSameField.identifierFieldIds()).containsExactly(1);
+    assertThat(renamedSameField.identifierFieldNames()).containsExactly("c");
+
+    // Deleting a column and re-adding a required replacement succeeds in either call order
+    Schema setBeforeReAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .deleteColumn("b")
+            .setIdentifierFields("b")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("b", Types.IntegerType.get())
+            .apply();
+    assertThat(setBeforeReAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setBeforeReAdd.identifierFieldNames()).containsExactly("b");
+
+    Schema setAfterReAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .deleteColumn("b")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("b", Types.IntegerType.get())
+            .setIdentifierFields("b")
+            .apply();
+    assertThat(setAfterReAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setAfterReAdd.identifierFieldNames()).containsExactly("b");
+
+    // Pending uppercase identifier names with caseSensitive(false) resolve across all call orders
+    Schema setBeforeCaseInsensitiveAndAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .setIdentifierFields("NEW_FIELD")
+            .caseSensitive(false)
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .apply();
+    assertThat(setBeforeCaseInsensitiveAndAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(setBeforeCaseInsensitiveAndAdd.identifierFieldNames()).containsExactly("new_field");
+
+    Schema caseInsensitiveBeforeSetAndAdd =
+        new SchemaUpdate(baseSchema, 3)
+            .caseSensitive(false)
+            .setIdentifierFields("NEW_FIELD")
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .apply();
+    assertThat(caseInsensitiveBeforeSetAndAdd.identifierFieldIds()).containsExactly(4);
+    assertThat(caseInsensitiveBeforeSetAndAdd.identifierFieldNames()).containsExactly("new_field");
+
+    Schema addBeforeCaseInsensitiveAndSet =
+        new SchemaUpdate(baseSchema, 3)
+            .allowIncompatibleChanges()
+            .addRequiredColumn("new_field", Types.IntegerType.get())
+            .caseSensitive(false)
+            .setIdentifierFields("NEW_FIELD")
+            .apply();
+    assertThat(addBeforeCaseInsensitiveAndSet.identifierFieldIds()).containsExactly(4);
+    assertThat(addBeforeCaseInsensitiveAndSet.identifierFieldNames()).containsExactly("new_field");
+  }
+
+  @Test
   public void testMoveIdentifierFields() {
     Schema schemaWithIdentifierFields =
         new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID).setIdentifierFields("id").apply();
