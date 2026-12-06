@@ -30,8 +30,11 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
+import org.apache.iceberg.spark.Spark3Util;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
@@ -41,6 +44,7 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.catalyst.expressions.OrderUtils;
+import org.apache.spark.sql.catalyst.plans.logical.ChangelogDistribution;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.apache.spark.sql.connector.catalog.procedures.BoundProcedure;
@@ -242,7 +246,13 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   }
 
   private Map<String, String> options(ProcedureInput input) {
-    return input.asStringMap(OPTIONS_PARAM, ImmutableMap.of());
+    Map<String, String> options =
+        Maps.newHashMap(input.asStringMap(OPTIONS_PARAM, ImmutableMap.of()));
+    options.put(
+        SparkReadOptions.CHANGELOG_GROUP_BY_CHANGE_ORDINAL,
+        Boolean.toString(
+            Spark3Util.extensionsEnabled(spark()) && !input.asBoolean(NET_CHANGES, false)));
+    return options;
   }
 
   private String viewName(ProcedureInput input, String tableName) {
@@ -255,7 +265,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Column[] sortSpec = sortSpec(df, repartitionSpec, false);
     StructType schema = df.schema();
 
-    return df.repartition(repartitionSpec)
+    return ChangelogDistribution.prepare(df, repartitionSpec)
         .sortWithinPartitions(sortSpec)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)
@@ -269,7 +279,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Column[] sortSpec = sortSpec(df, repartitionSpec, netChanges);
     StructType schema = df.schema();
 
-    return df.repartition(repartitionSpec)
+    return ChangelogDistribution.prepare(df, repartitionSpec)
         .sortWithinPartitions(sortSpec)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)
