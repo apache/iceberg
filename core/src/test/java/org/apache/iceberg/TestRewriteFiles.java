@@ -388,6 +388,55 @@ public class TestRewriteFiles extends TestBase {
   }
 
   @Test
+  public void testRewriteWithSequenceNumberAfterEqualityDeleteColumnIsDropped() {
+    assumeThat(formatVersion).isIn(2, 3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot start = latestSnapshot(table, branch);
+
+    // a concurrent writer deletes by id, then id is dropped
+    commit(table, table.newRowDelta().addDeletes(FILE_A_EQUALITY_DELETES), branch);
+    table.updateSchema().deleteColumn("id").commit();
+
+    // keeping the starting sequence number leaves the equality deletes applied
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(start.snapshotId())
+            .rewriteFiles(
+                ImmutableSet.of(FILE_A), ImmutableSet.of(FILE_A2), start.sequenceNumber()),
+        branch);
+
+    assertThat(latestSnapshot(table, branch).addedDataFiles(table.io()))
+        .extracting(DataFile::location)
+        .containsExactly(FILE_A2.location());
+  }
+
+  @Test
+  public void testRewriteAfterEqualityDeleteColumnIsDroppedDetectsNewDeletes() {
+    assumeThat(formatVersion).isIn(2, 3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot start = latestSnapshot(table, branch);
+
+    commit(table, table.newRowDelta().addDeletes(FILE_A_EQUALITY_DELETES), branch);
+    table.updateSchema().deleteColumn("id").commit();
+
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .validateFromSnapshot(start.snapshotId())
+                        .rewriteFiles(ImmutableSet.of(FILE_A), ImmutableSet.of(FILE_A2)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
+  }
+
+  @Test
   public void testFailure() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
