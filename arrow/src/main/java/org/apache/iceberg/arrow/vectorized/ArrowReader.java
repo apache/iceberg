@@ -35,6 +35,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.encryption.EncryptedFiles;
 import org.apache.iceberg.encryption.EncryptedInputFile;
@@ -46,6 +47,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -119,13 +121,17 @@ public class ArrowReader extends CloseableGroup {
           TypeID.TIMESTAMP_NANO);
 
   private final Schema schema;
+  private final NameMapping nameMapping;
   private final FileIO io;
   private final EncryptionManager encryption;
   private final int batchSize;
   private final boolean reuseContainers;
+  private final boolean caseSensitive;
 
   /**
-   * Create a new instance of the reader.
+   * Create a new instance of the reader. Data files without field IDs are read using the table's
+   * default name mapping, if one is set. Residual filters are bound with the scan's case
+   * sensitivity.
    *
    * @param scan the table scan object.
    * @param batchSize the maximum number of rows per Arrow batch.
@@ -139,11 +145,14 @@ public class ArrowReader extends CloseableGroup {
    */
   public ArrowReader(TableScan scan, int batchSize, boolean reuseContainers) {
     this.schema = scan.schema();
+    String nameMappingJson = scan.table().properties().get(TableProperties.DEFAULT_NAME_MAPPING);
+    this.nameMapping = nameMappingJson != null ? NameMappingParser.fromJson(nameMappingJson) : null;
     this.io = scan.table().io();
     this.encryption = scan.table().encryption();
     this.batchSize = batchSize;
     // start planning tasks in the background
     this.reuseContainers = reuseContainers;
+    this.caseSensitive = scan.isCaseSensitive();
   }
 
   /**
@@ -175,7 +184,7 @@ public class ArrowReader extends CloseableGroup {
   public CloseableIterator<ColumnarBatch> open(CloseableIterable<CombinedScanTask> tasks) {
     CloseableIterator<ColumnarBatch> itr =
         new VectorizedCombinedScanIterator(
-            tasks, schema, null, io, encryption, true, batchSize, reuseContainers);
+            tasks, schema, nameMapping, io, encryption, caseSensitive, batchSize, reuseContainers);
     addCloseable(itr);
     return itr;
   }
@@ -194,7 +203,7 @@ public class ArrowReader extends CloseableGroup {
     private final Iterator<FileScanTask> fileItr;
     private final Map<String, InputFile> inputFiles;
     private final Schema expectedSchema;
-    private final String nameMapping;
+    private final NameMapping nameMapping;
     private final boolean caseSensitive;
     private final int batchSize;
     private final boolean reuseContainers;
@@ -224,7 +233,7 @@ public class ArrowReader extends CloseableGroup {
     VectorizedCombinedScanIterator(
         CloseableIterable<CombinedScanTask> tasks,
         Schema expectedSchema,
-        String nameMapping,
+        NameMapping nameMapping,
         FileIO io,
         EncryptionManager encryptionManager,
         boolean caseSensitive,
@@ -330,7 +339,7 @@ public class ArrowReader extends CloseableGroup {
           builder.reuseContainers();
         }
         if (nameMapping != null) {
-          builder.withNameMapping(NameMappingParser.fromJson(nameMapping));
+          builder.withNameMapping(nameMapping);
         }
 
         iter =
