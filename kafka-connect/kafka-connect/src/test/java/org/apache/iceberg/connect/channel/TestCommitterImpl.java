@@ -282,6 +282,7 @@ public class TestCommitterImpl {
   private static void slowProcess(Coordinator coordinator, MockedConstruction.Context context) {
     doAnswer(
             invocation -> {
+              // Prevent the mocked process from busy-spinning in the coordinator thread.
               Thread.sleep(10);
               return null;
             })
