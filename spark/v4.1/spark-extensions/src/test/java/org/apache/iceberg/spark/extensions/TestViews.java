@@ -369,7 +369,8 @@ public class TestViews extends ExtensionsTestBase {
     assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
         .isInstanceOf(AnalysisException.class)
         .hasMessage(
-            "Cannot read view %s: expected 1 query column(s) named `category` but found 2. "
+            "Cannot read view %s: expected query column `category` at position 2 "
+                + "but found another column with that name at position 3. "
                 + "Re-create the view by running CREATE OR REPLACE VIEW",
             viewName);
   }
@@ -399,7 +400,52 @@ public class TestViews extends ExtensionsTestBase {
     assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
         .isInstanceOf(AnalysisException.class)
         .hasMessage(
-            "Cannot read view %s: expected 1 query column(s) named `category` but found 2. "
+            "Cannot read view %s: expected query column `category` at position 2 "
+                + "but found another column with that name at position 3. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarJoinViewAfterAddingDuplicateColumnNameLast()
+      throws NoSuchTableException {
+    insertRows(1);
+    String otherTable = viewName("other_table");
+    sql(
+        "CREATE TABLE IF NOT EXISTS %s (category STRING)%s",
+        otherTable, catalogName.equals(SPARK_CATALOG) ? " USING iceberg" : "");
+    sql("INSERT INTO %s VALUES ('c')", otherTable);
+    String viewName = viewName("joinView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s CROSS JOIN %s", viewName, tableName, otherTable);
+
+    sql("ALTER TABLE %s ADD COLUMN id INT", otherTable);
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", "c"));
+  }
+
+  @Test
+  public void readFromTrinoViewWithUnaliasedExpressionFailsAfterAddingColumnLast()
+      throws NoSuchTableException {
+    insertRows(1);
+    String viewName = viewName("trinoExpressionView");
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", String.format("SELECT *, id + 1 FROM %s", tableName))
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(
+            new Schema(
+                Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+                Types.NestedField.optional(2, "data", Types.StringType.get()),
+                Types.NestedField.optional(3, "_col2", Types.IntegerType.get())))
+        .create();
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", 2));
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT", tableName);
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `_col2` at position 2 but found `new_col`. "
                 + "Re-create the view by running CREATE OR REPLACE VIEW",
             viewName);
   }

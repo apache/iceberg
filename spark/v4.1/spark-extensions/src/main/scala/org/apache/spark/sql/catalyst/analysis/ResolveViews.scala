@@ -104,35 +104,32 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
   }
 
   private def failIfStale(check: StaleViewCheck): Unit = {
-    val actualNames = check.child.output.map(_.name)
+    val outputNames = check.child.output.map(_.name)
+    val columnCountUnchanged = outputNames.length == check.expectedNames.length
 
-    check.expectedNames.zipWithIndex.foreach { case (expected, pos) =>
-      val actual = actualNames.lift(pos)
-      val actualCount = countNames(actualNames, expected)
-      val readByPosition =
-        !check.queryColumnNamesMatchSchema && actual.isDefined && actualCount == 0
-      if (!readByPosition) {
-        if (!actual.exists(conf.resolver(_, expected))) {
-          throw staleViewError(
-            check.viewName,
-            s"expected query column `$expected` at position $pos " +
-              s"but found ${actual.map(name => s"`$name`").getOrElse("no column")}")
-        }
+    check.expectedNames.zipWithIndex.foreach { case (expectedName, pos) =>
+      val nameAtPosition = outputNames.lift(pos)
+      val trustPosition = !check.queryColumnNamesMatchSchema && columnCountUnchanged &&
+        !outputNames.exists(conf.resolver(_, expectedName))
+      if (!trustPosition && !nameAtPosition.exists(conf.resolver(_, expectedName))) {
+        throw staleViewError(
+          check.viewName,
+          s"expected query column `$expectedName` at position $pos " +
+            s"but found ${nameAtPosition.map(name => s"`$name`").getOrElse("no column")}")
+      }
+    }
 
-        val expectedCount = countNames(check.expectedNames, expected)
-        val checkDuplicates =
-          check.queryColumnNamesMatchSchema || actualNames.length > check.expectedNames.length
-        if (checkDuplicates && actualCount != expectedCount) {
-          throw staleViewError(
-            check.viewName,
-            s"expected $expectedCount query column(s) named `$expected` but found $actualCount")
-        }
+    check.expectedNames.lastOption.foreach { lastExpectedName =>
+      val lastExpectedPosition = check.expectedNames.length - 1
+      val lastMatchingPosition = outputNames.lastIndexWhere(conf.resolver(_, lastExpectedName))
+      if (lastMatchingPosition > lastExpectedPosition) {
+        throw staleViewError(
+          check.viewName,
+          s"expected query column `$lastExpectedName` at position $lastExpectedPosition " +
+            s"but found another column with that name at position $lastMatchingPosition")
       }
     }
   }
-
-  private def countNames(names: Seq[String], name: String): Int =
-    names.count(conf.resolver(_, name))
 
   private def staleViewError(viewName: String, reason: String): IcebergAnalysisException =
     new IcebergAnalysisException(
