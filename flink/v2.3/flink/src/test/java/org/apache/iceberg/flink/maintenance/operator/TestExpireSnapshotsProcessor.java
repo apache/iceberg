@@ -125,11 +125,13 @@ class TestExpireSnapshotsProcessor extends OperatorTestBase {
   }
 
   @Test
-  void testCloseAfterFailedOpen() {
+  void closeAfterFailedOpen() {
     // The table does not exist, so open() fails before the planner pool is created
     ExpireSnapshotsProcessor processor =
         new ExpireSnapshotsProcessor(tableLoader(), 0L, 1, 10, false);
-    assertThatThrownBy(() -> processor.open(null)).isInstanceOf(NoSuchTableException.class);
+    assertThatThrownBy(() -> processor.open(null))
+        .isInstanceOf(NoSuchTableException.class)
+        .hasMessage("Table does not exist: default.t");
 
     assertThatCode(processor::close).doesNotThrowAnyException();
   }
