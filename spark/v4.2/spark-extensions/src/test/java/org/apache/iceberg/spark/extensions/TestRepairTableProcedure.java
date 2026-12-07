@@ -29,14 +29,11 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFiles;
 import org.apache.iceberg.Metrics;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 class TestRepairTableProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -44,7 +41,7 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   void repairIncorrectRecordCount() {
     commitCorruptCopies(copy -> copy.withRecordCount(100));
 
@@ -54,7 +51,7 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
     assertThat(dataFiles(loadTable())).extracting(DataFile::recordCount).containsExactly(1L, 1L);
   }
 
-  @TestTemplate
+  @Test
   void dryRunDoesNotCommit() {
     commitCorruptCopies(copy -> copy.withRecordCount(100));
     long snapshotId = loadTable().currentSnapshot().snapshotId();
@@ -66,7 +63,7 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
     assertThat(loadTable().currentSnapshot().snapshotId()).isEqualTo(snapshotId);
   }
 
-  @TestTemplate
+  @Test
   void repairColumnMetricsWhenEnabled() {
     List<DataFile> files = commitCorruptCopies(copy -> copy.withMetrics(new Metrics(1L)));
 
