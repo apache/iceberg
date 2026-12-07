@@ -387,7 +387,8 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     }
   }
 
-  private static boolean committedAfter(
+  @VisibleForTesting
+  static boolean committedAfter(
       ManifestFile manifest, long startSequenceNumber, Set<Long> startSnapshotIds) {
     // an equal sequence number can come from a retried replace, so the snapshot decides
     if (startSequenceNumber > 0 && manifest.sequenceNumber() != startSequenceNumber) {

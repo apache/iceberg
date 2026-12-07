@@ -24,6 +24,8 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -465,6 +467,20 @@ public class TestRewriteTablePathsAction extends TestBase {
         "Rows should match after incremental copy",
         rowsSorted(location, "c1"),
         rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void committedAfterDecidesTiedManifestSequenceNumbersBySnapshot() {
+    ManifestFile manifest = mock(ManifestFile.class);
+    when(manifest.sequenceNumber()).thenReturn(2L);
+    when(manifest.snapshotId()).thenReturn(1L);
+
+    assertThat(RewriteTablePathSparkAction.committedAfter(manifest, 2L, Set.of(1L)))
+        .as("A manifest added by a start version snapshot is already in the target")
+        .isFalse();
+    assertThat(RewriteTablePathSparkAction.committedAfter(manifest, 2L, Set.of()))
+        .as("A manifest added by another snapshot at the start's sequence number is copied")
+        .isTrue();
   }
 
   @Test
