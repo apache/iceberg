@@ -129,7 +129,8 @@ public class ExpireSnapshotsProcessor extends ProcessFunction<Trigger, TaskResul
     super.close();
 
     tableLoader.close();
-    if (plannerPoolSize != null) {
+    // The pool is created in open(), which may have failed before reaching it
+    if (plannerPoolSize != null && plannerPool != null) {
       plannerPool.shutdown();
     }
   }
