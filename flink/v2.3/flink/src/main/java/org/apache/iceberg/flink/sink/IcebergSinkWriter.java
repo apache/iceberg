@@ -97,7 +97,7 @@ class IcebergSinkWriter implements CommittingSinkWriter<RowData, WriteResult> {
             attemptId,
             e);
       } finally {
-        writer = null;
+        this.writer = null;
       }
     }
   }
