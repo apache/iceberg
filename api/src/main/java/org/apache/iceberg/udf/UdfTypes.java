@@ -24,12 +24,16 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 
 /**
  * Concrete implementations of {@link UdfType}: {@link PrimitiveType} for primitive and
  * semi-structured types and {@link ListType}, {@link MapType}, {@link StructType} for nested types.
  * {@link NestedField} represents a named field inside a {@link StructType}.
+ *
+ * <p>The {@code toString} output of these types is for display only and is not the UDF spec's
+ * definition ID form: struct field names are not escaped.
  */
 public class UdfTypes {
 
@@ -40,25 +44,31 @@ public class UdfTypes {
    * string}, {@code decimal(9, 2)}, {@code variant}).
    *
    * <p>The type string must be a recognized Iceberg primitive or semi-structured type as understood
-   * by {@link Types#fromTypeName(String)}. The input is canonicalized to Iceberg's standard form
-   * (lowercase, normalized whitespace), so {@code PrimitiveType.of("INT")} and {@code
-   * PrimitiveType.of("Decimal( 9 , 2 )")} produce {@code int} and {@code decimal(9, 2)}
-   * respectively.
+   * by {@link Types#fromTypeName(String)}. The input is canonicalized to Iceberg's standard form,
+   * so {@code PrimitiveType.of("INT")} and {@code PrimitiveType.of("Decimal( 9 , 2 )")} produce
+   * {@code int} and {@code decimal(9, 2)} respectively. A geometry or geography CRS keeps its case
+   * and any spaces within it.
+   *
+   * <p>Two primitive types are equal when their Iceberg types are equal, so CRS values that differ
+   * only in case are equal.
    */
   public static final class PrimitiveType implements UdfType {
 
-    private final String typeString;
+    private final Type type;
 
     public static PrimitiveType of(String typeString) {
       Preconditions.checkArgument(typeString != null, "Invalid primitive type: null");
-      // Validate against Iceberg's primitive/semi-structured type vocabulary and use the parsed
-      // type's canonical toString() so callers don't have to worry about casing or whitespace.
-      String canonical = Types.fromTypeName(typeString).toString();
-      return new PrimitiveType(canonical);
+      Preconditions.checkArgument(
+          typeString.indexOf('"') < 0 && typeString.indexOf('\'') < 0,
+          "Invalid primitive type, contains a quote character: %s",
+          typeString);
+      // Validate against Iceberg's primitive/semi-structured type vocabulary and keep the parsed
+      // type so callers don't have to worry about casing or whitespace.
+      return new PrimitiveType(Types.fromTypeName(typeString));
     }
 
-    private PrimitiveType(String typeString) {
-      this.typeString = typeString;
+    private PrimitiveType(Type type) {
+      this.type = type;
     }
 
     @Override
@@ -73,7 +83,7 @@ public class UdfTypes {
 
     /** The primitive or semi-structured type string. */
     public String typeString() {
-      return typeString;
+      return type.toString();
     }
 
     @Override
@@ -86,17 +96,17 @@ public class UdfTypes {
         return false;
       }
 
-      return Objects.equals(typeString, ((PrimitiveType) o).typeString);
+      return Objects.equals(type, ((PrimitiveType) o).type);
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(PrimitiveType.class, typeString);
+      return Objects.hash(PrimitiveType.class, type);
     }
 
     @Override
     public String toString() {
-      return typeString;
+      return type.toString();
     }
   }
 

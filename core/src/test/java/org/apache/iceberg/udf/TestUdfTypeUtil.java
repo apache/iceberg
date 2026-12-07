@@ -24,6 +24,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestUdfTypeUtil {
 
@@ -113,6 +116,32 @@ class TestUdfTypeUtil {
   }
 
   @Test
+  void readIcebergSchemaJsonIgnoresExtraFields() {
+    String json =
+        """
+        {
+          "type": "struct",
+          "fields": [
+            {"id": 1, "name": "id", "required": true, "type": "int", "doc": "id"},
+            {"id": 2, "name": "tags", "required": false, "type": {
+              "type": "map", "key-id": 3, "key": "string",
+              "value-id": 4, "value-required": false,
+              "value": {"type": "list", "element-id": 5, "element-required": true, "element": "string"}}}
+          ]
+        }""";
+    UdfType expected =
+        UdfTypes.StructType.of(
+            UdfTypes.NestedField.of("id", UdfTypes.PrimitiveType.of("int")),
+            UdfTypes.NestedField.of(
+                "tags",
+                UdfTypes.MapType.of(
+                    UdfTypes.PrimitiveType.of("string"),
+                    UdfTypes.ListType.of(UdfTypes.PrimitiveType.of("string")))));
+
+    assertThat(UdfTypeUtil.readType(JsonUtil.parse(json, n -> n))).isEqualTo(expected);
+  }
+
+  @Test
   void primitiveTypeRejectsUnknownVocabulary() {
     assertThatThrownBy(() -> UdfTypes.PrimitiveType.of("foo"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -121,6 +150,36 @@ class TestUdfTypeUtil {
     assertThatThrownBy(() -> UdfTypes.PrimitiveType.of("struct<x:int>"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Cannot parse type string to primitive: struct<x:int>");
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "decimal( 9 , 2 )|decimal(9, 2)",
+        "geometry( srid: 3857 )|geometry(srid: 3857)",
+        "geography(projjson: TestIdentifier, karney)|geography(projjson: TestIdentifier, karney)",
+        "geometry|geometry(OGC:CRS84)"
+      })
+  void primitiveTypeCanonicalForm(String input, String expected) {
+    assertThat(UdfTypes.PrimitiveType.of(input).typeString()).isEqualTo(expected);
+  }
+
+  @Test
+  void primitiveTypeCrsCaseDoesNotAffectEquality() {
+    UdfTypes.PrimitiveType upper = UdfTypes.PrimitiveType.of("geometry(EPSG:4326)");
+    UdfTypes.PrimitiveType lower = UdfTypes.PrimitiveType.of("geometry(epsg:4326)");
+
+    assertThat(upper).isEqualTo(lower).hasSameHashCodeAs(lower);
+    assertThat(upper.typeString()).isEqualTo("geometry(EPSG:4326)");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"geometry(\"EPSG:4326\")", "geography('srid:4326', spherical)"})
+  void primitiveTypeRejectsQuoteCharacters(String typeString) {
+    assertThatThrownBy(() -> UdfTypes.PrimitiveType.of(typeString))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid primitive type, contains a quote character: %s", typeString);
   }
 
   @Test
