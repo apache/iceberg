@@ -483,20 +483,19 @@ public class TestRewriteTablePathUtil extends TestBase {
         .as("Sequence numbers require format version 2+")
         .isGreaterThanOrEqualTo(2);
 
-    // FILE_B keeps an old data sequence number but was committed after the start, like a
-    // compaction output
+    // FILE_A predates the start; FILE_B is a later compaction with an old data sequence number
     ManifestFile manifest =
         writeManifest(
             3L,
             manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, 1L, FILE_A),
-            manifestEntry(ManifestEntry.Status.EXISTING, 2L, 1L, 2L, FILE_B),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 1L, 3L, FILE_B),
             manifestEntry(ManifestEntry.Status.DELETED, 3L, 3L, 3L, FILE_C));
 
     RewriteTablePathUtil.RewriteResult<DataFile> result =
         RewriteTablePathUtil.rewriteDataManifest(
             manifest,
-            1L,
-            Set.of(),
+            2L,
+            Set.of(2L),
             Files.localOutput(temp.resolve("rewritten.avro").toFile()),
             table.io(),
             formatVersion,
@@ -537,6 +536,35 @@ public class TestRewriteTablePathUtil extends TestBase {
   }
 
   @Test
+  void rewriteDataManifestDecidesTiedSequenceNumbersBySnapshot() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    // FILE_B was committed outside the start version at the start's sequence number
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 2L, 2L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 2L, 2L, FILE_B));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            2L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
   void rewriteDeleteManifestCopiesEntriesAfterStartSequenceNumber() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files require format version 2+")
@@ -552,7 +580,7 @@ public class TestRewriteTablePathUtil extends TestBase {
         RewriteTablePathUtil.rewriteDeleteManifest(
             manifest,
             1L,
-            Set.of(),
+            Set.of(1L),
             Files.localOutput(temp.resolve("rewritten.avro").toFile()),
             table.io(),
             formatVersion,

@@ -399,9 +399,8 @@ public class RewriteTablePathUtil {
   /**
    * Rewrite a data manifest, replacing path references.
    *
-   * <p>The copy plan holds the live entries committed after the start version. When the start
-   * version has no sequence numbers, it can also hold entries that are already in the target. Pass
-   * 0 and an empty set to include every live entry.
+   * <p>The copy plan holds the live entries committed after the start version and can also hold
+   * entries already in the target. Pass 0 and an empty set to include every live entry.
    *
    * @param manifestFile source manifest file to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
@@ -521,14 +520,11 @@ public class RewriteTablePathUtil {
   /**
    * Rewrite a delete manifest, replacing path references.
    *
-   * <p>This is a metadata-only operation: position delete file content is rewritten separately (see
-   * {@link #rewritePositionDelete}). The actual sizes of those rewritten files are supplied via
-   * {@code rewrittenDeleteFileSizes} and recorded in the manifest so that {@code
-   * file_size_in_bytes} stays consistent with the rewritten file on disk.
+   * <p>Position delete file contents are rewritten separately, and {@code rewrittenDeleteFileSizes}
+   * supplies their new sizes.
    *
-   * <p>The copy plan holds the live entries committed after the start version. When the start
-   * version has no sequence numbers, it can also hold entries that are already in the target. Pass
-   * 0 and an empty set to include every live entry.
+   * <p>The copy plan holds the live entries committed after the start version and can also hold
+   * entries already in the target. Pass 0 and an empty set to include every live entry.
    *
    * @param manifestFile source delete manifest to rewrite
    * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
@@ -615,7 +611,10 @@ public class RewriteTablePathUtil {
       long startSequenceNumber, Set<Long> startSnapshotIds) {
     return entry -> {
       Long fileSequenceNumber = entry.fileSequenceNumber();
-      if (startSequenceNumber > 0 && fileSequenceNumber != null) {
+      // an equal sequence number can come from a retried replace, so the snapshot decides
+      if (startSequenceNumber > 0
+          && fileSequenceNumber != null
+          && fileSequenceNumber != startSequenceNumber) {
         return fileSequenceNumber > startSequenceNumber;
       }
 
@@ -685,7 +684,6 @@ public class RewriteTablePathUtil {
       case EQUALITY_DELETES:
         DeleteFile eqDeleteFile = newEqualityDeleteEntry(file, spec, sourcePrefix, targetPrefix);
         appendEntryWithFile(entry, writer, eqDeleteFile);
-        // deleted entries and entries already in the target stay in metadata only
         if (entry.isLive() && inCopyPlan.test(entry)) {
           // No need to rewrite equality delete files as they do not contain absolute file paths.
           result.copyPlan().add(Pair.of(file.location(), eqDeleteFile.location()));
