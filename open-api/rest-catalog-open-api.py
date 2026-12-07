@@ -2116,7 +2116,7 @@ class CreateFunctionRequest(BaseModel):
     )
     definitions: list[FunctionDefinition] = Field(
         ...,
-        description="List of function definition entities. The server assigns `definition-id` and each version's `version-id` and `timestamp-ms`, replacing any values sent by the client. `current-version-id` must match a version in the request; the server updates it to that version's new ID.\n",
+        description="List of function definition entities. Each definition must contain exactly one version. The server derives each `definition-id` from the definition's parameter types as the UDF spec defines, and assigns the version's `version-id` and `timestamp-ms` and the definition's `current-version-id`, replacing any values sent by the client. The server rejects the request with a 400 if two definitions derive the same `definition-id` or have the same `specific-name`.\n",
     )
     properties: dict[str, str] | None = Field(
         None, description='A string-to-string map of properties.'
@@ -2170,7 +2170,7 @@ class FunctionDefinition(BaseModel):
     definition_id: str = Field(
         ...,
         alias='definition-id',
-        description='A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces.',
+        description='A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces after the separators. Parameterized types keep their own spaces as described in the UDF spec Definition ID section, e.g. "decimal(9, 2)".\n',
     )
     specific_name: str | None = Field(
         None,
@@ -2457,7 +2457,7 @@ class FunctionDataType(
 ):
     root: str | FunctionListType | FunctionMapType | FunctionStructType = Field(
         ...,
-        description='A type for function parameters or return value. It is encoded either as a type string or as a JSON object for nested types (struct, list, map) following the UDF spec Types section.\n\nPrimitive and semi-structured type strings are encoded based on the Iceberg type JSON representation (e.g., "int", "string", "timestamp", "decimal(9,2)", "variant"). Type strings must contain no spaces or quote characters.\n\nNested types are based on the Iceberg type JSON representation, but the UDF spec only requires a subset of fields (e.g., list requires `type` and `element`; map requires `type`, `key`, and `value`; struct requires `type` and `fields`). Any other fields must be ignored.\n',
+        description='A type for function parameters or return value. It is encoded either as a type string or as a JSON object for nested types (struct, list, map) following the UDF spec Types section.\n\nPrimitive and semi-structured type strings are encoded based on the Iceberg type JSON representation (e.g., "int", "string", "timestamp", "decimal(9, 2)", "variant"). Type strings must contain no quote characters.\n\nNested types are based on the Iceberg type JSON representation, but the UDF spec only requires a subset of fields (e.g., list requires `type` and `element`; map requires `type`, `key`, and `value`; struct requires `type` and `fields`). Any other fields must be ignored.\n',
     )
 
 

@@ -5107,10 +5107,12 @@ components:
         definitions:
           type: array
           description: >
-            List of function definition entities. The server assigns `definition-id` and each
-            version's `version-id` and `timestamp-ms`, replacing any values sent by the client.
-            `current-version-id` must match a version in the request; the server updates it to
-            that version's new ID.
+            List of function definition entities. Each definition must contain exactly one
+            version. The server derives each `definition-id` from the definition's parameter
+            types as the UDF spec defines, and assigns the version's `version-id` and
+            `timestamp-ms` and the definition's `current-version-id`, replacing any values sent
+            by the client. The server rejects the request with a 400 if two definitions derive
+            the same `definition-id` or have the same `specific-name`.
           items:
             $ref: '#/components/schemas/FunctionDefinition'
         properties:
@@ -5187,7 +5189,10 @@ components:
       properties:
         definition-id:
           type: string
-          description: A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces.
+          description: >
+            A canonical string derived from the parameter types, formatted as a comma-separated
+            list with no spaces after the separators. Parameterized types keep their own spaces
+            as described in the UDF spec Definition ID section, e.g. "decimal(9, 2)".
         specific-name:
           type: string
           description: A user-assignable name for this definition that must be unique among all definitions within the UDF metadata.
@@ -5239,8 +5244,8 @@ components:
 
 
         Primitive and semi-structured type strings are encoded based on the Iceberg type JSON
-        representation (e.g., "int", "string", "timestamp", "decimal(9,2)", "variant"). Type
-        strings must contain no spaces or quote characters.
+        representation (e.g., "int", "string", "timestamp", "decimal(9, 2)", "variant"). Type
+        strings must contain no quote characters.
 
 
         Nested types are based on the Iceberg type JSON representation, but the UDF spec only
