@@ -1252,11 +1252,13 @@ Inheritance does not apply to v1, which does not have inherited fields like sequ
 
 When adding a new data file to a leaf manifest, its `first_row_id` field is set to `null` because it is not assigned until the snapshot is successfully committed.
 
-When reading, the `first_row_id` is assigned by replacing `null` with the manifest's `first_row_id` plus the sum of `record_count` for all data files that preceded the file in the manifest that also had a null `first_row_id`.
+When reading, the `first_row_id` is assigned by replacing `null` with the manifest's `first_row_id` plus the sum of `record_count` for all live data files that preceded the file in the manifest that also had a null `first_row_id`.
 
-The inherited value of `first_row_id` must be written into data file metadata for all entries with a status other than `ADDED`. The value of `first_row_id` for delete files is always `null`.
+Only live entries are assigned a `first_row_id`, and only live entries count toward the sum. In v4 tracking, the live statuses are `ADDED`, `EXISTING`, and `MODIFIED`, and `DELETED` and `REPLACED` entries are not live. In v1-v3 manifests, `DELETED` is the only non-live status. An entry that a [manifest deletion vector](#manifest-deletion-vectors) marks as not live still counts, because liveness is determined by the entry's own status.
 
-Any null (unassigned) `first_row_id` must be assigned via inheritance, even if the data file is existing. This ensures that row IDs are assigned to existing data files in upgraded tables in the first commit after upgrading to v3.
+The inherited value of `first_row_id` must be written into data file metadata for all live entries with a status other than `ADDED`. Non-live entries are never assigned a `first_row_id` and keep their existing value, if any. The value of `first_row_id` for delete files is always `null`.
+
+Any null (unassigned) `first_row_id` of a live entry must be assigned via inheritance, even if the data file is existing. This ensures that row IDs are assigned to existing data files in upgraded tables in the first commit after upgrading to v3.
 
 ### Snapshots
 
@@ -1331,10 +1333,10 @@ The `first_row_id` for existing manifests must be preserved when writing a new s
 
 The first file in the snapshot root file without a `first_row_id` is assigned a value that is greater than or equal to the `first_row_id` of the snapshot. Subsequent files without a `first_row_id` are assigned one based on the previous file to be assigned a `first_row_id`. Each assigned `first_row_id` must be greater than or equal to the last assigned `first_row_id` plus the row count of the last assigned file, where the row count is:
 
-* For a manifest, the sum of `record_count` for its data files with a null `first_row_id`.
+* For a manifest, the sum of `record_count` for its live data files with a null `first_row_id`.
 * For a data file, its `record_count`.
 
-A simple and valid approach is to estimate the number of rows in data files that will be assigned a `first_row_id` using the manifest's `added_rows_count` and `existing_rows_count`: `first_row_id = last_assigned.first_row_id + last_assigned.added_rows_count + last_assigned.existing_rows_count`.
+A simple and valid approach is to estimate the number of rows in data files that will be assigned a `first_row_id` using the manifest's `added_rows_count` and `existing_rows_count`: `first_row_id = last_assigned.first_row_id + last_assigned.added_rows_count + last_assigned.existing_rows_count`. In v4, the estimate should also include the manifest's `modified_rows_count`, because `MODIFIED` entries are live.
 
 ### Manifest Lists
 
@@ -1550,7 +1552,7 @@ For serialization details, see Appendix C.
 
 When a new snapshot is added, the table's `next-row-id` should be increased by the sum of `record_count` for all data files that will be assigned a `first_row_id` via inheritance in the snapshot. The `next-row-id` must always be higher than any assigned row ID in the table.
 
-A simple and valid approach is estimate of the number of rows in data files that will be assigned a `first_row_id` using the manifests' `added_rows_count` and `existing_rows_count`. Using the last assigned manifest, this is `next-row-id = last_assigned.first_row_id + last_assigned.added_rows_count + last_assigned.existing_rows_count`.
+A simple and valid approach is estimate of the number of rows in data files that will be assigned a `first_row_id` using the manifests' `added_rows_count` and `existing_rows_count`. Using the last assigned manifest, this is `next-row-id = last_assigned.first_row_id + last_assigned.added_rows_count + last_assigned.existing_rows_count`. In v4, the estimate should also include each manifest's `modified_rows_count`, because `MODIFIED` entries are live.
 
 #### Table Statistics
 
