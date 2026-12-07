@@ -614,8 +614,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       }
 
       Map<Integer, Evaluator> partitionFilters = projectFilters();
-      boolean changes = mode == Mode.CHANGES;
-      Tracking tracking = changes ? manifest.tracking() : null;
+      boolean produceChanges = mode == Mode.CHANGES;
+      Tracking tracking = produceChanges ? manifest.tracking() : null;
       boolean deletedReference = tracking != null && tracking.status() == EntryStatus.DELETED;
 
       return new V4ManifestReader(
@@ -629,9 +629,9 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           requestedStatsFieldIds,
           isUncommitted,
           scanMetrics,
-          changes,
+          produceChanges,
           deletedReference,
-          changes ? resolveChangeSnapshotId(tracking) : 0L,
+          produceChanges ? resolveChangeSnapshotId(tracking) : 0L,
           tracking != null ? readBitmap(tracking.deletedPositions()) : null,
           tracking != null ? readBitmap(tracking.replacedPositions()) : null);
     }
@@ -708,7 +708,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     private Schema readSchema(boolean includePartition) {
       if (mode != Mode.DEFAULT) {
         Types.StructType statsProjection = StatsUtil.statsReadSchema(tableSchema, statsFieldIds());
-        // changes mode needs modified_snapshot_id and the deleted/replaced position bitmaps
+        // Scan planning omits change fields.
         Types.StructType trackingType =
             mode == Mode.CHANGES ? TrackingStruct.BASE_TYPE : TrackingStruct.SCAN_TYPE;
         return TypeUtil.replaceFieldTypes(

@@ -186,7 +186,8 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
    * @param newSnapshotId the snapshot ID in which the entry was deleted
    */
   void markDeleted(long newSnapshotId) {
-    mark(EntryStatus.DELETED, newSnapshotId);
+    this.status = EntryStatus.DELETED;
+    this.snapshotId = newSnapshotId;
   }
 
   /**
@@ -195,11 +196,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
    * @param newSnapshotId the snapshot ID in which the entry was replaced
    */
   void markReplaced(long newSnapshotId) {
-    mark(EntryStatus.REPLACED, newSnapshotId);
-  }
-
-  private void mark(EntryStatus newStatus, long newSnapshotId) {
-    this.status = newStatus;
+    this.status = EntryStatus.REPLACED;
     this.snapshotId = newSnapshotId;
   }
 
