@@ -125,7 +125,7 @@ class TestExpireSnapshotsProcessor extends OperatorTestBase {
   }
 
   @Test
-  void closeAfterFailedOpen() {
+  void testCloseAfterFailedOpen() {
     // The table does not exist, so open() fails before the planner pool is created
     ExpireSnapshotsProcessor processor =
         new ExpireSnapshotsProcessor(tableLoader(), 0L, 1, 10, false);
