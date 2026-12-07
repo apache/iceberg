@@ -33,7 +33,7 @@ class TestIcebergSinkWriter {
   private static final String TABLE = "db.table";
 
   @Test
-  void testCloseAbortsUncommittedWriter() throws Exception {
+  void closeAbortsUncommittedWriter() throws Exception {
     TestTaskWriterFactory factory = new TestTaskWriterFactory(false);
     IcebergSinkWriter sinkWriter = sinkWriter(factory);
     sinkWriter.write(GenericRowData.of(1), null);
@@ -45,7 +45,7 @@ class TestIcebergSinkWriter {
   }
 
   @Test
-  void testCloseDoesNotFailWhenAbortFails() throws Exception {
+  void closeDoesNotFailWhenAbortFails() throws Exception {
     TestTaskWriterFactory factory = new TestTaskWriterFactory(true);
     IcebergSinkWriter sinkWriter = sinkWriter(factory);
     sinkWriter.write(GenericRowData.of(1), null);
@@ -59,7 +59,7 @@ class TestIcebergSinkWriter {
   }
 
   @Test
-  void testCloseAfterPrepareCommitLeavesCommittedWriterAlone() throws Exception {
+  void closeAfterPrepareCommitLeavesCommittedWriterAlone() throws Exception {
     TestTaskWriterFactory factory = new TestTaskWriterFactory(false);
     IcebergSinkWriter sinkWriter = sinkWriter(factory);
     sinkWriter.write(GenericRowData.of(1), null);
