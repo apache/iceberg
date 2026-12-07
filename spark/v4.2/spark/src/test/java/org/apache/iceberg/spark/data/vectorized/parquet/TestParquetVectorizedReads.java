@@ -456,6 +456,35 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
   }
 
   @Test
+  void nestedStructsProjectingOnlyAddedFields() throws IOException {
+    Schema writeSchema =
+        new Schema(
+            optional(
+                1,
+                "outer",
+                Types.StructType.of(
+                    optional(
+                        2,
+                        "inner",
+                        Types.StructType.of(
+                            required(3, "id", Types.LongType.get()),
+                            optional(4, "data", Types.StringType.get()))))));
+    Schema expectedSchema =
+        new Schema(
+            optional(
+                1,
+                "outer",
+                Types.StructType.of(
+                    optional(
+                        2,
+                        "inner",
+                        Types.StructType.of(
+                            Types.NestedField.optional(5, "added", Types.IntegerType.get()))))));
+    writeAndValidate(
+        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
+  }
+
+  @Test
   void nestedStructProjectingOnlyAddedFieldWithRepeatedPresenceLeaf() throws IOException {
     Schema writeSchema =
         new Schema(

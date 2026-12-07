@@ -1371,8 +1371,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         child.setRowGroupInfo(source, metadata);
       }
 
-      // the presence leaf is pruned from the projection when a child is a partition constant, so
-      // the struct reads as present, like the row reader
+      // read the presence leaf only if this row group has it
       this.presenceColumnInRowGroup =
           presenceReader != null && presenceReader.isColumnInRowGroup(metadata);
       if (presenceColumnInRowGroup) {

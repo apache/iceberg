@@ -35,6 +35,7 @@ import org.apache.iceberg.parquet.ParquetVariantVisitor;
 import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
 import org.apache.iceberg.parquet.VariantReaderBuilder;
 import org.apache.iceberg.parquet.VectorizedReader;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -194,11 +195,15 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     int structDefinitionLevel = parquetSchema.getMaxDefinitionLevel(currentPath());
 
     VectorizedArrowReader presenceReader = null;
-    // no projected child reads a file column, so read only the levels of a leaf under the struct;
-    // PresenceColumnSelector keeps that leaf in the projection unless a child is a constant
-    if (structDefinitionLevel > 0 && !hasFileBackedLeaf(reorderedFields)) {
+    // like the row reader, read a presence leaf only when no projected field is in the file;
+    // PresenceColumnSelector keeps that leaf in the projection
+    if (structDefinitionLevel > 0 && !readsFileField(expected, groupType, fieldReaders)) {
       ColumnDescriptor presence =
           ParquetSchemaUtil.selectPresenceColumn(parquetSchema, currentPath());
+      Preconditions.checkState(
+          presence != null || !hasInitialDefault(expected.fields()),
+          "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
+          Arrays.toString(currentPath()));
       if (presence != null) {
         presenceReader = new VectorizedArrowReader.PresenceReader(presence);
       }
@@ -208,15 +213,22 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
         structField, reorderedFields, structDefinitionLevel, presenceReader);
   }
 
-  private boolean hasFileBackedLeaf(List<VectorizedReader<?>> readers) {
-    for (VectorizedReader<?> child : readers) {
-      if (child instanceof VectorizedArrowReader
-          && ((VectorizedArrowReader) child).fileBackedLeaf() != null) {
+  private static boolean readsFileField(
+      Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
+    for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
+      Type field = struct.getType(pos);
+      if (field.getId() != null
+          && fieldReaders.get(pos) != null
+          && expected.field(field.getId().intValue()) != null) {
         return true;
       }
     }
 
     return false;
+  }
+
+  private static boolean hasInitialDefault(List<Types.NestedField> fields) {
+    return fields.stream().anyMatch(field -> field.initialDefault() != null);
   }
 
   @Override
