@@ -468,19 +468,24 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 42L, null, null, null, null, null, null, null),
                 "s3://bucket/added.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, null),
                 "s3://bucket/modified.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, null),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, null),
                 "s3://bucket/existing.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, null),
                 "s3://bucket/replaced.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -492,16 +497,27 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, 42L, MANIFEST_SEQ, MANIFEST_SEQ, null, 10_000L, null, null),
+                    EntryStatus.ADDED,
+                    42L,
+                    MANIFEST_SEQ,
+                    MANIFEST_SEQ,
+                    null,
+                    10_000L,
+                    null,
+                    null,
+                    null),
                 "s3://bucket/added.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, null),
                 "s3://bucket/modified.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, null),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, null),
                 "s3://bucket/replaced.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -518,13 +534,16 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 99L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 99L, 4L, 4L, null, 3_000L, null, null, null),
                 "s3://bucket/deleted-now.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 40L, 2L, 2L, null, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 40L, 2L, 2L, null, 2_000L, null, null, null),
                 "s3://bucket/deleted-earlier.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 40L, 3L, 3L, 38L, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 40L, 3L, 3L, 38L, 1_000L, null, null, null),
                 "s3://bucket/replaced-earlier.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -533,7 +552,7 @@ class TestV4ManifestReader {
 
     TrackedFile expected =
         dataFile(
-            new TrackingStruct(EntryStatus.DELETED, 99L, 4L, 4L, null, 3_000L, null, null),
+            new TrackingStruct(EntryStatus.DELETED, 99L, 4L, 4L, null, 3_000L, null, null, null),
             "s3://bucket/deleted-now.parquet");
 
     V4ManifestReader.Builder builder =
@@ -550,7 +569,8 @@ class TestV4ManifestReader {
   public void changesDropsEmptyDataFiles(FileFormat format) throws IOException {
     TrackedFile emptyData =
         new TrackedFileStruct(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 7_000L, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 7_000L, null, null, null),
             FileContent.DATA,
             "s3://bucket/empty.parquet",
             FileFormat.PARQUET,
@@ -568,7 +588,8 @@ class TestV4ManifestReader {
             null); // column files
     TrackedFile emptyManifestRef =
         new TrackedFileStruct(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, null, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, null, null, null, null),
             FileContent.DATA_MANIFEST,
             "s3://bucket/leaf.parquet",
             FileFormat.PARQUET,
@@ -604,16 +625,18 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null),
+                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
                 "s3://bucket/added-then-deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 6L, 6L, 42L, 6_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 6L, 6L, 42L, 6_000L, null, null, null),
                 "s3://bucket/modified-then-replaced.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null),
+                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null, null),
                 "s3://bucket/added-still-live.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 35L, 8L, 8L, 40L, 8_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 35L, 8L, 8L, 40L, 8_000L, null, null, null),
                 "s3://bucket/modified-earlier.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -631,17 +654,20 @@ class TestV4ManifestReader {
                 99L,
                 null,
                 deletedPositions,
-                replacedPositions));
+                replacedPositions,
+                null));
 
     List<TrackedFile> expected =
         List.of(
             // physical ADDED overridden to DELETED, stamped with the reference's snapshot
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 99L, 5L, 5L, null, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 99L, 5L, 5L, null, 5_000L, null, null, null),
                 "s3://bucket/added-then-deleted.parquet"),
             // physical MODIFIED overridden to REPLACED, keeping its modified snapshot ID
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 99L, 6L, 6L, 42L, 6_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 99L, 6L, 6L, 42L, 6_000L, null, null, null),
                 "s3://bucket/modified-then-replaced.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -659,10 +685,12 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, null, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, null, null, null, null, null, null, null, null),
                 "s3://bucket/added-deleted-0.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, null, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, null, null, null, null, null, null, null, null),
                 "s3://bucket/added-deleted-1.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -678,6 +706,7 @@ class TestV4ManifestReader {
                 99L,
                 null,
                 deletedPositions,
+                null,
                 null));
 
     List<TrackedFile> expected =
@@ -691,6 +720,7 @@ class TestV4ManifestReader {
                     null,
                     10_000L,
                     null,
+                    null,
                     null),
                 "s3://bucket/added-deleted-0.parquet"),
             dataFile(
@@ -701,6 +731,7 @@ class TestV4ManifestReader {
                     MANIFEST_SEQ,
                     null,
                     10_000L + RECORD_COUNT,
+                    null,
                     null,
                     null),
                 "s3://bucket/added-deleted-1.parquet"));
@@ -723,10 +754,12 @@ class TestV4ManifestReader {
             UNPARTITIONED_TYPE,
             List.of(
                 dataFile(
-                    new TrackingStruct(EntryStatus.EXISTING, 37L, 2L, 2L, null, 2_000L, null, null),
+                    new TrackingStruct(
+                        EntryStatus.EXISTING, 37L, 2L, 2L, null, 2_000L, null, null, null),
                     "s3://bucket/unchanged.parquet"),
                 dataFile(
-                    new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                    new TrackingStruct(
+                        EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, null),
                     "s3://bucket/reclassified.parquet")));
     when(manifest.firstRowId()).thenReturn(10_000L);
     byte[] deletedPositions = positions(1);
@@ -740,7 +773,8 @@ class TestV4ManifestReader {
                 99L, // modifiedSnapshotId
                 null, // firstRowId
                 deletedPositions,
-                null)); // replacedPositions
+                null, // replacedPositions
+                null)); // snapshotTimestampMicros
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.builder(manifest, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS).forChanges();
@@ -767,7 +801,8 @@ class TestV4ManifestReader {
                 99L,
                 null,
                 deletedPositions,
-                replacedPositions),
+                replacedPositions,
+                null),
             "s3://bucket/leaf.parquet",
             FileFormat.PARQUET);
 
@@ -792,24 +827,27 @@ class TestV4ManifestReader {
         List.of(
             // position 0: live and not removed by the manifest DV, so newly deleted
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null),
+                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
                 "s3://bucket/live-a.parquet"),
             // position 1: live but removed earlier by the cumulative manifest DV, so not a change
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 40L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 40L, 2L, 2L, null, 1_000L, null, null, null),
                 "s3://bucket/removed-by-mdv.parquet"),
             // position 2: already deleted in an earlier snapshot, so not a change
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null, null),
                 "s3://bucket/deleted-earlier.parquet"),
             // position 3: live and not removed by the manifest DV, so newly deleted
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null),
+                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null, null),
                 "s3://bucket/live-b.parquet"),
             // position 4: a modified file with a row-level DV, live and not removed, so newly
             // deleted while keeping its modification snapshot and deletion vector
             dataFileWithDV(
-                new TrackingStruct(EntryStatus.MODIFIED, 42L, 8L, 8L, 41L, 8_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 42L, 8L, 8L, 41L, 8_000L, null, null, null),
                 "s3://bucket/modified-with-dv.parquet",
                 DV));
 
@@ -826,7 +864,8 @@ class TestV4ManifestReader {
                 null,
                 null,
                 null, // deleted positions
-                positions(4))); // replaced positions
+                positions(4), // replaced positions
+                null)); // snapshot timestamp
     when(manifest.manifestDeletionVector())
         .thenReturn(MumblingTestUtil.bitmap(MumblingTestUtil.sparse(1)));
 
@@ -834,15 +873,31 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.DELETED, deletionSnapshotId, 5L, 5L, null, 5_000L, null, null),
+                    EntryStatus.DELETED,
+                    deletionSnapshotId,
+                    5L,
+                    5L,
+                    null,
+                    5_000L,
+                    null,
+                    null,
+                    null),
                 "s3://bucket/live-a.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.DELETED, deletionSnapshotId, 7L, 7L, null, 7_000L, null, null),
+                    EntryStatus.DELETED,
+                    deletionSnapshotId,
+                    7L,
+                    7L,
+                    null,
+                    7_000L,
+                    null,
+                    null,
+                    null),
                 "s3://bucket/live-b.parquet"),
             dataFileWithDV(
                 new TrackingStruct(
-                    EntryStatus.DELETED, deletionSnapshotId, 8L, 8L, 41L, 8_000L, null, null),
+                    EntryStatus.DELETED, deletionSnapshotId, 8L, 8L, 41L, 8_000L, null, null, null),
                 "s3://bucket/modified-with-dv.parquet",
                 DV));
 
@@ -862,10 +917,11 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null),
+                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
                 "s3://bucket/live.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null, null),
                 "s3://bucket/deleted-earlier.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -881,12 +937,13 @@ class TestV4ManifestReader {
                 null,
                 null,
                 null,
+                null,
                 null));
 
     TrackedFile expected =
         dataFile(
             new TrackingStruct(
-                EntryStatus.DELETED, deletionSnapshotId, 5L, 5L, null, 5_000L, null, null),
+                EntryStatus.DELETED, deletionSnapshotId, 5L, 5L, null, 5_000L, null, null, null),
             "s3://bucket/live.parquet");
 
     V4ManifestReader.Builder builder =
@@ -964,7 +1021,8 @@ class TestV4ManifestReader {
     String location = FileFormat.PARQUET.addExtension("s3://bucket/leaf");
     TrackedFile reference =
         dataManifestRef(
-            new TrackingStruct(status, 105L, MANIFEST_SEQ, MANIFEST_SEQ, 99L, null, null, null),
+            new TrackingStruct(
+                status, 105L, MANIFEST_SEQ, MANIFEST_SEQ, 99L, null, null, null, null),
             location,
             FileFormat.PARQUET);
     ManifestFile adapted = TrackedFileAdapters.asManifestFile(reference);
@@ -984,7 +1042,15 @@ class TestV4ManifestReader {
     TrackedFile reference =
         dataManifestRef(
             new TrackingStruct(
-                EntryStatus.MODIFIED, 142L, MANIFEST_SEQ, MANIFEST_SEQ, null, null, null, null),
+                EntryStatus.MODIFIED,
+                142L,
+                MANIFEST_SEQ,
+                MANIFEST_SEQ,
+                null,
+                null,
+                null,
+                null,
+                null),
             location,
             FileFormat.PARQUET);
     ManifestFile adapted = TrackedFileAdapters.asManifestFile(reference);
@@ -1012,7 +1078,8 @@ class TestV4ManifestReader {
             UNPARTITIONED_TYPE,
             List.of(
                 dataFile(
-                    new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, null, 5_000L, null, null),
+                    new TrackingStruct(
+                        EntryStatus.MODIFIED, 40L, 5L, 5L, null, 5_000L, null, null, null),
                     "s3://bucket/modified-no-snapshot.parquet")));
     when(manifest.firstRowId()).thenReturn(10_000L);
     // a valid MODIFIED reference with no diff bitmaps: the entry is not bitmap-marked, so it
@@ -1025,6 +1092,7 @@ class TestV4ManifestReader {
                 MANIFEST_SEQ,
                 MANIFEST_SEQ,
                 99L,
+                null,
                 null,
                 null,
                 null));
