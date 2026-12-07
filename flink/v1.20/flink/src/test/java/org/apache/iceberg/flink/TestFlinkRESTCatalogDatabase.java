@@ -24,9 +24,8 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.catalog.Namespace;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 /**
  * Runs the {@link TestFlinkCatalogDatabase} suite against a REST catalog server backed by an
@@ -34,12 +33,11 @@ import org.junit.jupiter.api.TestTemplate;
  */
 public class TestFlinkRESTCatalogDatabase extends TestFlinkCatalogDatabase {
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     return Collections.singletonList(new Object[] {CatalogType.REST, Namespace.empty()});
   }
 
-  @TestTemplate
+  @Test
   @Override
   public void testCreateNamespaceWithLocation() throws Exception {
     // The JDBC-backed REST catalog stores the 'location' property verbatim instead of

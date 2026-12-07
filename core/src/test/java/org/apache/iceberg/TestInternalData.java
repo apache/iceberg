@@ -171,10 +171,31 @@ public class TestInternalData {
     assertThatNoException().isThrownBy(() -> register(ThrowsInitErrorOnInvoke.class.getName()));
   }
 
+  @Test
+  public void registerUsesIcebergClassLoader() throws Exception {
+    ClassLoader original = Thread.currentThread().getContextClassLoader();
+    Thread.currentThread().setContextClassLoader(null);
+    try {
+      Registrar.registered = false;
+      register(Registrar.class.getName());
+      assertThat(Registrar.registered).isTrue();
+    } finally {
+      Thread.currentThread().setContextClassLoader(original);
+    }
+  }
+
   private static void register(String className) throws ReflectiveOperationException {
     Method register = InternalData.class.getDeclaredMethod("register", String.class);
     register.setAccessible(true);
     register.invoke(null, className);
+  }
+
+  public static class Registrar {
+    private static boolean registered;
+
+    public static void register() {
+      registered = true;
+    }
   }
 
   public static class ThrowsOnInvoke {

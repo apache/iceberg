@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import org.apache.iceberg.exceptions.CommitFailedException;
@@ -43,15 +44,16 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotProducer extends TestBase {
 
   @Test
   public void testManifestFileGroupSize() {
+    assumeThat(formatVersion)
+        .as("Manifest writer count does not depend on the format version")
+        .isEqualTo(3);
+
     assertManifestWriterCount(
         4 /* worker pool size */,
         100 /* file count */,
@@ -101,7 +103,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(writerCount).as(errMsg).isEqualTo(expectedManifestWriterCount);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitValidationPreventsCommit() throws IOException {
     table.newAppend().commit();
     String validationMessage = "Validation force failed";
@@ -131,7 +133,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitValidationWithCustomSummaryProperties() throws IOException {
     String wapId = "wap-12345-staging-audit";
 
@@ -174,20 +176,20 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.snapshots()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void manifestNotCleanedUpWhenSnapshotNotLoadableAfterCommit() {
-    // Uses a custom TableOps that returns stale metadata (without the new snapshot) on the
-    // first refresh() after commit, simulating eventual consistency. Verifies that commit succeeds
-    // and that the committed data is visible once the table is refreshed again
+    // Uses a custom TableOps that returns stale metadata (without the new snapshot) from current()
+    // and the first refresh() after commit, simulating eventual consistency. Verifies that commit
+    // succeeds and that the committed data is visible once the table is refreshed again
     String tableName = "stale-table-on-first-refresh";
     TestTables.TestTableOperations ops = opsWithStaleRefreshAfterCommit(tableName, tableDir);
     TestTables.TestTable tableWithStaleRefresh =
         TestTables.create(
             tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
 
-    // the first refresh() after the commit will return stale metadata (without this snapshot), so
-    // SnapshotProducer will skip cleanup to avoid accidentally deleting files that are part of the
-    // committed snapshot but commit still succeeds
+    // current() and the first refresh() after the commit will return stale metadata (without this
+    // snapshot), so SnapshotProducer will skip cleanup to avoid accidentally deleting files that
+    // are part of the committed snapshot but commit still succeeds
     tableWithStaleRefresh.newAppend().appendFile(FILE_A).commit();
 
     // Refresh again to get the real metadata; the snapshot must be visible now
@@ -205,11 +207,11 @@ public class TestSnapshotProducer extends TestBase {
   }
 
   /**
-   * Creates a TableOperations that returns stale metadata (without the newly committed snapshot) on
-   * the first refresh() after a commit. This simulates eventual consistency where the committed
-   * snapshot is not yet visible. Used to verify that when the snapshot cannot be loaded after
-   * commit, cleanup is skipped to avoid accidentally deleting files that are part of the committed
-   * snapshot.
+   * Creates a TableOperations that returns stale metadata (without the newly committed snapshot)
+   * from current() and the first refresh() after a commit. This simulates eventual consistency
+   * where the committed snapshot is not yet visible. Used to verify that when the snapshot cannot
+   * be loaded after commit, cleanup is skipped to avoid accidentally deleting files that are part
+   * of the committed snapshot.
    */
   private static TestTables.TestTableOperations opsWithStaleRefreshAfterCommit(
       String name, File location) {
@@ -220,7 +222,8 @@ public class TestSnapshotProducer extends TestBase {
       public void commit(TableMetadata base, TableMetadata updatedMetadata) {
         super.commit(base, updatedMetadata);
         if (base != null) {
-          // return stale metadata on the first refresh() call
+          // return stale metadata from current() and the first refresh() call
+          this.current = base;
           this.metadataToReturnOnNextRefresh = base;
         }
       }
@@ -238,7 +241,69 @@ public class TestSnapshotProducer extends TestBase {
     };
   }
 
-  @TestTemplate
+  @Test
+  public void cleanupUsesRefreshWhenCurrentMissesCommittedSnapshot() {
+    // Uses a custom TableOps whose current() returns stale metadata (without the new snapshot)
+    // after commit, while refresh() returns the committed metadata. Verifies that SnapshotProducer
+    // falls back to refresh(), finds the committed snapshot, and runs cleanup
+    String tableName = "stale-current-fresh-refresh";
+    AtomicInteger refreshesAfterCommit = new AtomicInteger();
+    TestTables.TestTableOperations ops =
+        opsWithStaleCurrentAfterCommit(tableName, tableDir, refreshesAfterCommit);
+    TestTables.TestTable tableWithStaleCurrent =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+
+    // force one retry so that two manifest lists are written; the unused one is only deleted if
+    // the committed snapshot is found after commit
+    ops.failCommits(1);
+    tableWithStaleCurrent.newFastAppend().appendFile(FILE_A).commit();
+
+    assertThat(refreshesAfterCommit)
+        .as("current() does not contain the committed snapshot, so refresh() must be used")
+        .hasValue(1);
+    assertThat(listManifestLists(tableDir))
+        .as("Unused manifest list must be cleaned up")
+        .hasSize(1);
+
+    tableWithStaleCurrent.ops().refresh();
+    assertThat(tableWithStaleCurrent.currentSnapshot().manifestListLocation())
+        .isEqualTo(listManifestLists(tableDir).get(0).getPath());
+  }
+
+  /**
+   * Creates a TableOperations whose current() returns stale metadata (without the newly committed
+   * snapshot) after a commit, while refresh() returns the committed metadata. Used to verify that
+   * SnapshotProducer falls back to refresh() when current() does not contain the committed
+   * snapshot.
+   */
+  private static TestTables.TestTableOperations opsWithStaleCurrentAfterCommit(
+      String name, File location, AtomicInteger refreshesAfterCommit) {
+    return new TestTables.TestTableOperations(name, location) {
+      private boolean committed = false;
+
+      @Override
+      public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+        super.commit(base, updatedMetadata);
+        if (base != null) {
+          // return stale metadata from current() until the next refresh()
+          this.current = base;
+          this.committed = true;
+        }
+      }
+
+      @Override
+      public TableMetadata refresh() {
+        if (committed) {
+          refreshesAfterCommit.incrementAndGet();
+        }
+
+        return super.refresh();
+      }
+    };
+  }
+
+  @Test
   public void testDefaultAvroManifestCompression() throws IOException {
     assumeThat(formatVersion)
         .as("V4 uses Parquet manifests by default; Avro codec checks do not apply")
@@ -250,7 +315,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(readAvroCodec(new File(manifest.path()))).isEqualTo("deflate");
   }
 
-  @TestTemplate
+  @Test
   public void testAvroManifestCompressionFromTableProperty() throws IOException {
     assumeThat(formatVersion)
         .as("V4 uses Parquet manifests by default; Avro codec checks do not apply")
@@ -264,14 +329,14 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(readAvroCodec(new File(manifest.path()))).isEqualTo("snappy");
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestsWithNullExecutorThrows() {
     assertThatThrownBy(() -> table.newAppend().writeManifestsWith(null, 4))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Executor service cannot be null");
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestsWithInvalidParallelismThrows() {
     ExecutorService executor = Executors.newFixedThreadPool(4);
     try {
@@ -286,7 +351,7 @@ public class TestSnapshotProducer extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void snapshotTimestampsAreMonotonicallyIncreasing() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot first = table.currentSnapshot();
@@ -300,7 +365,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(third.timestampMillis()).isGreaterThan(second.timestampMillis());
   }
 
-  @TestTemplate
+  @Test
   public void lamportClockFastForwardsDriftedClock() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long firstTs = table.currentSnapshot().timestampMillis();
@@ -314,7 +379,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().timestampMillis()).isGreaterThan(firstTs);
   }
 
-  @TestTemplate
+  @Test
   public void transactionCommitsProduceMonotonicTimestamps() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot base = table.currentSnapshot();
@@ -333,7 +398,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().snapshotId()).isEqualTo(second.snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void transactionRetryFastForwardsTimestampsPastConflictingSnapshot() {
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
 
@@ -371,7 +436,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(retriedSecond.timestampMillis()).isGreaterThan(retriedFirst.timestampMillis());
   }
 
-  @TestTemplate
+  @Test
   public void monotonicityIsScopedToTargetBranch() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long mainParentTs = table.currentSnapshot().timestampMillis();
@@ -409,7 +474,7 @@ public class TestSnapshotProducer extends TestBase {
         .isLessThan(branchTs);
   }
 
-  @TestTemplate
+  @Test
   public void commitDoesNotReadCommittedManifestList() {
     String tableName = "no-manifest-list-reread";
     TestTables.LocalFileIO spyFileIO = Mockito.spy(new TestTables.LocalFileIO());
@@ -430,7 +495,7 @@ public class TestSnapshotProducer extends TestBase {
     Mockito.verify(spyFileIO, Mockito.never()).newInputFile(committed.manifestListLocation());
   }
 
-  @TestTemplate
+  @Test
   public void fastForwardCherryPickReadsCommittedManifestList() {
     String tableName = "fast-forward-cherry-pick";
     TestTables.LocalFileIO spyFileIO = Mockito.spy(new TestTables.LocalFileIO());
@@ -463,7 +528,7 @@ public class TestSnapshotProducer extends TestBase {
         .allSatisfy(manifest -> assertThat(new File(manifest.path())).exists());
   }
 
-  @TestTemplate
+  @Test
   public void cleanupUsesManifestsOfCommittedAttempt() {
     String tableName = "committed-attempt-cleanup";
     AtomicBoolean throwAfterCommit = new AtomicBoolean(false);

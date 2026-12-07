@@ -26,10 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTableUpdatePartitionSpec extends TestBase {
 
   @BeforeEach
@@ -40,7 +38,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().specId()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitUpdatedSpec() {
     table.updateSpec().addField(bucket("id", 8)).commit();
 
@@ -83,7 +81,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1002);
   }
 
-  @TestTemplate
+  @Test
   public void testNoopCommit() {
     TableMetadata current = table.ops().current();
     int currentVersion = TestTables.metadataVersion("test");
@@ -105,7 +103,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(updatedVersion).isEqualTo(currentVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testRenameField() {
     table
         .updateSpec()
@@ -141,7 +139,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1002);
   }
 
-  @TestTemplate
+  @Test
   public void testRenameOnlyEvolution() {
     table.updateSpec().renameField("data_bucket", "data_partition").commit();
 
@@ -155,7 +153,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1000);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveAndAddField() {
     table.updateSpec().removeField("data_bucket").addField(bucket("id", 8)).commit();
 
@@ -179,7 +177,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1001);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveAndAddYearField() {
     table.updateSchema().addColumn("year_field", Types.DateType.get()).commit();
     table.updateSpec().addField(year("year_field")).commit();
@@ -217,7 +215,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1001);
   }
 
-  @TestTemplate
+  @Test
   public void testAddAndRemoveField() {
     table.updateSpec().addField(bucket("data", 6)).removeField("data_bucket").commit();
 
@@ -239,7 +237,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.spec().lastAssignedFieldId()).isEqualTo(1001);
   }
 
-  @TestTemplate
+  @Test
   public void testAddAfterLastFieldRemoved() {
     table.updateSpec().removeField("data_bucket").commit();
 
@@ -281,7 +279,7 @@ public class TestTableUpdatePartitionSpec extends TestBase {
     assertThat(table.ops().current().lastAssignedPartitionId()).isEqualTo(1001);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitUpdatedSpecWithoutSettingNewDefault() {
     PartitionSpec originalSpec = table.spec();
     table.updateSpec().addField("id").addNonDefaultSpec().commit();

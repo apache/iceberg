@@ -27,6 +27,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestAggregateBinding {
   private static final List<UnboundAggregate<Integer>> LIST =
@@ -38,16 +40,13 @@ public class TestAggregateBinding {
   private static final StructType STRUCT =
       StructType.of(Types.NestedField.required(10, "x", Types.IntegerType.get()));
 
-  @Test
-  public void testAggregateBinding() {
-    for (UnboundAggregate<Integer> unbound : LIST) {
-      Expression expr = unbound.bind(STRUCT, true);
-      BoundAggregate<Integer, ?> bound = assertAndUnwrapAggregate(expr);
-      assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(10);
-      assertThat(bound.op())
-          .as("Should not change the comparison operation")
-          .isEqualTo(unbound.op());
-    }
+  @ParameterizedTest
+  @FieldSource("LIST")
+  public void aggregateBinding(UnboundAggregate<Integer> unbound) {
+    Expression expr = unbound.bind(STRUCT, true);
+    BoundAggregate<Integer, ?> bound = assertAndUnwrapAggregate(expr);
+    assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(10);
+    assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(unbound.op());
   }
 
   @Test

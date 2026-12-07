@@ -39,9 +39,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotRef;
@@ -66,18 +63,21 @@ import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, branch = {1}")
+@MethodSource("parameters")
 public class TestSparkDataWrite {
   private static final Configuration CONF = new Configuration();
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
   private static SparkSession spark = null;
@@ -87,7 +87,6 @@ public class TestSparkDataWrite {
 
   @TempDir private Path temp;
 
-  @Parameters(name = "format = {0}, branch = {1}")
   public static Object[][] parameters() {
     return new Object[][] {
       new Object[] {FileFormat.PARQUET, null},
@@ -120,7 +119,7 @@ public class TestSparkDataWrite {
     currentSpark.stop();
   }
 
-  @TestTemplate
+  @Test
   public void testBasicWrite() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -172,7 +171,7 @@ public class TestSparkDataWrite {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testAppend() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -223,7 +222,7 @@ public class TestSparkDataWrite {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyOverwrite() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -268,7 +267,7 @@ public class TestSparkDataWrite {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwrite() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -320,7 +319,7 @@ public class TestSparkDataWrite {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedOverwrite() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -362,7 +361,7 @@ public class TestSparkDataWrite {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedCreateWithTargetFileSizeViaTableProperties() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -417,22 +416,22 @@ public class TestSparkDataWrite {
                     .isEqualTo(1000));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedCreateWithTargetFileSizeViaOption() {
     partitionedCreateWithTargetFileSizeViaOption(IcebergOptionsType.NONE);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedFanoutCreateWithTargetFileSizeViaOption() {
     partitionedCreateWithTargetFileSizeViaOption(IcebergOptionsType.TABLE);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedFanoutCreateWithTargetFileSizeViaOption2() {
     partitionedCreateWithTargetFileSizeViaOption(IcebergOptionsType.JOB);
   }
 
-  @TestTemplate
+  @Test
   public void testViewsReturnRecentResults() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -480,7 +479,7 @@ public class TestSparkDataWrite {
     assertThat(actual2).hasSameSizeAs(expected2).isEqualTo(expected2);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDataFilesInTableSortOrder() throws IOException {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -517,7 +516,7 @@ public class TestSparkDataWrite {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDataFilesUnsortedTable() throws IOException {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -544,7 +543,7 @@ public class TestSparkDataWrite {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDataFilesAfterSortOrderChange() throws IOException {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "test");
@@ -672,7 +671,7 @@ public class TestSparkDataWrite {
                     .isEqualTo(1000));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitUnknownException() {
     File parent = temp.resolve(format.toString()).toFile();
     File location = new File(parent, "commitunknown");

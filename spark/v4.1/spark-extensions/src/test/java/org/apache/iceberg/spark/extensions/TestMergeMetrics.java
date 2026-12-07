@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -29,8 +28,7 @@ import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.Encoders;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Tests for verifying that merge metrics from Spark's MergeSummary are persisted in Iceberg's
@@ -44,7 +42,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
  *   <li>Merge-on-read: Uses delete files, so unchanged rows aren't copied, numTargetRowsCopied = 0
  * </ul>
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -65,7 +62,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
    */
   protected abstract long expectedRowsCopied(long unchangedRowsInModifiedFiles);
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithMatchedUpdate() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -96,7 +93,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
     assertMergeMetric(summary, "spark.merge-into.num-target-rows-not-matched-by-source-deleted", 0);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithMatchedDelete() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -129,7 +126,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
     assertMergeMetric(summary, "spark.merge-into.num-target-rows-not-matched-by-source-deleted", 0);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithAllClauses() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -171,7 +168,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
     assertMergeMetric(summary, "spark.merge-into.num-target-rows-not-matched-by-source-deleted", 0);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithNotMatchedBySourceUpdate() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -205,7 +202,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
     assertMergeMetric(summary, "spark.merge-into.num-target-rows-not-matched-by-source-deleted", 0);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithNotMatchedBySourceDelete() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -239,7 +236,7 @@ public abstract class TestMergeMetrics extends SparkRowLevelOperationsTestBase {
     assertMergeMetric(summary, "spark.merge-into.num-target-rows-not-matched-by-source-deleted", 2);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMetricsWithMultipleUpdatesAndDeletes() {
     createAndInitTable(
         "id INT, dep STRING, salary INT",

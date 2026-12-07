@@ -41,15 +41,13 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTransaction extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testEmptyTransaction() {
     assertThat(version()).isEqualTo(0);
 
@@ -62,7 +60,7 @@ public class TestTransaction extends TestBase {
     assertThat(version()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testSingleOperationTransaction() {
     assertThat(version()).isEqualTo(0);
 
@@ -84,7 +82,7 @@ public class TestTransaction extends TestBase {
     assertThat(version()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleOperationTransaction() {
     assertThat(version()).isEqualTo(0);
 
@@ -133,7 +131,7 @@ public class TestTransaction extends TestBase {
     assertThat(table.history()).containsAll(initialHistory);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleOperationTransactionFromTable() {
     assertThat(version()).isEqualTo(0);
 
@@ -189,7 +187,7 @@ public class TestTransaction extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testDetectsUncommittedChange() {
     assertThat(version()).isEqualTo(0);
 
@@ -210,7 +208,7 @@ public class TestTransaction extends TestBase {
         .hasMessage("Cannot create new DeleteFiles: last operation has not committed");
   }
 
-  @TestTemplate
+  @Test
   public void testDetectsUncommittedChangeOnCommit() {
     assertThat(version()).isEqualTo(0);
 
@@ -231,7 +229,7 @@ public class TestTransaction extends TestBase {
         .hasMessage("Cannot commit transaction: last operation has not committed");
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionConflict() {
     // set retries to 0 to catch the failure
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
@@ -258,7 +256,7 @@ public class TestTransaction extends TestBase {
         .hasMessage("Injected failure");
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionFailureBulkDeletionCleanup() throws IOException {
     TestTables.TestBulkLocalFileIO spyFileIO = Mockito.spy(new TestTables.TestBulkLocalFileIO());
     Mockito.doNothing().when(spyFileIO).deleteFiles(any());
@@ -295,7 +293,7 @@ public class TestTransaction extends TestBase {
     Mockito.verify(spyFileIO).deleteFiles(Set.of(appendManifest.path(), txnManifestList));
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetry() {
     // use only one retry
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
@@ -328,7 +326,7 @@ public class TestTransaction extends TestBase {
         .isEqualTo(appendManifests);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryCleansUpWhenCatalogReturnsStaleMetadata() throws IOException {
     File location = java.nio.file.Files.createTempDirectory(temp, "junit").toFile();
     String tableName = "txnStaleMetadataCleanupTest";
@@ -390,7 +388,7 @@ public class TestTransaction extends TestBase {
             TestTables.load(location, tableName).currentSnapshot().manifestListLocation());
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryMergeAppend() {
     // use only one retry
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
@@ -432,7 +430,7 @@ public class TestTransaction extends TestBase {
         .isEqualTo(expectedManifests);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleUpdateTransactionRetryMergeCleanup() {
     // use only one retry and aggressively merge manifests
     table
@@ -483,7 +481,7 @@ public class TestTransaction extends TestBase {
     assertThat(new File(appendManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetrySchemaUpdate() {
     // use only one retry
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
@@ -507,7 +505,7 @@ public class TestTransaction extends TestBase {
         .hasMessage("Table metadata refresh is required");
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryMergeCleanup() {
     // use only one retry and aggressively merge manifests
     table
@@ -555,7 +553,7 @@ public class TestTransaction extends TestBase {
     assertThat(new File(appendManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryAndAppendManifestsWithoutSnapshotIdInheritance()
       throws Exception {
     // this test assumes append manifests are rewritten, which only happens in V1 tables
@@ -630,7 +628,7 @@ public class TestTransaction extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryAndAppendManifestsWithSnapshotIdInheritance() throws Exception {
     // use only one retry and aggressively merge manifests
     table
@@ -682,7 +680,7 @@ public class TestTransaction extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void transactionCleanupReadsNoManifestLists() throws IOException {
     File location = java.nio.file.Files.createTempDirectory(temp, "junit").toFile();
     String tableName = "txnCleanupNoManifestListsTest";
@@ -748,7 +746,7 @@ public class TestTransaction extends TestBase {
     assertThat(new File(firstManifestList)).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRetryKeepsManifestReusedByRetry() throws IOException {
     // use only one retry, merge any two manifests, and keep appended manifests as they are
     table
@@ -792,7 +790,7 @@ public class TestTransaction extends TestBase {
     assertThat(new File(mergedManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionNoCustomDeleteFunc() {
     assertThatThrownBy(
             () ->
@@ -806,7 +804,7 @@ public class TestTransaction extends TestBase {
         .hasMessage("Cannot set delete callback more than once");
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionFastAppends() {
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "0").commit();
 
@@ -822,7 +820,7 @@ public class TestTransaction extends TestBase {
     assertThat(manifests).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRewriteManifestsAppendedDirectly() throws IOException {
     Table table = load();
 
@@ -878,7 +876,7 @@ public class TestTransaction extends TestBase {
     assertThat(new File(newManifest.path())).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testSimpleTransactionNotDeletingMetadataOnUnknownSate() {
     Table table = TestTables.tableWithCommitSucceedButStateUnknown(tableDir, "test");
 
@@ -897,7 +895,7 @@ public class TestTransaction extends TestBase {
     assertThat(countAllMetadataFiles(tableDir)).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionRecommit() {
     // update table settings to merge when there are 3 manifests
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "3").commit();
@@ -933,7 +931,7 @@ public class TestTransaction extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitProperties() {
     table
         .updateProperties()
@@ -951,7 +949,7 @@ public class TestTransaction extends TestBase {
             TableProperties.COMMIT_TOTAL_RETRY_TIME_MS, Integer.toString(60 * 60 * 1000));
   }
 
-  @TestTemplate
+  @Test
   public void testRowDeltaWithConcurrentManifestRewrite() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
     String branch = SnapshotRef.MAIN_BRANCH;
@@ -1015,7 +1013,7 @@ public class TestTransaction extends TestBase {
         statuses(Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteWithConcurrentManifestRewrite() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     String branch = SnapshotRef.MAIN_BRANCH;
@@ -1077,7 +1075,7 @@ public class TestTransaction extends TestBase {
         statuses(Status.EXISTING, Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testExtendBaseTransaction() {
     assertThat(version()).isEqualTo(0);
     TableMetadata base = readMetadata();
@@ -1119,7 +1117,7 @@ public class TestTransaction extends TestBase {
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void commitTransactionRetryKeepsMergedManifest() throws IOException {
     File location = java.nio.file.Files.createTempDirectory(temp, "junit").toFile();
     String tableName = "txnRetryMergedManifest";
@@ -1159,7 +1157,7 @@ public class TestTransaction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void transactionCleanupReadsManifestListOfExternalSnapshot() throws IOException {
     File location = java.nio.file.Files.createTempDirectory(temp, "junit").toFile();
     String tableName = "txnCleanupExternalSnapshot";
