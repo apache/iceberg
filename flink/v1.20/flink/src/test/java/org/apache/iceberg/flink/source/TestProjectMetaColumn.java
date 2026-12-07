@@ -30,9 +30,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
@@ -49,19 +46,21 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat={0}")
+@MethodSource("parameters")
 public class TestProjectMetaColumn {
 
   @TempDir protected Path temporaryFolder;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameters(name = "fileFormat={0}")
   public static Iterable<Object[]> parameters() {
     return Lists.newArrayList(
         new Object[] {FileFormat.PARQUET},
@@ -101,17 +100,17 @@ public class TestProjectMetaColumn {
     TestHelpers.assertRows(rows, results, SimpleDataUtil.ROW_TYPE);
   }
 
-  @TestTemplate
+  @Test
   public void testV1SkipToRemoveMetaColumn() throws IOException {
     testSkipToRemoveMetaColumn(1);
   }
 
-  @TestTemplate
+  @Test
   public void testV2SkipToRemoveMetaColumn() throws IOException {
     testSkipToRemoveMetaColumn(2);
   }
 
-  @TestTemplate
+  @Test
   public void testV2RemoveMetaColumn() throws Exception {
     // Create the v2 table.
     String location = Files.createTempDirectory(temporaryFolder, "junit").toFile().toString();

@@ -61,16 +61,16 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.ContentFileUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestRowDelta extends TestBase {
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
     return TestHelpers.V2_AND_V3.stream()
         .flatMap(
@@ -80,7 +80,7 @@ public class TestRowDelta extends TestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void addOnlyDeleteFilesProducesDeleteOperation() {
     SnapshotUpdate<?> rowDelta =
         table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileBDeletes());
@@ -96,7 +96,7 @@ public class TestRowDelta extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void addOnlyDataFilesProducesAppendOperation() {
     SnapshotUpdate<?> rowDelta = table.newRowDelta().addRows(FILE_A).addRows(FILE_B);
 
@@ -119,7 +119,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testAddRemoveRows() {
     SnapshotUpdate<?> rowDelta =
         table.newRowDelta().addRows(FILE_A).addDeletes(fileADeletes()).addDeletes(fileBDeletes());
@@ -155,7 +155,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testAddRowsRemoveDataFile() {
     Snapshot firstSnap = commit(table, table.newRowDelta().addRows(FILE_A), branch);
     assertThat(firstSnap.summary())
@@ -187,7 +187,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistDefaults() {
     SnapshotUpdate<?> rowDelta1 = table.newAppend().appendFile(FILE_A).appendFile(FILE_B);
 
@@ -247,7 +247,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistOverwrite() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -279,7 +279,7 @@ public class TestRowDelta extends TestBase {
     assertThat(latestSnapshot(table, branch).deleteManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistReplacePartitions() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -311,7 +311,7 @@ public class TestRowDelta extends TestBase {
     assertThat(latestSnapshot(table, branch).deleteManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistFromSnapshot() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -368,7 +368,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testFileDeleteAndRowDelete() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
     long initialCommit = latestSnapshot(table, branch).snapshotId();
@@ -417,7 +417,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateFileDeleteAndRowDelete() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
     long initialCommit = latestSnapshot(table, branch).snapshotId();
@@ -449,7 +449,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("found new delete for replaced data file: " + FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testValidateFileDeleteAndRowDeleteSameFile() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
     long initialCommit = latestSnapshot(table, branch).snapshotId();
@@ -473,7 +473,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining(FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void testValidateRemoveRows() {
     commit(table, table.newAppend().appendFile(FILE_B), branch);
     long initialCommit = latestSnapshot(table, branch).snapshotId();
@@ -509,7 +509,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistRewrite() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -544,7 +544,7 @@ public class TestRowDelta extends TestBase {
     assertThat(latestSnapshot(table, branch).deleteManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistValidateDeletes() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -577,7 +577,7 @@ public class TestRowDelta extends TestBase {
     assertThat(latestSnapshot(table, branch).deleteManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testValidateNoConflicts() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -611,7 +611,7 @@ public class TestRowDelta extends TestBase {
     assertThat(latestSnapshot(table, branch).deleteManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testValidateNoConflictsFromSnapshot() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -669,7 +669,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteWithRemoveRows() {
     commit(
         table,
@@ -713,7 +713,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitionsWithRemoveRows() {
     commit(
         table,
@@ -761,7 +761,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteByExpressionWithRemoveRows() {
     commit(
         table,
@@ -799,7 +799,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteDataFileWithRemoveRows() {
     commit(
         table,
@@ -863,7 +863,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testFastAppendDoesNotRemoveStaleDeleteFiles() {
     commit(table, table.newRowDelta().addRows(FILE_A).addDeletes(fileADeletes()), branch);
 
@@ -934,7 +934,7 @@ public class TestRowDelta extends TestBase {
         statuses(formatVersion >= 3 ? Status.DELETED : Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesExistWithConflictDetectionFilter() {
     // change the spec to be partitioned by data
     table
@@ -999,7 +999,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateDataFilesDoNotExistWithConflictDetectionFilter() {
     // change the spec to be partitioned by data
     table
@@ -1044,7 +1044,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Cannot commit, missing data files");
   }
 
-  @TestTemplate
+  @Test
   public void testAddDeleteFilesMultipleSpecs() {
     // enable partition summaries
     table.updateProperties().set(TableProperties.WRITE_PARTITION_SUMMARY_LIMIT, "10").commit();
@@ -1162,7 +1162,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestMergingMultipleSpecs() {
     // make sure we enable manifest merging
     table
@@ -1245,7 +1245,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testAbortMultipleSpecs() {
     // append a partitioned data file
     DataFile firstSnapshotDataFile = newDataFile("data_bucket=0");
@@ -1290,7 +1290,7 @@ public class TestRowDelta extends TestBase {
     assertThat(deletedFiles).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingRowDelta() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -1324,7 +1324,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Found new conflicting delete files");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentSuccessiveDVsReportedAsConflictNotCorruption() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -1368,7 +1368,7 @@ public class TestRowDelta extends TestBase {
                 + "]");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingRowDeltaWithoutAppendValidation() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
@@ -1399,7 +1399,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Found new conflicting delete files");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingRowDelta() {
     // change the spec to be partitioned by data
     table
@@ -1463,7 +1463,7 @@ public class TestRowDelta extends TestBase {
     validateBranchDeleteFiles(table, branch, deleteFile1, deleteFile2);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingRowDeltaAndRewriteFilesWithSequenceNumber() {
     // change the spec to be partitioned by data
     table
@@ -1513,7 +1513,7 @@ public class TestRowDelta extends TestBase {
     validateBranchFiles(table, branch, dataFile2);
   }
 
-  @TestTemplate
+  @Test
   public void testRowDeltaAndRewriteFilesMergeManifestsWithSequenceNumber() {
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
     // change the spec to be partitioned by data
@@ -1576,7 +1576,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingRowDeltaAndRewriteFilesWithSequenceNumber() {
     // change the spec to be partitioned by data
     table
@@ -1623,7 +1623,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Cannot commit, found new position delete for replaced data file");
   }
 
-  @TestTemplate
+  @Test
   public void testRowDeltaCaseSensitivity() {
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_A2), branch);
 
@@ -1682,7 +1682,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Found new conflicting delete files");
   }
 
-  @TestTemplate
+  @Test
   public void testRewrittenDeleteFiles() {
     DataFile dataFile = newDataFile("data_bucket=0");
     DeleteFile deleteFile = newDeletes(dataFile);
@@ -1736,7 +1736,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testRewrittenDeleteFilesReadFromManifest() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
     DataFile dataFile = newDataFile("data_bucket=0");
@@ -1789,7 +1789,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentDeletesRewriteSameRemoveRows() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -1854,7 +1854,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentManifestRewriteWithRemoveRowsRemoval() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
     // Manifest rewrite isn't supported on branches currently
@@ -1918,7 +1918,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.DELETED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentMergeRewriteSameRemoveRows() {
     DataFile dataFile = newDataFile("data_bucket=0");
     DeleteFile deleteFile = newDeletes(dataFile);
@@ -1956,7 +1956,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageStartingWith("Found new conflicting delete files that can apply");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentDVsForSameDataFile() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -1982,7 +1982,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("Found concurrently added DV for %s", dataFile.location());
   }
 
-  @TestTemplate
+  @Test
   public void testDvsForAddedDataFilesSkipValidation() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -1999,7 +1999,7 @@ public class TestRowDelta extends TestBase {
         .containsEntry(SnapshotSummary.ADDED_DVS_PROP, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsAreMerged() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2028,7 +2028,7 @@ public class TestRowDelta extends TestBase {
     assertDVHasDeletedPositions(mergedDV, LongStream.range(0, 8).boxed()::iterator);
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsAreMergedWithEncryption() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2057,7 +2057,7 @@ public class TestRowDelta extends TestBase {
     assertDVHasDeletedPositions(encryptedTable, mergedDV, LongStream.range(0, 4).boxed()::iterator);
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsMergedMultipleSpecs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2142,7 +2142,7 @@ public class TestRowDelta extends TestBase {
     assertDVHasDeletedPositions(committedDVForDataFile3, LongStream.range(0, 4).boxed()::iterator);
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsAreMergedForMultipleReferenceFiles() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2198,7 +2198,7 @@ public class TestRowDelta extends TestBase {
     assertDVHasDeletedPositions(committedDVForDataFile2, LongStream.range(0, 4).boxed()::iterator);
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsAndValidDV() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2252,7 +2252,7 @@ public class TestRowDelta extends TestBase {
     assertDVHasDeletedPositions(committedDVForDataFile2, LongStream.range(0, 3).boxed()::iterator);
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateDVsAreMergedAndEqDelete() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2301,7 +2301,7 @@ public class TestRowDelta extends TestBase {
     assertThat(committedEqDelete.content()).isEqualTo(FileContent.EQUALITY_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentDVsInDifferentPartitionsWithFilter() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2347,7 +2347,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentDVsInSamePartitionWithFilter() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2376,7 +2376,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("Found concurrently added DV for %s", dataFile.location());
   }
 
-  @TestTemplate
+  @Test
   public void testDVValidationPartitionPruningManifestCount() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2462,7 +2462,7 @@ public class TestRowDelta extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestMergingAfterUpgradeToV3() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -2518,7 +2518,26 @@ public class TestRowDelta extends TestBase {
     assertThat(taskDV.contentSizeInBytes()).isEqualTo(dv.contentSizeInBytes());
   }
 
-  @TestTemplate
+  @Test
+  public void testCopiedEqualityDeletes() {
+    commit(table, table.newRowDelta().addRows(FILE_A), branch);
+
+    DeleteFile copy =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .copy(FILE_A2_DELETES)
+            .withPath("/path/to/data-a2-deletes-copy.parquet")
+            .build();
+    assertThat(copy.equalityFieldIds()).isEqualTo(FILE_A2_DELETES.equalityFieldIds());
+
+    commit(table, table.newRowDelta().addDeletes(copy), branch);
+
+    FileScanTask task = Iterables.getOnlyElement(planFiles()).asFileScanTask();
+    DeleteFile taskDelete = Iterables.getOnlyElement(task.deletes());
+    assertThat(taskDelete.location()).isEqualTo(copy.location());
+    assertThat(taskDelete.equalityFieldIds()).isEqualTo(FILE_A2_DELETES.equalityFieldIds());
+  }
+
+  @Test
   public void testV2StagedPositionDeleteCannotCommitToV3() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -2539,7 +2558,7 @@ public class TestRowDelta extends TestBase {
     assertThat(table.snapshot(branch)).isEqualTo(initial);
   }
 
-  @TestTemplate
+  @Test
   public void testInabilityToAddPositionDeleteFilesInTablesWithDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile deleteFile = newDeleteFile(table.spec().specId(), "data_bucket=0");
@@ -2548,7 +2567,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("Must use DVs for position deletes in V%s", formatVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testInabilityToAddDVToV2Tables() {
     assumeThat(formatVersion).isEqualTo(2);
     DataFile dataFile = newDataFile("data_bucket=0");
@@ -2566,7 +2585,7 @@ public class TestRowDelta extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCannotMergeDVsMismatchedSequenceNumbers() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2598,7 +2617,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("Cannot merge DVs, mismatched sequence numbers");
   }
 
-  @TestTemplate
+  @Test
   public void testCannotMergeDVsMismatchedPartitionSpecs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -2631,7 +2650,7 @@ public class TestRowDelta extends TestBase {
         .hasMessageContaining("Cannot merge DVs, mismatched partition specs");
   }
 
-  @TestTemplate
+  @Test
   public void testCannotMergeDVsMismatchedPartitionTuples() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 

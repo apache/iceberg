@@ -35,6 +35,7 @@ import static org.apache.iceberg.expressions.Expressions.or;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.function.Function;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
@@ -47,8 +48,25 @@ import org.apache.iceberg.expressions.ResidualEvaluator;
 import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestResiduals {
+  private static final List<Expression> UNPARTITIONED_EXPRESSIONS =
+      List.of(
+          Expressions.alwaysTrue(),
+          Expressions.alwaysFalse(),
+          Expressions.lessThan("a", 5),
+          Expressions.greaterThanOrEqual("b", 16),
+          Expressions.notNull("c"),
+          Expressions.isNull("d"),
+          Expressions.in("e", 1, 2, 3),
+          Expressions.notIn("f", 1, 2, 3),
+          Expressions.notNaN("g"),
+          Expressions.isNaN("h"),
+          Expressions.startsWith("data", "abcd"),
+          Expressions.notStartsWith("data", "abcd"));
+
   @Test
   public void testIdentityTransformResiduals() {
     Schema schema =
@@ -149,31 +167,14 @@ public class TestResiduals {
         .hasMessageContaining("Cannot find field 'DATEINT' in struct");
   }
 
-  @Test
-  public void testUnpartitionedResiduals() {
-    Expression[] expressions =
-        new Expression[] {
-          Expressions.alwaysTrue(),
-          Expressions.alwaysFalse(),
-          Expressions.lessThan("a", 5),
-          Expressions.greaterThanOrEqual("b", 16),
-          Expressions.notNull("c"),
-          Expressions.isNull("d"),
-          Expressions.in("e", 1, 2, 3),
-          Expressions.notIn("f", 1, 2, 3),
-          Expressions.notNaN("g"),
-          Expressions.isNaN("h"),
-          Expressions.startsWith("data", "abcd"),
-          Expressions.notStartsWith("data", "abcd")
-        };
-
-    for (Expression expr : expressions) {
-      ResidualEvaluator residualEvaluator =
-          ResidualEvaluator.of(PartitionSpec.unpartitioned(), expr, true);
-      assertThat(residualEvaluator.residualFor(Row.of()))
-          .as("Should return expression")
-          .isEqualTo(expr);
-    }
+  @ParameterizedTest
+  @FieldSource("UNPARTITIONED_EXPRESSIONS")
+  public void unpartitionedResiduals(Expression expr) {
+    ResidualEvaluator residualEvaluator =
+        ResidualEvaluator.of(PartitionSpec.unpartitioned(), expr, true);
+    assertThat(residualEvaluator.residualFor(Row.of()))
+        .as("Should return expression")
+        .isEqualTo(expr);
   }
 
   @Test

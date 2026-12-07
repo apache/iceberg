@@ -26,40 +26,39 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.flink.source.SplitHelpers;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitState;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitStatus;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "version={0}")
+@MethodSource("parameters")
 public class TestIcebergEnumeratorStateSerializer {
   @TempDir protected Path temporaryFolder;
 
   private final IcebergEnumeratorStateSerializer serializer =
       new IcebergEnumeratorStateSerializer(true);
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected int version;
 
-  @Parameters(name = "version={0}")
   public static Object[][] parameters() {
     return new Object[][] {new Object[] {1}, new Object[] {2}};
   }
 
-  @TestTemplate
+  @Test
   public void testEmptySnapshotIdAndPendingSplits() throws Exception {
     IcebergEnumeratorState enumeratorState = new IcebergEnumeratorState(Collections.emptyList());
     testSerializer(enumeratorState);
   }
 
-  @TestTemplate
+  @Test
   public void testSomeSnapshotIdAndEmptyPendingSplits() throws Exception {
     IcebergEnumeratorPosition position =
         IcebergEnumeratorPosition.of(1L, System.currentTimeMillis());
@@ -69,7 +68,7 @@ public class TestIcebergEnumeratorStateSerializer {
     testSerializer(enumeratorState);
   }
 
-  @TestTemplate
+  @Test
   public void testSomeSnapshotIdAndPendingSplits() throws Exception {
     IcebergEnumeratorPosition position =
         IcebergEnumeratorPosition.of(2L, System.currentTimeMillis());
@@ -87,7 +86,7 @@ public class TestIcebergEnumeratorStateSerializer {
     testSerializer(enumeratorState);
   }
 
-  @TestTemplate
+  @Test
   public void testEnumerationSplitCountHistory() throws Exception {
     if (version == 2) {
       IcebergEnumeratorPosition position =

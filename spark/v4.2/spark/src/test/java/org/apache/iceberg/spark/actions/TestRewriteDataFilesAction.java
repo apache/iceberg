@@ -67,9 +67,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
 import org.apache.iceberg.MetadataTableType;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
@@ -143,13 +140,16 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentMatcher;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestRewriteDataFilesAction extends TestBase {
 
   @TempDir private File tableDir;
@@ -186,7 +186,6 @@ public class TestRewriteDataFilesAction extends TestBase {
 
   @Parameter private int formatVersion;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> parameters() {
     return org.apache.iceberg.TestHelpers.V2_AND_V3;
   }
@@ -213,7 +212,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .option(SizeBasedFileRewritePlanner.MIN_INPUT_FILES, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTable() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     Map<String, String> options =
@@ -227,7 +226,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(table.currentSnapshot()).as("Table must stay empty").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackUnpartitionedTable() {
     Table table = createTable(4);
     shouldHaveFiles(table, 4);
@@ -247,7 +246,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackPartitionedTable() {
     Table table = createTablePartitioned(4, 2);
     shouldHaveFiles(table, 8);
@@ -267,7 +266,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithFilter() {
     Table table = createTablePartitioned(4, 2);
     shouldHaveFiles(table, 8);
@@ -292,7 +291,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithFilterOnBucketExpression() {
     Table table = createTablePartitioned(4, 2);
 
@@ -318,7 +317,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackAfterPartitionChange() {
     Table table = createTable();
 
@@ -355,7 +354,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveFiles(table, 20);
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilesRewrittenWithMaxDeleteRatio() throws Exception {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     Table table = createTable();
@@ -404,7 +403,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(newDeleteFiles).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilesRewrittenWithHighDeleteRatio() throws Exception {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     Table table = createTable();
@@ -453,7 +452,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(newDeleteFiles).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilesNotRewrittenWithLowDeleteRatio() throws Exception {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     Table table = createTable();
@@ -502,7 +501,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(newDeleteFiles).hasSameSizeAs(deleteFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithV2PositionDeletes() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
     Table table = createTablePartitioned(4, 2);
@@ -544,7 +543,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(actualRecords).as("7 rows are removed").hasSize(total - 7);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     Table table = createTablePartitioned(4, 2);
@@ -609,7 +608,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(actualRecordsWithLineage).as("7 rows are removed").hasSize(total - 7);
   }
 
-  @TestTemplate
+  @Test
   public void removeDanglingDVsFromDeleteManifest() throws Exception {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     Table table = createTable();
@@ -676,7 +675,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveDangledEqualityDeletesPartitionEvolution() {
     Table table =
         TABLES.create(
@@ -744,7 +743,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveFiles(table, 5);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveDangledPositionDeletesPartitionEvolution() throws IOException {
     Table table =
         TABLES.create(
@@ -800,7 +799,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, currentData());
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithDeleteAllData() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     Table table = createTablePartitioned(1, 1, 1);
@@ -850,7 +849,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isEqualTo(formatVersion >= 3 ? 0 : 1);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithStartingSequenceNumber() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     Table table = createTablePartitioned(4, 2);
@@ -885,7 +884,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackWithStartingSequenceNumberV1Compatibility() {
     Map<String, String> properties = ImmutableMap.of(TableProperties.FORMAT_VERSION, "1");
     Table table = createTablePartitioned(4, 2, SCALE, properties);
@@ -919,7 +918,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeTableHasResiduals() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).build();
     Map<String, String> options =
@@ -965,7 +964,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackSplitLargeFile() {
     Table table = createTable(1, LARGE_SCALE);
     shouldHaveFiles(table, 1);
@@ -992,7 +991,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackCombineMixedFiles() {
     Table table = createTable(1, LARGE_SCALE); // 400000
     shouldHaveFiles(table, 1);
@@ -1034,7 +1033,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackCombineMediumFiles() {
     Table table = createTable(4, LARGE_SCALE);
     shouldHaveFiles(table, 4);
@@ -1068,7 +1067,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testPartialProgressEnabled() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1097,7 +1096,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("We shouldn't have changed the data", originalData, postRewriteData);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleGroups() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1123,7 +1122,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testPartialProgressMaxCommits() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1150,7 +1149,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testSingleCommitWithRewriteFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1182,7 +1181,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testSingleCommitWithCommitFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1214,7 +1213,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitFailsWithUncleanableFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1246,7 +1245,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testParallelSingleCommitWithRewriteFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1279,7 +1278,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testPartialProgressWithRewriteFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1319,7 +1318,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testParallelPartialProgressWithRewriteFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1360,7 +1359,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testParallelPartialProgressWithCommitFailure() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1403,7 +1402,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testParallelPartialProgressWithMaxFailedCommits() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1443,7 +1442,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testParallelPartialProgressWithMaxCommitsLargerThanTotalGroupCount() {
     Table table = createTable(20);
     int fileSize = averageFileSize(table);
@@ -1473,7 +1472,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidOptions() {
     Table table = createTable(20);
 
@@ -1517,7 +1516,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageContaining("requires enabling Iceberg Spark session extensions");
   }
 
-  @TestTemplate
+  @Test
   public void testMaxFileGroupInputFilesOption() {
     Table table = createTable(4);
     shouldHaveFiles(table, 4);
@@ -1537,7 +1536,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", originalData, currentData());
   }
 
-  @TestTemplate
+  @Test
   public void testSortMultipleGroups() {
     Table table = createTable(20);
     shouldHaveFiles(table, 20);
@@ -1567,7 +1566,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testSimpleSort() throws IOException {
     Table table = createTable(20);
     shouldHaveFiles(table, 20);
@@ -1599,7 +1598,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesSortOrderShouldMatchTableSortOrder(table);
   }
 
-  @TestTemplate
+  @Test
   public void testSortAfterPartitionChange() throws IOException {
     Table table = createTable(20);
     shouldHaveFiles(table, 20);
@@ -1634,7 +1633,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesSortOrderShouldMatchTableSortOrder(table);
   }
 
-  @TestTemplate
+  @Test
   public void testSortCustomSortOrder() throws IOException {
     Table table = createTable(20);
     shouldHaveLastCommitUnsorted(table, "c2");
@@ -1664,7 +1663,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesShouldHaveSortOrderIdMatching(table, SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSortCustomSortOrderRequiresRepartition() throws IOException {
     int partitions = 4;
     Table table = createTable();
@@ -1704,7 +1703,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesShouldHaveSortOrderIdMatching(table, SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSortPastTableSortOrderGetsAppliedToFiles() throws IOException {
     Table table = createTable(1);
 
@@ -1733,7 +1732,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesShouldHaveSortOrderIdMatching(table, c3SortOrder);
   }
 
-  @TestTemplate
+  @Test
   void zOrderWhenTableDeclaredSortOrderAtCreation() throws IOException {
     Table table =
         TABLES.create(
@@ -1764,7 +1763,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testAutoSortShuffleOutput() throws IOException {
     Table table = createTable(20, LARGE_SCALE);
     shouldHaveLastCommitUnsorted(table, "c2");
@@ -1803,7 +1802,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     dataFilesShouldHaveSortOrderIdMatching(table, SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testCommitStateUnknownException() {
     Table table = createTable(20);
     shouldHaveFiles(table, 20);
@@ -1835,7 +1834,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveSnapshots(table, 2); // Commit actually Succeeded
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderWithZColumnCollision() {
     Schema schema =
         new Schema(
@@ -1855,7 +1854,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageContaining("Cannot zorder because the table has a column named 'ICEZVALUE'");
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderSort() {
     int originalFiles = 20;
     Table table = createTable(originalFiles, LARGE_SCALE);
@@ -1913,7 +1912,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isGreaterThan(filesScannedC2C3);
   }
 
-  @TestTemplate
+  @Test
   public void hilbertWithHColumnCollision() {
     Schema schema =
         new Schema(
@@ -1933,7 +1932,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageContaining("Cannot HILBERT because the table has a column named 'ICEHVALUE'");
   }
 
-  @TestTemplate
+  @Test
   public void hilbertSort() {
     int originalFiles = 20;
     Table table = createTable(originalFiles);
@@ -1991,7 +1990,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isGreaterThan(filesScannedC2C3);
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderAllTypesSort() {
     spark.conf().set("spark.sql.ansi.enabled", "false");
     Table table = createTypeTestTable();
@@ -2050,7 +2049,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldHaveACleanCache(table);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidAPIUsage() {
     Table table = createTable(1);
 
@@ -2069,7 +2068,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageStartingWith("Cannot set rewrite mode, it has already been set to ");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotProperty() {
     Table table = createTable(4);
     Result ignored = basicRewrite(table).snapshotProperty("key", "value").execute();
@@ -2086,7 +2085,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(table.currentSnapshot().summary()).containsKeys(commitMetricsKeys);
   }
 
-  @TestTemplate
+  @Test
   void snapshotPropertyFromSessionConf() {
     Table table = createTable(4);
     withSQLConf(
@@ -2097,7 +2096,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void explicitSnapshotPropertyOverridesSessionConf() {
     Table table = createTable(4);
     withSQLConf(
@@ -2108,7 +2107,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void snapshotPropertyAppliedToRemoveDanglingDeletesCommit() {
     Table table =
         TABLES.create(
@@ -2132,7 +2131,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .containsEntry("key", "value");
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackRewriterWithSpecificUnparitionedOutputSpec() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
@@ -2154,7 +2153,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackRewriterWithSpecificOutputSpec() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
@@ -2177,7 +2176,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
   }
 
-  @TestTemplate
+  @Test
   public void testBinpackRewriteWithInvalidOutputSpecId() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
@@ -2193,7 +2192,7 @@ public class TestRewriteDataFilesAction extends TestBase {
             "Cannot use output spec id 1234 because the table does not contain a reference to this spec-id.");
   }
 
-  @TestTemplate
+  @Test
   public void testSortRewriterWithSpecificOutputSpecId() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
@@ -2216,7 +2215,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderRewriteWithSpecificOutputSpecId() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
@@ -2239,7 +2238,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedRewriteDataFilesPreservesLineage() throws NoSuchTableException {
     assumeThat(formatVersion).isGreaterThan(2);
 
@@ -2275,7 +2274,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecordsWithLineage, actualRecordsWithLineage);
   }
 
-  @TestTemplate
+  @Test
   public void testUpgradePreservesDataSequence() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -2318,7 +2317,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         currentDataWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesPreservesLineage() throws NoSuchTableException {
     assumeThat(formatVersion).isGreaterThan(2);
 
@@ -2349,7 +2348,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("Rows must match", expectedRecords, actualRecordsWithLineage);
   }
 
-  @TestTemplate
+  @Test
   void cacheDeleteFilesOnExecutorsDisabledByDefault() {
     Table table = createTablePartitioned(1, 1);
     RewriteDataFilesSparkAction action = SparkActions.get(spark).rewriteDataFiles(table);
@@ -2359,7 +2358,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(readConf.cacheDeleteFilesOnExecutors()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   void cacheDeleteFilesOnExecutorsEnabledByOption() {
     Table table = createTablePartitioned(1, 1);
     RewriteDataFilesSparkAction action =
@@ -2372,7 +2371,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(readConf.cacheDeleteFilesOnExecutors()).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderUDFWithDateType() {
     SparkZOrderUDF zorderUDF = new SparkZOrderUDF(1, 16, 1024);
     Dataset<Row> result =
@@ -2389,7 +2388,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(zorderBytes).isNotNull().isNotEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderUDFWithTimestampNTZType() {
     SparkZOrderUDF zorderUDF = new SparkZOrderUDF(1, 16, 1024);
     Dataset<Row> result =
@@ -2406,7 +2405,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(zorderBytes).isNotNull().isNotEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void zOrderUDFEncodesNullValuesAsZeroBytes() {
     Object[][] nullsByType = {
       {"CAST(NULL AS BOOLEAN)", DataTypes.BooleanType},
@@ -2444,7 +2443,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void zOrderSortWithNullBooleanValues() {
     Schema schema =
         new Schema(
@@ -2485,7 +2484,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void zOrderSortWithMismatchedColumnCase() {
     withSQLConf(
         ImmutableMap.of(SQLConf.CASE_SENSITIVE().key(), "false"),
@@ -2505,7 +2504,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   void hilbertAcceptsColumnNamesInAnyCase() {
     assumeThat(formatVersion).isEqualTo(2);
     Table table = createTable(4);
@@ -2521,7 +2520,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertThat(result.rewrittenDataFilesCount()).isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   void hilbertWithQuantizationNeedsFewerFilesForNarrowColumn() {
     assumeThat(formatVersion).isEqualTo(2);
     Table raw = createNarrowAndWideTable("raw", ImmutableMap.of());
@@ -2540,7 +2539,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isLessThan(percentFilesRequired(raw, "a", NARROW_POINT));
   }
 
-  @TestTemplate
+  @Test
   void zOrderWithQuantizationNeedsFewerFilesForNarrowColumn() {
     assumeThat(formatVersion).isEqualTo(2);
     Table raw = createNarrowAndWideTable("raw", ImmutableMap.of());
@@ -2559,7 +2558,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isLessThan(percentFilesRequired(raw, "a", NARROW_POINT));
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteClustersDateColumn() {
     assumeThat(formatVersion).isEqualTo(2);
     int firstDay = DateTimeUtil.daysFromDate(LocalDate.of(2025, 1, 1));
@@ -2573,7 +2572,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         firstDay + NARROW_POINT);
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteClustersTimestampColumn() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -2586,7 +2585,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         NARROW_POINT_MICROS);
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteClustersTimestampNtzColumn() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -2599,7 +2598,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         NARROW_POINT_MICROS);
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteUsesEachPartitionsOwnRange() {
     assumeThat(formatVersion).isEqualTo(2);
     int secondPartitionMin = 1000;
@@ -2634,7 +2633,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .isLessThan(0.5);
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteKeepsRowsWithNulls() {
     assumeThat(formatVersion).isEqualTo(2);
     Dataset<Row> rows =
@@ -2662,7 +2661,7 @@ public class TestRewriteDataFilesAction extends TestBase {
     assertEquals("We shouldn't have changed the data", originalData, currentData(table));
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteFailsWhenColumnHasNoBounds() {
     assumeThat(formatVersion).isEqualTo(2);
     Table table =
@@ -2680,7 +2679,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageContaining("write.metadata.metrics");
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteRejectsStringColumn() {
     Table table = createTable(4);
 
@@ -2694,7 +2693,7 @@ public class TestRewriteDataFilesAction extends TestBase {
         .hasMessageContaining("Cannot quantize column c2 of type string");
   }
 
-  @TestTemplate
+  @Test
   void quantizedRewriteRejectsInvalidBits() {
     Table table = createTable(4);
 
@@ -2773,9 +2772,7 @@ public class TestRewriteDataFilesAction extends TestBase {
 
   protected void shouldHaveMultipleFiles(Table table) {
     int numFiles = Iterables.size(table.newScan().planFiles());
-    assertThat(numFiles)
-        .as(String.format("Should have multiple files, had %d", numFiles))
-        .isGreaterThan(1);
+    assertThat(numFiles).as("Should have multiple files, had %d", numFiles).isGreaterThan(1);
   }
 
   protected void shouldHaveFiles(Table table, int numExpected) {

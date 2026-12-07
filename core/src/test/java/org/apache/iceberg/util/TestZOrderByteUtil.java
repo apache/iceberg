@@ -26,10 +26,13 @@ import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.stream.Stream;
 import org.apache.iceberg.relocated.com.google.common.primitives.UnsignedBytes;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestZOrderByteUtil {
@@ -331,34 +334,34 @@ public class TestZOrderByteUtil {
     }
   }
 
-  @Test
-  public void floatingPointOrderedBytesPreservesOrderOfAdjacentValues() {
+  private static Stream<Arguments> adjacentFloatingPointValues() {
+    return Stream.of(
+        Arguments.of(-921614.125, -921614.0625),
+        Arguments.of(-1.6001329423771755E213, -1.600132804916327E213),
+        Arguments.of(5.716890676284865E-207, 5.7168911255697246E-207),
+        Arguments.of(-Double.MIN_VALUE, 0.0),
+        Arguments.of(0.0, Double.MIN_VALUE),
+        Arguments.of(-Double.MAX_VALUE, Double.MAX_VALUE),
+        Arguments.of(-1.0, 1.0));
+  }
+
+  @ParameterizedTest
+  @MethodSource("adjacentFloatingPointValues")
+  public void floatingPointOrderedBytesPreservesOrderOfAdjacentValues(
+      double firstValue, double secondValue) {
     ByteBuffer aBuffer = ZOrderByteUtils.allocatePrimitiveBuffer();
     ByteBuffer bBuffer = ZOrderByteUtils.allocatePrimitiveBuffer();
-    double[][] pairs = {
-      {-921614.125, -921614.0625},
-      {-1.6001329423771755E213, -1.600132804916327E213},
-      {5.716890676284865E-207, 5.7168911255697246E-207},
-      {-Double.MIN_VALUE, 0.0},
-      {0.0, Double.MIN_VALUE},
-      {-Double.MAX_VALUE, Double.MAX_VALUE},
-      {-1.0, 1.0},
-    };
-    for (double[] pair : pairs) {
-      double firstValue = pair[0];
-      double secondValue = pair[1];
-      byte[] aBytes = ZOrderByteUtils.doubleToOrderedBytes(firstValue, aBuffer).array();
-      byte[] bBytes = ZOrderByteUtils.doubleToOrderedBytes(secondValue, bBuffer).array();
-      int numericOrder = Integer.signum(Double.compare(firstValue, secondValue));
-      int byteOrder =
-          Integer.signum(UnsignedBytes.lexicographicalComparator().compare(aBytes, bBytes));
-      assertThat(byteOrder)
-          .as(
-              "Ordered bytes of %s must sort the same way as the value (expected %d, got %d): "
-                  + "%s vs %s",
-              firstValue, numericOrder, byteOrder, Arrays.toString(aBytes), Arrays.toString(bBytes))
-          .isEqualTo(numericOrder);
-    }
+    byte[] aBytes = ZOrderByteUtils.doubleToOrderedBytes(firstValue, aBuffer).array();
+    byte[] bBytes = ZOrderByteUtils.doubleToOrderedBytes(secondValue, bBuffer).array();
+    int numericOrder = Integer.signum(Double.compare(firstValue, secondValue));
+    int byteOrder =
+        Integer.signum(UnsignedBytes.lexicographicalComparator().compare(aBytes, bBytes));
+    assertThat(byteOrder)
+        .as(
+            "Ordered bytes of %s must sort the same way as the value (expected %d, got %d): "
+                + "%s vs %s",
+            firstValue, numericOrder, byteOrder, Arrays.toString(aBytes), Arrays.toString(bBytes))
+        .isEqualTo(numericOrder);
   }
 
   @Test

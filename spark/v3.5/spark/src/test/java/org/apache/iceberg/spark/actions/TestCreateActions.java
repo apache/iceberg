@@ -35,9 +35,6 @@ import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.filefilter.TrueFileFilter;
 import org.apache.hadoop.fs.Path;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -77,15 +74,16 @@ import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import scala.Option;
 import scala.Some;
 import scala.collection.JavaConverters;
 import scala.collection.Seq;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}, type = {3}")
 public class TestCreateActions extends CatalogTestBase {
   private static final String CREATE_PARTITIONED_PARQUET =
       "CREATE TABLE %s (id INT, data STRING) " + "using parquet PARTITIONED BY (id) LOCATION '%s'";
@@ -99,7 +97,6 @@ public class TestCreateActions extends CatalogTestBase {
 
   private static final String NAMESPACE = "default";
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, type = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       new Object[] {
@@ -149,7 +146,7 @@ public class TestCreateActions extends CatalogTestBase {
   @TempDir private File tableDir;
   private String tableLocation;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String type;
 
   private TableCatalog catalog;
@@ -192,7 +189,7 @@ public class TestCreateActions extends CatalogTestBase {
     spark.conf().unset("spark.sql.catalog.spark_catalog.cache-enabled");
   }
 
-  @TestTemplate
+  @Test
   public void testMigratePartitioned() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -204,7 +201,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertMigratedFileCount(SparkActions.get().migrateTable(source), source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithUnRecoveredPartitions() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -228,7 +225,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertMigratedFileCount(SparkActions.get().migrateTable(source), source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithCustomPartitions() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -253,7 +250,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertMigratedFileCount(SparkActions.get().migrateTable(source), source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnOnMigratedTableAtEnd() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -294,7 +291,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", results2, expected2);
   }
 
-  @TestTemplate
+  @Test
   public void testAddColumnOnMigratedTableAtMiddle() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -329,7 +326,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", results, expected);
   }
 
-  @TestTemplate
+  @Test
   public void removeColumnsAtEnd() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -376,7 +373,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", expected2, results2);
   }
 
-  @TestTemplate
+  @Test
   public void removeColumnFromMiddle() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -409,7 +406,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", expected, results);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateUnpartitioned() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -421,7 +418,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertMigratedFileCount(SparkActions.get().migrateTable(source), source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitioned() throws Exception {
     assumeThat(type)
         .as("Cannot snapshot with arbitrary location in a hadoop based catalog")
@@ -437,7 +434,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertIsolatedSnapshot(source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotUnpartitioned() throws Exception {
     assumeThat(type)
         .as("Cannot snapshot with arbitrary location in a hadoop based catalog")
@@ -453,7 +450,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertIsolatedSnapshot(source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotHiveTable() throws Exception {
     assumeThat(type)
         .as("Cannot snapshot with arbitrary location in a hadoop based catalog")
@@ -469,7 +466,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertIsolatedSnapshot(source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateHiveTable() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     String source = sourceName("migrate_hive_table");
@@ -478,7 +475,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertMigratedFileCount(SparkActions.get().migrateTable(source), source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotManagedHiveTable() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     File location = Files.createTempDirectory(temp, "junit").toFile();
@@ -492,7 +489,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertIsolatedSnapshot(source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateManagedHiveTable() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     File location = Files.createTempDirectory(temp, "junit").toFile();
@@ -505,7 +502,7 @@ public class TestCreateActions extends CatalogTestBase {
         dest);
   }
 
-  @TestTemplate
+  @Test
   public void testProperties() throws Exception {
     String source = sourceName("test_properties_table");
     String dest = destName("iceberg_properties");
@@ -532,7 +529,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertThat(table.properties()).containsAllEntriesOf(expectedProps);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkTableReservedProperties() throws Exception {
     String destTableName = "iceberg_reserved_properties";
     String source = sourceName("test_reserved_properties_table");
@@ -575,7 +572,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertThat(table.properties()).containsEntry("identifier-fields", "[id]");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotDefaultLocation() throws Exception {
     String source = sourceName("test_snapshot_default");
     String dest = destName("iceberg_snapshot_default");
@@ -584,7 +581,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertIsolatedSnapshot(source, dest);
   }
 
-  @TestTemplate
+  @Test
   public void schemaEvolutionTestWithSparkAPI() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -639,7 +636,7 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", expectedAfterAddColumn, afterMigarteAfterAddResults);
   }
 
-  @TestTemplate
+  @Test
   public void schemaEvolutionTestWithSparkSQL() throws Exception {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
     assumeThat(catalog.name())
@@ -687,47 +684,47 @@ public class TestCreateActions extends CatalogTestBase {
     assertEquals("Output must match", expectedAfterAddColumn, afterMigarteAfterAddResults);
   }
 
-  @TestTemplate
+  @Test
   public void testHiveStyleThreeLevelList() throws Exception {
     threeLevelList(true);
   }
 
-  @TestTemplate
+  @Test
   public void testThreeLevelList() throws Exception {
     threeLevelList(false);
   }
 
-  @TestTemplate
+  @Test
   public void testHiveStyleThreeLevelListWithNestedStruct() throws Exception {
     threeLevelListWithNestedStruct(true);
   }
 
-  @TestTemplate
+  @Test
   public void testThreeLevelListWithNestedStruct() throws Exception {
     threeLevelListWithNestedStruct(false);
   }
 
-  @TestTemplate
+  @Test
   public void testHiveStyleThreeLevelLists() throws Exception {
     threeLevelLists(true);
   }
 
-  @TestTemplate
+  @Test
   public void testThreeLevelLists() throws Exception {
     threeLevelLists(false);
   }
 
-  @TestTemplate
+  @Test
   public void testHiveStyleStructOfThreeLevelLists() throws Exception {
     structOfThreeLevelLists(true);
   }
 
-  @TestTemplate
+  @Test
   public void testStructOfThreeLevelLists() throws Exception {
     structOfThreeLevelLists(false);
   }
 
-  @TestTemplate
+  @Test
   public void testTwoLevelList() throws IOException {
     assumeThat(type).as("Cannot migrate to a hadoop based catalog").isNotEqualTo("hadoop");
 
@@ -981,15 +978,13 @@ public class TestCreateActions extends CatalogTestBase {
     List<Row> actual = spark.table(dest).collectAsList();
     assertThat(actual)
         .as(
-            String.format(
-                "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
-                expected, actual))
+            "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
+            expected, actual)
         .containsAll(expected);
     assertThat(expected)
         .as(
-            String.format(
-                "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
-                expected, actual))
+            "Rows in migrated table did not match\nExpected :%s rows \nFound    :%s",
+            expected, actual)
         .containsAll(actual);
   }
 
