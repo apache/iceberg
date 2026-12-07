@@ -959,12 +959,12 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public ByteBuffer deletedPositions() {
+    public ManifestBitmap deletedPositions() {
       return null;
     }
 
     @Override
-    public ByteBuffer replacedPositions() {
+    public ManifestBitmap replacedPositions() {
       return null;
     }
 
@@ -1030,12 +1030,12 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public ByteBuffer deletedPositions() {
+    public ManifestBitmap deletedPositions() {
       return null;
     }
 
     @Override
-    public ByteBuffer replacedPositions() {
+    public ManifestBitmap replacedPositions() {
       return null;
     }
 

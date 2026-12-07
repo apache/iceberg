@@ -552,11 +552,15 @@ class V4Metadata {
         case 3 -> sequenceNumber(wrapped().fileSequenceNumber());
         case 4 -> wrapped().modifiedSnapshotId();
         case 5 -> firstRowId();
-        case 6 -> wrapped().deletedPositions();
-        case 7 -> wrapped().replacedPositions();
+        case 6 -> bitmapBuffer(wrapped().deletedPositions());
+        case 7 -> bitmapBuffer(wrapped().replacedPositions());
         case 8 -> wrapped().snapshotTimestampMicros();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
+    }
+
+    private static ByteBuffer bitmapBuffer(ManifestBitmap bitmap) {
+      return bitmap != null ? bitmap.buffer() : null;
     }
   }
 
