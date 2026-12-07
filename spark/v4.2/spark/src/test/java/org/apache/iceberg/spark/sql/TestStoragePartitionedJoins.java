@@ -752,7 +752,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
     sql("INSERT INTO %s VALUES (1, 'x'), (2, 'y'), (3, 'x')", tableName(OTHER_TABLE_NAME));
     // The runtime filter keeps dept_id 1 and 3, so the query only succeeds if it skips the file of
     // dept_id 2, which is deleted from disk but still in the table metadata
-    deleteNotMatchingFiles(Expressions.in("dept_id", 1, 3), 1);
+    assertThat(deleteNotMatchingFiles(Expressions.in("dept_id", 1, 3))).hasSize(1);
 
     String query =
         String.format(
@@ -788,9 +788,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         });
   }
 
-  // Deletes the data files of the table that the filter doesn't match from disk, keeping them in
-  // the table metadata, so that a query that reads one of them fails.
-  private void deleteNotMatchingFiles(Expression filter, int expectedDeletedFileCount) {
+  private Set<String> deleteNotMatchingFiles(Expression filter) {
     Table table = validationCatalog.loadTable(tableIdent);
     FileIO io = table.io();
 
@@ -816,9 +814,7 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
       throw new UncheckedIOException(e);
     }
 
-    assertThat(deletedFileLocations)
-        .as("Deleted unexpected number of files")
-        .hasSize(expectedDeletedFileCount);
+    return deletedFileLocations;
   }
 
   @Test
