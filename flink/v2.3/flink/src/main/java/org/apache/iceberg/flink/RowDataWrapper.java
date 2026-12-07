@@ -20,6 +20,7 @@ package org.apache.iceberg.flink;
 
 import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
+import java.time.LocalDateTime;
 import java.util.AbstractList;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
@@ -127,51 +128,77 @@ public class RowDataWrapper implements StructLike {
 
   // Returns null when values are already in Iceberg's representation.
   private static Function<Object, Object> buildConverter(LogicalType logicalType, Type type) {
-    return switch (logicalType.getTypeRoot()) {
-      case TINYINT -> value -> ((Byte) value).intValue();
-      case SMALLINT -> value -> ((Short) value).intValue();
-      case CHAR, VARCHAR -> Object::toString;
-      case BINARY, VARBINARY ->
-          Type.TypeID.UUID == type.typeId()
-              ? value -> UUIDUtil.convert((byte[]) value)
-              : value -> ByteBuffer.wrap((byte[]) value);
-      case DECIMAL -> value -> ((DecimalData) value).toBigDecimal();
-      case TIME_WITHOUT_TIME_ZONE ->
-          // Flink's time is milliseconds (int), Iceberg's time is microseconds (long)
-          value -> ((Integer) value).longValue() * 1_000;
-      case TIMESTAMP_WITHOUT_TIME_ZONE ->
-          type.typeId() == Type.TypeID.TIMESTAMP_NANO
-              ? value -> DateTimeUtil.nanosFromTimestamp(((TimestampData) value).toLocalDateTime())
-              : value ->
-                  DateTimeUtil.microsFromTimestamp(((TimestampData) value).toLocalDateTime());
-      case TIMESTAMP_WITH_LOCAL_TIME_ZONE ->
-          type.typeId() == Type.TypeID.TIMESTAMP_NANO
-              ? value -> {
-                TimestampData timestampData = (TimestampData) value;
-                return timestampData.getMillisecond() * 1_000_000L
-                    + timestampData.getNanoOfMillisecond();
-              }
-              : value -> {
-                TimestampData timestampData = (TimestampData) value;
-                return timestampData.getMillisecond() * 1000L
-                    + timestampData.getNanoOfMillisecond() / 1000;
-              };
-      case ROW -> {
+    switch (logicalType.getTypeRoot()) {
+      case TINYINT:
+        return value -> ((Byte) value).intValue();
+      case SMALLINT:
+        return value -> ((Short) value).intValue();
+      case CHAR:
+      case VARCHAR:
+        return Object::toString;
+
+      case BINARY:
+      case VARBINARY:
+        if (Type.TypeID.UUID == type.typeId()) {
+          return value -> UUIDUtil.convert((byte[]) value);
+        } else {
+          return value -> ByteBuffer.wrap((byte[]) value);
+        }
+
+      case DECIMAL:
+        return value -> ((DecimalData) value).toBigDecimal();
+
+      case TIME_WITHOUT_TIME_ZONE:
+        // Time in RowData is in milliseconds (Integer), while iceberg's time is microseconds
+        // (Long).
+        return value -> ((Integer) value).longValue() * 1_000;
+
+      case TIMESTAMP_WITHOUT_TIME_ZONE:
+        if (type.typeId() == Type.TypeID.TIMESTAMP_NANO) {
+          return value -> {
+            LocalDateTime localDateTime = ((TimestampData) value).toLocalDateTime();
+            return DateTimeUtil.nanosFromTimestamp(localDateTime);
+          };
+        } else {
+          return value -> {
+            LocalDateTime localDateTime = ((TimestampData) value).toLocalDateTime();
+            return DateTimeUtil.microsFromTimestamp(localDateTime);
+          };
+        }
+
+      case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+        if (type.typeId() == Type.TypeID.TIMESTAMP_NANO) {
+          return value -> {
+            TimestampData timestampData = (TimestampData) value;
+            return timestampData.getMillisecond() * 1_000_000L
+                + timestampData.getNanoOfMillisecond();
+          };
+        } else {
+          return value -> {
+            TimestampData timestampData = (TimestampData) value;
+            return timestampData.getMillisecond() * 1000L
+                + timestampData.getNanoOfMillisecond() / 1000;
+          };
+        }
+
+      case ROW:
+        RowType rowType = (RowType) logicalType;
+        Types.StructType structType = (Types.StructType) type;
+
         // Values read together, like list elements, need their own wrappers. The template
         // doesn't reuse struct wrappers, so its getters can be shared by the copies.
         RowDataWrapper template =
-            new RowDataWrapper(
-                (RowType) logicalType, type.asStructType(), false /* new wrapper per value */);
-        yield value -> template.copyFor((RowData) value);
-      }
-      case ARRAY -> {
+            new RowDataWrapper(rowType, structType, false /* new wrapper per value */);
+        return value -> template.copyFor((RowData) value);
+
+      case ARRAY:
         LogicalType elementType = ((ArrayType) logicalType).getElementType();
         ArrayData.ElementGetter elementGetter = FlinkRowData.createElementGetter(elementType);
         Function<Object, Object> elementConverter =
             buildConverter(elementType, type.asListType().elementType());
-        yield value -> new ArrayDataList((ArrayData) value, elementGetter, elementConverter);
-      }
-      case MAP -> {
+        return value -> new ArrayDataList((ArrayData) value, elementGetter, elementConverter);
+
+      case MAP:
         MapType mapType = (MapType) logicalType;
         Types.MapType icebergMapType = type.asMapType();
         ArrayData.ElementGetter keyGetter = FlinkRowData.createElementGetter(mapType.getKeyType());
@@ -181,11 +208,12 @@ public class RowDataWrapper implements StructLike {
             buildConverter(mapType.getKeyType(), icebergMapType.keyType());
         Function<Object, Object> valueConverter =
             buildConverter(mapType.getValueType(), icebergMapType.valueType());
-        yield value ->
+        return value ->
             new MapDataMap((MapData) value, keyGetter, keyConverter, valueGetter, valueConverter);
-      }
-      default -> null;
-    };
+
+      default:
+        return null;
+    }
   }
 
   private static Object convertElement(
