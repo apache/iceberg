@@ -44,4 +44,9 @@ class TestFlinkPojoTypes {
   void testIndexCommand() {
     assertThat(TypeInformation.of(IndexCommand.class)).isInstanceOf(PojoTypeInfo.class);
   }
+
+  @Test
+  void testIndexedRow() {
+    assertThat(TypeInformation.of(IndexedRow.class)).isInstanceOf(PojoTypeInfo.class);
+  }
 }

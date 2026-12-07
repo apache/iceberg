@@ -34,10 +34,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.flink.api.common.state.ListStateDescriptor;
+import org.apache.flink.api.common.state.OperatorStateStore;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.runtime.checkpoint.StateObjectCollection;
 import org.apache.flink.runtime.state.OperatorStateHandle;
 import org.apache.flink.runtime.state.OperatorStreamStateHandle;
+import org.apache.flink.runtime.state.StateInitializationContext;
+import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
+import org.apache.flink.streaming.api.operators.OneInputStreamOperator;
 import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
@@ -461,17 +467,75 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
       sendTrigger(harness, triggerTs);
 
       List<Object> output = Lists.newArrayList(harness.getOutput());
-      assertThat(((StreamRecord<ReadCommand>) output.get(0)).getValue().task())
+      assertThat(((StreamRecord<ReadCommand>) output.get(1)).getValue().task())
           .isInstanceOf(FileScanTask.class);
-      assertThat(output.get(1)).isEqualTo(new Watermark(triggerTs));
+      assertThat(output.get(2)).isEqualTo(new Watermark(triggerTs));
 
-      assertThat(((StreamRecord<ReadCommand>) output.get(2)).getValue().task())
+      assertThat(((StreamRecord<ReadCommand>) output.get(3)).getValue().task())
           .isInstanceOf(EqualityDeleteFileScanTask.class);
-      assertThat(output.get(3)).isEqualTo(new Watermark(triggerTs + 1));
+      assertThat(output.get(4)).isEqualTo(new Watermark(triggerTs + 1));
 
-      assertThat(((StreamRecord<ReadCommand>) output.get(4)).getValue().task())
+      assertThat(((StreamRecord<ReadCommand>) output.get(5)).getValue().task())
           .isInstanceOf(FileScanTask.class);
-      assertThat(output.get(5)).isEqualTo(new Watermark(triggerTs + 2));
+      assertThat(output.get(6)).isEqualTo(new Watermark(triggerTs + 2));
+    }
+  }
+
+  @Test
+  void emitsCycleStartWatermarkBeforeFirstCommand() throws Exception {
+    Table table = createTableWithDelete(3);
+    insert(table, 1, "a");
+
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    DeleteFile eqDelete = writeEqualityDelete(table, 1, "a");
+    table.newRowDelta().addDeletes(eqDelete).toBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.open();
+      long triggerTs = 100L;
+      sendTrigger(harness, triggerTs);
+
+      assertThat(harness.getSideOutput(EqualityConvertPlanner.METADATA_STREAM).peek().getValue())
+          .isEqualTo(EqualityConvertPlan.cycleStart(triggerTs));
+      // Every record of the cycle has a higher timestamp, so the watermark only completes the
+      // earlier cycles.
+      List<Object> output = Lists.newArrayList(harness.getOutput());
+      assertThat(output.get(0)).isEqualTo(new Watermark(triggerTs - 1));
+      assertThat(((StreamRecord<?>) output.get(1)).getTimestamp()).isEqualTo(triggerTs);
+    }
+  }
+
+  @Test
+  void phaseTimestampsStayMonotonicAcrossRestore() throws Exception {
+    createTableWithDelete(3);
+
+    OperatorSubtaskState state;
+    long lastWatermarkBeforeSnapshot;
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.open();
+      sendTrigger(harness, 100L);
+      sendTrigger(harness, 100L);
+      lastWatermarkBeforeSnapshot =
+          watermarks(harness).stream().mapToLong(Watermark::getTimestamp).max().getAsLong();
+      state = harness.snapshot(1, System.currentTimeMillis());
+    }
+
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.initializeState(state);
+      harness.open();
+
+      // A trigger timestamp below the restored phase timestamps, as after a clock adjustment.
+      sendTrigger(harness, 50L);
+
+      assertThat(watermarks(harness))
+          .isNotEmpty()
+          .allSatisfy(
+              watermark ->
+                  assertThat(watermark.getTimestamp()).isGreaterThan(lastWatermarkBeforeSnapshot));
     }
   }
 
@@ -1808,6 +1872,62 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
   }
 
   @Test
+  void rebuildsIndexAfterRestoreOfStateVersion1() throws Exception {
+    Table table = createTableWithDelete(3);
+    insert(table, 1, "a");
+
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    OperatorSubtaskState state;
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        new OneInputStreamOperatorTestHarness<>(
+            new PlannerStateOfVersion1(table.currentSnapshot().snapshotId()))) {
+      harness.open();
+      state = harness.snapshot(1, System.currentTimeMillis());
+    }
+
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.initializeState(state);
+      harness.open();
+
+      // Version 1 keeps the PKIndex rows in a state layout the current PKIndex does not read.
+      sendTrigger(harness);
+
+      assertThat(planner(harness).reindexCount()).isEqualTo(1);
+      assertThat(countDataFileTasks(harness.extractOutputValues())).isEqualTo(1);
+    }
+  }
+
+  /** Holds the operator state of a planner of state version 1 that indexed a main snapshot. */
+  private static class PlannerStateOfVersion1 extends AbstractStreamOperator<ReadCommand>
+      implements OneInputStreamOperator<Trigger, ReadCommand> {
+    private final long indexSnapshotId;
+
+    PlannerStateOfVersion1(long indexSnapshotId) {
+      this.indexSnapshotId = indexSnapshotId;
+    }
+
+    @Override
+    public void initializeState(StateInitializationContext context) throws Exception {
+      super.initializeState(context);
+      OperatorStateStore store = context.getOperatorStateStore();
+      store
+          .getListState(new ListStateDescriptor<>("indexSnapshotId", Types.LONG))
+          .add(indexSnapshotId);
+      store.getListState(new ListStateDescriptor<>("indexGeneration", Types.LONG)).add(1L);
+      store
+          .getListState(new ListStateDescriptor<>("eqFieldIds", Types.INT))
+          .addAll(Lists.newArrayList(1, 2));
+      store.getListState(new ListStateDescriptor<>("stateVersion", Types.INT)).add(1);
+    }
+
+    @Override
+    public void processElement(StreamRecord<Trigger> element) {}
+  }
+
+  @Test
   void failsOnV2PosDeleteOnStagingBranch() throws Exception {
     Table table = createTableWithDelete(2);
     insert(table, 1, "a");
@@ -2038,6 +2158,14 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
 
   private static File hidden(File file) {
     return new File(file.getPath() + ".hidden");
+  }
+
+  private static List<Watermark> watermarks(
+      OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness) {
+    return harness.getOutput().stream()
+        .filter(Watermark.class::isInstance)
+        .map(Watermark.class::cast)
+        .collect(Collectors.toList());
   }
 
   private static long countDataFileTasks(List<ReadCommand> commands) {
