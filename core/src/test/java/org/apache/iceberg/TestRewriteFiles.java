@@ -1129,7 +1129,7 @@ public class TestRewriteFiles extends TestBase {
         statuses(ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testConflictingDataSequenceNumbers() {
     assertThatThrownBy(
             () ->
