@@ -34,9 +34,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.GenericBlobMetadata;
 import org.apache.iceberg.GenericStatisticsFile;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -80,18 +77,18 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}")
 public class TestSparkScan extends TestBaseWithCatalog {
 
   private static final String DUMMY_BLOB_TYPE = "sum-data-size-bytes-v1";
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String format;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -125,7 +122,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testEstimatedRowCount() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT, date DATE) USING iceberg TBLPROPERTIES('%s' = '%s')",
@@ -148,7 +145,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(stats.numRows().getAsLong()).isEqualTo(10000L);
   }
 
-  @TestTemplate
+  @Test
   public void testSessionSplitSizeSkipsAdaptiveSplitSizeAdjustment() {
     sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
 
@@ -179,7 +176,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithoutColStats() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
 
@@ -215,7 +212,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         reportColStatsEnabled, () -> checkColStatisticsReported(scan, 4L, Maps.newHashMap()));
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithoutApacheDatasketchColStat() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
 
@@ -268,7 +265,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         reportColStatsEnabled, () -> checkColStatisticsReported(scan, 4L, Maps.newHashMap()));
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithOneColStats() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
 
@@ -349,7 +346,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     withSQLConf(reportColStatsEnabled, () -> checkColStatisticsReported(scan, 6L, expectedNDV));
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithOneApacheDatasketchColStatAndOneDifferentColStat()
       throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
@@ -410,7 +407,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     withSQLConf(reportColStatsEnabled, () -> checkColStatisticsReported(scan, 4L, expectedOneNDV));
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithTwoColStats() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
 
@@ -471,7 +468,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     withSQLConf(reportColStatsEnabled, () -> checkColStatisticsReported(scan, 4L, expectedTwoNDVs));
   }
 
-  @TestTemplate
+  @Test
   public void testStatisticsMappedWithScanSchema() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
@@ -550,7 +547,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedYears() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -578,7 +575,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedYears() throws Exception {
     createPartitionedTable(spark, tableName, "years(ts)");
 
@@ -606,7 +603,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedMonths() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -635,7 +632,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedMonths() throws Exception {
     createPartitionedTable(spark, tableName, "months(ts)");
 
@@ -664,7 +661,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedDays() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -692,7 +689,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedDays() throws Exception {
     createPartitionedTable(spark, tableName, "days(ts)");
 
@@ -720,7 +717,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedHours() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -748,7 +745,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedHours() throws Exception {
     createPartitionedTable(spark, tableName, "hours(ts)");
 
@@ -776,7 +773,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedBucketLong() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -800,7 +797,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedBucketLong() throws Exception {
     createPartitionedTable(spark, tableName, "bucket(5, id)");
 
@@ -824,7 +821,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedBucketString() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -848,7 +845,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedBucketString() throws Exception {
     createPartitionedTable(spark, tableName, "bucket(5, data)");
 
@@ -872,7 +869,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTruncateString() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -896,7 +893,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTruncateString() throws Exception {
     createPartitionedTable(spark, tableName, "truncate(4, data)");
 
@@ -920,7 +917,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedIsNull() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -944,7 +941,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedIsNull() throws Exception {
     createPartitionedTable(spark, tableName, "truncate(4, data)");
 
@@ -968,7 +965,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedIsNotNull() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -992,7 +989,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedIsNotNull() throws Exception {
     createPartitionedTable(spark, tableName, "truncate(4, data)");
 
@@ -1016,7 +1013,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedAnd() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -1046,7 +1043,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedAnd() throws Exception {
     createPartitionedTable(spark, tableName, "years(ts), bucket(5, id)");
 
@@ -1076,7 +1073,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(9);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedOr() throws Exception {
     createUnpartitionedTable(spark, tableName);
 
@@ -1106,7 +1103,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedOr() throws Exception {
     createPartitionedTable(spark, tableName, "years(ts), bucket(5, id)");
 
@@ -1136,7 +1133,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
     assertThat(scan.planInputPartitions()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testBatchQueryScanDescription() throws Exception {
     createPartitionedTable(spark, tableName, "data");
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
@@ -1162,7 +1159,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteScanDescription() throws Exception {
     createPartitionedTable(spark, tableName, "data");
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
@@ -1188,7 +1185,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalScanDescription() throws Exception {
     createPartitionedTable(spark, tableName, "data");
     Table table = Spark3Util.loadIcebergTable(spark, tableName);

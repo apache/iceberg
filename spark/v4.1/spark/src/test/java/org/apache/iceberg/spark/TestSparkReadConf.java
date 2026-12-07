@@ -21,17 +21,14 @@ package org.apache.iceberg.spark;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkReadConf extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -45,14 +42,14 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitParallelismDefault() {
     Table table = validationCatalog.loadTable(tableIdent);
     SparkReadConf conf = new SparkReadConf(spark, table, CaseInsensitiveStringMap.empty());
     assertThat(conf.splitParallelism()).isEqualTo(conf.parallelism());
   }
 
-  @TestTemplate
+  @Test
   public void testSplitParallelismSessionConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
@@ -67,7 +64,7 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSplitSizeSessionConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
@@ -79,7 +76,7 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSplitSizeCamelCaseSessionConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
@@ -91,7 +88,7 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSplitSizeReadOptionOverridesSessionConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
@@ -105,7 +102,7 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSplitParallelismRejectsZero() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
@@ -118,7 +115,7 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSplitParallelismRejectsNegative() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(

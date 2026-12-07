@@ -25,8 +25,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
@@ -43,15 +41,12 @@ import org.apache.spark.sql.execution.CommandResultExec;
 import org.apache.spark.sql.execution.datasources.v2.V2TableWriteExec;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSystemFunctionPushDownInRowLevelOperations extends ExtensionsTestBase {
 
   private static final String CHANGES_TABLE_NAME = "changes";
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -73,145 +68,145 @@ public class TestSystemFunctionPushDownInRowLevelOperations extends ExtensionsTe
     sql("DROP TABLE IF EXISTS %s PURGE", tableName(CHANGES_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteBucketTransformInPredicate() {
     initTable("bucket(4, dep)");
     checkDelete(COPY_ON_WRITE, "system.bucket(4, dep) IN (2, 3)");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteBucketTransformInPredicate() {
     initTable("bucket(4, dep)");
     checkDelete(MERGE_ON_READ, "system.bucket(4, dep) IN (2, 3)");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteBucketTransformEqPredicate() {
     initTable("bucket(4, dep)");
     checkDelete(COPY_ON_WRITE, "system.bucket(4, dep) = 2");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteBucketTransformEqPredicate() {
     initTable("bucket(4, dep)");
     checkDelete(MERGE_ON_READ, "system.bucket(4, dep) = 2");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteYearsTransform() {
     initTable("years(ts)");
     checkDelete(COPY_ON_WRITE, "system.years(ts) > 30");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteYearsTransform() {
     initTable("years(ts)");
     checkDelete(MERGE_ON_READ, "system.years(ts) <= 30");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteMonthsTransform() {
     initTable("months(ts)");
     checkDelete(COPY_ON_WRITE, "system.months(ts) <= 250");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteMonthsTransform() {
     initTable("months(ts)");
     checkDelete(MERGE_ON_READ, "system.months(ts) > 250");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteDaysTransform() {
     initTable("days(ts)");
     checkDelete(COPY_ON_WRITE, "system.days(ts) <= date('2000-01-03 00:00:00')");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteDaysTransform() {
     initTable("days(ts)");
     checkDelete(MERGE_ON_READ, "system.days(ts) > date('2000-01-03 00:00:00')");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteHoursTransform() {
     initTable("hours(ts)");
     checkDelete(COPY_ON_WRITE, "system.hours(ts) <= 100000");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteHoursTransform() {
     initTable("hours(ts)");
     checkDelete(MERGE_ON_READ, "system.hours(ts) > 100000");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteTruncateTransform() {
     initTable("truncate(1, dep)");
     checkDelete(COPY_ON_WRITE, "system.truncate(1, dep) = 'i'");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteTruncateTransform() {
     initTable("truncate(1, dep)");
     checkDelete(MERGE_ON_READ, "system.truncate(1, dep) = 'i'");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdateBucketTransform() {
     initTable("bucket(4, dep)");
     checkUpdate(COPY_ON_WRITE, "system.bucket(4, dep) IN (2, 3)");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdateBucketTransform() {
     initTable("bucket(4, dep)");
     checkUpdate(MERGE_ON_READ, "system.bucket(4, dep) = 2");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdateYearsTransform() {
     initTable("years(ts)");
     checkUpdate(COPY_ON_WRITE, "system.years(ts) > 30");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdateYearsTransform() {
     initTable("years(ts)");
     checkUpdate(MERGE_ON_READ, "system.years(ts) <= 30");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeBucketTransform() {
     initTable("bucket(4, dep)");
     checkMerge(COPY_ON_WRITE, "system.bucket(4, dep) IN (2, 3)");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeBucketTransform() {
     initTable("bucket(4, dep)");
     checkMerge(MERGE_ON_READ, "system.bucket(4, dep) = 2");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeYearsTransform() {
     initTable("years(ts)");
     checkMerge(COPY_ON_WRITE, "system.years(ts) > 30");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeYearsTransform() {
     initTable("years(ts)");
     checkMerge(MERGE_ON_READ, "system.years(ts) <= 30");
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeTruncateTransform() {
     initTable("truncate(1, dep)");
     checkMerge(COPY_ON_WRITE, "system.truncate(1, dep) = 'i'");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeTruncateTransform() {
     initTable("truncate(1, dep)");
     checkMerge(MERGE_ON_READ, "system.truncate(1, dep) = 'i'");
