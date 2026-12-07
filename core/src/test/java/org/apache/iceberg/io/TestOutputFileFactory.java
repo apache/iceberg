@@ -21,7 +21,6 @@ package org.apache.iceberg.io;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.TestBase;
@@ -29,16 +28,14 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestOutputFileFactory extends TestBase {
 
   private static final int PARTITION_ID = 1;
   private static final int TASK_ID = 100;
 
-  @TestTemplate
+  @Test
   public void testOutputFileFactoryWithCustomFormat() {
     table.updateProperties().defaultFormat(FileFormat.ORC).commit();
 
@@ -49,7 +46,7 @@ public class TestOutputFileFactory extends TestBase {
     assertThat(FileFormat.fromFileName(location)).isEqualTo(FileFormat.AVRO);
   }
 
-  @TestTemplate
+  @Test
   public void testOutputFileFactoryWithMultipleSpecs() {
     OutputFileFactory fileFactory =
         OutputFileFactory.builderFor(table, PARTITION_ID, TASK_ID).operationId("append").build();
@@ -67,7 +64,7 @@ public class TestOutputFileFactory extends TestBase {
     assertThat(partitionedFileLocation).endsWith("data_bucket=7/00001-100-append-00002.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testWithCustomSuffix() {
     OutputFileFactory fileFactory =
         OutputFileFactory.builderFor(table, PARTITION_ID, TASK_ID)

@@ -45,9 +45,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -100,23 +97,24 @@ import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import scala.collection.JavaConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
 public class TestSparkReaderDeletes extends DeleteReadTests {
   private static TestHiveMetastore metastore = null;
   protected static SparkSession spark = null;
   protected static HiveCatalog catalog = null;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean vectorized;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
-  @Parameters(name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
   public static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (int version : TestHelpers.V2_AND_V3) {
@@ -221,7 +219,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     return set;
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithFilter() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -263,7 +261,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actual).as("Table should contain no rows").hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReadEqualityDeleteRows() throws IOException {
     Schema deleteSchema1 = table.schema().select("data");
     Record dataDelete = GenericRecord.create(deleteSchema1);
@@ -327,7 +325,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualRowSet).as("deleted row should be matched").isEqualTo(expectedRowSet);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesAllRowsInBatch() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -360,7 +358,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   void posDeletesOnStructColumn() throws IOException {
     Schema structSchema =
         new Schema(
@@ -441,7 +439,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     dropTable(structTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesWithDeletedColumn() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -475,7 +473,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void sharedPositionDeletesAreRetainedDuringPartialDVReplacement() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
     assumeThat(formatVersion).isEqualTo(3);
@@ -558,7 +556,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDeletedColumn() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -588,7 +586,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPosAndEqDeletesWithDeletedColumn() throws IOException {
     Schema dataSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(dataSchema);
@@ -636,7 +634,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterOnDeletedMetadataColumn() throws IOException {
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
@@ -704,7 +702,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualDeleted).as("Table should contain expected row").isEqualTo(expectedDeleted);
   }
 
-  @TestTemplate
+  @Test
   public void testIsDeletedColumnWithoutDeleteFile() {
     StructLikeSet expected = expectedRowSet();
     StructLikeSet actual =
@@ -713,7 +711,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesOnParquetFileWithMultipleRowGroups() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -786,7 +784,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(rowSet(tblName, tbl, "*")).hasSize(193);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDifferentScanAndDeleteColumns() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
     initDateTable();
@@ -840,7 +838,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithSchemaEvolution() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -893,7 +891,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
    * order than the table schema, which can cause different deleteSchema orderings, poisoning the
    * cache.
    */
-  @TestTemplate
+  @Test
   public void testEqualityDeletesAppliedWithCachedFieldReordering() throws IOException {
     Schema eqDeleteTestSchema =
         new Schema(

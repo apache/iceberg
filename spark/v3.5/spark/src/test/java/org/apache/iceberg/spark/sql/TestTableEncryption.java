@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.RewriteManifests;
 import org.apache.iceberg.encryption.Ciphers;
@@ -40,7 +39,7 @@ import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.actions.SparkActions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 // TODO: Port the remaining TestTableEncryption and TestCTASEncryption tests from Spark 4.0.
 class TestTableEncryption extends CatalogTestBase {
@@ -50,7 +49,6 @@ class TestTableEncryption extends CatalogTestBase {
     return newProps;
   }
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -77,7 +75,7 @@ class TestTableEncryption extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   void rewriteManifestsOnEncryptedTables() throws IOException {
     // A second append ensures there is more than one manifest to rewrite.
     sql("INSERT INTO %s VALUES (4, 'd', 4.0), (5, 'e', 5.0), (6, 'f', float('NaN'))", tableName);

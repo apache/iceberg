@@ -29,8 +29,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
@@ -40,13 +38,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestReadProjection {
-  @Parameter(index = 0)
+  @Parameter(0)
   protected FileFormat format;
 
   protected abstract Record writeAndRead(
@@ -54,7 +51,7 @@ public abstract class TestReadProjection {
 
   @TempDir protected Path temp;
 
-  @TestTemplate
+  @Test
   public void testFullProjection() throws Exception {
     Schema schema =
         new Schema(
@@ -76,7 +73,7 @@ public abstract class TestReadProjection {
     assertThat(cmp).as("Should contain the correct data value").isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReorderedFullProjection() throws Exception {
     //    Assume.assumeTrue(
     //        "Spark's Parquet read support does not support reordered columns",
@@ -105,7 +102,7 @@ public abstract class TestReadProjection {
     assertThat(projected.get(1)).as("Should contain the correct 1 value").isEqualTo(34L);
   }
 
-  @TestTemplate
+  @Test
   public void testReorderedProjection() throws Exception {
     //    Assume.assumeTrue(
     //        "Spark's Parquet read support does not support reordered columns",
@@ -135,7 +132,7 @@ public abstract class TestReadProjection {
     assertThat(projected.get(2)).as("Should contain the correct 2 value").isNull();
   }
 
-  @TestTemplate
+  @Test
   @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testEmptyProjection() throws Exception {
     Schema schema =
@@ -155,7 +152,7 @@ public abstract class TestReadProjection {
     assertThatThrownBy(() -> projected.get(0)).isInstanceOf(ArrayIndexOutOfBoundsException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testBasicProjection() throws Exception {
     Schema writeSchema =
         new Schema(
@@ -184,7 +181,7 @@ public abstract class TestReadProjection {
     assertThat(cmp).as("Should contain the correct data value").isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testRename() throws Exception {
     Schema writeSchema =
         new Schema(
@@ -210,7 +207,7 @@ public abstract class TestReadProjection {
     assertThat(cmp).as("Should contain the correct data/renamed value").isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   void requiredInnerStructUnderPresentParentReadsPresent() throws Exception {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
     Schema writeSchema =
@@ -260,7 +257,7 @@ public abstract class TestReadProjection {
     assertThat(projectedInner.getField("added")).as("added field should be null").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testNestedStructProjection() throws Exception {
     Schema writeSchema =
         new Schema(
@@ -335,7 +332,7 @@ public abstract class TestReadProjection {
         .isCloseTo(-1.539054f, within(0.000001f));
   }
 
-  @TestTemplate
+  @Test
   public void testMapProjection() throws IOException {
     Schema writeSchema =
         new Schema(
@@ -393,7 +390,7 @@ public abstract class TestReadProjection {
     return stringMap;
   }
 
-  @TestTemplate
+  @Test
   public void testMapOfStructsProjection() throws IOException {
     Schema writeSchema =
         new Schema(
@@ -508,7 +505,7 @@ public abstract class TestReadProjection {
     assertThat(projectedL2.getField("long")).as("L2 should not contain long").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testListProjection() throws IOException {
     Schema writeSchema =
         new Schema(
@@ -541,7 +538,7 @@ public abstract class TestReadProjection {
     assertThat(projected.getField("values")).as("Should project entire list").isEqualTo(values);
   }
 
-  @TestTemplate
+  @Test
   @SuppressWarnings("unchecked")
   public void testListOfStructsProjection() throws IOException {
     Schema writeSchema =

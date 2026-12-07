@@ -72,9 +72,8 @@ public class TestSparkSessionCatalog extends TestBase {
     assertThatThrownBy(() -> spark.sessionState().catalogManager().v2SessionCatalog())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            String.format(
-                "Inconsistent Hive metastore URIs: %s (Spark session) != %s (spark_catalog)",
-                hmsUri, catalogHmsUri));
+            "Inconsistent Hive metastore URIs: %s (Spark session) != %s (spark_catalog)",
+            hmsUri, catalogHmsUri);
 
     // no env HMS uri, only catalog HMS uri
     spark.sessionState().catalogManager().reset();

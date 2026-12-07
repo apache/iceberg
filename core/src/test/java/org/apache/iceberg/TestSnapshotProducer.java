@@ -43,15 +43,16 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotProducer extends TestBase {
 
   @Test
   public void testManifestFileGroupSize() {
+    assumeThat(formatVersion)
+        .as("Manifest writer count does not depend on the format version")
+        .isEqualTo(3);
+
     assertManifestWriterCount(
         4 /* worker pool size */,
         100 /* file count */,
@@ -101,7 +102,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(writerCount).as(errMsg).isEqualTo(expectedManifestWriterCount);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitValidationPreventsCommit() throws IOException {
     table.newAppend().commit();
     String validationMessage = "Validation force failed";
@@ -131,7 +132,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testCommitValidationWithCustomSummaryProperties() throws IOException {
     String wapId = "wap-12345-staging-audit";
 
@@ -174,7 +175,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.snapshots()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void manifestNotCleanedUpWhenSnapshotNotLoadableAfterCommit() {
     // Uses a custom TableOps that returns stale metadata (without the new snapshot) on the
     // first refresh() after commit, simulating eventual consistency. Verifies that commit succeeds
@@ -238,7 +239,7 @@ public class TestSnapshotProducer extends TestBase {
     };
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultAvroManifestCompression() throws IOException {
     assumeThat(formatVersion)
         .as("V4 uses Parquet manifests by default; Avro codec checks do not apply")
@@ -250,7 +251,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(readAvroCodec(new File(manifest.path()))).isEqualTo("deflate");
   }
 
-  @TestTemplate
+  @Test
   public void testAvroManifestCompressionFromTableProperty() throws IOException {
     assumeThat(formatVersion)
         .as("V4 uses Parquet manifests by default; Avro codec checks do not apply")
@@ -264,14 +265,14 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(readAvroCodec(new File(manifest.path()))).isEqualTo("snappy");
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestsWithNullExecutorThrows() {
     assertThatThrownBy(() -> table.newAppend().writeManifestsWith(null, 4))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Executor service cannot be null");
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestsWithInvalidParallelismThrows() {
     ExecutorService executor = Executors.newFixedThreadPool(4);
     try {
@@ -286,7 +287,7 @@ public class TestSnapshotProducer extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void snapshotTimestampsAreMonotonicallyIncreasing() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot first = table.currentSnapshot();
@@ -300,7 +301,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(third.timestampMillis()).isGreaterThan(second.timestampMillis());
   }
 
-  @TestTemplate
+  @Test
   public void lamportClockFastForwardsDriftedClock() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long firstTs = table.currentSnapshot().timestampMillis();
@@ -314,7 +315,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().timestampMillis()).isGreaterThan(firstTs);
   }
 
-  @TestTemplate
+  @Test
   public void transactionCommitsProduceMonotonicTimestamps() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot base = table.currentSnapshot();
@@ -333,7 +334,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(table.currentSnapshot().snapshotId()).isEqualTo(second.snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void transactionRetryFastForwardsTimestampsPastConflictingSnapshot() {
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
 
@@ -371,7 +372,7 @@ public class TestSnapshotProducer extends TestBase {
     assertThat(retriedSecond.timestampMillis()).isGreaterThan(retriedFirst.timestampMillis());
   }
 
-  @TestTemplate
+  @Test
   public void monotonicityIsScopedToTargetBranch() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long mainParentTs = table.currentSnapshot().timestampMillis();
@@ -409,7 +410,7 @@ public class TestSnapshotProducer extends TestBase {
         .isLessThan(branchTs);
   }
 
-  @TestTemplate
+  @Test
   public void commitDoesNotReadCommittedManifestList() {
     String tableName = "no-manifest-list-reread";
     TestTables.LocalFileIO spyFileIO = Mockito.spy(new TestTables.LocalFileIO());
@@ -430,7 +431,7 @@ public class TestSnapshotProducer extends TestBase {
     Mockito.verify(spyFileIO, Mockito.never()).newInputFile(committed.manifestListLocation());
   }
 
-  @TestTemplate
+  @Test
   public void fastForwardCherryPickReadsCommittedManifestList() {
     String tableName = "fast-forward-cherry-pick";
     TestTables.LocalFileIO spyFileIO = Mockito.spy(new TestTables.LocalFileIO());
@@ -463,7 +464,7 @@ public class TestSnapshotProducer extends TestBase {
         .allSatisfy(manifest -> assertThat(new File(manifest.path())).exists());
   }
 
-  @TestTemplate
+  @Test
   public void cleanupUsesManifestsOfCommittedAttempt() {
     String tableName = "committed-attempt-cleanup";
     AtomicBoolean throwAfterCommit = new AtomicBoolean(false);
