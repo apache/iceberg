@@ -293,6 +293,27 @@ public class TestMetricsConfig {
   }
 
   @Test
+  void inferredLimitCanStopWithinAFile() {
+    Map<String, String> properties =
+        Map.of(TableProperties.METRICS_MAX_INFERRED_COLUMN_DEFAULTS, "3");
+    Map<String, MetricsModes.MetricsMode> expected =
+        ImmutableMap.<String, MetricsModes.MetricsMode>builder()
+            .put("id", TRUNCATE_16)
+            .put("photo.uri", TRUNCATE_16)
+            .put("photo.offset", NONE)
+            .put("photo.size", NONE)
+            .put("photo.content_type", NONE)
+            .put("photo.checksum", NONE)
+            .put("photo.inline", NONE)
+            .put("data", TRUNCATE_16)
+            .buildOrThrow();
+
+    MetricsConfig config = MetricsTestUtil.from(properties, FILE_SCHEMA);
+
+    assertThat(leafColumnModes(config, FILE_SCHEMA)).isEqualTo(expected);
+  }
+
+  @Test
   void fileFieldsPastTheInferredLimitUseTheConfiguredDefault() {
     Map<String, String> properties =
         Map.of(

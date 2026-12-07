@@ -33,6 +33,7 @@ import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.EdgeAlgorithm;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -382,5 +383,36 @@ public class TestSchema {
                             2, 3, Types.StringType.get(), Types.FileType.of(9)))))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid file column byName.value: file base ID 9 does not match field ID 3");
+  }
+
+  @Test
+  void reassignsAFileColumnWithATypedGetID() {
+    int offset = 10;
+    TypeUtil.GetID moveFiles =
+        new TypeUtil.GetID() {
+          @Override
+          public int get(int oldId) {
+            return oldId;
+          }
+
+          @Override
+          public int get(int oldId, Type type) {
+            return type.isFileType() ? oldId + offset : oldId;
+          }
+        };
+
+    Schema schema =
+        new Schema(
+            List.of(
+                Types.NestedField.optional(1, "photo", Types.FileType.of(1)),
+                Types.NestedField.required(8, "id", Types.LongType.get())),
+            moveFiles);
+
+    Types.StructType expected =
+        Types.StructType.of(
+            Types.NestedField.optional(1 + offset, "photo", Types.FileType.of(1 + offset)),
+            Types.NestedField.required(8, "id", Types.LongType.get()));
+    assertThat(schema.asStruct()).isEqualTo(expected);
+    assertThat(schema.idsToReassigned()).isEqualTo(Map.of(1, 1 + offset));
   }
 }
