@@ -44,6 +44,8 @@ A [`CommitReport`](https://github.com/apache/iceberg/blob/main/core/src/main/jav
 
 For changes made in a transaction, the `CommitReport` and the `CreateSnapshotEvent` for each snapshot are sent only after `Transaction.commitTransaction()` succeeds, not when each change is staged.
 
+For REST multi-table transactions, notifications are sent after the batch commit succeeds. Commit reports contain the counts available in each added snapshot's summary; duration and attempt metrics are omitted because the batch request does not carry those producer measurements. Reporting is best-effort: a failure to load a table's reporter or deliver a report does not fail an already committed batch.
+
 ## Available Metrics Reporters
 
 ### [`LoggingMetricsReporter`](https://github.com/apache/iceberg/blob/main/api/src/main/java/org/apache/iceberg/metrics/LoggingMetricsReporter.java)

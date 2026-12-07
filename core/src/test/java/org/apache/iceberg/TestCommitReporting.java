@@ -185,6 +185,35 @@ public class TestCommitReporting extends TestBase {
   }
 
   @Test
+  void reporterFailureDoesNotFailTransactionOrSkipLaterReports() {
+    List<MetricsReport> reports = Lists.newArrayList();
+    Table reportingTable =
+        TestTables.create(
+            tableDir,
+            "failing-reporter-txn",
+            SCHEMA,
+            SPEC,
+            SortOrder.unsorted(),
+            formatVersion,
+            report -> {
+              reports.add(report);
+              throw new IllegalStateException("Injected reporter failure");
+            });
+    Transaction transaction = reportingTable.newTransaction();
+    transaction.newAppend().appendFile(FILE_A).commit();
+    transaction.newDelete().deleteFile(FILE_A).commit();
+    assertThat(reports).isEmpty();
+
+    transaction.commitTransaction();
+
+    Snapshot committed = reportingTable.currentSnapshot();
+    assertThat(reports)
+        .map(CommitReport.class::cast)
+        .extracting(CommitReport::snapshotId)
+        .containsExactly(committed.parentId(), committed.snapshotId());
+  }
+
+  @Test
   void oneCommitReportForRetriedTransaction() {
     List<MetricsReport> reports = Lists.newArrayList();
     Table table =

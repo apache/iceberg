@@ -84,6 +84,8 @@ import org.apache.iceberg.catalog.TableCommit;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.encryption.UnitestKMS;
+import org.apache.iceberg.events.CreateSnapshotEvent;
+import org.apache.iceberg.events.Listeners;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -2413,6 +2415,124 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
 
     assertThat(catalog().loadTable(identifier2).schema().asStruct())
         .isEqualTo(expectedSchema2.asStruct());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"success", "conflict", "unknown", "reporter-failure", "listener-failure"})
+  void snapshotEventsAfterMultiTableCommit(String outcome) {
+    Namespace namespace = Namespace.of("snapshotEventsBatch");
+    TableIdentifier identifier1 = TableIdentifier.of(namespace, "first");
+    TableIdentifier identifier2 = TableIdentifier.of(namespace, "second");
+    catalog().createNamespace(namespace);
+
+    Table table1 = catalog().buildTable(identifier1, SCHEMA).create();
+    Table table2 = catalog().buildTable(identifier2, SCHEMA).create();
+    BaseTransaction transaction1 = (BaseTransaction) table1.newTransaction();
+    BaseTransaction transaction2 = (BaseTransaction) table2.newTransaction();
+    List<CreateSnapshotEvent> events = new CopyOnWriteArrayList<>();
+    AtomicReference<List<CreateSnapshotEvent>> capturedEvents = new AtomicReference<>(events);
+    Listeners.register(
+        event -> {
+          List<CreateSnapshotEvent> captured = capturedEvents.get();
+          if (captured != null
+              && (event.tableName().equals(table1.name())
+                  || event.tableName().equals(table2.name()))) {
+            captured.add(event);
+            if (outcome.equals("listener-failure")) {
+              throw new IllegalStateException("Injected listener failure");
+            }
+          }
+        },
+        CreateSnapshotEvent.class);
+
+    try {
+      DataFile file =
+          DataFiles.builder(PartitionSpec.unpartitioned())
+              .withPath("/path/to/batch-data.parquet")
+              .withFileSizeInBytes(10)
+              .withRecordCount(1)
+              .build();
+      transaction1.newAppend().appendFile(file).commit();
+      transaction2.newAppend().appendFile(file).commit();
+      long snapshot1 = transaction1.currentMetadata().currentSnapshot().snapshotId();
+      long snapshot2 = transaction2.currentMetadata().currentSnapshot().snapshotId();
+      transaction1.newAppend().appendFile(file).commit();
+      long secondSnapshot1 = transaction1.currentMetadata().currentSnapshot().snapshotId();
+      assertThat(events).as("Staging must not emit snapshot events").isEmpty();
+      assertThat(catalog().loadTable(identifier1).currentSnapshot()).isNull();
+      assertThat(catalog().loadTable(identifier2).currentSnapshot()).isNull();
+
+      TableCommit commit1 =
+          TableCommit.create(
+              identifier1, transaction1.startMetadata(), transaction1.currentMetadata());
+      TableCommit commit2 =
+          TableCommit.create(
+              identifier2, transaction2.startMetadata(), transaction2.currentMetadata());
+      if (outcome.equals("conflict")) {
+        table2.newAppend().appendFile(file).commit();
+        events.clear();
+        assertThatThrownBy(() -> restCatalog.commitTransaction(commit1, commit2))
+            .isInstanceOf(CommitFailedException.class)
+            .hasMessageContaining("Requirement failed");
+        assertThat(catalog().loadTable(identifier1).currentSnapshot()).isNull();
+        assertThat(events).isEmpty();
+        return;
+      } else if (outcome.equals("unknown")) {
+        Mockito.doThrow(new CommitStateUnknownException(new IOException("Lost batch response")))
+            .when(adapterForRESTServer)
+            .execute(
+                matches(HTTPMethod.POST, RESOURCE_PATHS.commitTransaction()), any(), any(), any());
+        assertThatThrownBy(() -> restCatalog.commitTransaction(commit1, commit2))
+            .isInstanceOf(CommitStateUnknownException.class)
+            .hasMessageContaining("Cannot determine whether the commit was successful or not");
+        assertThat(events).isEmpty();
+        return;
+      }
+
+      if (outcome.equals("reporter-failure")) {
+        Mockito.doThrow(new NotAuthorizedException("Metrics table load denied"))
+            .when(adapterForRESTServer)
+            .execute(
+                matches(HTTPMethod.GET, RESOURCE_PATHS.table(identifier1)), any(), any(), any());
+      }
+      restCatalog.commitTransaction(commit1, commit2);
+
+      assertThat(backendCatalog.loadTable(identifier1).currentSnapshot().snapshotId())
+          .isEqualTo(secondSnapshot1);
+      assertThat(backendCatalog.loadTable(identifier2).currentSnapshot().snapshotId())
+          .isEqualTo(snapshot2);
+      assertThat(events)
+          .as("Successful batch commits must emit an event for each committed snapshot")
+          .extracting(CreateSnapshotEvent::snapshotId)
+          .containsExactly(snapshot1, secondSnapshot1, snapshot2);
+      for (long snapshotId : List.of(snapshot1, secondSnapshot1, snapshot2)) {
+        TableIdentifier identifier = snapshotId == snapshot2 ? identifier2 : identifier1;
+        if (outcome.equals("reporter-failure") && identifier.equals(identifier1)) {
+          continue;
+        }
+        assertSnapshotReport(identifier, snapshotId);
+      }
+    } finally {
+      capturedEvents.set(null);
+    }
+  }
+
+  private void assertSnapshotReport(TableIdentifier identifier, long snapshotId) {
+    verify(adapterForRESTServer, timeout(5000).times(1))
+        .execute(
+            argThat(
+                request ->
+                    request.method() == HTTPMethod.POST
+                        && request.path().equals(RESOURCE_PATHS.metrics(identifier))
+                        && request.body() instanceof ReportMetricsRequest metricsRequest
+                        && metricsRequest.report() instanceof CommitReport report
+                        && report.snapshotId() == snapshotId
+                        && report.commitMetrics().addedDataFiles().value() == 1
+                        && report.commitMetrics().attempts() == null
+                        && report.commitMetrics().totalDuration() == null),
+            any(),
+            any(),
+            any());
   }
 
   @Test

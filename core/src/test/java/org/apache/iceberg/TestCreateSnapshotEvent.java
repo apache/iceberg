@@ -108,6 +108,23 @@ public class TestCreateSnapshotEvent extends TestBase {
   }
 
   @Test
+  void retriedTransactionEmitsOnlyFinalSnapshotEvents() {
+    Transaction transaction = table.newTransaction();
+    transaction.newAppend().appendFile(FILE_A).commit();
+    transaction.newDelete().deleteFile(FILE_A).commit();
+    table.newAppend().appendFile(FILE_B).commit();
+    events.clear();
+
+    transaction.commitTransaction();
+
+    Snapshot committed = table.currentSnapshot();
+    assertThat(events)
+        .extracting(CreateSnapshotEvent::snapshotId)
+        .containsExactly(committed.parentId(), committed.snapshotId());
+    assertThat(events.get(1).sequenceNumber()).isEqualTo(committed.sequenceNumber());
+  }
+
+  @Test
   void noSnapshotEventWhenTransactionCommitFails() {
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
     Transaction transaction = table.newTransaction();
