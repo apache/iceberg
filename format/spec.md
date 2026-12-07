@@ -531,7 +531,7 @@ When an existing row is moved to a different data file for any reason, writers s
 
 Engines may model operations as deleting/inserting rows or as modifications to rows that preserve row ids.
 
-When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other live row (see [Tracking Column File Changes](#tracking-column-file-changes)).
+When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other live row.
 
 ##### Row lineage example
 
@@ -1754,7 +1754,7 @@ Equality delete files identify deleted rows in a collection of data files by one
 
 Equality delete files must not be added to v4 tables and cannot be written to new v4 leaf manifests. Equality delete files tracked by existing v2 or v3 delete manifests must still be applied in a v4 table.
 
-When a data file is updated by adding a column file, it gets a new data sequence number. As a result, equality deletes that applied to the data file no longer apply, and they must be rewritten into a deletion vector.
+When column files change the rows of a data file, it gets a new data sequence number. As a result, equality deletes that applied to the data file no longer apply, and they must be rewritten into a deletion vector.
 
 Equality delete files store any subset of a table's columns and use the table's field ids. The _delete columns_ are the columns of the delete file used to match data rows. Delete columns are identified by id in the delete file [metadata column `equality_ids`](#manifests). The column restrictions for columns used in equality delete files are the same as those for [identifier fields](#identifier-field-ids) with the exception that optional columns and columns nested under optional structs are allowed (if a parent struct column is null it implies the leaf column is null).
 
@@ -1845,19 +1845,7 @@ When a writer adds column files to a data file, the writer must produce a MODIFI
 
 When a writer adds column files to a leaf manifest itself, replacing fields of the entries it tracks such as their `deletion_vector`, the writer must produce a MODIFIED entry and a REPLACED entry for the leaf manifest in the root manifest. The same commit may also change the leaf manifest's `manifest_info.dv`.
 
-When adding column files to a data file or a leaf manifest, the MODIFIED entry must contain these changes:
-
-- `tracking`:
-    - `status`, `modified_snapshot_id`, and `sequence_number` must be set as described in [Updating Tracking Metadata](#updating-tracking-metadata) and [Sequence Number Inheritance](#sequence-number-inheritance).
-- `deletion_vector`:
-    - For a data file, every delete that applied to it before the column files were added must be written into the MODIFIED entry's `deletion_vector`, because delete files no longer apply once the data sequence number changes.
-- `column_files`:
-    - Each field listed in an added column file must be removed from the `field_ids` of the existing column files. A column file with no remaining `field_ids` must be removed.
-    - For a data file whose rows are changed by the added column files, one of the added column files must have the `_last_updated_sequence_number` ID in its `field_ids`. In that column file:
-        - If the added column files change the row, `_last_updated_sequence_number` must be set to `null` (so that the sequence number of the snapshot that added the column files replaces the current value).
-        - If the added column files do not change the row and the row is not deleted, the new column file must store the row's current `_last_updated_sequence_number`, with null replaced by the data sequence number a reader of the previous entry would assign.
-
-The entry's other metadata, such as `partition`, `sort_order_id`, and `content_stats`, must stay consistent with the data after the update.
+The MODIFIED entry's metadata must be correct for the data after the update.
 
 ## Appendix A: Format-specific Requirements
 
