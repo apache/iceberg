@@ -116,11 +116,6 @@ public class EncryptionUtil {
             TableProperties.ENCRYPTION_DEK_LENGTH,
             TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT);
 
-    Preconditions.checkArgument(
-        dataKeyLength == 16 || dataKeyLength == 24 || dataKeyLength == 32,
-        "Invalid data key length: %s (must be 16, 24, or 32)",
-        dataKeyLength);
-
     return new StandardEncryptionManager(keys, tableKeyId, dataKeyLength, kmsClient);
   }
 
