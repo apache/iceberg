@@ -292,6 +292,7 @@ This product includes code from Apache Spark.
 * implementation of VectorizedDeltaEncodedValuesReader
 * implementation of VectorizedDeltaLengthByteArrayValuesReader
 * implementation of VectorizedDeltaByteArrayValuesReader
+* implementation of VectorizedRLEAndBitPackingParquetValuesReader
 
 Copyright: 2011-2018 The Apache Software Foundation
 Home page: https://spark.apache.org/
