@@ -42,6 +42,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
@@ -549,6 +550,36 @@ public class TestPredicateBinding {
     assertThat(bound.test((CharSequence) null)).as("null not in [abc, abd] => true").isTrue();
     assertThat(bound.test("abc")).as("abc not in [abc, abd] => false").isFalse();
     assertThat(bound.test("xyz")).as("xyz not in [abc, abd] => true").isTrue();
+  }
+
+  @Test
+  void testStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(38, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.startsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null startsWith nu => false").isFalse();
+    assertThat(bound.test("nut")).as("nut startsWith nu => true").isTrue();
+    assertThat(bound.test("xyz")).as("xyz startsWith nu => false").isFalse();
+    assertThat(new Evaluator(struct, unbound).eval(TestHelpers.Row.of((Object) null)))
+        .as("Should match Evaluator")
+        .isFalse();
+  }
+
+  @Test
+  void testNotStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(39, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.notStartsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null notStartsWith nu => true").isTrue();
+    assertThat(bound.test("nut")).as("nut notStartsWith nu => false").isFalse();
+    assertThat(bound.test("xyz")).as("xyz notStartsWith nu => true").isTrue();
+    assertThat(new Evaluator(struct, unbound).eval(TestHelpers.Row.of((Object) null)))
+        .as("Should match Evaluator")
+        .isTrue();
   }
 
   @Test
