@@ -1026,7 +1026,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   protected NewSnapshotMetadata writeRootManifest(
       TableMetadata base, Snapshot parent, long sequenceNumber) {
     ValidationException.check(
-        base.formatVersion() < 4,
+        rootManifestProducer != null,
         "Cannot commit to table concurrently upgraded to v%s",
         base.formatVersion());
 
