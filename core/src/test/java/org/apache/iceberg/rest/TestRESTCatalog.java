@@ -58,6 +58,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.BaseTransaction;
 import org.apache.iceberg.CatalogProperties;
@@ -502,6 +503,37 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
         .isEqualTo("s3://bucket/warehouse");
 
     restCat.close();
+  }
+
+  @Test
+  public void userAgentFromServerConfigReplacesPrefix() throws IOException {
+    Mockito.doAnswer(
+            invocation ->
+                ConfigResponse.builder()
+                    .withOverrides(ImmutableMap.of(HTTPClient.REST_USER_AGENT, "Server/1.0"))
+                    .build())
+        .when(adapterForRESTServer)
+        .execute(
+            matches(HTTPMethod.GET, ResourcePaths.config()),
+            eq(ConfigResponse.class),
+            any(),
+            any());
+
+    // an integration adds its tokens before the server's config is known
+    try (RESTCatalog catalog =
+        initCatalog("prod", ImmutableMap.of(HTTPClient.REST_USER_AGENT_PREFIX, "Spark/4.2.0"))) {
+      catalog.listNamespaces();
+    }
+
+    verify(adapterForRESTServer)
+        .execute(
+            containsHeaders(
+                HTTPMethod.GET,
+                RESOURCE_PATHS.namespaces(),
+                ImmutableMap.of(HttpHeaders.USER_AGENT, "Server/1.0")),
+            eq(ListNamespacesResponse.class),
+            any(),
+            any());
   }
 
   @Test

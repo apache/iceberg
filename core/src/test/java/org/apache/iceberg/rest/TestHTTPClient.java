@@ -179,10 +179,8 @@ public class TestHTTPClient {
   }
 
   @Test
-  public void testUserAgentRejectsOverrideAndPrefix() {
-    assertThatThrownBy(() -> HTTPClient.userAgent("Custom/1.0", "MyApp/1.0"))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Cannot set both rest.client.user-agent and rest.client.user-agent.prefix");
+  public void testUserAgentOverrideTakesPrecedenceOverPrefix() {
+    assertThat(HTTPClient.userAgent("Custom/1.0", "MyApp/1.0")).isEqualTo("Custom/1.0");
   }
 
   @Test
