@@ -968,6 +968,29 @@ class TestTrackedFileAdapters {
     assertBounds(stats.statsFor(ID_FIELD_ID), 12, 15);
   }
 
+  @Test
+  void dataTrackedFileAdapterKeepsNarrowerColumnBoundsForTruncatedString() {
+    Schema schema = new Schema(optional(1, "name", Types.StringType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("name", 1).build();
+    Metrics columnBounds =
+        new Metrics(
+            RECORD_COUNT,
+            null, // columnSizes
+            ImmutableMap.of(1, RECORD_COUNT),
+            ImmutableMap.of(1, 0L),
+            null, // nanValueCounts
+            ImmutableMap.of(1, Conversions.toByteBuffer(Types.StringType.get(), "apple")),
+            ImmutableMap.of(1, Conversions.toByteBuffer(Types.StringType.get(), "avocado")));
+    DataFile file = dataFile(spec, Row.of("a"), columnBounds);
+
+    ContentStats stats =
+        TrackedFileAdapters.forDataFile(schema, specsById(spec)).wrap(file).contentStats();
+
+    FieldStats<Object> nameStats = stats.statsFor(1);
+    assertThat(nameStats.lowerBound().toString()).isEqualTo("apple");
+    assertThat(nameStats.upperBound().toString()).isEqualTo("avocado");
+  }
+
   private static Stream<Arguments> truncatedColumnBounds() {
     String value = "books-and-magazines";
     ByteBuffer binaryValue = ByteBuffer.wrap(value.getBytes(StandardCharsets.UTF_8));

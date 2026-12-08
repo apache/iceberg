@@ -61,12 +61,13 @@ class TrackedFileAdapters {
     return ((TrackedDataFile) file).file();
   }
 
-  static TrackedFile asTrackedFile(DataFile file, Schema tableSchema) {
+  static TrackedFile asTrackedFile(
+      DataFile file, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
     if (file instanceof TrackedDataFile wrapped) {
       return wrapped.file();
     }
 
-    return forDataFile(tableSchema).wrap(file);
+    return forDataFile(tableSchema, specsById).wrap(file);
   }
 
   static DeleteFile asDVDeleteFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
@@ -717,34 +718,18 @@ class TrackedFileAdapters {
     }
 
     private StatsUtil.PartitionSourceBounds<ByteBuffer> boundsFor(int sourceColumnId) {
-      if (useColumnBounds(sourceColumnId)) {
-        return new StatsUtil.PartitionSourceBounds<>(
-            file.lowerBounds().get(sourceColumnId), file.upperBounds().get(sourceColumnId));
-      }
-
       Type type = tableSchema.findType(sourceColumnId);
-      StatsUtil.PartitionSourceBounds<?> bounds = narrowestBoundsFor(sourceColumnId);
+      StatsUtil.PartitionSourceBounds<?> bounds = narrowestBoundsFor(sourceColumnId, type);
       return new StatsUtil.PartitionSourceBounds<>(
           Conversions.toByteBuffer(type, bounds.lower()),
           Conversions.toByteBuffer(type, bounds.upper()));
     }
 
-    private boolean useColumnBounds(int columnId) {
-      Type.TypeID typeId = tableSchema.findType(columnId).typeId();
-      // string and binary column bounds may be truncated, so fill them from the partition
-      if (typeId == Type.TypeID.STRING || typeId == Type.TypeID.BINARY) {
-        return false;
-      }
-
-      return hasBound(file.lowerBounds(), columnId) && hasBound(file.upperBounds(), columnId);
-    }
-
-    // the narrowest range has the highest lower bound and the lowest upper bound
-    private <T> StatsUtil.PartitionSourceBounds<T> narrowestBoundsFor(int sourceColumnId) {
-      Comparator<T> comparator =
-          Comparators.forType(tableSchema.findType(sourceColumnId).asPrimitiveType());
-      T lower = null;
-      T upper = null;
+    private <T> StatsUtil.PartitionSourceBounds<T> narrowestBoundsFor(
+        int sourceColumnId, Type type) {
+      Comparator<T> comparator = Comparators.forType(type.asPrimitiveType());
+      T lower = columnBound(file.lowerBounds(), sourceColumnId, type);
+      T upper = columnBound(file.upperBounds(), sourceColumnId, type);
       for (int position : partitionFieldPositionsFor(sourceColumnId)) {
         StatsUtil.PartitionSourceBounds<T> bounds = sourceBoundsFor(position);
         // a null or NaN partition value has no bounds
@@ -752,19 +737,34 @@ class TrackedFileAdapters {
           return new StatsUtil.PartitionSourceBounds<>(null, null);
         }
 
-        if (lower == null || comparator.compare(bounds.lower(), lower) > 0) {
-          lower = bounds.lower();
-        }
-
-        // truncate has no upper bound when the string or binary prefix is all max characters or
-        // bytes
-        boolean hasUpper = bounds.upper() != null;
-        if (hasUpper && (upper == null || comparator.compare(bounds.upper(), upper) < 0)) {
-          upper = bounds.upper();
-        }
+        lower = max(comparator, lower, bounds.lower());
+        upper = min(comparator, upper, bounds.upper());
       }
 
       return new StatsUtil.PartitionSourceBounds<>(lower, upper);
+    }
+
+    private static <T> T columnBound(Map<Integer, ByteBuffer> bounds, int columnId, Type type) {
+      ByteBuffer bound = bounds != null ? bounds.get(columnId) : null;
+      return bound != null ? Conversions.fromByteBuffer(type, bound) : null;
+    }
+
+    // a null bound is unbounded, such as a truncate upper bound when the prefix is all max
+    // characters or bytes
+    private static <T> T max(Comparator<T> comparator, T left, T right) {
+      if (left == null || right == null) {
+        return left != null ? left : right;
+      }
+
+      return comparator.compare(left, right) >= 0 ? left : right;
+    }
+
+    private static <T> T min(Comparator<T> comparator, T left, T right) {
+      if (left == null || right == null) {
+        return left != null ? left : right;
+      }
+
+      return comparator.compare(left, right) <= 0 ? left : right;
     }
 
     @SuppressWarnings("unchecked")
@@ -806,10 +806,6 @@ class TrackedFileAdapters {
               partitionSourceIds.contains(id)
                   ? valueFromPartition.apply(id)
                   : columnValues.get(id));
-    }
-
-    private static boolean hasBound(Map<Integer, ByteBuffer> bounds, int columnId) {
-      return bounds != null && bounds.get(columnId) != null;
     }
 
     @Override
