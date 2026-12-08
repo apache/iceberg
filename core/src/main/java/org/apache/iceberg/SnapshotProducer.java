@@ -116,7 +116,8 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   private final long targetManifestSizeBytes;
   private final FileFormat manifestFormat;
   private final Map<String, String> manifestWriterProps;
-  private MetricsReporter reporter = LoggingMetricsReporter.instance();
+  private CommitListener commitListener =
+      CommitListener.reporting(LoggingMetricsReporter.instance());
   private volatile Long snapshotId = null;
   private TableMetadata base;
   // Encryption keys required by the manifest list written in the current commit attempt.
@@ -212,8 +213,12 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   }
 
   protected ThisT reportWith(MetricsReporter newReporter) {
-    this.reporter = newReporter;
+    this.commitListener = CommitListener.reporting(newReporter);
     return self();
+  }
+
+  void notifyWith(CommitListener listener) {
+    this.commitListener = listener;
   }
 
   /**
@@ -630,7 +635,8 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     }
 
     try {
-      notifyListeners();
+      Object event = updateEvent();
+      notifyListeners(event);
     } catch (Throwable e) {
       LOG.warn("Failed to notify event listeners", e);
     }
@@ -642,29 +648,29 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         : snapshot.rootManifestLocation();
   }
 
-  private void notifyListeners() {
-    try {
-      Object event = updateEvent();
-      if (event != null) {
-        Listeners.notifyAll(event);
-
-        if (event instanceof CreateSnapshotEvent) {
-          CreateSnapshotEvent createSnapshotEvent = (CreateSnapshotEvent) event;
-
-          reporter.report(
-              ImmutableCommitReport.builder()
-                  .tableName(createSnapshotEvent.tableName())
-                  .snapshotId(createSnapshotEvent.snapshotId())
-                  .operation(createSnapshotEvent.operation())
-                  .sequenceNumber(createSnapshotEvent.sequenceNumber())
-                  .metadata(EnvironmentContext.get())
-                  .commitMetrics(
-                      CommitMetricsResult.from(commitMetrics(), createSnapshotEvent.summary()))
-                  .build());
-        }
+  private void notifyListeners(Object event) {
+    if (event instanceof CreateSnapshotEvent snapshotEvent) {
+      try {
+        commitListener.snapshotCreated(snapshotEvent);
+      } catch (RuntimeException e) {
+        LOG.warn("Failed to notify snapshot listeners", e);
       }
-    } catch (RuntimeException e) {
-      LOG.warn("Failed to notify listeners", e);
+
+      try {
+        commitListener.committed(
+            ImmutableCommitReport.builder()
+                .tableName(snapshotEvent.tableName())
+                .snapshotId(snapshotEvent.snapshotId())
+                .operation(snapshotEvent.operation())
+                .sequenceNumber(snapshotEvent.sequenceNumber())
+                .metadata(EnvironmentContext.get())
+                .commitMetrics(CommitMetricsResult.from(commitMetrics(), snapshotEvent.summary()))
+                .build());
+      } catch (RuntimeException e) {
+        LOG.warn("Failed to report commit metrics", e);
+      }
+    } else if (event != null) {
+      Listeners.notifyAll(event);
     }
   }
 

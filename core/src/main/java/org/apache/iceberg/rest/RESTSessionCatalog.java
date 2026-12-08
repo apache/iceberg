@@ -46,6 +46,7 @@ import org.apache.iceberg.MetadataTableUtils;
 import org.apache.iceberg.MetadataUpdate;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.StaticTableOperations;
 import org.apache.iceberg.Table;
@@ -61,6 +62,8 @@ import org.apache.iceberg.catalog.TableCommit;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.encryption.EncryptionUtil;
 import org.apache.iceberg.encryption.KeyManagementClient;
+import org.apache.iceberg.events.CreateSnapshotEvent;
+import org.apache.iceberg.events.Listeners;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -71,6 +74,9 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.FileIOTracker;
 import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.io.SupportsStorageCredentials;
+import org.apache.iceberg.metrics.CommitMetrics;
+import org.apache.iceberg.metrics.CommitMetricsResult;
+import org.apache.iceberg.metrics.ImmutableCommitReport;
 import org.apache.iceberg.metrics.MetricsReporter;
 import org.apache.iceberg.metrics.MetricsReporters;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
@@ -1577,6 +1583,61 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
             null,
             mutationHeaders,
             ErrorHandlers.tableCommitHandler());
+    for (TableCommit commit : commits) {
+      notifyCommittedSnapshots(context, commit);
+    }
+  }
+
+  private void notifyCommittedSnapshots(SessionContext context, TableCommit commit) {
+    List<Snapshot> snapshots = Lists.newArrayList();
+    for (MetadataUpdate update : commit.updates()) {
+      if (update instanceof MetadataUpdate.AddSnapshot addSnapshot) {
+        snapshots.add(addSnapshot.snapshot());
+      }
+    }
+    if (snapshots.isEmpty()) {
+      return;
+    }
+
+    String tableName = fullTableName(commit.identifier());
+    for (Snapshot snapshot : snapshots) {
+      try {
+        Listeners.notifyAll(
+            new CreateSnapshotEvent(
+                tableName,
+                snapshot.operation(),
+                snapshot.snapshotId(),
+                snapshot.sequenceNumber(),
+                snapshot.summary()));
+      } catch (RuntimeException e) {
+        LOG.warn("Failed to notify snapshot listeners for {}", tableName, e);
+      }
+    }
+
+    try {
+      // Resolve table-specific authentication and the REST metrics endpoint after the batch
+      // succeeds.
+      MetricsReporter tableReporter =
+          ((BaseTable) loadTable(context, commit.identifier())).reporter();
+      for (Snapshot snapshot : snapshots) {
+        try {
+          tableReporter.report(
+              ImmutableCommitReport.builder()
+                  .tableName(tableName)
+                  .snapshotId(snapshot.snapshotId())
+                  .sequenceNumber(snapshot.sequenceNumber())
+                  .operation(snapshot.operation())
+                  .metadata(EnvironmentContext.get())
+                  // TableCommit carries snapshot counts, but not producer timings or attempts.
+                  .commitMetrics(CommitMetricsResult.from(CommitMetrics.noop(), snapshot.summary()))
+                  .build());
+        } catch (RuntimeException e) {
+          LOG.warn("Failed to report commit metrics for {}", tableName, e);
+        }
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to load metrics reporter for committed table {}", tableName, e);
+    }
   }
 
   @Override
