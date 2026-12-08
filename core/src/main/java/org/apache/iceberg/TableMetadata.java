@@ -1274,7 +1274,7 @@ public class TableMetadata implements Serializable {
         }
       }
 
-      this.lastSequenceNumber = Math.max(this.lastSequenceNumber, snapshot.sequenceNumber());
+      this.lastSequenceNumber = snapshot.sequenceNumber();
       snapshots.add(snapshot);
       snapshotsById.put(snapshot.snapshotId(), snapshot);
       changes.add(new MetadataUpdate.AddSnapshot(snapshot));
@@ -1584,12 +1584,17 @@ public class TableMetadata implements Serializable {
       List<HistoryEntry> newSnapshotLog =
           updateSnapshotLog(snapshotLog, snapshotsById, currentSnapshotId, changes);
 
+      long newLastSequenceNumber = lastSequenceNumber;
+      for (Snapshot snapshot : snapshots) {
+        newLastSequenceNumber = Math.max(newLastSequenceNumber, snapshot.sequenceNumber());
+      }
+
       return new TableMetadata(
           metadataLocation,
           formatVersion,
           uuid,
           location,
-          lastSequenceNumber,
+          newLastSequenceNumber,
           lastUpdatedMillis,
           lastColumnId,
           currentSchemaId,
