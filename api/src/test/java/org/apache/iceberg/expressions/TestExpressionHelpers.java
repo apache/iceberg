@@ -236,7 +236,7 @@ public class TestExpressionHelpers {
   public void testNullValueExpr() {
     assertThatThrownBy(() -> equal((UnboundTerm<Integer>) null, 5))
         .isInstanceOf(NullPointerException.class)
-        .hasMessage("Term cannot be null");
+        .hasMessage("Invalid child value expression: null");
   }
 
   @Test

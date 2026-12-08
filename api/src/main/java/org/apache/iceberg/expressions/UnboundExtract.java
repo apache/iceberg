@@ -34,12 +34,18 @@ public class UnboundExtract<T> implements UnboundApply<T, BoundTerm<T>>, Unbound
   private final List<Expression> arguments;
 
   public UnboundExtract(UnboundReference<?> ref, String path, String type) {
+    // verify that the path is well-formed
+    PathUtil.parse(path);
     this.ref = ref;
     this.path = path;
     this.type = Types.fromPrimitiveString(type);
     this.arguments = ImmutableList.of(ref, Expressions.lit(path), Expressions.lit(type));
-    // verify that the path is well-formed
-    PathUtil.parse(path);
+  }
+
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
+  public BoundTerm<T> bind(Types.StructType struct, boolean caseSensitive) {
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
   }
 
   @Override

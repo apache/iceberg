@@ -110,6 +110,12 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
     return bind(struct.asSchema(), true, IcebergFunctions.INSTANCE);
   }
 
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
+  public Expression bind(StructType struct, boolean caseSensitive) {
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
   /**
    * Bind this UnboundPredicate, using a function binder to resolve function applications.
    *

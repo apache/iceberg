@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.expressions.Expression.Operation;
@@ -30,7 +31,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestExpressionSerialization {
@@ -38,6 +39,18 @@ public class TestExpressionSerialization {
       new Schema(
           Types.NestedField.optional(34, "a", Types.IntegerType.get()),
           Types.NestedField.required(35, "s", Types.StringType.get()));
+
+  private static final FunctionBinder INT_BINDER =
+      (function, args) ->
+          new Function<Integer>() {
+            @Override
+            public Type resultType() {
+              return Types.IntegerType.get();
+            }
+          };
+
+  private static final FunctionReference BUCKET_FUNC =
+      Expressions.function("iceberg_functions", "bucket");
 
   private static final Expression[] EXPRESSIONS =
       new Expression[] {
@@ -65,76 +78,29 @@ public class TestExpressionSerialization {
         Expressions.notIn("s", "abc", "xyz").bind(SCHEMA.asStruct()),
         Expressions.isNull("a").bind(SCHEMA.asStruct()),
         Expressions.startsWith("s", "abc").bind(SCHEMA.asStruct()),
-        Expressions.notStartsWith("s", "xyz").bind(SCHEMA.asStruct())
+        Expressions.notStartsWith("s", "xyz").bind(SCHEMA.asStruct()),
+        Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s")),
+        Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s"))
+            .bind(SCHEMA, true, INT_BINDER)
       };
 
   @ParameterizedTest
-  @FieldSource("EXPRESSIONS")
-  public void expressions(Expression expression) throws Exception {
-    Expression copy = TestHelpers.roundTripSerialize(expression);
+  @MethodSource("serializersAndExpressions")
+  public void expressions(
+      TestHelpers.RoundTripSerializer<Expression> serializer, Expression expression)
+      throws Exception {
+    Expression copy = serializer.apply(expression);
     assertThat(equals(expression, copy))
         .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
         .isTrue();
-  
-  private static final FunctionBinder INT_BINDER =
-      (function, args) ->
-          new Function<Integer>() {
-            @Override
-            public Type resultType() {
-              return Types.IntegerType.get();
-            }
-          };
+  }
 
-  private static final FunctionReference BUCKET_FUNC =
-      Expressions.function("iceberg_functions", "bucket");
-
-  @ParameterizedTest
-  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
-  public void testExpressions(TestHelpers.RoundTripSerializer<Expression> serializer)
-      throws Exception {
-    Schema schema =
-        new Schema(
-            Types.NestedField.optional(34, "a", Types.IntegerType.get()),
-            Types.NestedField.required(35, "s", Types.StringType.get()));
-
-    Expression[] expressions =
-        new Expression[] {
-          Expressions.alwaysFalse(),
-          Expressions.alwaysTrue(),
-          Expressions.lessThan("x", 5),
-          Expressions.lessThanOrEqual("y", -3),
-          Expressions.greaterThan("z", 0),
-          Expressions.greaterThanOrEqual("t", 129),
-          Expressions.equal("col", "data"),
-          Expressions.in("col", "a", "b"),
-          Expressions.notIn("col", 1, 2, 3),
-          Expressions.notEqual("col", "abc"),
-          Expressions.notNull("maybeNull"),
-          Expressions.isNull("maybeNull2"),
-          Expressions.isNaN("maybeNaN"),
-          Expressions.notNaN("maybeNaN2"),
-          Expressions.startsWith("col", "abc"),
-          Expressions.notStartsWith("col", "abc"),
-          Expressions.not(Expressions.greaterThan("a", 10)),
-          Expressions.and(Expressions.greaterThanOrEqual("a", 0), Expressions.lessThan("a", 3)),
-          Expressions.or(Expressions.lessThan("a", 0), Expressions.greaterThan("a", 10)),
-          Expressions.equal("a", 5).bind(schema.asStruct()),
-          Expressions.in("a", 5, 6, 7).bind(schema.asStruct()),
-          Expressions.notIn("s", "abc", "xyz").bind(schema.asStruct()),
-          Expressions.isNull("a").bind(schema.asStruct()),
-          Expressions.startsWith("s", "abc").bind(schema.asStruct()),
-          Expressions.notStartsWith("s", "xyz").bind(schema.asStruct()),
-          Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s")),
-          Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s"))
-              .bind(schema, true, INT_BINDER)
-        };
-
-    for (Expression expression : expressions) {
-      Expression copy = serializer.apply(expression);
-      assertThat(equals(expression, copy))
-          .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
-          .isTrue();
-    }
+  private static Stream<Arguments> serializersAndExpressions() {
+    return TestHelpers.<Expression>serializers()
+        .flatMap(
+            serializer ->
+                Arrays.stream(EXPRESSIONS)
+                    .map(expression -> Arguments.of(serializer.get()[0], expression)));
   }
 
   // You may be wondering why this isn't implemented as Expression.equals. The reason is that
