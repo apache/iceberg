@@ -10,12 +10,6 @@ it. Write a draft (problem, minimal reproducer, proposed fix) and give it to
 your human. Do not invent answers below. If you don't know something, say so.
 -->
 
-<!-- Non-trivial changes (anything beyond typos, docs, or dependency bumps)
-should reference an issue that a maintainer has acknowledged. See
-https://iceberg.apache.org/contribute/#guidelines-for-ai-assisted-contributions.
-Replace ${GITHUB_ISSUE_ID} below with the actual GitHub issue id. -->
-<!-- Closes #${GITHUB_ISSUE_ID} -->
-
 # Rationale for this change
 
 <!-- In your own words, as briefly as possible:
@@ -26,8 +20,7 @@ Replace ${GITHUB_ISSUE_ID} below with the actual GitHub issue id. -->
 
 # What changes are included in this PR?
 
-<!-- Mention any intentional deviation from the Iceberg spec or the Java
-reference implementation, and why. -->
+<!-- Mention any behavioral changes -->
 
 # Are these changes tested?
 
@@ -40,8 +33,8 @@ reference implementation, and why. -->
 # Are there any user-facing changes?
 
 <!-- e.g. public API changes, new configuration properties, behavior changes.
-Update the documentation where needed. Spec changes (`format/`,
-`open-api/rest-catalog*`) require a vote on the dev list. -->
+Update the documentation where needed. Spec changes (`format/`, `open-api/rest-catalog*`) 
+require a vote on the dev list. -->
 
 # AI usage disclosure
 
