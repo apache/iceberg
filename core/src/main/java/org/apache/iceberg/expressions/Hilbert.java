@@ -24,11 +24,6 @@ import java.util.List;
 public class Hilbert implements Term {
   private final NamedReference<?>[] refs;
 
-  @Override
-  public Operation op() {
-    return Operation.APPLY;
-  }
-
   public Hilbert(List<NamedReference<?>> refs) {
     this.refs = refs.toArray(new NamedReference[0]);
   }

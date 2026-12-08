@@ -19,4 +19,10 @@
 package org.apache.iceberg.expressions;
 
 /** Represents an expression that returns a value when evaluated. */
-public interface ValueExpression extends Expression {}
+public interface ValueExpression extends Expression {
+  @Override
+  default Operation op() {
+    throw new UnsupportedOperationException(
+        getClass().getSimpleName() + " does not have an operation");
+  }
+}

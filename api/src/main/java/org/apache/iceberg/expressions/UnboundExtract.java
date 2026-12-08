@@ -33,7 +33,11 @@ public class UnboundExtract<T> implements UnboundApply<T, BoundTerm<T>>, Unbound
   private final Type.PrimitiveType type;
   private final List<Expression> arguments;
 
-  public UnboundExtract(UnboundReference<?> ref, String path, String type) {
+  public UnboundExtract(NamedReference<?> ref, String path, String type) {
+    this((UnboundReference<?>) ref, path, type);
+  }
+
+  UnboundExtract(UnboundReference<?> ref, String path, String type) {
     // verify that the path is well-formed
     PathUtil.parse(path);
     this.ref = ref;

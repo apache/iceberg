@@ -1040,6 +1040,98 @@ acceptedBreaks:
       justification: "Removing deprecated createStructReader overload scheduled for\
         \ removal in 1.12.0"
   "1.12.0":
+    org.apache.iceberg:iceberg-api:
+      - code: "java.generics.formalTypeParameterAdded"
+        old: "class org.apache.iceberg.expressions.Predicate<T extends java.lang.Object,\
+          \ C extends org.apache.iceberg.expressions.Term>"
+        new: "class org.apache.iceberg.expressions.Predicate<T extends java.lang.Object,\
+          \ C extends org.apache.iceberg.expressions.Term, V extends org.apache.iceberg.expressions.ValueExpression>"
+        justification: "Add a value expression type parameter for v4 expressions"
+      - code: "java.generics.formalTypeParameterChanged"
+        old: "interface org.apache.iceberg.expressions.Unbound<T extends java.lang.Object,\
+          \ B extends java.lang.Object>"
+        new: "interface org.apache.iceberg.expressions.Unbound<T extends java.lang.Object,\
+          \ B extends java.lang.Object, org.apache.iceberg.expressions.Expression>"
+        justification: "Bind results are expressions for v4 expressions; the erased\
+          \ bind descriptor is unchanged"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.And::left()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.And::left()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.And::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.And::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.And::right()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.And::right()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.BoundLiteralPredicate<T>::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.BoundLiteralPredicate<T>::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.BoundSetPredicate<T>::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.BoundSetPredicate<T>::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.BoundUnaryPredicate<T>::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.BoundUnaryPredicate<T>::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.False::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.False::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.Not::child()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.Not::child()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.Not::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.Not::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.Or::left()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.Or::left()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.Or::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.Or::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.Or::right()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.Or::right()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.True::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.True::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeChangedCovariantly"
+        old: "method org.apache.iceberg.expressions.Expression org.apache.iceberg.expressions.UnboundPredicate<T>::negate()"
+        new: "method org.apache.iceberg.expressions.BooleanExpression org.apache.iceberg.expressions.UnboundPredicate<T>::negate()"
+        justification: "Covariant return type for v4 expressions; bridge methods keep\
+          \ the old descriptors"
+      - code: "java.method.returnTypeTypeParametersChanged"
+        old: "method B org.apache.iceberg.expressions.Unbound<T, B>::bind(org.apache.iceberg.types.Types.StructType,\
+          \ boolean)"
+        new: "method B org.apache.iceberg.expressions.Unbound<T, B extends java.lang.Object,\
+          \ org.apache.iceberg.expressions.Expression>::bind(org.apache.iceberg.types.Types.StructType,\
+          \ boolean)"
+        justification: "Bind results are expressions for v4 expressions; the erased\
+          \ bind descriptor is unchanged"
     org.apache.iceberg:iceberg-core:
       - code: "java.field.removedWithConstant"
         old: "field org.apache.iceberg.rest.RESTCatalogProperties.SIGNER_ENDPOINT"
