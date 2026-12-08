@@ -238,22 +238,31 @@ class TestContentStatsAggregator {
 
   @Test
   public void edgeCaseMissingFieldStats() {
-    ContentStats result =
-        aggregate(
-            file(stats(STRING_ID, "m", "p", 10L, 0L, null)),
-            file(
-                stats(LONG_ID, 14L, 19L, 10L, 0L, null),
-                stats(STRING_ID, "o", "t", 10L, 1L, null)));
+    ContentStats[] results =
+        new ContentStats[] {
+          aggregate(
+              file(stats(STRING_ID, "m", "p", 10L, 0L, null)),
+              file(
+                  stats(LONG_ID, 14L, 19L, 10L, 0L, null),
+                  stats(STRING_ID, "o", "t", 10L, 1L, null))),
+          aggregate(
+              file(
+                  stats(LONG_ID, 14L, 19L, 10L, 0L, null),
+                  stats(STRING_ID, "o", "t", 10L, 1L, null)),
+              file(stats(STRING_ID, "m", "p", 10L, 0L, null)))
+        };
 
-    FieldStats<?> longStats = result.statsFor(LONG_ID);
-    assertBounds(longStats, null, null);
-    assertThat(valueCount(longStats)).isNull();
-    assertThat(nullValueCount(longStats)).isNull();
+    for (ContentStats result : results) {
+      FieldStats<?> longStats = result.statsFor(LONG_ID);
+      assertBounds(longStats, null, null);
+      assertThat(valueCount(longStats)).isNull();
+      assertThat(nullValueCount(longStats)).isNull();
 
-    FieldStats<?> stringStats = result.statsFor(STRING_ID);
-    assertBounds(stringStats, "m", "t");
-    assertThat(valueCount(stringStats)).isEqualTo(20L);
-    assertThat(nullValueCount(stringStats)).isEqualTo(1L);
+      FieldStats<?> stringStats = result.statsFor(STRING_ID);
+      assertBounds(stringStats, "m", "t");
+      assertThat(valueCount(stringStats)).isEqualTo(20L);
+      assertThat(nullValueCount(stringStats)).isEqualTo(1L);
+    }
   }
 
   @Test
