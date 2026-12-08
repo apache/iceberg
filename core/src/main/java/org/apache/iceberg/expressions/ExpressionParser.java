@@ -26,7 +26,6 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.apache.iceberg.Schema;
@@ -60,9 +59,6 @@ public class ExpressionParser {
   private static final String ARGUMENTS = "arguments";
   private static final String CATALOG = "catalog";
   private static final String IDENTIFIER = "identifier";
-  private static final String ICEBERG_FUNCTIONS = "iceberg_functions";
-  private static final Set<String> TRANSFORM_FUNCTIONS =
-      Set.of("identity", "year", "month", "day", "hour", "bucket", "truncate");
 
   private ExpressionParser() {}
 
@@ -109,14 +105,15 @@ public class ExpressionParser {
       valueExpression(valueExpr, gen);
     } else if (expression instanceof BooleanExpression booleanExpr) {
       booleanExpression(booleanExpr, gen);
+    } else {
+      throw new UnsupportedOperationException(
+          "Cannot serialize unsupported expression: " + expression);
     }
-
-    throw new UnsupportedOperationException("Cannot serialize unsupported expression: %s");
   }
 
   private static class JsonGeneratorVisitor
       extends ExpressionVisitors.CustomOrderExpressionVisitor<Void> {
-    protected final JsonGenerator gen;
+    private final JsonGenerator gen;
 
     private JsonGeneratorVisitor(JsonGenerator gen) {
       this.gen = gen;

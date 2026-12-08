@@ -20,6 +20,7 @@ package org.apache.iceberg.expressions;
 
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.types.Types;
 
 public class UnboundAggregate<T> extends Aggregate<UnboundTerm<T>>
     implements Unbound<T, Expression> {
@@ -31,6 +32,13 @@ public class UnboundAggregate<T> extends Aggregate<UnboundTerm<T>>
   @Override
   public NamedReference<?> ref() {
     return term().ref();
+  }
+
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
+  public Expression bind(Types.StructType struct, boolean caseSensitive) {
+    return bind(
+        struct != null ? struct.asSchema() : null, caseSensitive, IcebergFunctions.INSTANCE);
   }
 
   @Override

@@ -63,7 +63,10 @@ public abstract class Predicate<T, C extends Term, V extends ValueExpression>
   /**
    * Returns the term tested by this predicate.
    *
-   * <p>Returns null when the predicate's operands are value expressions that are not Term.
+   * @return the term tested by this predicate
+   * @throws UnsupportedOperationException if this predicate's child is a value expression that is
+   *     not a {@link Term}
+   * @deprecated will be removed in 2.0.0
    */
   @SuppressWarnings("unchecked")
   @Deprecated

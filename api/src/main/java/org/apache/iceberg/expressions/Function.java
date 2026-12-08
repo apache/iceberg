@@ -21,8 +21,11 @@ package org.apache.iceberg.expressions;
 import org.apache.iceberg.types.Type;
 
 /**
+ * A function that a {@link FunctionBinder} resolved for a function call.
+ *
  * @param <T> the Java class of values produced by this function.
  */
 public interface Function<T> {
+  /** Returns the type of values produced by this function. */
   Type resultType();
 }

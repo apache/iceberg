@@ -405,39 +405,67 @@ public class Expressions {
    * @param <T> the Java type produced by the function
    * @return an unbound function call
    */
-  @SuppressWarnings("unchecked")
-  public static <S, T> UnboundValueExpression<T, ?> apply(
+  public static <T> UnboundValueExpression<T, ?> apply(
       FunctionReference function, Expression... arguments) {
     if (IcebergFunctions.CATALOG.equals(function.catalog()) && function.identifier().length == 1) {
-      if ("bucket".equalsIgnoreCase(function.name()) && arguments.length == 2) {
-        Integer numBuckets = asInt(arguments[0]);
-        UnboundReference<S> ref = asRef(arguments[1]);
-        if (numBuckets != null && ref != null) {
-          return (UnboundApply<T, ?>) new UnboundTransform<>(ref, Transforms.bucket(numBuckets));
-        }
-      } else if ("truncate".equalsIgnoreCase(function.name()) && arguments.length == 2) {
-        Integer width = asInt(arguments[0]);
-        UnboundReference<T> ref = asRef(arguments[1]);
-        if (width != null && ref != null) {
-          return new UnboundTransform<>(ref, Transforms.truncate(width));
-        }
-      } else if ("extract".equalsIgnoreCase(function.name()) && arguments.length == 3) {
-        UnboundReference<T> ref = asRef(arguments[0]);
-        String path = asString(arguments[1]);
-        String type = asString(arguments[2]);
-        if (ref != null && path != null && type != null) {
-          return new UnboundExtract<>(ref, path, type);
-        }
-      } else if (arguments.length == 1) {
-        UnboundReference<S> ref = asRef(arguments[0]);
-        Transform<S, T> transform = (Transform<S, T>) Transforms.fromString(function.name());
-        if (ref != null && !(transform instanceof UnknownTransform)) {
-          return new UnboundTransform<>(ref, transform);
-        }
+      UnboundValueExpression<T, ?> expr = icebergFunction(function.name(), arguments);
+      if (expr != null) {
+        return expr;
       }
     }
 
     return new UnboundApplyFunction<>(function, Lists.newArrayList(arguments));
+  }
+
+  private static <T> UnboundValueExpression<T, ?> icebergFunction(
+      String name, Expression[] arguments) {
+    return switch (arguments.length) {
+      case 1 -> singleArgTransform(name, arguments[0]);
+      case 2 -> widthTransform(name, arguments[0], arguments[1]);
+      case 3 -> "extract".equalsIgnoreCase(name) ? extract(arguments) : null;
+      default -> null;
+    };
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <S, T> UnboundValueExpression<T, ?> singleArgTransform(
+      String name, Expression arg) {
+    UnboundReference<S> ref = asRef(arg);
+    Transform<S, T> transform = (Transform<S, T>) Transforms.fromString(name);
+    if (ref != null && !(transform instanceof UnknownTransform)) {
+      return new UnboundTransform<>(ref, transform);
+    }
+
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <S, T> UnboundValueExpression<T, ?> widthTransform(
+      String name, Expression widthArg, Expression refArg) {
+    boolean bucket = "bucket".equalsIgnoreCase(name);
+    if (!bucket && !"truncate".equalsIgnoreCase(name)) {
+      return null;
+    }
+
+    Integer width = asInt(widthArg);
+    UnboundReference<S> ref = asRef(refArg);
+    if (width == null || ref == null) {
+      return null;
+    }
+
+    Transform<S, ?> transform = bucket ? Transforms.bucket(width) : Transforms.truncate(width);
+    return (UnboundValueExpression<T, ?>) new UnboundTransform<>(ref, transform);
+  }
+
+  private static <T> UnboundValueExpression<T, ?> extract(Expression[] arguments) {
+    UnboundReference<T> ref = asRef(arguments[0]);
+    String path = asString(arguments[1]);
+    String type = asString(arguments[2]);
+    if (ref != null && path != null && type != null) {
+      return new UnboundExtract<>(ref, path, type);
+    }
+
+    return null;
   }
 
   private static Integer asInt(Expression expr) {
