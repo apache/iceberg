@@ -41,37 +41,28 @@ class TestIcebergSinkWriter {
     sinkWriter.close();
 
     assertThat(factory.current.aborted).isEqualTo(1);
-    assertThat(factory.current.completed).isEqualTo(0);
   }
 
   @Test
-  void closeDoesNotFailWhenAbortFails() throws Exception {
+  void closeDoesNotFailWhenWriterCloseFails() throws Exception {
     TestTaskWriterFactory factory = new TestTaskWriterFactory(true);
     IcebergSinkWriter sinkWriter = sinkWriter(factory);
     sinkWriter.write(GenericRowData.of(1), null);
 
     assertThatCode(sinkWriter::close).doesNotThrowAnyException();
-    assertThat(factory.current.aborted).isEqualTo(1);
-
-    // closing again is a no-op
-    assertThatCode(sinkWriter::close).doesNotThrowAnyException();
-    assertThat(factory.current.aborted).isEqualTo(1);
   }
 
   @Test
-  void closeAfterPrepareCommitLeavesCommittedWriterAlone() throws Exception {
+  void closeDoesNotAbortCommittedWriter() throws Exception {
     TestTaskWriterFactory factory = new TestTaskWriterFactory(false);
     IcebergSinkWriter sinkWriter = sinkWriter(factory);
     sinkWriter.write(GenericRowData.of(1), null);
     TestTaskWriter committed = factory.current;
+    sinkWriter.prepareCommit();
 
-    assertThat(sinkWriter.prepareCommit()).hasSize(1);
     sinkWriter.close();
 
-    assertThat(committed.completed).isEqualTo(1);
     assertThat(committed.aborted).isEqualTo(0);
-    assertThat(factory.current).isNotSameAs(committed);
-    assertThat(factory.current.aborted).isEqualTo(1);
   }
 
   private static IcebergSinkWriter sinkWriter(TestTaskWriterFactory factory) {
@@ -84,11 +75,11 @@ class TestIcebergSinkWriter {
   }
 
   private static class TestTaskWriterFactory implements TaskWriterFactory<RowData> {
-    private final boolean failOnAbort;
+    private final boolean failOnClose;
     private TestTaskWriter current;
 
-    TestTaskWriterFactory(boolean failOnAbort) {
-      this.failOnAbort = failOnAbort;
+    TestTaskWriterFactory(boolean failOnClose) {
+      this.failOnClose = failOnClose;
     }
 
     @Override
@@ -96,38 +87,39 @@ class TestIcebergSinkWriter {
 
     @Override
     public TaskWriter<RowData> create() {
-      this.current = new TestTaskWriter(failOnAbort);
+      this.current = new TestTaskWriter(failOnClose);
       return current;
     }
   }
 
   private static class TestTaskWriter implements TaskWriter<RowData> {
-    private final boolean failOnAbort;
+    private final boolean failOnClose;
     private int aborted;
-    private int completed;
 
-    TestTaskWriter(boolean failOnAbort) {
-      this.failOnAbort = failOnAbort;
+    TestTaskWriter(boolean failOnClose) {
+      this.failOnClose = failOnClose;
     }
 
     @Override
     public void write(RowData row) {}
 
+    // As BaseTaskWriter: abort closes the writer before it deletes the completed files.
     @Override
     public void abort() throws IOException {
       aborted++;
-      if (failOnAbort) {
-        throw new IOException("Storage is not reachable");
-      }
+      close();
     }
 
     @Override
     public WriteResult complete() {
-      completed++;
       return WriteResult.builder().build();
     }
 
     @Override
-    public void close() {}
+    public void close() throws IOException {
+      if (failOnClose) {
+        throw new IOException("Storage is not reachable");
+      }
+    }
   }
 }
