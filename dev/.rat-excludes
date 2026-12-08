@@ -29,3 +29,4 @@ sitemap.xml
 **/*_index.md
 **/.venv/**
 **/runtime-deps.txt
+.github/pull_request_template.md
