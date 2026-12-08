@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.index.IndexCatalog;
 import org.apache.iceberg.index.IndexIdentifier;
@@ -30,10 +29,8 @@ import org.apache.iceberg.index.IndexMetadata;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkIndexCatalogs;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -41,7 +38,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testBuildHashIndexOnStringColumn() throws Exception {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql(
@@ -79,7 +76,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat(metadata.snapshots()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testBuildIdentityIndexOnLongColumn() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c')", tableName);
@@ -94,7 +91,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((long) output.get(0)[2]).isEqualTo(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testIdentityRejectsStringColumn() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -108,7 +105,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
         .hasMessageContaining("IDENTITY transform requires a numeric");
   }
 
-  @TestTemplate
+  @Test
   public void testRejectsMultipleColumns() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -122,7 +119,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
         .hasMessageContaining("HASH transform requires exactly one key column");
   }
 
-  @TestTemplate
+  @Test
   public void testBuildZorderIndexOnMultipleColumns() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c')", tableName);
@@ -138,7 +135,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((long) output.get(0)[2]).isEqualTo(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testCustomBucketCountOption() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')", tableName);
@@ -153,7 +150,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((long) output.get(0)[2]).isEqualTo(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testBuildOnPartitionColumnWarnsButDoesNotReject() {
     // Redundant (partitioning already prunes this column) but not wrong -- the index build must
     // still succeed, matching the "always advisory, never required, never rejected" design.
@@ -171,7 +168,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((long) output.get(0)[2]).isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalBuildIndexesOnlyNewRows() throws Exception {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'aaa'), (2, 'bbb')", tableName);
@@ -219,7 +216,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat(added.get(0)[0]).isEqualTo(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalBuildFallsBackToFullWhenNoExistingIndex() {
     // No prior build_scalar_index call for this column -- "incremental" mode has nothing to
     // build on, so this must silently behave like a full build rather than fail.
@@ -235,7 +232,7 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((long) output.get(0)[2]).isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalBuildNoOpWhenAlreadyFresh() throws Exception {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'aaa'), (2, 'bbb')", tableName);

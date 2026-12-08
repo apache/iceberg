@@ -21,10 +21,8 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Verifies the read side of the SCALAR index at the SQL level: once {@code build_scalar_index} has
@@ -35,7 +33,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * TestFileScanTaskFilteringScan}: {@code Dataset#inputFiles()} does not reflect Iceberg's
  * DataSourceV2 scans in this Spark version, so it is not a usable signal at this level.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestScalarIndexScanPruning extends ExtensionsTestBase {
 
   @AfterEach
@@ -43,7 +40,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityQueryReturnsCorrectRowAfterIndexBuild() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     // Separate INSERTs so the rows land in separate data files -- otherwise there is nothing for
@@ -63,7 +60,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result.get(0)[1]).isEqualTo("bbb");
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityQueryOnAbsentValueReturnsNoRows() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'aaa')", tableName);
@@ -78,7 +75,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testQueryStillCorrectWithoutAnyIndex() {
     // Sanity check that nothing about tryPruneUsingScalarIndex breaks a table with no index at
     // all -- this is the common case (most tables), so it must be a complete no-op.
@@ -90,7 +87,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result.get(0)[0]).isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testQueryCorrectAfterTableChangesSinceIndexBuild() {
     // Exercises the covered/uncovered-files staleness path: a commit lands after the index is
     // built, so the index's snapshot no longer matches table.currentSnapshot() exactly.
@@ -122,7 +119,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(absent).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testQueryCorrectAfterCompactionSinceIndexBuild() {
     // Compaction is a non-append snapshot between the index's snapshot and the current one --
     // uncoveredFilePathsSince must detect this and force a full fallback (not prune at all),
@@ -146,7 +143,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result.get(0)[1]).isEqualTo("aaa");
   }
 
-  @TestTemplate
+  @Test
   public void testRangeQueryResolvesViaIdentityIndex() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -174,7 +171,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(none).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRangeQueryFallsBackSafelyForHashIndex() {
     // HASH scatters values across buckets, so a range predicate cannot be resolved via a
     // HASH-transform index -- must still return correct results via the normal (residual-filter)
@@ -195,7 +192,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result.get(0)[1]).isEqualTo("b");
   }
 
-  @TestTemplate
+  @Test
   public void testInPredicateResolvesViaHashIndex() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'aaa')", tableName);
@@ -221,7 +218,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(none).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testInPredicateResolvesViaIdentityIndex() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -237,7 +234,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result).extracting(r -> r[0]).containsExactlyInAnyOrder(1L, 10L);
   }
 
-  @TestTemplate
+  @Test
   public void testPlanningCostBoundFallsBackSafely() {
     // Forces a query to resolve to more candidate leaf files than an aggressively low
     // scalar-index.max-candidate-leaf-files bound allows, and confirms correctness is preserved
@@ -261,7 +258,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result).extracting(r -> r[0]).containsExactlyInAnyOrder(1L, 300L);
   }
 
-  @TestTemplate
+  @Test
   public void testQueryCorrectAfterKeyColumnTypePromotion() {
     // A HASH index built on an int column, then promoted int -> long, then made stale by a new
     // append. -1 hashes to a different bucket as int vs long, so the stale index would resolve 0
@@ -286,7 +283,7 @@ public class TestScalarIndexScanPruning extends ExtensionsTestBase {
     assertThat(result.get(0)[0]).isEqualTo("neg");
   }
 
-  @TestTemplate
+  @Test
   public void testCompositeZorderIndexEqualityReturnsCorrectRow() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     // Separate INSERTs so the rows land in separate data files -- otherwise there is nothing for
