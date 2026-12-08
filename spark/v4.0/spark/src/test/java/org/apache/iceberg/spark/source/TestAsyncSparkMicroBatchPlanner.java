@@ -31,6 +31,14 @@ import org.junit.jupiter.api.Test;
 class TestAsyncSparkMicroBatchPlanner {
 
   @Test
+  void preloadStopsWhenEitherLimitIsReached() {
+    assertThat(AsyncSparkMicroBatchPlanner.preloadLimitReached(0L, 0L, 100L, 10L)).isFalse();
+    assertThat(AsyncSparkMicroBatchPlanner.preloadLimitReached(100L, 5L, 100L, 10L)).isTrue();
+    assertThat(AsyncSparkMicroBatchPlanner.preloadLimitReached(1L, 10L, 100L, 10L)).isTrue();
+    assertThat(AsyncSparkMicroBatchPlanner.preloadLimitReached(100L, 10L, 100L, 10L)).isTrue();
+  }
+
+  @Test
   void reachedAvailableNowCapReturnsTrueOnlyForExactCapSnapshot() {
     Snapshot capSnapshot = mockSnapshot(10L);
     Snapshot laterSnapshotWithHigherId = mockSnapshot(20L);
