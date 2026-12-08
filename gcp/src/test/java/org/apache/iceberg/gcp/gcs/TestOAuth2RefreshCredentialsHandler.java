@@ -331,7 +331,7 @@ public class TestOAuth2RefreshCredentialsHandler {
   }
 
   @Test
-  void multipleGcsCredentialsWithoutPrefixOfStoragePrefix() {
+  void multipleGcsCredentialsWithoutMatchingPrefix() {
     respondWithCredentials(
         gcsCredential("gs://bucket/table1", "token1"),
         gcsCredential("gs://bucket/table2", "token2"));
@@ -367,7 +367,7 @@ public class TestOAuth2RefreshCredentialsHandler {
                 .withStatusCode(200));
   }
 
-  private static Credential gcsCredential(String prefix, String token) {
+  static Credential gcsCredential(String prefix, String token) {
     return ImmutableCredential.builder()
         .prefix(prefix)
         .config(

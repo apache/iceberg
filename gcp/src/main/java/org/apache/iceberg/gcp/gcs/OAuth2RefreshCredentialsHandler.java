@@ -22,7 +22,6 @@ import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.OAuth2CredentialsWithRefresh;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +39,7 @@ import org.apache.iceberg.rest.auth.AuthManagers;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
+import org.apache.iceberg.util.LocationUtil;
 
 public class OAuth2RefreshCredentialsHandler
     implements OAuth2CredentialsWithRefresh.OAuth2RefreshHandler, AutoCloseable {
@@ -94,15 +94,19 @@ public class OAuth2RefreshCredentialsHandler
     Preconditions.checkState(
         null != storagePrefix, "Invalid GCS Credentials: only one GCS credential should exist");
 
-    return gcsCredentials.stream()
-        .filter(credential -> storagePrefix.startsWith(credential.prefix()))
-        .max(Comparator.comparingInt(credential -> credential.prefix().length()))
-        .orElseThrow(
-            () ->
-                new IllegalStateException(
-                    String.format(
-                        "Invalid GCS Credentials: no GCS credential for storage prefix %s",
-                        storagePrefix)));
+    Map<String, Credential> credentialByPrefix =
+        gcsCredentials.stream()
+            .collect(
+                Collectors.toMap(
+                    Credential::prefix, credential -> credential, (first, second) -> first));
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePrefix, credentialByPrefix.keySet());
+    Preconditions.checkState(
+        null != matchingPrefix,
+        "Invalid GCS Credentials: no GCS credential for storage prefix %s",
+        storagePrefix);
+
+    return credentialByPrefix.get(matchingPrefix);
   }
 
   LoadCredentialsResponse fetchCredentials() {

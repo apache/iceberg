@@ -53,6 +53,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.SerializableSupplier;
@@ -146,17 +147,10 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   }
 
   private PrefixedStorage clientForStoragePath(String storagePath) {
-    PrefixedStorage client;
-    String matchingPrefix = ROOT_STORAGE_PREFIX;
-
-    for (String storagePrefix : storageByPrefix().keySet()) {
-      if (storagePath.startsWith(storagePrefix)
-          && storagePrefix.length() > matchingPrefix.length()) {
-        matchingPrefix = storagePrefix;
-      }
-    }
-
-    client = storageByPrefix().getOrDefault(matchingPrefix, null);
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePath, storageByPrefix().keySet());
+    PrefixedStorage client =
+        storageByPrefix().get(null != matchingPrefix ? matchingPrefix : ROOT_STORAGE_PREFIX);
 
     Preconditions.checkState(
         null != client, "[BUG] GCS client for storage path not available: %s", storagePath);

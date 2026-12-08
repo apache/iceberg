@@ -68,8 +68,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.rest.HttpMethod;
-import org.apache.iceberg.rest.credentials.Credential;
-import org.apache.iceberg.rest.credentials.ImmutableCredential;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -464,8 +462,10 @@ public class TestGCSFileIO {
                       LoadCredentialsResponseParser.toJson(
                           ImmutableLoadCredentialsResponse.builder()
                               .addCredentials(
-                                  gcsCredential("gs://bucket/table1", "refreshedToken1"),
-                                  gcsCredential("gs://bucket/table2", "refreshedToken2"))
+                                  TestOAuth2RefreshCredentialsHandler.gcsCredential(
+                                      "gs://bucket/table1", "refreshedToken1"),
+                                  TestOAuth2RefreshCredentialsHandler.gcsCredential(
+                                      "gs://bucket/table2", "refreshedToken2"))
                               .build()))
                   .withStatusCode(200));
 
@@ -494,10 +494,6 @@ public class TestGCSFileIO {
     } finally {
       mockServer.stop();
     }
-  }
-
-  private static Credential gcsCredential(String prefix, String token) {
-    return ImmutableCredential.builder().prefix(prefix).config(tokenConfig(token)).build();
   }
 
   private static Map<String, String> tokenConfig(String token) {
