@@ -86,7 +86,7 @@ for exactly-once semantics. This requires Kafka 2.5 or later.
 | iceberg.control.group-id-prefix            | Prefix for the control consumer group, default is `cg-control`                                                   |
 | iceberg.control.commit.interval-ms         | Commit interval in msec, default is 300,000 (5 min)                                                              |
 | iceberg.control.commit.timeout-ms          | Commit timeout interval in msec, default is 30,000 (30 sec)                                                      |
-| iceberg.control.commit.startup-grace-ms    | Minimum time in msec that a coordinator waits after it starts before requesting a commit, default is 15,000 (15 sec) |
+| iceberg.control.commit.startup-grace-ms    | Minimum time in msec that a coordinator waits after it starts before requesting a commit, default is 30,000 (30 sec) |
 | iceberg.control.commit.threads             | Number of threads to use for commits, default is (`cores * 2`)                                                     |
 | iceberg.control.commit.max-consecutive-failures | Maximum number of consecutive commit failures before the coordinator terminates, default is `1`              |
 | iceberg.coordinator.transactional.prefix   | Prefix for the transactional id to use for the coordinator producer, default is to use no/empty prefix           |

@@ -89,7 +89,7 @@ public class IcebergSinkConfig extends AbstractConfig {
   private static final int COMMIT_TIMEOUT_MS_DEFAULT = 30_000;
   private static final String COMMIT_STARTUP_GRACE_MS_PROP =
       "iceberg.control.commit.startup-grace-ms";
-  private static final int COMMIT_STARTUP_GRACE_MS_DEFAULT = 15_000;
+  private static final int COMMIT_STARTUP_GRACE_MS_DEFAULT = 30_000;
   private static final String COMMIT_THREADS_PROP = "iceberg.control.commit.threads";
   private static final String CONNECT_GROUP_ID_PROP = "iceberg.connect.group-id";
   private static final String TRANSACTIONAL_PREFIX_PROP =
