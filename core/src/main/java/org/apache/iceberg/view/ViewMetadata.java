@@ -485,22 +485,33 @@ public interface ViewMetadata extends Serializable {
 
       List<ViewVersion> retainedVersions;
       List<ViewHistoryEntry> retainedHistory;
+      List<Schema> retainedSchemas;
       if (versions.size() > numVersionsToKeep) {
         retainedVersions =
             expireVersions(versionsById, numVersionsToKeep, versionsById.get(currentVersionId));
         Set<Integer> retainedVersionIds =
             retainedVersions.stream().map(ViewVersion::versionId).collect(Collectors.toSet());
         retainedHistory = updateHistory(history, retainedVersionIds);
+        Set<Integer> retainedSchemaIds =
+            Stream.concat(
+                    retainedVersions.stream().map(ViewVersion::schemaId),
+                    changes(MetadataUpdate.AddSchema.class).map(u -> u.schema().schemaId()))
+                .collect(Collectors.toSet());
+        retainedSchemas =
+            schemas.stream()
+                .filter(schema -> retainedSchemaIds.contains(schema.schemaId()))
+                .collect(Collectors.toList());
       } else {
         retainedVersions = versions;
         retainedHistory = history;
+        retainedSchemas = schemas;
       }
 
       return ImmutableViewMetadata.of(
           null == uuid ? UUID.randomUUID().toString() : uuid,
           formatVersion,
           location,
-          schemas,
+          retainedSchemas,
           currentVersionId,
           retainedVersions,
           retainedHistory,
