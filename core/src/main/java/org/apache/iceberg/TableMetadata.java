@@ -43,6 +43,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.Pair;
@@ -342,7 +343,7 @@ public class TableMetadata implements Serializable {
     this.lastColumnId = lastColumnId;
     this.currentSchemaId = currentSchemaId;
     this.schemas = schemas;
-    this.specs = specs;
+    this.specs = withDroppedSourceTypes(specs, schemas);
     this.defaultSpecId = defaultSpecId;
     this.lastAssignedPartitionId = lastAssignedPartitionId;
     this.defaultSortOrderId = defaultSortOrderId;
@@ -361,7 +362,7 @@ public class TableMetadata implements Serializable {
 
     this.snapshotsById = indexAndValidateSnapshots(snapshots, lastSequenceNumber);
     this.schemasById = indexSchemas();
-    this.specsById = PartitionUtil.indexSpecs(specs);
+    this.specsById = PartitionUtil.indexSpecs(this.specs);
     this.sortOrdersById = indexSortOrders(sortOrders);
     this.refs = validateRefs(currentSnapshotId, refs, snapshotsById);
     this.statisticsFiles = ImmutableList.copyOf(statisticsFiles);
@@ -755,6 +756,51 @@ public class TableMetadata implements Serializable {
 
   public TableMetadata upgradeToFormatVersion(int newFormatVersion) {
     return new Builder(this).upgradeFormatVersion(newFormatVersion).build();
+  }
+
+  private static List<PartitionSpec> withDroppedSourceTypes(
+      List<PartitionSpec> specs, List<Schema> schemas) {
+    if (specs == null || schemas == null) {
+      return specs;
+    }
+
+    List<PartitionSpec> result = null;
+    for (int i = 0; i < specs.size(); i += 1) {
+      PartitionSpec spec = specs.get(i);
+      Map<Integer, Type> droppedSourceTypes = Maps.newHashMap();
+      for (PartitionField field : spec.fields()) {
+        if (spec.schema().findType(field.sourceId()) == null) {
+          Type sourceType = latestType(schemas, field.sourceId());
+          if (sourceType != null) {
+            droppedSourceTypes.put(field.sourceId(), sourceType);
+          }
+        }
+      }
+
+      if (!droppedSourceTypes.isEmpty()) {
+        if (result == null) {
+          result = Lists.newArrayList(specs);
+        }
+
+        result.set(i, spec.withDroppedSourceTypes(droppedSourceTypes));
+      }
+    }
+
+    return result != null ? ImmutableList.copyOf(result) : specs;
+  }
+
+  private static Type latestType(List<Schema> schemas, int fieldId) {
+    Type latest = null;
+    int latestSchemaId = -1;
+    for (Schema schema : schemas) {
+      Type type = schema.findType(fieldId);
+      if (type != null && schema.schemaId() > latestSchemaId) {
+        latest = type;
+        latestSchemaId = schema.schemaId();
+      }
+    }
+
+    return latest;
   }
 
   private static PartitionSpec updateSpecSchema(Schema schema, PartitionSpec partitionSpec) {
