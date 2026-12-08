@@ -325,7 +325,7 @@ E must be one of the following vector element types:
 | **`float`**   | 32-bit IEEE 754 floating point | `float`    |
 | **`double`**  | 64-bit IEEE 754 floating point | `double`   |
 
-Vector element types are valid only inside a `vector`; `int8` and `float16` are not primitive types and cannot be used as the type of a field. Element values follow the rules of the value type, including JSON single-value serialization. Vector equality is element-wise, using the equality rules of the value type. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
+Vector element types are used only inside a `vector`; note that `int8` and `float16` are not primitive types and cannot be used as the type of a field. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
 
 `int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using their value types: writers must enforce these constraints, and readers must reject values that violate them.
 
