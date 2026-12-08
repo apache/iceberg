@@ -28,6 +28,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.withSettings;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -61,6 +62,26 @@ public class TestResolvingIO {
     testResolvingFileIO.initialize(ImmutableMap.of("k1", "v1", "k2", "v2"));
     FileIO roundTripSerializedFileIO = roundTripSerializer.apply(testResolvingFileIO);
     assertThat(roundTripSerializedFileIO.properties()).isEqualTo(testResolvingFileIO.properties());
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  public void testDeserializedFileIOIsNotTrackedForLeaks(
+      TestHelpers.RoundTripSerializer<ResolvingFileIO> roundTripSerializer) throws Exception {
+    ResolvingFileIO resolvingFileIO = new ResolvingFileIO();
+    resolvingFileIO.initialize(ImmutableMap.of("k1", "v1"));
+    // an explicitly initialized instance reports where it was created if it is never closed
+    assertThat(createStack(resolvingFileIO)).isNotEmpty();
+
+    // an instance restored by a serialization framework is owned by the framework: Kryo calls the
+    // no-arg constructor, but nobody can close the instance, so it must not warn when finalized
+    assertThat(createStack(roundTripSerializer.apply(resolvingFileIO))).isNull();
+  }
+
+  private static StackTraceElement[] createStack(ResolvingFileIO io) throws Exception {
+    Field createStack = ResolvingFileIO.class.getDeclaredField("createStack");
+    createStack.setAccessible(true);
+    return (StackTraceElement[]) createStack.get(io);
   }
 
   @ParameterizedTest
