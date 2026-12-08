@@ -24,11 +24,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.util.stream.Stream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-public class TestContentStatsAggregator {
+class TestContentStatsAggregator {
   private static final int LONG_ID = 1;
   private static final int STRING_ID = 2;
   private static final int DOUBLE_ID = 3;
@@ -54,45 +58,39 @@ public class TestContentStatsAggregator {
   private static final Types.StructType STATS_TYPE =
       StatsUtil.statsWriteSchema(SCHEMA, MetricsTestUtil.from(ImmutableMap.of(), SCHEMA));
 
-  @Test
-  public void boundsLong() {
-    assertBoundsAggregated(LONG_ID, 12L, 15L, 14L, 19L);
+  private static Stream<Arguments> boundsCases() {
+    return Stream.of(
+        Arguments.of("long", LONG_ID, 12L, 15L, 14L, 19L),
+        Arguments.of("string", STRING_ID, "m", "p", "o", "t"),
+        Arguments.of("double", DOUBLE_ID, 12.0D, 15.0D, 14.0D, 19.0D),
+        Arguments.of("float", FLOAT_ID, 12.0F, 15.0F, 14.0F, 19.0F),
+        Arguments.of("binary", BINARY_ID, bytes(12), bytes(15), bytes(14), bytes(19)),
+        Arguments.of(
+            "fixed",
+            FIXED_ID,
+            bytes(0, 0, 0, 12),
+            bytes(0, 0, 0, 15),
+            bytes(0, 0, 0, 14),
+            bytes(0, 0, 0, 19)),
+        Arguments.of(
+            "decimal",
+            DECIMAL_ID,
+            new BigDecimal("12.00"),
+            new BigDecimal("15.00"),
+            new BigDecimal("14.00"),
+            new BigDecimal("19.00")));
   }
 
-  @Test
-  public void boundsString() {
-    assertBoundsAggregated(STRING_ID, "m", "p", "o", "t");
-  }
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("boundsCases")
+  public void bounds(
+      String type, int id, Object lower1, Object upper1, Object lower2, Object upper2) {
+    Long nanCount = tracksNaN(id) ? 0L : null;
+    ContentStats first = file(stats(id, lower1, upper1, 10L, 0L, nanCount));
+    ContentStats second = file(stats(id, lower2, upper2, 10L, 0L, nanCount));
 
-  @Test
-  public void boundsDouble() {
-    assertBoundsAggregated(DOUBLE_ID, 12.0D, 15.0D, 14.0D, 19.0D);
-  }
-
-  @Test
-  public void boundsFloat() {
-    assertBoundsAggregated(FLOAT_ID, 12.0F, 15.0F, 14.0F, 19.0F);
-  }
-
-  @Test
-  public void boundsBinary() {
-    assertBoundsAggregated(BINARY_ID, bytes(12), bytes(15), bytes(14), bytes(19));
-  }
-
-  @Test
-  public void boundsFixed() {
-    assertBoundsAggregated(
-        FIXED_ID, bytes(0, 0, 0, 12), bytes(0, 0, 0, 15), bytes(0, 0, 0, 14), bytes(0, 0, 0, 19));
-  }
-
-  @Test
-  public void boundsDecimal() {
-    assertBoundsAggregated(
-        DECIMAL_ID,
-        new BigDecimal("12.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("14.00"),
-        new BigDecimal("19.00"));
+    assertBounds(aggregate(first, second).statsFor(id), lower1, upper2);
+    assertBounds(aggregate(second, first).statsFor(id), lower1, upper2);
   }
 
   @Test
@@ -272,16 +270,6 @@ public class TestContentStatsAggregator {
   @Test
   public void edgeCaseNoUpdates() {
     assertThat(new ContentStatsAggregator(STATS_TYPE).result()).isNull();
-  }
-
-  private static void assertBoundsAggregated(
-      int id, Object lower1, Object upper1, Object lower2, Object upper2) {
-    Long nanCount = tracksNaN(id) ? 0L : null;
-    ContentStats first = file(stats(id, lower1, upper1, 10L, 0L, nanCount));
-    ContentStats second = file(stats(id, lower2, upper2, 10L, 0L, nanCount));
-
-    assertBounds(aggregate(first, second).statsFor(id), lower1, upper2);
-    assertBounds(aggregate(second, first).statsFor(id), lower1, upper2);
   }
 
   private static void assertBounds(FieldStats<?> stats, Object lower, Object upper) {
