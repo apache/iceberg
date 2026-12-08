@@ -437,15 +437,8 @@ public class RESTUtil {
     return RESTUtil.extractPrefixMap(properties, "header.");
   }
 
-  static void checkNoAccessDelegation(Map<String, String> properties) {
-    if (PropertyUtil.propertyAsBoolean(
-        properties,
-        RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
-        RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED_DEFAULT)) {
-      return;
-    }
-
-    for (Map.Entry<String, String> header : configHeaders(properties).entrySet()) {
+  static void checkNoAccessDelegation(Map<String, String> headers) {
+    for (Map.Entry<String, String> header : headers.entrySet()) {
       if (ACCESS_DELEGATION_HEADER.equalsIgnoreCase(header.getKey())) {
         for (String mechanism : COMMA_SPLITTER.split(header.getValue())) {
           Preconditions.checkArgument(

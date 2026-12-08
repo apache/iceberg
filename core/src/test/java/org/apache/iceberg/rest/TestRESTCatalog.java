@@ -4235,17 +4235,24 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
               "true"));
       catalog.createNamespace(TBL.namespace());
-      catalog
-          .buildTable(TBL, SCHEMA)
-          .withPartitionSpec(SPEC)
-          .withProperty(TableProperties.FORMAT_VERSION, "3")
-          .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
-          .create()
-          .newFastAppend()
-          .appendFile(FILE_A)
-          .commit();
+      Table created =
+          catalog
+              .buildTable(TBL, SCHEMA)
+              .withPartitionSpec(SPEC)
+              .withProperty(TableProperties.FORMAT_VERSION, "3")
+              .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+              .create();
+      FileIO createdIO =
+          ((RESTTableOperations) ((HasTableOperations) created).operations()).underlyingIO();
+      assertThat(((SupportsStorageCredentials) createdIO).credentials())
+          .singleElement()
+          .satisfies(
+              storageCredential ->
+                  assertThat(storageCredential.prefix()).isEqualTo(credential.prefix()));
+      created.newFastAppend().appendFile(FILE_A).commit();
 
       Table loaded = catalog.loadTable(TBL);
+      assertThat(loaded.currentSnapshot().keyId()).isNotNull();
       assertThat(loaded.io()).isInstanceOf(EncryptingFileIO.class);
       FileIO underlyingIO =
           ((RESTTableOperations) ((HasTableOperations) loaded).operations()).underlyingIO();
@@ -4489,7 +4496,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
           Class<T> responseType,
           Consumer<Map<String, String>> responseHeaders) {
         T response = super.handleRequest(route, vars, httpRequest, responseType, responseHeaders);
-        if (route == Route.LOAD_TABLE && response instanceof LoadTableResponse loadResponse) {
+        if ((route == Route.LOAD_TABLE || route == Route.CREATE_TABLE)
+            && response instanceof LoadTableResponse loadResponse) {
           return (T)
               LoadTableResponse.builder()
                   .withTableMetadata(loadResponse.tableMetadata())
