@@ -339,6 +339,7 @@ class ContentStatsAggregator {
           && lower.x() < upper.x();
     }
 
+    @SuppressWarnings("checkstyle:ParameterName")
     private static Double min(Double a, Double b) {
       if (a != null && b != null) {
         return Math.min(a, b);
@@ -347,6 +348,7 @@ class ContentStatsAggregator {
       return null;
     }
 
+    @SuppressWarnings("checkstyle:ParameterName")
     private static Double max(Double a, Double b) {
       if (a != null && b != null) {
         return Math.max(a, b);

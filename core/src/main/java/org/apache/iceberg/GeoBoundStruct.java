@@ -24,12 +24,20 @@ import org.apache.iceberg.types.Types;
 
 class GeoBoundStruct implements GeoBound, StructLike, Serializable {
   private final int[] fromProjectionPos;
+
+  @SuppressWarnings("checkstyle:MemberName")
   private Double x = null;
+
+  @SuppressWarnings("checkstyle:MemberName")
   private Double y = null;
+
+  @SuppressWarnings("checkstyle:MemberName")
   private Double z = null;
+
+  @SuppressWarnings("checkstyle:MemberName")
   private Double m = null;
 
-  public GeoBoundStruct(Types.StructType projection) {
+  GeoBoundStruct(Types.StructType projection) {
     this.fromProjectionPos = new int[4];
     List<Types.NestedField> fields = projection.fields();
     for (int pos = 0; pos < fields.size(); pos += 1) {
@@ -48,7 +56,8 @@ class GeoBoundStruct implements GeoBound, StructLike, Serializable {
     }
   }
 
-  public GeoBoundStruct(Types.StructType projection, double x, double y, Double z, Double m) {
+  @SuppressWarnings("checkstyle:ParameterName")
+  GeoBoundStruct(Types.StructType projection, double x, double y, Double z, Double m) {
     this(projection);
     this.x = x;
     this.y = y;
@@ -57,21 +66,25 @@ class GeoBoundStruct implements GeoBound, StructLike, Serializable {
   }
 
   @Override
+  @SuppressWarnings("checkstyle:MethodName")
   public double x() {
     return x;
   }
 
   @Override
+  @SuppressWarnings("checkstyle:MethodName")
   public double y() {
     return y;
   }
 
   @Override
+  @SuppressWarnings("checkstyle:MethodName")
   public Double z() {
     return z;
   }
 
   @Override
+  @SuppressWarnings("checkstyle:MethodName")
   public Double m() {
     return m;
   }

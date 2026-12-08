@@ -425,14 +425,17 @@ public class TestContentStatsAggregator {
     return ByteBuffer.wrap(bytes);
   }
 
+  @SuppressWarnings("checkstyle:ParameterName")
   private static GeoBound xy(double x, double y) {
     return xyzm(x, y, null, null);
   }
 
+  @SuppressWarnings("checkstyle:ParameterName")
   private static GeoBound xym(double x, double y, double m) {
     return xyzm(x, y, null, m);
   }
 
+  @SuppressWarnings("checkstyle:ParameterName")
   private static GeoBound xyzm(double x, double y, Double z, Double m) {
     GeoBound bound = Mockito.mock(GeoBound.class);
     Mockito.when(bound.x()).thenReturn(x);

@@ -18,12 +18,17 @@
  */
 package org.apache.iceberg;
 
+/** Represents the min and max corners of a geospatial bounding box. */
 public interface GeoBound {
+  @SuppressWarnings("checkstyle:MethodName")
   double x();
 
+  @SuppressWarnings("checkstyle:MethodName")
   double y();
 
+  @SuppressWarnings("checkstyle:MethodName")
   Double z();
 
+  @SuppressWarnings("checkstyle:MethodName")
   Double m();
 }
