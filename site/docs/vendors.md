@@ -134,6 +134,9 @@ Learn more about querying Iceberg with Firebolt [here](https://www.firebolt.io/b
 ### [Fivetran](https://www.fivetran.com)
 [Fivetran](https://www.fivetran.com), the global leader in data movement, is trusted by Enterprises to centralize data from SaaS applications and databases into cloud destinations, including [Managed Data Lakes](https://fivetran.com/docs/managed-data-lake-service). Fivetran Managed Data Lakes provides a fully managed Iceberg Data Lake for users. Users can connect any of the 700+ connections that Fivetran supports and write them directly into a Storage Location of their choice. Fivetran Managed Data Lake Service handles the ingestion and maintenance of their Iceberg tables and hosts a Iceberg Rest Complaint catalog endpoint for downstream consumption.
 
+### [Galaxy](https://www.getgalaxy.io)
+[Galaxy](https://www.getgalaxy.io) builds [Filament](https://github.com/galaxy-io/filament), an open source (Apache 2.0) data replication engine that moves data from databases, SaaS applications and event streams into Apache Iceberg tables. Filament's [Iceberg sink](https://filament.getgalaxy.io/pages/connectors/sinks/iceberg) works with REST, Polaris and Lakekeeper catalogs, plus Hive, Glue and SQL catalogs through its generic provider, on S3, Google Cloud Storage or Azure storage. It supports append, upsert and CDC write modes, commits on a configurable interval and adds new columns to existing tables when the source schema grows. Filament is also available as a managed service through [Galaxy Cloud](https://www.getgalaxy.io/cloud).
+
 ### [Google Cloud](https://cloud.google.com)
 Google Cloud offers first class support for Apache Iceberg through BigLake to
 help you build an open, managed and high-performance Iceberg lakehouse so you
