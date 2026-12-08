@@ -65,10 +65,9 @@ Version 4 of the Iceberg spec restructures metadata for improved performance and
 * Data files and their corresponding deletion vector are stored in a combined entry, removing the need for two-phase planning
 * Support for [relative locations](#file-locations-in-metadata) in metadata fields
 * Writing new [equality deletes](#equality-delete-files) is no longer allowed
-* New data type: `file`
+* New data types: `file` and `vector`
 * Support for table [constraints](#constraints)
 * [Default value expressions](#default-values) for write defaults
-* New data type: `vector`
 
 The full set of changes are listed in [Appendix E](#version-4).
 
@@ -316,18 +315,18 @@ A `vector(E, D)` contains exactly `D` elements of element type `E`, where every 
 
 E must be one of the following vector element types:
 
-| Element type  | Element values                 | Value type |
-|---------------|--------------------------------|------------|
-| **`int8`**    | 8-bit signed integers          | `int`      |
-| **`int`**     | 32-bit signed integers         | `int`      |
-| **`long`**    | 64-bit signed integers         | `long`     |
-| **`float16`** | 16-bit IEEE 754 floating point | `float`    |
-| **`float`**   | 32-bit IEEE 754 floating point | `float`    |
-| **`double`**  | 64-bit IEEE 754 floating point | `double`   |
+| Element type  | Element values |
+|---------------|----------------|
+| **`int8`**    | 8-bit signed integers |
+| **`int`**     | 32-bit signed integers |
+| **`long`**    | 64-bit signed integers |
+| **`float16`** | 16-bit IEEE 754 floating point |
+| **`float`**   | 32-bit IEEE 754 floating point |
+| **`double`**  | 64-bit IEEE 754 floating point |
 
 Vector element types are used only inside a `vector`; note that `int8` and `float16` are not primitive types and cannot be used as the type of a field. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
 
-`int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using their value types: writers must enforce these constraints, and readers must reject values that violate them.
+`int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using a wider type: writers must enforce these constraints, and readers must reject values that violate them.
 
 A `list` is not a `vector(E, D)`, even if every list instance contains exactly D elements that satisfy the vector element requirements.
 
@@ -1902,7 +1901,7 @@ Maps with non-string keys must use an array representation with the `map` logica
 |**`binary`**|`bytes`||
 |**`struct`**|`record`||
 |**`list`**|`array`||
-|**`vector(E, D)`**|`array`|Array elements must use the Avro mapping for E's value type and must not be null. The array must not have an `element-id` property. Readers and writers must enforce the vector dimension and element requirements.|
+|**`vector(E, D)`**|`array`|Array elements must use the Avro type for E listed in the vector element table below and must not be null. The array must not have an `element-id` property. Readers and writers must enforce the vector dimension and element requirements.|
 |**`map`**|`array` of key-value records, or `map` when keys are strings (optional).|Array storage must use logical type name `map` and must store elements that are 2-field records. The first field is a non-null key and the second field is the value.|
 |**`variant`**|`record` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs and the fields are accessed through names. |Shredding is not supported in Avro.|
 |**`geometry`**|`bytes`|WKB format, see [Appendix G](#appendix-g-geospatial-notes)|
@@ -1913,6 +1912,17 @@ Notes:
 
 1. Avro type annotation `adjust-to-utc` is an Iceberg convention; default value is `false` if not present.
 2. Avro logical type `timestamp-nanos` is an Iceberg convention; the Avro specification does not define this type.
+
+Vector elements must be written to Avro using the following types:
+
+| Element type  | Avro type |
+|---------------|-----------|
+| **`int8`**    | `int` |
+| **`int`**     | `int` |
+| **`long`**    | `long` |
+| **`float16`** | `float` |
+| **`float`**   | `float` |
+| **`double`**  | `double` |
 
 **Field IDs**
 
@@ -1973,11 +1983,11 @@ Vector elements must be written to Parquet using the following types:
 | Element type  | Parquet physical type     | Logical type |
 |---------------|---------------------------|--------------|
 | **`int8`**    | `int32`                   | `INT(8, true)` |
-| **`int`**     | `int32`                   |              |
-| **`long`**    | `int64`                   |              |
-| **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16`    |
-| **`float`**   | `float`                   |              |
-| **`double`**  | `double`                  |              |
+| **`int`**     | `int32`                   | |
+| **`long`**    | `int64`                   | |
+| **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16` |
+| **`float`**   | `float`                   | |
+| **`double`**  | `double`                  | |
 
 When reading an `unknown` column, any corresponding column must be ignored and replaced with `null` values.
 
@@ -2006,12 +2016,12 @@ When reading an `unknown` column, any corresponding column must be ignored and r
 | **`binary`**       | `binary`            |                                                      |                                                                                         |
 | **`struct`**       | `struct`            |                                                      |                                                                                         |
 | **`list`**         | `array`             |                                                      |                                                                                         |
-| **`vector(E, D)`** | Not supported       |                                                      |                                                                                         |
 | **`map`**          | `map`               |                                                      |                                                                                         |
 | **`variant`**      | `struct` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs. |  `iceberg.struct-type`=`VARIANT`   | Shredding is not supported in ORC.                                                 |
 | **`geometry`**     | `binary`            | `iceberg.binary-type`=`GEOMETRY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
 | **`geography`**    | `binary`            | `iceberg.binary-type`=`GEOGRAPHY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
 | **`file`**         | `struct` with the `file` sub-fields. Sub-fields must be assigned and accessed by field IDs.| `iceberg.struct-type`=`FILE`| See [File Type](#file-type). |
+| **`vector(E, D)`** | Not supported       |                                                      | |
 
 Notes:
 
@@ -2311,7 +2321,7 @@ The binary single-value serialization can be used to store the lower and upper b
 | **`binary`**       | **`JSON string`**                         | `"000102ff"`                               | Stored as a hexadecimal string |
 | **`struct`**       | **`JSON object by field ID`**             | `{"1": 1, "2": "bar"}`                     | Stores struct fields using the field ID as the JSON field name; field values are stored using this JSON single-value format |
 | **`list`**         | **`JSON array of values`**                | `[1, 2, 3]`                                | Stores a JSON array of values that are serialized using this JSON single-value format |
-| **`vector(E, D)`** | **`JSON array of values`**                | `[1.0, 2.0, 3.0]`                          | Stores exactly D values using the JSON single-value format of E's value type |
+| **`vector(E, D)`** | **`JSON array of values`**                | `[1.0, 2.0, 3.0]`                          | Stores exactly D element values as JSON numbers |
 | **`map`**          | **`JSON object of key and value arrays`** | `{ "keys": ["a", "b"], "values": [1, 2] }` | Stores arrays of keys and values; individual keys and values are serialized using this JSON single-value format |
 | **`geometry`**     | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
 | **`geography`**    | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
@@ -2322,9 +2332,7 @@ The binary single-value serialization can be used to store the lower and upper b
 
 Default value expressions are added in v4. A field's `write-default` may be a [value expression](expressions-spec.md) (see [Default values](#default-values)).
 
-The `file` type is added in v4.
-
-The `vector` type is added in v4.
+The `file` and `vector` types are added in v4.
 
 Relative path support is added in v4.
 
