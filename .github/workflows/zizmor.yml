@@ -35,6 +35,7 @@ jobs:
   zizmor:
     name: Run zizmor 🌈
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions: {}
     steps:
       - name: Checkout repository
