@@ -339,6 +339,22 @@ class StructInternalRow extends InternalRow {
             values,
             array ->
                 (BiConsumer<Integer, BigDecimal>) (pos, dec) -> array[pos] = Decimal.apply(dec));
+      case GEOMETRY:
+        return fillArray(
+            values,
+            array ->
+                (BiConsumer<Integer, Object>)
+                    (pos, value) ->
+                        array[pos] =
+                            value == null ? null : GeometryVal.fromBytes(toByteArray(value)));
+      case GEOGRAPHY:
+        return fillArray(
+            values,
+            array ->
+                (BiConsumer<Integer, Object>)
+                    (pos, value) ->
+                        array[pos] =
+                            value == null ? null : GeographyVal.fromBytes(toByteArray(value)));
       case STRUCT:
         return fillArray(
             values,
@@ -367,6 +383,17 @@ class StructInternalRow extends InternalRow {
       default:
         throw new UnsupportedOperationException("Unsupported array element type: " + elementType);
     }
+  }
+
+  private static byte[] toByteArray(Object value) {
+    if (value instanceof ByteBuffer) {
+      return ByteBuffers.toByteArray((ByteBuffer) value);
+    } else if (value instanceof byte[]) {
+      return ((byte[]) value).clone();
+    }
+
+    throw new UnsupportedOperationException(
+        "Unsupported value for geospatial data: " + value.getClass());
   }
 
   private static VariantVal toVariantVal(Object value) {
