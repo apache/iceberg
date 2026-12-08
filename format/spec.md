@@ -318,13 +318,13 @@ E must be one of the following vector element types:
 | Element type  | Element values |
 |---------------|----------------|
 | **`int8`**    | 8-bit signed integers |
-| **`int`**     | 32-bit signed integers |
-| **`long`**    | 64-bit signed integers |
+| **`int32`**   | 32-bit signed integers |
+| **`int64`**   | 64-bit signed integers |
 | **`float16`** | 16-bit IEEE 754 floating point |
-| **`float`**   | 32-bit IEEE 754 floating point |
-| **`double`**  | 64-bit IEEE 754 floating point |
+| **`float32`** | 32-bit IEEE 754 floating point |
+| **`float64`** | 64-bit IEEE 754 floating point |
 
-Vector element types are used only inside a `vector`; note that `int8` and `float16` are not primitive types and cannot be used as the type of a field. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
+Vector element types are used only inside a `vector`; note that they are not primitive types and cannot be used as the type of a field. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
 
 `int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using a wider type: writers must enforce these constraints, and readers must reject values that violate them.
 
@@ -1901,7 +1901,7 @@ Maps with non-string keys must use an array representation with the `map` logica
 |**`binary`**|`bytes`||
 |**`struct`**|`record`||
 |**`list`**|`array`||
-|**`vector(E, D)`**|`array`|Array elements must use the Avro type for E listed in the vector element table below and must not be null. The array must not have an `element-id` property. Readers and writers must enforce the vector dimension and element requirements.|
+|**`vector(E, D)`**|`array`|Array elements must use the Avro type for E listed in the vector element table below and must not be null. Readers and writers must enforce the vector dimension and element requirements.|
 |**`map`**|`array` of key-value records, or `map` when keys are strings (optional).|Array storage must use logical type name `map` and must store elements that are 2-field records. The first field is a non-null key and the second field is the value.|
 |**`variant`**|`record` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs and the fields are accessed through names. |Shredding is not supported in Avro.|
 |**`geometry`**|`bytes`|WKB format, see [Appendix G](#appendix-g-geospatial-notes)|
@@ -1918,11 +1918,11 @@ Vector elements must be written to Avro using the following types:
 | Element type  | Avro type |
 |---------------|-----------|
 | **`int8`**    | `int` |
-| **`int`**     | `int` |
-| **`long`**    | `long` |
+| **`int32`**   | `int` |
+| **`int64`**   | `long` |
 | **`float16`** | `float` |
-| **`float`**   | `float` |
-| **`double`**  | `double` |
+| **`float32`** | `float` |
+| **`float64`** | `double` |
 
 **Field IDs**
 
@@ -1983,11 +1983,11 @@ Vector elements must be written to Parquet using the following types:
 | Element type  | Parquet physical type     | Logical type |
 |---------------|---------------------------|--------------|
 | **`int8`**    | `int32`                   | `INT(8, true)` |
-| **`int`**     | `int32`                   | |
-| **`long`**    | `int64`                   | |
+| **`int32`**   | `int32`                   | |
+| **`int64`**   | `int64`                   | |
 | **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16` |
-| **`float`**   | `float`                   | |
-| **`double`**  | `double`                  | |
+| **`float32`** | `float`                   | |
+| **`float64`** | `double`                  | |
 
 When reading an `unknown` column, any corresponding column must be ignored and replaced with `null` values.
 
@@ -2114,7 +2114,7 @@ Types are serialized according to this table:
 |**`fixed(L)`**|`JSON string: "fixed[<L>]"`|`"fixed[16]"`|
 |**`binary`**|`JSON string: "binary"`|`"binary"`|
 |**`decimal(P, S)`**|`JSON string: "decimal(<P>, <S>)"`|`"decimal(9, 2)"`|
-|**`vector(E, D)`**|`JSON string: "vector(<E>, <D>)"`|`"vector(float, 768)"`|
+|**`vector(E, D)`**|`JSON string: "vector(<E>, <D>)"`|`"vector(float32, 768)"`|
 |**`struct`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "struct",`<br />&nbsp;&nbsp;`"fields": [ {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": <field id int>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": <name string>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": <boolean>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": <type JSON>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"doc": <comment string>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"initial-default": <JSON encoding of default value>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"write-default": <JSON encoding of default value or value expression>`<br />&nbsp;&nbsp;&nbsp;&nbsp;`}, ...`<br />&nbsp;&nbsp;`] }`|`{`<br />&nbsp;&nbsp;`"type": "struct",`<br />&nbsp;&nbsp;`"fields": [ {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": 1,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": "id",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": true,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": "uuid",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"initial-default": "0db3e2a8-9d1d-42b9-aa7b-74ebe558dceb",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"write-default": "ec5911be-b0a7-458c-8438-c9a3e53cffae"`<br />&nbsp;&nbsp;`}, {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": 2,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": "data",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": false,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": {`<br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`...`<br />&nbsp;&nbsp;&nbsp;&nbsp;`}`<br />&nbsp;&nbsp;`} ]`<br />`}`|
 |**`list`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;`"element-id": <id int>,`<br />&nbsp;&nbsp;`"element-required": <bool>`<br />&nbsp;&nbsp;`"element": <type JSON>`<br />`}`|`{`<br />&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;`"element-id": 3,`<br />&nbsp;&nbsp;`"element-required": true,`<br />&nbsp;&nbsp;`"element": "string"`<br />`}`|
 |**`map`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "map",`<br />&nbsp;&nbsp;`"key-id": <key id int>,`<br />&nbsp;&nbsp;`"key": <type JSON>,`<br />&nbsp;&nbsp;`"value-id": <val id int>,`<br />&nbsp;&nbsp;`"value-required": <bool>`<br />&nbsp;&nbsp;`"value": <type JSON>`<br />`}`|`{`<br />&nbsp;&nbsp;`"type": "map",`<br />&nbsp;&nbsp;`"key-id": 4,`<br />&nbsp;&nbsp;`"key": "string",`<br />&nbsp;&nbsp;`"value-id": 5,`<br />&nbsp;&nbsp;`"value-required": false,`<br />&nbsp;&nbsp;`"value": "double"`<br />`}`|
@@ -2321,7 +2321,6 @@ The binary single-value serialization can be used to store the lower and upper b
 | **`binary`**       | **`JSON string`**                         | `"000102ff"`                               | Stored as a hexadecimal string |
 | **`struct`**       | **`JSON object by field ID`**             | `{"1": 1, "2": "bar"}`                     | Stores struct fields using the field ID as the JSON field name; field values are stored using this JSON single-value format |
 | **`list`**         | **`JSON array of values`**                | `[1, 2, 3]`                                | Stores a JSON array of values that are serialized using this JSON single-value format |
-| **`vector(E, D)`** | **`JSON array of values`**                | `[1.0, 2.0, 3.0]`                          | Stores exactly D element values as JSON numbers |
 | **`map`**          | **`JSON object of key and value arrays`** | `{ "keys": ["a", "b"], "values": [1, 2] }` | Stores arrays of keys and values; individual keys and values are serialized using this JSON single-value format |
 | **`geometry`**     | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
 | **`geography`**    | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
