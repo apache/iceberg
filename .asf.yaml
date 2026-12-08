@@ -37,7 +37,8 @@ github:
   pull_requests:
     # auto-delete head branches after being merged
     del_branch_on_merge: true
-    # Limit open, non-draft PRs per user without write access. See CONTRIBUTING.md.
+    # Limit open, non-draft PRs per user without write access.
+    # See https://iceberg.apache.org/contribute/#open-pull-request-limit
     creation_cap:
       enabled: true
       max_open_pull_requests: 5

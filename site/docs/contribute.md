@@ -44,6 +44,12 @@ The Iceberg community prefers to receive contributions as [Github pull requests]
 * If a PR is related to an issue, adding `Closes #1234` in the PR description will automatically close the issue and helps keep the project clean
 * If a PR is posted for visibility and isn't necessarily ready for review or merging, be sure to convert the PR to a draft
 
+### Open Pull Request Limit
+
+With coding agents, the number of open PRs now far exceeds our review capacity. To help reviewers focus on fewer PRs, users without write access are limited to **5 open, non-draft PRs** per Iceberg repository at a time. If you've reached the limit, wait for existing PRs to be merged, close some of them, or convert some to drafts until you have fewer than five open PRs before opening another.
+
+Contributors who have shown sustained engagement with the project can be exempted from the limit. The exemptions are listed under `bypass_users` in the `.asf.yaml` file of each repository, for example [the one in apache/iceberg](https://github.com/apache/iceberg/blob/main/.asf.yaml). Exempt contributors should open lower-priority or blocked PRs as drafts so reviewers can see where to focus.
+
 ### Merging Pull Requests
 
 Most pull requests can be merged once a single [committer](https://www.apache.org/foundation/how-it-works/#committers) other than the author is satisfied with the code in the PR (exceptions that require additional input from the community are detailed below). [Committers are trusted](https://infra.apache.org/new-committers-guide.html#the-committers-way) to act in the best [interest of the project](https://community.apache.org/projectIndependence.html#apache-projects-are-managed-independently), and are expected to merge changes only in [areas and Iceberg implementations where they are knowledgeable](community.md#what-are-the-responsibilities-of-a-committer).
