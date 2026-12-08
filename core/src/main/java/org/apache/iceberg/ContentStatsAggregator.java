@@ -195,16 +195,12 @@ class ContentStatsAggregator {
     @SuppressWarnings("unchecked")
     private void updateLower(FieldStats<?> stats) {
       if (!lowerBoundMissing) {
-        if (stats != null) {
-          T lower = (T) stats.lowerBound();
-          if (lower == null) {
-            this.lowerBoundMissing = true;
-            this.lowerBound = null;
-          } else if (lowerBound == null || comparator.compare(lower, lowerBound) < 0) {
-            this.lowerBound = lower;
-          }
-        } else {
-          lowerBoundMissing = true;
+        T lower = stats != null ? (T) stats.lowerBound() : null;
+        if (lower == null) {
+          this.lowerBoundMissing = true;
+          this.lowerBound = null;
+        } else if (lowerBound == null || comparator.compare(lower, lowerBound) < 0) {
+          this.lowerBound = lower;
         }
       }
     }
@@ -212,16 +208,12 @@ class ContentStatsAggregator {
     @SuppressWarnings("unchecked")
     private void updateUpper(FieldStats<?> stats) {
       if (!upperBoundMissing) {
-        if (stats != null) {
-          T upper = (T) stats.upperBound();
-          if (upper == null) {
-            this.upperBoundMissing = true;
-            this.upperBound = null;
-          } else if (upperBound == null || comparator.compare(upper, upperBound) > 0) {
-            this.upperBound = upper;
-          }
-        } else {
-          upperBoundMissing = true;
+        T upper = stats != null ? (T) stats.upperBound() : null;
+        if (upper == null) {
+          this.upperBoundMissing = true;
+          this.upperBound = null;
+        } else if (upperBound == null || comparator.compare(upper, upperBound) > 0) {
+          this.upperBound = upper;
         }
       }
     }
