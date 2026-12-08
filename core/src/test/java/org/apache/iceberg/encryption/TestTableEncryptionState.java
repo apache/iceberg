@@ -122,7 +122,9 @@ class TestTableEncryptionState {
         .isInstanceOf(NumberFormatException.class)
         .hasMessageContaining("sixteen");
     assertThat(tableEncryption.tableKeyId()).isEqualTo(UnitestKMS.MASTER_KEY_NAME1);
-    assertThatThrownBy(tableEncryption::io).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(tableEncryption::io)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageStartingWith("Invalid data key length");
   }
 
   @Test
