@@ -326,7 +326,7 @@ E must be one of the following vector element types:
 
 Vector element types are used only inside a `vector`; note that they are not primitive types and cannot be used as the type of a field.
 
-Writers must not produce element values that are invalid for the element type: floating-point elements must be finite (`NaN`, `+Infinity`, and `-Infinity` are invalid), `int8` elements must be in the range [-128, 127], and `float16` elements must be exactly representable as IEEE 754 binary16.
+Writers must not produce element values that are invalid for the element type: `int8` elements must be in the range [-128, 127], `float16` elements must be exactly representable as IEEE 754 binary16, and all floating-point elements must be finite (`NaN`, `+Infinity`, and `-Infinity` are invalid).
 
 A `list` is not a `vector(E, D)`, even if every list instance contains exactly D elements that satisfy the vector element requirements.
 
