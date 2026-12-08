@@ -166,11 +166,11 @@ class TestUdfTypeUtil {
   }
 
   @Test
-  void primitiveTypeCrsCaseDoesNotAffectEquality() {
+  void primitiveTypeCrsCaseIsSignificant() {
     UdfTypes.PrimitiveType upper = UdfTypes.PrimitiveType.of("geometry(EPSG:4326)");
     UdfTypes.PrimitiveType lower = UdfTypes.PrimitiveType.of("geometry(epsg:4326)");
 
-    assertThat(upper).isEqualTo(lower).hasSameHashCodeAs(lower);
+    assertThat(upper).isNotEqualTo(lower);
     assertThat(upper.typeString()).isEqualTo("geometry(EPSG:4326)");
   }
 

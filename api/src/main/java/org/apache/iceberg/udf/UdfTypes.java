@@ -49,8 +49,8 @@ public class UdfTypes {
    * {@code int} and {@code decimal(9, 2)} respectively. A geometry or geography CRS keeps its case
    * and any spaces within it.
    *
-   * <p>Two primitive types are equal when their Iceberg types are equal, so CRS values that differ
-   * only in case are equal.
+   * <p>Two primitive types are equal when their type strings are equal, so CRS values that differ
+   * only in case are different types.
    */
   public static final class PrimitiveType implements UdfType {
 
@@ -96,12 +96,12 @@ public class UdfTypes {
         return false;
       }
 
-      return Objects.equals(type, ((PrimitiveType) o).type);
+      return typeString().equals(((PrimitiveType) o).typeString());
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(PrimitiveType.class, type);
+      return Objects.hash(PrimitiveType.class, typeString());
     }
 
     @Override
