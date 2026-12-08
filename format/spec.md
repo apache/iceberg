@@ -324,9 +324,9 @@ E must be one of the following vector element types:
 | **`float32`** | 32-bit IEEE 754 floating point |
 | **`float64`** | 64-bit IEEE 754 floating point |
 
-Vector element types are used only inside a `vector`; note that they are not primitive types and cannot be used as the type of a field. Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
+Vector element types are used only inside a `vector`; note that they are not primitive types and cannot be used as the type of a field.
 
-`int8` element values must be integers in the range [-128, 127], and `float16` element values must be IEEE 754 binary16 values. Elements must satisfy these constraints when stored or serialized using a wider type: writers must enforce these constraints, and readers must reject values that violate them.
+Writers must not produce element values that are invalid for the element type: floating-point elements must be finite (`NaN`, `+Infinity`, and `-Infinity` are invalid), `int8` elements must be in the range [-128, 127], and `float16` elements must be exactly representable as IEEE 754 binary16.
 
 A `list` is not a `vector(E, D)`, even if every list instance contains exactly D elements that satisfy the vector element requirements.
 
