@@ -76,7 +76,7 @@ public class SingleValueParser {
         float floatValue = defaultValue.floatValue();
         Preconditions.checkArgument(
             Float.isFinite(floatValue),
-            "Cannot parse default as a %s value: %s, the value is out of range",
+            "Cannot parse default as a %s value: %s is out of range",
             type,
             defaultValue);
         return floatValue;
@@ -86,7 +86,7 @@ public class SingleValueParser {
         double doubleValue = defaultValue.doubleValue();
         Preconditions.checkArgument(
             Double.isFinite(doubleValue),
-            "Cannot parse default as a %s value: %s, the value is out of range",
+            "Cannot parse default as a %s value: %s is out of range",
             type,
             defaultValue);
         return doubleValue;
