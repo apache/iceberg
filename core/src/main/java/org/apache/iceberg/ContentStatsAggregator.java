@@ -161,14 +161,11 @@ class ContentStatsAggregator {
       }
 
       Type boundType = lowerField.type();
-      if (boundType.isStructType()) {
-        // geometry and geography bounds are the only struct bounds
-        return new GeoBoundsAggregator(
-            lowerField.type().asStructType(), upperField.type().asStructType());
-      } else if (boundType.isPrimitiveType()) {
+      if (boundType.isPrimitiveType()) {
         return new PrimitiveBoundAggregator<>(Comparators.forType(boundType.asPrimitiveType()));
       }
 
+      // geo bounds will be added once a geo bound interface is available
       // variant bounds cannot be compared as a single value, so no bounds are produced
       return null;
     }
@@ -243,118 +240,6 @@ class ContentStatsAggregator {
     @Override
     public T upperBound() {
       return upperBound;
-    }
-  }
-
-  /**
-   * Aggregates geospatial bounding boxes into one that contains each individual bounding box.
-   *
-   * <p>X and Y bounds are always present when a box is produced. Z and M bounds are produced only
-   * if every input has them. If any lower or upper bound is missing, no bounding box is produced.
-   *
-   * <p>A geography box may cross the antimeridian, in which case its lower X is greater than its
-   * upper X. No bounding box is produced when any update crosses the antimeridian.
-   */
-  private static class GeoBoundsAggregator implements BoundsAggregator {
-    private final Types.StructType lowerType;
-    private final Types.StructType upperType;
-    private Double xmin;
-    private Double xmax;
-    private Double ymin;
-    private Double ymax;
-    private Double zmin;
-    private Double zmax;
-    private Double mmin;
-    private Double mmax;
-    private boolean initialized = false;
-    private boolean missing = false;
-
-    private GeoBoundsAggregator(Types.StructType lowerType, Types.StructType upperType) {
-      this.lowerType = lowerType;
-      this.upperType = upperType;
-    }
-
-    @Override
-    public void update(FieldStats<?> stats) {
-      if (missing) {
-        return;
-      }
-
-      if (!canProduceAggregate(stats)) {
-        this.missing = true;
-        return;
-      }
-
-      GeoBound lower = (GeoBound) stats.lowerBound();
-      GeoBound upper = (GeoBound) stats.upperBound();
-
-      if (initialized) {
-        this.xmin = min(lower.x(), xmin);
-        this.ymin = min(lower.y(), ymin);
-        this.zmin = min(lower.z(), zmin);
-        this.mmin = min(lower.m(), mmax);
-
-        this.xmax = max(upper.x(), xmax);
-        this.ymax = max(upper.y(), ymax);
-        this.zmax = max(upper.z(), zmax);
-        this.mmax = max(upper.m(), mmax);
-
-      } else {
-        this.xmin = lower.x();
-        this.ymin = lower.y();
-        this.zmin = lower.z();
-        this.mmin = lower.m();
-
-        this.xmax = upper.x();
-        this.ymax = upper.y();
-        this.zmax = upper.z();
-        this.mmax = upper.m();
-
-        this.initialized = true;
-      }
-    }
-
-    @Override
-    public GeoBoundStruct lowerBound() {
-      if (initialized && !missing) {
-        return new GeoBoundStruct(lowerType, xmin, ymin, zmin, mmin);
-      }
-
-      return null;
-    }
-
-    @Override
-    public GeoBoundStruct upperBound() {
-      if (initialized && !missing) {
-        return new GeoBoundStruct(upperType, xmax, ymax, zmax, mmax);
-      }
-
-      return null;
-    }
-
-    private static boolean canProduceAggregate(FieldStats<?> stats) {
-      return stats != null
-          && stats.lowerBound() instanceof GeoBound lower
-          && stats.upperBound() instanceof GeoBound upper
-          && lower.x() < upper.x();
-    }
-
-    @SuppressWarnings("checkstyle:ParameterName")
-    private static Double min(Double a, Double b) {
-      if (a != null && b != null) {
-        return Math.min(a, b);
-      }
-
-      return null;
-    }
-
-    @SuppressWarnings("checkstyle:ParameterName")
-    private static Double max(Double a, Double b) {
-      if (a != null && b != null) {
-        return Math.max(a, b);
-      }
-
-      return null;
     }
   }
 }

@@ -27,7 +27,6 @@ import java.nio.ByteBuffer;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 public class TestContentStatsAggregator {
   private static final int LONG_ID = 1;
@@ -240,76 +239,6 @@ public class TestContentStatsAggregator {
   }
 
   @Test
-  public void geoBounds() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOMETRY_ID, xy(1, 2), xy(3, 4))),
-            file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3))));
-
-    assertGeoBounds(result.statsFor(GEOMETRY_ID), xy(1, 1), xy(5, 4));
-  }
-
-  @Test
-  public void geoZAndM() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOMETRY_ID, xyzm(1d, 2d, 10d, 20d), xyzm(3d, 4d, 11d, 21d))),
-            file(geoStats(GEOMETRY_ID, xyzm(2d, 1d, 9d, 15d), xyzm(5d, 3d, 12d, 25d))));
-
-    assertGeoBounds(result.statsFor(GEOMETRY_ID), xyzm(1d, 1d, 9d, 15d), xyzm(5d, 4d, 12d, 25d));
-  }
-
-  @Test
-  public void geoMissingZ() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOMETRY_ID, xyzm(1d, 2d, 10d, 20d), xyzm(3d, 4d, 11d, 21d))),
-            file(geoStats(GEOMETRY_ID, xym(2d, 1d, 15d), xym(5d, 3d, 25d))));
-
-    assertGeoBounds(result.statsFor(GEOMETRY_ID), xym(1d, 1d, 15d), xym(5d, 4d, 25d));
-  }
-
-  @Test
-  public void geoMissingLowerBound() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOMETRY_ID, null, xy(3, 4))),
-            file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3))));
-
-    assertNullBounds(result.statsFor(GEOMETRY_ID));
-  }
-
-  @Test
-  public void geoMissingUpperBound() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOMETRY_ID, xy(1, 2), null)),
-            file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3))));
-
-    assertNullBounds(result.statsFor(GEOMETRY_ID));
-  }
-
-  @Test
-  public void geoCrossesAntimeridian() {
-    ContentStats result =
-        aggregate(
-            file(geoStats(GEOGRAPHY_ID, xy(170, 10), xy(-170, 20))),
-            file(geoStats(GEOGRAPHY_ID, xy(2, 1), xy(5, 3))));
-
-    assertNullBounds(result.statsFor(GEOGRAPHY_ID));
-  }
-
-  @Test
-  public void geoAllNull() {
-    ContentStats result =
-        aggregate(
-            file(stats(GEOMETRY_ID, null, null, 5L, 5L, null)),
-            file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3))));
-
-    assertGeoBounds(result.statsFor(GEOMETRY_ID), xy(2, 1), xy(5, 3));
-  }
-
-  @Test
   public void edgeCaseMissingFieldStats() {
     ContentStats result =
         aggregate(
@@ -365,17 +294,6 @@ public class TestContentStatsAggregator {
     assertThat(stats.upperBound()).as("upper").isNull();
   }
 
-  private static void assertGeoBounds(FieldStats<GeoBound> stats, GeoBound lower, GeoBound upper) {
-    assertThat(stats.lowerBound().x()).as("lower.x").isEqualTo(lower.x());
-    assertThat(stats.lowerBound().y()).as("lower.y").isEqualTo(lower.y());
-    assertThat(stats.lowerBound().z()).as("lower.z").isEqualTo(lower.z());
-    assertThat(stats.lowerBound().m()).as("lower.m").isEqualTo(lower.m());
-    assertThat(stats.upperBound().x()).as("upper.x").isEqualTo(upper.x());
-    assertThat(stats.upperBound().y()).as("upper.y").isEqualTo(upper.y());
-    assertThat(stats.upperBound().z()).as("upper.z").isEqualTo(upper.z());
-    assertThat(stats.upperBound().m()).as("upper.m").isEqualTo(upper.m());
-  }
-
   private static ContentStats aggregate(ContentStats... files) {
     ContentStatsAggregator aggregator = new ContentStatsAggregator(STATS_TYPE);
     for (ContentStats file : files) {
@@ -392,10 +310,6 @@ public class TestContentStatsAggregator {
   private static <T> FieldStats<T> stats(
       int id, T lower, T upper, Long valueCount, Long nullCount, Long nanCount) {
     return StatsTestUtil.fieldStats(STATS_TYPE, id, lower, upper, valueCount, nullCount, nanCount);
-  }
-
-  private static FieldStats<GeoBound> geoStats(int id, GeoBound lower, GeoBound upper) {
-    return stats(id, lower, upper, 10L, 0L, null);
   }
 
   private static boolean tracksNaN(int id) {
@@ -423,25 +337,5 @@ public class TestContentStatsAggregator {
     }
 
     return ByteBuffer.wrap(bytes);
-  }
-
-  @SuppressWarnings("checkstyle:ParameterName")
-  private static GeoBound xy(double x, double y) {
-    return xyzm(x, y, null, null);
-  }
-
-  @SuppressWarnings("checkstyle:ParameterName")
-  private static GeoBound xym(double x, double y, double m) {
-    return xyzm(x, y, null, m);
-  }
-
-  @SuppressWarnings("checkstyle:ParameterName")
-  private static GeoBound xyzm(double x, double y, Double z, Double m) {
-    GeoBound bound = Mockito.mock(GeoBound.class);
-    Mockito.when(bound.x()).thenReturn(x);
-    Mockito.when(bound.y()).thenReturn(y);
-    Mockito.when(bound.z()).thenReturn(z);
-    Mockito.when(bound.m()).thenReturn(m);
-    return bound;
   }
 }
