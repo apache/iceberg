@@ -139,6 +139,8 @@ class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements 
       // files
       validateNoNewDeletesForDataFiles(base, startingSnapshotId, replacedDataFiles, parent);
     }
+
+    validateExistingDVs(base, parent);
   }
 
   private void validateReplacedAndAddedFiles() {

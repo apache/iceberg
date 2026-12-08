@@ -934,6 +934,42 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     }
   }
 
+  // validates that added DVs do not duplicate DVs that are already in the table
+  protected void validateExistingDVs(TableMetadata base, Snapshot parent) {
+    if (parent == null || dvsByReferencedFile.isEmpty()) {
+      return;
+    }
+
+    Set<String> deletedLocations = Sets.newHashSet();
+    deleteFilterManager
+        .deletedFiles()
+        .forEach(file -> deletedLocations.add(file.location().toString()));
+
+    PartitionSet partitions = PartitionSet.create(base.specsById());
+    dvsByReferencedFile
+        .values()
+        .forEach(dvs -> dvs.forEach(dv -> partitions.add(dv.specId(), dv.partition())));
+
+    DeleteFileIndex index =
+        DeleteFileIndex.builderFor(ops().io(), parent.deleteManifests(ops().io()))
+            .schemasById(base.schemasById())
+            .specsById(base.specsById())
+            .filterPartitions(partitions)
+            .build();
+
+    dvsByReferencedFile
+        .keySet()
+        .forEach(
+            dataFile -> {
+              DeleteFile existing = index.dv(dataFile);
+              if (existing != null && !deletedLocations.contains(existing.location().toString())) {
+                throw new ValidationException(
+                    "Cannot add a deletion vector for %s: table already has %s",
+                    dataFile, ContentFileUtil.dvDesc(existing));
+              }
+            });
+  }
+
   // validates there are no concurrently added DVs for referenced data files
   protected void validateAddedDVs(
       TableMetadata base,

@@ -39,6 +39,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -170,6 +171,10 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
   protected void removeDanglingDeletesFor(Set<DataFile> dataFiles) {
     this.removedDataFilePaths =
         dataFiles.stream().map(ContentFile::location).collect(Collectors.toSet());
+  }
+
+  Set<F> deletedFiles() {
+    return ImmutableSet.copyOf(deleteFiles);
   }
 
   /** Add a specific path to be deleted in the new snapshot. */

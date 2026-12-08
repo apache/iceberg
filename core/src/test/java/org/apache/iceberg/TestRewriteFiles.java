@@ -911,6 +911,32 @@ public class TestRewriteFiles extends TestBase {
   }
 
   @Test
+  public void testAddingDVForDataFileWithExistingDVIsRejected() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    DeleteFile existingDV = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(existingDV).addDeletes(fileBDeletes()), branch);
+
+    DeleteFile newDV = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(fileBDeletes()),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDV)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+  }
+
+  @Test
   public void testRewriteOfUnrelatedFileSucceedsWhenDVRemovedByReplaceSnapshot() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
