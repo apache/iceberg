@@ -21,7 +21,7 @@ package org.apache.iceberg.expressions;
 import java.io.ObjectStreamException;
 
 /** An {@link Expression expression} that is always false. */
-public class False implements Expression {
+public class False implements BooleanExpression {
   static final False INSTANCE = new False();
 
   private False() {}
@@ -32,7 +32,7 @@ public class False implements Expression {
   }
 
   @Override
-  public Expression negate() {
+  public BooleanExpression negate() {
     return True.INSTANCE;
   }
 

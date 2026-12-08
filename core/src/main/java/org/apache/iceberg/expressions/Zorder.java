@@ -24,6 +24,11 @@ import java.util.List;
 public class Zorder implements Term {
   private final NamedReference<?>[] refs;
 
+  @Override
+  public Operation op() {
+    return Operation.APPLY;
+  }
+
   public Zorder(List<NamedReference<?>> refs) {
     this.refs = refs.toArray(new NamedReference[0]);
   }

@@ -18,14 +18,15 @@
  */
 package org.apache.iceberg.expressions;
 
-public class Not implements Expression {
-  private final Expression child;
+public class Not implements BooleanExpression, UnaryExpression<BooleanExpression> {
+  private final BooleanExpression child;
 
-  Not(Expression child) {
+  Not(BooleanExpression child) {
     this.child = child;
   }
 
-  public Expression child() {
+  @Override
+  public BooleanExpression child() {
     return child;
   }
 
@@ -35,7 +36,7 @@ public class Not implements Expression {
   }
 
   @Override
-  public Expression negate() {
+  public BooleanExpression negate() {
     return child;
   }
 

@@ -40,21 +40,29 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
 
   private final Literal<T> literal;
 
-  BoundLiteralPredicate(Operation op, BoundTerm<T> term, Literal<T> lit) {
-    super(op, term);
+  BoundLiteralPredicate(Operation op, BoundValueExpression<T> child, Literal<T> literal) {
+    super(op, child);
     Preconditions.checkArgument(
         op != Operation.IN && op != Operation.NOT_IN,
         "Bound literal predicate does not support operation: %s",
         op);
-    this.literal = lit;
+    this.literal = literal;
   }
 
   @Override
-  public Expression negate() {
-    return new BoundLiteralPredicate<>(op().negate(), term(), literal);
+  public BooleanExpression negate() {
+    return new BoundLiteralPredicate<>(op().negate(), child(), literal);
   }
 
   public Literal<T> literal() {
+    return literal;
+  }
+
+  BoundValueExpression<T> left() {
+    return child();
+  }
+
+  Literal<T> right() {
     return literal;
   }
 
@@ -98,16 +106,12 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
   public boolean isEquivalentTo(Expression expr) {
     if (op() == expr.op()) {
       BoundLiteralPredicate<?> other = (BoundLiteralPredicate<?>) expr;
-      if (term().isEquivalentTo(other.term())) {
-        // because the term is equivalent, the literal must have the same type, T
-        Literal<T> otherLiteral = (Literal<T>) other.literal();
-        Comparator<T> cmp = literal.comparator();
-        return cmp.compare(literal.value(), otherLiteral.value()) == 0;
+      if (left().isEquivalentTo(other.left())) {
+        return literal.isEquivalentTo(other.literal());
       }
 
-    } else if (expr instanceof BoundLiteralPredicate) {
-      BoundLiteralPredicate<?> other = (BoundLiteralPredicate<?>) expr;
-      if (INTEGRAL_TYPES.contains(term().type().typeId()) && term().isEquivalentTo(other.term())) {
+    } else if (expr instanceof BoundLiteralPredicate<?> other) {
+      if (left().isEquivalentTo(other.left()) && INTEGRAL_TYPES.contains(left().type().typeId())) {
         switch (op()) {
           case LT:
             if (other.op() == Operation.LT_EQ) {
@@ -144,25 +148,21 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
   public String toString() {
     switch (op()) {
       case LT:
-        return term() + " < " + literal;
+        return left() + " < " + right();
       case LT_EQ:
-        return term() + " <= " + literal;
+        return left() + " <= " + right();
       case GT:
-        return term() + " > " + literal;
+        return left() + " > " + right();
       case GT_EQ:
-        return term() + " >= " + literal;
+        return left() + " >= " + right();
       case EQ:
-        return term() + " == " + literal;
+        return left() + " == " + right();
       case NOT_EQ:
-        return term() + " != " + literal;
+        return left() + " != " + right();
       case STARTS_WITH:
-        return term() + " startsWith \"" + literal + "\"";
+        return left() + " startsWith \"" + right() + "\"";
       case NOT_STARTS_WITH:
-        return term() + " notStartsWith \"" + literal + "\"";
-      case IN:
-        return term() + " in { " + literal + " }";
-      case NOT_IN:
-        return term() + " not in { " + literal + " }";
+        return left() + " notStartsWith \"" + right() + "\"";
       default:
         return "Invalid literal predicate: operation = " + op();
     }

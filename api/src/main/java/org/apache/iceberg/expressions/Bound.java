@@ -26,8 +26,16 @@ import org.apache.iceberg.StructLike;
  * @param <T> the Java type of values produced by this expression
  */
 public interface Bound<T> {
-  /** Returns the underlying reference. */
-  BoundReference<?> ref();
+  /**
+   * Returns the underlying reference.
+   *
+   * @return the first reference if the expression has one and only one, null if it has none
+   * @deprecated will be removed in 2.0.0
+   */
+  @Deprecated
+  default BoundReference<?> ref() {
+    return null;
+  }
 
   /**
    * Produce a value from the struct for this expression.

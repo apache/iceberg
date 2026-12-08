@@ -20,8 +20,10 @@ package org.apache.iceberg.expressions;
 
 import java.util.List;
 import java.util.Set;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -55,9 +57,55 @@ public class Binder {
    * @return the expression rewritten with bound references
    * @throws ValidationException if literals do not match bound references
    * @throws IllegalStateException if any references are already bound
+   * @throws UnsupportedOperationException if the expression calls a function outside {@code
+   *     iceberg_functions}; use {@link #bind(Schema, Expression, boolean, FunctionBinder)} to
+   *     resolve other functions
    */
   public static Expression bind(StructType struct, Expression expr, boolean caseSensitive) {
-    return ExpressionVisitors.visit(expr, new BindVisitor(struct, caseSensitive));
+    return bind(struct.asSchema(), expr, caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  /**
+   * Replaces all unbound references with bound references to fields in the given struct, using a
+   * function binder to resolve function calls.
+   *
+   * <p>Behaves like {@link #bind(StructType, Expression, boolean)} for everything other than
+   * function calls.
+   *
+   * @param struct The {@link StructType struct type} to resolve references by name.
+   * @param expr An {@link Expression expression} to rewrite with bound references.
+   * @param caseSensitive A boolean flag to control whether the bind should enforce case
+   *     sensitivity.
+   * @param functionBinder a {@link FunctionBinder} used to resolve functions
+   * @return the expression rewritten with bound references
+   * @throws ValidationException if literals do not match bound references
+   * @throws IllegalStateException if any references are already bound
+   */
+  public static Expression bind(
+      StructType struct, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    return bind(struct.asSchema(), expr, caseSensitive, functionBinder);
+  }
+
+  /**
+   * Replaces all unbound references with bound references to fields in the given struct, using a
+   * function binder to resolve function calls.
+   *
+   * <p>Behaves like {@link #bind(StructType, Expression, boolean)} for everything other than
+   * function calls.
+   *
+   * @param schema a {@link Schema} to bind references by name or ID
+   * @param expr An {@link Expression expression} to rewrite with bound references.
+   * @param caseSensitive A boolean flag to control whether the bind should enforce case
+   *     sensitivity.
+   * @param functionBinder a {@link FunctionBinder} used to resolve functions
+   * @return the expression rewritten with bound references
+   * @throws ValidationException if literals do not match bound references
+   * @throws IllegalStateException if any references are already bound
+   */
+  public static Expression bind(
+      Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
+    return ExpressionVisitors.visit(expr, new BindVisitor(schema, caseSensitive, functionBinder));
   }
 
   /**
@@ -81,8 +129,9 @@ public class Binder {
    * @return the expression rewritten with bound references
    * @throws IllegalStateException if any references are already bound
    */
+  @VisibleForTesting
   static Expression bind(StructType struct, Expression expr) {
-    return Binder.bind(struct, expr, true);
+    return bind(struct.asSchema(), expr, true, IcebergFunctions.INSTANCE);
   }
 
   public static Set<Integer> boundReferences(
@@ -121,12 +170,14 @@ public class Binder {
   }
 
   private static class BindVisitor extends ExpressionVisitor<Expression> {
-    private final StructType struct;
+    private final Schema schema;
     private final boolean caseSensitive;
+    private final FunctionBinder functionBinder;
 
-    private BindVisitor(StructType struct, boolean caseSensitive) {
-      this.struct = struct;
+    private BindVisitor(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+      this.schema = schema;
       this.caseSensitive = caseSensitive;
+      this.functionBinder = functionBinder;
     }
 
     @Override
@@ -161,12 +212,12 @@ public class Binder {
 
     @Override
     public <T> Expression predicate(UnboundPredicate<T> pred) {
-      return pred.bind(struct, caseSensitive);
+      return pred.bind(schema, caseSensitive, functionBinder);
     }
 
     @Override
     public <T> Expression aggregate(UnboundAggregate<T> agg) {
-      return agg.bind(struct, caseSensitive);
+      return agg.bind(schema, caseSensitive, functionBinder);
     }
 
     @Override

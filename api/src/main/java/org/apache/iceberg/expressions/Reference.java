@@ -23,7 +23,16 @@ package org.apache.iceberg.expressions;
  *
  * @see BoundReference
  * @see NamedReference
+ * @see IdReference
  */
 public interface Reference<T> extends Term {
-  String name();
+  @Override
+  default Operation op() {
+    return Operation.REFERENCE;
+  }
+
+  @Deprecated
+  default String name() {
+    throw new UnsupportedOperationException("This reference has no name");
+  }
 }

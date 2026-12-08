@@ -18,12 +18,14 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.List;
 import java.util.stream.Stream;
 import org.apache.iceberg.expressions.Expression.Operation;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.transforms.UnknownTransform;
 import org.apache.iceberg.util.NaNUtil;
 
 /** Factory methods for creating {@link Expression expressions}. */
@@ -32,7 +34,16 @@ public class Expressions {
 
   public static Expression and(Expression left, Expression right) {
     Preconditions.checkNotNull(left, "Left expression cannot be null.");
+    Preconditions.checkArgument(
+        left instanceof BooleanExpression,
+        "Invalid left expression, must be a boolean expression: %s",
+        left);
     Preconditions.checkNotNull(right, "Right expression cannot be null.");
+    Preconditions.checkArgument(
+        right instanceof BooleanExpression,
+        "Invalid right expression, must be a boolean expression: %s",
+        right);
+
     if (left == alwaysFalse() || right == alwaysFalse()) {
       return alwaysFalse();
     } else if (left == alwaysTrue()) {
@@ -40,7 +51,8 @@ public class Expressions {
     } else if (right == alwaysTrue()) {
       return left;
     }
-    return new And(left, right);
+
+    return new And((BooleanExpression) left, (BooleanExpression) right);
   }
 
   public static Expression and(Expression left, Expression right, Expression... expressions) {
@@ -49,7 +61,16 @@ public class Expressions {
 
   public static Expression or(Expression left, Expression right) {
     Preconditions.checkNotNull(left, "Left expression cannot be null.");
+    Preconditions.checkArgument(
+        left instanceof BooleanExpression,
+        "Invalid left expression, must be a boolean expression: %s",
+        left);
     Preconditions.checkNotNull(right, "Right expression cannot be null.");
+    Preconditions.checkArgument(
+        right instanceof BooleanExpression,
+        "Invalid right expression, must be a boolean expression: %s",
+        right);
+
     if (left == alwaysTrue() || right == alwaysTrue()) {
       return alwaysTrue();
     } else if (left == alwaysFalse()) {
@@ -57,11 +78,17 @@ public class Expressions {
     } else if (right == alwaysFalse()) {
       return left;
     }
-    return new Or(left, right);
+
+    return new Or((BooleanExpression) left, (BooleanExpression) right);
   }
 
   public static Expression not(Expression child) {
     Preconditions.checkNotNull(child, "Child expression cannot be null.");
+    Preconditions.checkArgument(
+        child instanceof BooleanExpression,
+        "Invalid child expression, must be a boolean expression: %s",
+        child);
+
     if (child == alwaysTrue()) {
       return alwaysFalse();
     } else if (child == alwaysFalse()) {
@@ -69,7 +96,8 @@ public class Expressions {
     } else if (child instanceof Not) {
       return ((Not) child).child();
     }
-    return new Not(child);
+
+    return new Not((BooleanExpression) child);
   }
 
   @SuppressWarnings("unchecked")
@@ -277,7 +305,35 @@ public class Expressions {
   }
 
   public static <T> UnboundPredicate<T> predicate(Operation op, UnboundTerm<T> expr) {
+    Preconditions.checkArgument(
+        op == Operation.IS_NULL
+            || op == Operation.NOT_NULL
+            || op == Operation.IS_NAN
+            || op == Operation.NOT_NAN,
+        "Cannot create %s predicate without a value",
+        op);
     return new UnboundPredicate<>(op, expr);
+  }
+
+  static <T> UnboundPredicate<T> predicate(Operation op, UnboundValueExpression<T, ?> expr) {
+    Preconditions.checkArgument(
+        op == Operation.IS_NULL
+            || op == Operation.NOT_NULL
+            || op == Operation.IS_NAN
+            || op == Operation.NOT_NAN,
+        "Cannot create %s predicate without a value",
+        op);
+    return new UnboundPredicate<>(op, expr);
+  }
+
+  static <T> UnboundPredicate<T> predicate(
+      Operation op, UnboundValueExpression<T, ?> expr, Literal<T> literal) {
+    return new UnboundPredicate<>(op, expr, literal);
+  }
+
+  static <T> UnboundPredicate<T> predicate(
+      Operation op, UnboundValueExpression<T, ?> expr, List<Literal<T>> literals) {
+    return new UnboundPredicate<>(op, expr, literals);
   }
 
   public static True alwaysTrue() {
@@ -306,6 +362,17 @@ public class Expressions {
   }
 
   /**
+   * Constructs a reference to a field by field ID.
+   *
+   * @param fieldId a field ID
+   * @param <T> the Java type of this reference
+   * @return an ID reference
+   */
+  public static <T> IdReference<T> ref(int fieldId) {
+    return new IdReference<>(fieldId);
+  }
+
+  /**
    * Constructs a transform expression for a given column.
    *
    * @param name a column name
@@ -315,6 +382,87 @@ public class Expressions {
    */
   public static <T> UnboundTerm<T> transform(String name, Transform<?, T> transform) {
     return new UnboundTransform<>(ref(name), transform);
+  }
+
+  /**
+   * Creates a reference to a function in a catalog.
+   *
+   * @param catalog a catalog name or a reserved name, like {@code iceberg_functions}; null refers
+   *     to the catalog of the object that stores the expression
+   * @param identifier zero or more namespace levels followed by the function name
+   * @return a function reference
+   * @throws IllegalArgumentException if the identifier is null or has no function name
+   */
+  public static FunctionReference function(String catalog, String... identifier) {
+    return new FunctionReference(catalog, identifier);
+  }
+
+  /**
+   * Constructs a function call.
+   *
+   * @param function a function reference
+   * @param arguments value expressions or predicates passed to the function
+   * @param <T> the Java type produced by the function
+   * @return an unbound function call
+   */
+  @SuppressWarnings("unchecked")
+  public static <S, T> UnboundValueExpression<T, ?> apply(
+      FunctionReference function, Expression... arguments) {
+    if (IcebergFunctions.CATALOG.equals(function.catalog()) && function.identifier().length == 1) {
+      if ("bucket".equalsIgnoreCase(function.name()) && arguments.length == 2) {
+        Integer numBuckets = asInt(arguments[0]);
+        UnboundReference<S> ref = asRef(arguments[1]);
+        if (numBuckets != null && ref != null) {
+          return (UnboundApply<T, ?>) new UnboundTransform<>(ref, Transforms.bucket(numBuckets));
+        }
+      } else if ("truncate".equalsIgnoreCase(function.name()) && arguments.length == 2) {
+        Integer width = asInt(arguments[0]);
+        UnboundReference<T> ref = asRef(arguments[1]);
+        if (width != null && ref != null) {
+          return new UnboundTransform<>(ref, Transforms.truncate(width));
+        }
+      } else if ("extract".equalsIgnoreCase(function.name()) && arguments.length == 3) {
+        UnboundReference<T> ref = asRef(arguments[0]);
+        String path = asString(arguments[1]);
+        String type = asString(arguments[2]);
+        if (ref != null && path != null && type != null) {
+          return new UnboundExtract<>(ref, path, type);
+        }
+      } else if (arguments.length == 1) {
+        UnboundReference<S> ref = asRef(arguments[0]);
+        Transform<S, T> transform = (Transform<S, T>) Transforms.fromString(function.name());
+        if (ref != null && !(transform instanceof UnknownTransform)) {
+          return new UnboundTransform<>(ref, transform);
+        }
+      }
+    }
+
+    return new UnboundApplyFunction<>(function, Lists.newArrayList(arguments));
+  }
+
+  private static Integer asInt(Expression expr) {
+    if (expr instanceof Literals.IntegerLiteral lit) {
+      return lit.value();
+    }
+
+    return null;
+  }
+
+  private static String asString(Expression expr) {
+    if (expr instanceof Literals.StringLiteral lit) {
+      return lit.value().toString();
+    }
+
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> UnboundReference<T> asRef(Expression expr) {
+    if (expr instanceof UnboundReference<?> unbound) {
+      return (UnboundReference<T>) unbound;
+    }
+
+    return null;
   }
 
   /**

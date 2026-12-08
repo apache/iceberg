@@ -20,13 +20,18 @@ package org.apache.iceberg.expressions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.Collection;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.expressions.Expression.Operation;
+import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestExpressionSerialization {
   private static final Schema SCHEMA =
@@ -70,6 +75,66 @@ public class TestExpressionSerialization {
     assertThat(equals(expression, copy))
         .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
         .isTrue();
+  
+  private static final FunctionBinder INT_BINDER =
+      (function, args) ->
+          new Function<Integer>() {
+            @Override
+            public Type resultType() {
+              return Types.IntegerType.get();
+            }
+          };
+
+  private static final FunctionReference BUCKET_FUNC =
+      Expressions.function("iceberg_functions", "bucket");
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  public void testExpressions(TestHelpers.RoundTripSerializer<Expression> serializer)
+      throws Exception {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(34, "a", Types.IntegerType.get()),
+            Types.NestedField.required(35, "s", Types.StringType.get()));
+
+    Expression[] expressions =
+        new Expression[] {
+          Expressions.alwaysFalse(),
+          Expressions.alwaysTrue(),
+          Expressions.lessThan("x", 5),
+          Expressions.lessThanOrEqual("y", -3),
+          Expressions.greaterThan("z", 0),
+          Expressions.greaterThanOrEqual("t", 129),
+          Expressions.equal("col", "data"),
+          Expressions.in("col", "a", "b"),
+          Expressions.notIn("col", 1, 2, 3),
+          Expressions.notEqual("col", "abc"),
+          Expressions.notNull("maybeNull"),
+          Expressions.isNull("maybeNull2"),
+          Expressions.isNaN("maybeNaN"),
+          Expressions.notNaN("maybeNaN2"),
+          Expressions.startsWith("col", "abc"),
+          Expressions.notStartsWith("col", "abc"),
+          Expressions.not(Expressions.greaterThan("a", 10)),
+          Expressions.and(Expressions.greaterThanOrEqual("a", 0), Expressions.lessThan("a", 3)),
+          Expressions.or(Expressions.lessThan("a", 0), Expressions.greaterThan("a", 10)),
+          Expressions.equal("a", 5).bind(schema.asStruct()),
+          Expressions.in("a", 5, 6, 7).bind(schema.asStruct()),
+          Expressions.notIn("s", "abc", "xyz").bind(schema.asStruct()),
+          Expressions.isNull("a").bind(schema.asStruct()),
+          Expressions.startsWith("s", "abc").bind(schema.asStruct()),
+          Expressions.notStartsWith("s", "xyz").bind(schema.asStruct()),
+          Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s")),
+          Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s"))
+              .bind(schema, true, INT_BINDER)
+        };
+
+    for (Expression expression : expressions) {
+      Expression copy = serializer.apply(expression);
+      assertThat(equals(expression, copy))
+          .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
+          .isTrue();
+    }
   }
 
   // You may be wondering why this isn't implemented as Expression.equals. The reason is that
@@ -82,11 +147,18 @@ public class TestExpressionSerialization {
       return false;
     }
 
+    if (!left.getClass().isInstance(right)) {
+      return false;
+    }
+
     if (left instanceof Predicate) {
-      if (!(left.getClass().isInstance(right))) {
-        return false;
-      }
       return equals((Predicate) left, (Predicate) right);
+    } else if (left instanceof Apply) {
+      return equals((Apply) left, (Apply) right);
+    } else if (left instanceof Reference) {
+      return equals((Reference<?>) left, (Reference<?>) right);
+    } else if (left instanceof Literal) {
+      return equals((Literal<Object>) left, (Literal<Object>) right);
     }
 
     switch (left.op()) {
@@ -179,7 +251,7 @@ public class TestExpressionSerialization {
     }
   }
 
-  private static boolean equals(Collection<Literal<?>> left, Collection<Literal<?>> right) {
+  private static boolean equals(Set<Literal<?>> left, Set<Literal<?>> right) {
     if (left.size() != right.size()) {
       return false;
     }
@@ -208,5 +280,38 @@ public class TestExpressionSerialization {
     }
 
     return false;
+  }
+
+  private static boolean equals(Apply left, Apply right) {
+    if (left instanceof UnboundApply<?, ?> unboundL
+        && right instanceof UnboundApply<?, ?> unboundR) {
+      return equals(unboundL.function(), unboundR.function())
+          && equals(unboundL.arguments(), unboundR.arguments());
+    } else if (left instanceof BoundApply<?> boundL && right instanceof BoundApply<?> boundR) {
+      return equals(boundL.function(), boundR.function())
+          && equals(boundL.arguments(), boundR.arguments())
+          && boundL.type().equals(boundR.type());
+    }
+
+    return false;
+  }
+
+  private static boolean equals(FunctionReference left, FunctionReference right) {
+    return left.catalog().equals(right.catalog())
+        && Arrays.equals(left.identifier(), right.identifier());
+  }
+
+  private static boolean equals(List<Expression> left, List<Expression> right) {
+    if (left.size() != right.size()) {
+      return false;
+    }
+
+    return Streams.zip(left.stream(), right.stream(), TestExpressionSerialization::equals)
+        .allMatch(Boolean::valueOf);
+  }
+
+  private static <T> boolean equals(Literal<T> left, Literal<T> right) {
+    return left.type().equals(right.type())
+        && left.comparator().compare(left.value(), right.value()) == 0;
   }
 }
