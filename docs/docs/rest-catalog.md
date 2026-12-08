@@ -142,6 +142,31 @@ Required and optional properties to include while using `oauth2` authentication
     redacts these values; for Spark, check that they are covered by `spark.redaction.regex` and add them to
     the pattern if they are not.
 
+#### Mutual TLS to the OAuth2 token endpoint
+
+When the OAuth2 token endpoint requires a client certificate (mutual TLS), configure a client
+identity with the following properties. When any of them is set, `oauth2` authentication fetches and
+refreshes tokens through a dedicated HTTP client that presents the certificate **only** to the token
+issuer (resolved from `oauth2-server-uri`); the catalog connection is unaffected. Provide the
+identity as either a Java keystore or a PEM certificate chain plus an unencrypted PKCS#8 key — set
+exactly one of `oauth2-server-mtls.keystore-path` or `oauth2-server-mtls.cert-file`.
+
+| Property                               | Default          | Description                                                                                             |
+|----------------------------------------|------------------|---------------------------------------------------------------------------------------------------------|
+| `oauth2-server-mtls.keystore-path`     | null             | Path to a keystore holding the client certificate and private key. Enables keystore-based mTLS.         |
+| `oauth2-server-mtls.keystore-password` | null             | Password for the keystore.                                                                              |
+| `oauth2-server-mtls.keystore-type`     | `PKCS12`         | Keystore type, e.g. `PKCS12` or `JKS`.                                                                  |
+| `oauth2-server-mtls.key-password`      | keystore password| Password for the private key entry, if different from the keystore password.                           |
+| `oauth2-server-mtls.cert-file`         | null             | Path to a PEM client certificate chain (leaf first). Enables PEM-based mTLS.                            |
+| `oauth2-server-mtls.key-file`          | null             | Path to the matching unencrypted PKCS#8 private key in PEM form. Required when `cert-file` is set.      |
+| `oauth2-server-mtls.truststore-path`   | null             | Optional path to a truststore for verifying the token endpoint. If unset, the JVM default trust is used.|
+| `oauth2-server-mtls.truststore-password`| null            | Password for the truststore.                                                                            |
+| `oauth2-server-mtls.truststore-type`   | JVM default type | Truststore type, e.g. `PKCS12` or `JKS`.                                                                |
+
+!!! note
+    The client certificate is loaded once when the catalog is created, so certificate rotation requires
+    reinitializing the catalog.
+
 ### SigV4 auth properties
 Required and optional properties to include while using `sigv4` authentication
 
