@@ -356,6 +356,23 @@ public class TestTableEncryption extends CatalogTestBase {
   }
 
   @Test
+  public void addKeyIdToUnencryptedTable() {
+    sql("DROP TABLE %s", tableName);
+    sql(
+        "CREATE TABLE %s (id bigint) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        tableName);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "ALTER TABLE %s SET TBLPROPERTIES ('encryption.key-id'='%s')",
+                    tableName, UnitestKMS.MASTER_KEY_NAME1))
+        .isInstanceOf(SparkException.class)
+        .hasMessage(
+            "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot add key ID to an existing table SQLSTATE: 0A000");
+  }
+
+  @Test
   void tableRemainsReadableAfterRejectedKeyIdChange() {
     String unencryptedTableName = tableName(UNENCRYPTED_TABLE);
     sql(
@@ -369,7 +386,7 @@ public class TestTableEncryption extends CatalogTestBase {
                     unencryptedTableName, UnitestKMS.MASTER_KEY_NAME1))
         .isInstanceOf(SparkException.class)
         .hasMessage(
-            "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot modify key ID of an encrypted table SQLSTATE: 0A000");
+            "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot add key ID to an existing table SQLSTATE: 0A000");
 
     // Write with the state left by the rejected change before reloading the table.
     sql("INSERT INTO %s VALUES (1)", unencryptedTableName);
@@ -406,7 +423,7 @@ public class TestTableEncryption extends CatalogTestBase {
     transaction.newFastAppend().appendFile(dataFile).commit();
     assertThatThrownBy(transaction::commitTransaction)
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Cannot modify key ID of an encrypted table");
+        .hasMessage("Cannot add key ID to an existing table");
 
     // A later write through the same table must not inherit the rejected key.
     table.newFastAppend().appendFile(dataFile).commit();

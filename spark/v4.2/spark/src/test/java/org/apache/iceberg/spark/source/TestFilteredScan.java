@@ -66,8 +66,10 @@ import org.apache.spark.sql.connector.expressions.filter.PartitionPredicate;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.InputPartition;
+import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.connector.read.SupportsPushDownV2Filters;
+import org.apache.spark.sql.connector.read.SupportsRuntimeV2Filtering;
 import org.apache.spark.sql.sources.And;
 import org.apache.spark.sql.sources.EqualTo;
 import org.apache.spark.sql.sources.Filter;
@@ -609,6 +611,25 @@ public class TestFilteredScan {
 
     // The matching current-spec task and the old unpartitioned task must both remain.
     assertThat(builder.build().toBatch().planInputPartitions()).hasSize(2);
+  }
+
+  @Test
+  public void batchEqualityIgnoresLaterRuntimePartitionPredicates() {
+    assumeThat(fileFormat)
+        .as("no need to run this across the entire test matrix")
+        .isEqualTo(FileFormat.PARQUET);
+
+    Table table = buildPartitionedTable("batch_equality", PARTITION_BY_DATA);
+    CaseInsensitiveStringMap options =
+        new CaseInsensitiveStringMap(ImmutableMap.of("path", table.location()));
+    Scan scan = new SparkScanBuilder(spark, table, options).build();
+    Batch batch = scan.toBatch();
+    Batch sameBatch = new SparkScanBuilder(spark, table, options).build().toBatch();
+
+    ((SupportsRuntimeV2Filtering) scan).filter(new Predicate[] {dataEndsWith("tion")});
+
+    assertThat(batch).isEqualTo(sameBatch).hasSameHashCodeAs(sameBatch);
+    assertThat(scan.toBatch()).isNotEqualTo(sameBatch);
   }
 
   @Test
