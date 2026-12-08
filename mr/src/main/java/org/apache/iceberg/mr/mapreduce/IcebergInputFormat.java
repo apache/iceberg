@@ -227,6 +227,7 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
   private static final class IcebergRecordReader<T> extends RecordReader<Void, T> {
 
     private TaskAttemptContext context;
+    private Table table;
     private Schema tableSchema;
     private Schema expectedSchema;
     private String nameMapping;
@@ -244,7 +245,7 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
       // instances
       CombinedScanTask task = ((IcebergSplit) split).task();
       this.context = newContext;
-      Table table = ((IcebergSplit) split).table();
+      this.table = ((IcebergSplit) split).table();
       checkAndSetIoConfig(conf, table);
       this.decryptor =
           InputFilesDecryptor.fromTasks(
@@ -340,8 +341,7 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
 
     @SuppressWarnings("unchecked")
     private CloseableIterable<T> open(FileScanTask currentTask, Schema readSchema) {
-      DeleteFilter deletes =
-          new GenericDeleteFilter(decryptor, currentTask, tableSchema, readSchema);
+      DeleteFilter deletes = new GenericDeleteFilter(decryptor, currentTask, table, readSchema);
       Schema requiredSchema = deletes.requiredSchema();
       return deletes.filter(openTask(currentTask, requiredSchema));
     }
