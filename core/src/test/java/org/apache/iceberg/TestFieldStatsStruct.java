@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.apache.iceberg.TestHelpers.RoundTripSerializer;
+import org.apache.iceberg.geospatial.GeoBound;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.inmemory.InMemoryOutputFile;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
@@ -291,14 +293,14 @@ public class TestFieldStatsStruct {
         StatsUtil.fieldStatsStruct(geoType, BASE_ID, MetricsModes.Full.get());
 
     // geometry and geography use bounding-box structs (x, y, z, m) for their bounds
-    PartitionData lowerBound =
-        new PartitionData(statsStruct.field("lower_bound").type().asStructType());
+    GeoBoundStruct lowerBound =
+        new GeoBoundStruct(statsStruct.field("lower_bound").type().asStructType());
     lowerBound.set(0, 1.0d);
     lowerBound.set(1, 2.0d);
     lowerBound.set(2, 3.0d);
     lowerBound.set(3, 4.0d);
-    PartitionData upperBound =
-        new PartitionData(statsStruct.field("upper_bound").type().asStructType());
+    GeoBoundStruct upperBound =
+        new GeoBoundStruct(statsStruct.field("upper_bound").type().asStructType());
     upperBound.set(0, 5.0d);
     upperBound.set(1, 6.0d);
     upperBound.set(2, 7.0d);
@@ -317,6 +319,21 @@ public class TestFieldStatsStruct {
     // readers reuse bounding boxes across entries, so the bounds must be deep-copied
     assertThat(copy.lowerBound()).isNotSameAs(lowerBound);
     assertThat(copy.upperBound()).isNotSameAs(upperBound);
+  }
+
+  @Test
+  void copyKeepsGeospatialBound() {
+    Types.StructType statsStruct =
+        StatsUtil.fieldStatsStruct(Types.GeometryType.crs84(), BASE_ID, MetricsModes.Full.get());
+    GeospatialBound lowerBound = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
+    GeospatialBound upperBound = GeospatialBound.createXY(5.0, 6.0);
+    FieldStatsStruct<GeospatialBound> stats =
+        new FieldStatsStruct<>(statsStruct, lowerBound, upperBound, 28L, 2L, 0L, 23L);
+
+    FieldStatsStruct<?> copy = stats.copy();
+
+    assertThat(copy.lowerBound()).isInstanceOf(GeoBound.class).isEqualTo(lowerBound);
+    assertThat(copy.upperBound()).isInstanceOf(GeoBound.class).isEqualTo(upperBound);
   }
 
   // Variant is not Serializable so this does not test Java serialization

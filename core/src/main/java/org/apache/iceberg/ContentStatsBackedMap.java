@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.util.AbstractMap;
 import java.util.Map;
 import java.util.Set;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
@@ -183,6 +184,8 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
   private static ByteBuffer geoBound(StructLike bound) {
     if (bound == null) {
       return null;
+    } else if (bound instanceof GeoBound geo) {
+      return GeospatialBound.createXYZM(geo.x(), geo.y(), geo.z(), geo.m()).toByteBuffer();
     }
 
     // field order is fixed by the stats schema: x, y, z, m

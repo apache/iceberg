@@ -45,7 +45,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
  * <p>This class represents a lower or upper geospatial bound and handles serialization and
  * deserialization of these bounds to/from byte arrays, conforming to the Iceberg specification.
  */
-public class GeospatialBound implements StructLike {
+public class GeospatialBound implements GeoBound, StructLike {
   /**
    * Parses a geospatial bound from a byte buffer according to Iceberg spec.
    *
@@ -230,6 +230,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return X coordinate value
    */
+  @Override
   @SuppressWarnings("MethodName")
   public double x() {
     return x;
@@ -240,6 +241,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return Y coordinate value
    */
+  @Override
   @SuppressWarnings("MethodName")
   public double y() {
     return y;
@@ -250,6 +252,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return Z coordinate value or NaN if not set
    */
+  @Override
   @SuppressWarnings("MethodName")
   public double z() {
     return z;
@@ -260,6 +263,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return M value or NaN if not set
    */
+  @Override
   @SuppressWarnings("MethodName")
   public double m() {
     return m;
@@ -270,6 +274,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return true if Z is not NaN
    */
+  @Override
   public boolean hasZ() {
     return !Double.isNaN(z);
   }
@@ -279,6 +284,7 @@ public class GeospatialBound implements StructLike {
    *
    * @return true if M is not NaN
    */
+  @Override
   public boolean hasM() {
     return !Double.isNaN(m);
   }
