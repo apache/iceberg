@@ -76,7 +76,6 @@ public class TestMetadataTableFilters extends TestBase {
   @Override
   public void setupTable() throws Exception {
     super.setupTable();
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     table.updateProperties().set(TableProperties.MANIFEST_MERGE_ENABLED, "false").commit();
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_C).commit();
@@ -84,10 +83,14 @@ public class TestMetadataTableFilters extends TestBase {
     table.newFastAppend().appendFile(FILE_B).commit();
 
     if (formatVersion >= 2) {
+      // v4 rejects new equality deletes, so swap the eq-delete fixtures for DVs on v4; the
+      // subject of this class is metadata-table filtering, not the delete-file type.
+      DeleteFile fileCDeletes = formatVersion == 4 ? newDV(FILE_C) : FILE_C2_DELETES;
+      DeleteFile fileDDeletes = formatVersion == 4 ? newDV(FILE_D) : FILE_D2_DELETES;
       table.newRowDelta().addDeletes(fileADeletes()).commit();
       table.newRowDelta().addDeletes(fileBDeletes()).commit();
-      table.newRowDelta().addDeletes(FILE_C2_DELETES).commit();
-      table.newRowDelta().addDeletes(FILE_D2_DELETES).commit();
+      table.newRowDelta().addDeletes(fileCDeletes).commit();
+      table.newRowDelta().addDeletes(fileDDeletes).commit();
     }
 
     if (isAggFileTable(type)) {

@@ -1092,7 +1092,6 @@ public class TestRewriteManifests extends TestBase {
 
   @TestTemplate
   public void testRewriteDataManifestsPreservesDeletes() {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     Table table = load();
@@ -1105,8 +1104,12 @@ public class TestRewriteManifests extends TestBase {
     long appendSnapshotId = appendSnapshot.snapshotId();
     long appendSnapshotSeq = appendSnapshot.sequenceNumber();
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     // commit delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the delete snapshot info
     Snapshot deleteSnapshot = table.currentSnapshot();
@@ -1149,13 +1152,12 @@ public class TestRewriteManifests extends TestBase {
         dataSeqs(deleteSnapshotSeq, deleteSnapshotSeq),
         fileSeqs(deleteSnapshotSeq, deleteSnapshotSeq),
         ids(deleteSnapshotId, deleteSnapshotId),
-        files(fileADeletes(), FILE_A2_DELETES),
+        files(fileADeletes(), fileA2Deletes),
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
   @TestTemplate
   public void testReplaceDeleteManifestsOnly() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     Table table = load();
@@ -1168,8 +1170,12 @@ public class TestRewriteManifests extends TestBase {
     long appendSnapshotId = appendSnapshot.snapshotId();
     long appendSnapshotSeq = appendSnapshot.sequenceNumber();
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     // commit delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the delete snapshot info
     Snapshot deleteSnapshot = table.currentSnapshot();
@@ -1199,7 +1205,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId,
                 deleteSnapshotSeq,
                 deleteSnapshotSeq,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // replace the original delete manifest with the new delete manifests
     table
@@ -1236,13 +1242,12 @@ public class TestRewriteManifests extends TestBase {
         dataSeqs(deleteSnapshotSeq),
         fileSeqs(deleteSnapshotSeq),
         ids(deleteSnapshotId),
-        files(FILE_A2_DELETES),
+        files(fileA2Deletes),
         statuses(ManifestEntry.Status.EXISTING));
   }
 
   @TestTemplate
   public void testReplaceDataAndDeleteManifests() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     Table table = load();
@@ -1255,8 +1260,12 @@ public class TestRewriteManifests extends TestBase {
     long appendSnapshotId = appendSnapshot.snapshotId();
     long appendSnapshotSeq = appendSnapshot.sequenceNumber();
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     // commit delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the delete snapshot info
     Snapshot deleteSnapshot = table.currentSnapshot();
@@ -1308,7 +1317,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId,
                 deleteSnapshotSeq,
                 deleteSnapshotSeq,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // replace the original data and delete manifests with new ones
     table
@@ -1356,13 +1365,12 @@ public class TestRewriteManifests extends TestBase {
         dataSeqs(deleteSnapshotSeq),
         fileSeqs(deleteSnapshotSeq),
         ids(deleteSnapshotId),
-        files(FILE_A2_DELETES),
+        files(fileA2Deletes),
         statuses(ManifestEntry.Status.EXISTING));
   }
 
   @TestTemplate
   public void testDeleteManifestReplacementConcurrentAppend() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     // commit data files
@@ -1373,8 +1381,12 @@ public class TestRewriteManifests extends TestBase {
     long appendSnapshotId = appendSnapshot.snapshotId();
     long appendSnapshotSeq = appendSnapshot.sequenceNumber();
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     // commit delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the delete snapshot info
     Snapshot deleteSnapshot = table.currentSnapshot();
@@ -1401,7 +1413,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId,
                 deleteSnapshotSeq,
                 deleteSnapshotSeq,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // start the rewrite
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -1460,13 +1472,12 @@ public class TestRewriteManifests extends TestBase {
         dataSeqs(deleteSnapshotSeq),
         fileSeqs(deleteSnapshotSeq),
         ids(deleteSnapshotId),
-        files(FILE_A2_DELETES),
+        files(fileA2Deletes),
         statuses(ManifestEntry.Status.EXISTING));
   }
 
   @TestTemplate
   public void testDeleteManifestReplacementConcurrentDeleteFileRemoval() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     // commit data files
@@ -1477,8 +1488,13 @@ public class TestRewriteManifests extends TestBase {
     long appendSnapshotId = appendSnapshot.snapshotId();
     long appendSnapshotSeq = appendSnapshot.sequenceNumber();
 
+    // v4 rejects new equality deletes; use DV fixtures on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+    DeleteFile fileC2Deletes = formatVersion == 4 ? newDV(FILE_C) : FILE_C2_DELETES;
+
     // commit the first set of delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the first delete snapshot info
     Snapshot deleteSnapshot1 = table.currentSnapshot();
@@ -1486,7 +1502,7 @@ public class TestRewriteManifests extends TestBase {
     long deleteSnapshotSeq1 = deleteSnapshot1.sequenceNumber();
 
     // commit the second set of delete files
-    table.newRowDelta().addDeletes(fileBDeletes()).addDeletes(FILE_C2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileBDeletes()).addDeletes(fileC2Deletes).commit();
 
     // save the second delete snapshot info
     Snapshot deleteSnapshot2 = table.currentSnapshot();
@@ -1512,7 +1528,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId1,
                 deleteSnapshotSeq1,
                 deleteSnapshotSeq1,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // start the rewrite
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -1562,27 +1578,30 @@ public class TestRewriteManifests extends TestBase {
         dataSeqs(deleteSnapshotSeq1),
         fileSeqs(deleteSnapshotSeq1),
         ids(deleteSnapshotId1),
-        files(FILE_A2_DELETES),
+        files(fileA2Deletes),
         statuses(ManifestEntry.Status.EXISTING));
     validateDeleteManifest(
         deleteManifests.get(2),
         dataSeqs(deleteSnapshotSeq2, deleteSnapshotSeq2),
         fileSeqs(deleteSnapshotSeq2, deleteSnapshotSeq2),
         ids(concurrentSnapshotId, deleteSnapshotId2),
-        files(fileBDeletes(), FILE_C2_DELETES),
+        files(fileBDeletes(), fileC2Deletes),
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
   @TestTemplate
   public void testDeleteManifestReplacementConflictingDeleteFileRemoval() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     // commit data files
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     // commit delete files
-    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileA2Deletes).commit();
 
     // save the delete snapshot info
     Snapshot deleteSnapshot = table.currentSnapshot();
@@ -1608,7 +1627,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId,
                 deleteSnapshotSeq,
                 deleteSnapshotSeq,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // start the rewrite
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -1630,11 +1649,14 @@ public class TestRewriteManifests extends TestBase {
 
   @TestTemplate
   public void testDeleteManifestReplacementFailure() throws IOException {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     assumeThat(formatVersion).isGreaterThan(1);
 
     // commit a data file
     table.newFastAppend().appendFile(FILE_A).commit();
+
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // manifest-rewrite mechanics, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
 
     // commit the first delete file
     table.newRowDelta().addDeletes(fileADeletes()).commit();
@@ -1645,7 +1667,7 @@ public class TestRewriteManifests extends TestBase {
     long deleteSnapshotSeq1 = deleteSnapshot1.sequenceNumber();
 
     // commit the second delete file
-    table.newRowDelta().addDeletes(FILE_A2_DELETES).commit();
+    table.newRowDelta().addDeletes(fileA2Deletes).commit();
 
     // save the second delete snapshot info
     Snapshot deleteSnapshot2 = table.currentSnapshot();
@@ -1670,7 +1692,7 @@ public class TestRewriteManifests extends TestBase {
                 deleteSnapshotId2,
                 deleteSnapshotSeq2,
                 deleteSnapshotSeq2,
-                FILE_A2_DELETES));
+                fileA2Deletes));
 
     // configure the table operations to fail
     table.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();

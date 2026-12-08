@@ -1627,7 +1627,6 @@ public class TestRowDelta extends TestBase {
 
   @TestTemplate
   public void testRowDeltaCaseSensitivity() {
-    assumeThat(formatVersion).as("v4 does not allow new equality deletes").isLessThan(4);
     commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_A2), branch);
 
     Snapshot firstSnapshot = latestSnapshot(table, branch);
@@ -1636,13 +1635,17 @@ public class TestRowDelta extends TestBase {
 
     Expression conflictDetectionFilter = Expressions.equal(Expressions.bucket("dAtA", 16), 0);
 
+    // v4 rejects new equality deletes; use a DV fixture on v4. The subject of this test is
+    // case-sensitive conflict detection, not the delete-file type.
+    DeleteFile fileA2Deletes = formatVersion == 4 ? newDV(FILE_A2) : FILE_A2_DELETES;
+
     assertThatThrownBy(
             () ->
                 table
                     .newRowDelta()
                     .toBranch(branch)
                     .addRows(FILE_B)
-                    .addDeletes(FILE_A2_DELETES)
+                    .addDeletes(fileA2Deletes)
                     .validateFromSnapshot(firstSnapshot.snapshotId())
                     .conflictDetectionFilter(conflictDetectionFilter)
                     .validateNoConflictingDataFiles()
@@ -1658,7 +1661,7 @@ public class TestRowDelta extends TestBase {
                     .toBranch(branch)
                     .caseSensitive(true)
                     .addRows(FILE_B)
-                    .addDeletes(FILE_A2_DELETES)
+                    .addDeletes(fileA2Deletes)
                     .validateFromSnapshot(firstSnapshot.snapshotId())
                     .conflictDetectionFilter(conflictDetectionFilter)
                     .validateNoConflictingDataFiles()
@@ -1675,7 +1678,7 @@ public class TestRowDelta extends TestBase {
                     .toBranch(branch)
                     .caseSensitive(false)
                     .addRows(FILE_B)
-                    .addDeletes(FILE_A2_DELETES)
+                    .addDeletes(fileA2Deletes)
                     .validateFromSnapshot(firstSnapshot.snapshotId())
                     .conflictDetectionFilter(conflictDetectionFilter)
                     .validateNoConflictingDataFiles()
