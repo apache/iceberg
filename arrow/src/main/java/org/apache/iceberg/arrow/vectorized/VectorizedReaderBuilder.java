@@ -179,6 +179,11 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
           "Vectorized reads are not supported yet for struct fields");
     }
 
+    // structs inside lists and maps are not read vectorized, like primitive()
+    if (parquetSchema.getMaxRepetitionLevel(currentPath()) > 0) {
+      return null;
+    }
+
     // no field ID / no matching Iceberg field: fall back like primitive()
     if (groupType.getId() == null) {
       return null;
@@ -206,6 +211,10 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
           Arrays.toString(currentPath()));
       if (presence != null) {
         presenceReader = new VectorizedArrowReader.PresenceReader(presence);
+      } else if (groupType.isRepetition(Type.Repetition.OPTIONAL)
+          && reorderedFields.stream().allMatch(reader -> reader == VectorizedArrowReader.nulls())) {
+        // like the row reader, a struct with no presence leaf and only null fields reads as null
+        return VectorizedArrowReader.nulls();
       }
     }
 

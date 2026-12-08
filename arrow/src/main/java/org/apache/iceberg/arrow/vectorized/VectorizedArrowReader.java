@@ -1371,7 +1371,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         child.setRowGroupInfo(source, metadata);
       }
 
-      // read the presence leaf only if this row group has it
+      // read the presence leaf only if it is in the projected columns
       this.presenceColumnInRowGroup =
           presenceReader != null && presenceReader.isColumnInRowGroup(metadata);
       if (presenceColumnInRowGroup) {

@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.function.ObjIntConsumer;
+import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -47,6 +48,7 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types.BooleanType;
 import org.apache.iceberg.types.Types.GeometryType;
 import org.apache.iceberg.types.Types.IntegerType;
+import org.apache.iceberg.types.Types.ListType;
 import org.apache.iceberg.types.Types.LongType;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
@@ -54,8 +56,14 @@ import org.apache.iceberg.types.Types.VariantType;
 import org.apache.iceberg.variants.Variant;
 import org.apache.iceberg.variants.Variants;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.example.data.Group;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetOutputFormat;
+import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
+import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -145,7 +153,72 @@ class TestVectorizedStructReader {
             WriterVersion.PARQUET_1_0);
 
     Schema readSchema = structSchema(StructType.of(constantField));
-    Map<Integer, ?> constants = ImmutableMap.of(2, 5);
+    assertStructNullsMatchRowReader(dataFile, readSchema, ImmutableMap.of(2, 5));
+  }
+
+  @Test
+  void structWithOnlyVariantLeavesReadsLikeRowReaderWithoutDefault() throws IOException {
+    StructType writeStruct = StructType.of(NestedField.optional(2, "v", VariantType.get()));
+    File dataFile =
+        write(
+            writeStruct,
+            (struct, row) ->
+                struct.setField("v", Variant.of(Variants.metadata(), Variants.of(row))),
+            WriterVersion.PARQUET_1_0);
+
+    Schema readSchema =
+        structSchema(StructType.of(NestedField.optional(3, "added", IntegerType.get())));
+    assertStructNullsMatchRowReader(dataFile, readSchema, ImmutableMap.of());
+  }
+
+  @Test
+  void fileWithoutFieldIdsReadsStructLikeRowReader() throws IOException {
+    MessageType fileSchema =
+        Types.buildMessage()
+            .optionalGroup()
+            .optional(PrimitiveTypeName.INT64)
+            .named("id")
+            .named("s")
+            .named("table");
+    File dataFile = new File(tempDir, "no-ids.parquet");
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(new Path(dataFile.toURI())).withType(fileSchema).build()) {
+      SimpleGroupFactory factory = new SimpleGroupFactory(fileSchema);
+      for (int row = 0; row < NUM_ROWS; row++) {
+        Group record = factory.newGroup();
+        if (row % 3 != 0) {
+          record.addGroup("s").append("id", (long) row);
+        }
+
+        writer.write(record);
+      }
+    }
+
+    assertStructNullsMatchRowReader(dataFile, STRUCT_SCHEMA, ImmutableMap.of());
+  }
+
+  @Test
+  void structInsideListIsNotReadVectorized() {
+    Schema schema =
+        new Schema(
+            NestedField.optional(
+                1,
+                "list",
+                ListType.ofOptional(
+                    2, StructType.of(NestedField.required(3, "id", LongType.get())))));
+    MessageType fileSchema = ParquetSchemaUtil.convert(schema, "table");
+
+    Object reader =
+        TypeWithSchemaVisitor.visit(
+            schema.asStruct(),
+            fileSchema,
+            new StructReaderBuilder(schema, fileSchema, ImmutableMap.of()));
+
+    assertThat(reader).isSameAs(VectorizedArrowReader.nulls());
+  }
+
+  private void assertStructNullsMatchRowReader(
+      File dataFile, Schema readSchema, Map<Integer, ?> constants) throws IOException {
     List<Record> rows = readRows(dataFile, readSchema, constants);
     List<Boolean> structNulls = readStructNulls(dataFile, readSchema, constants);
 
@@ -242,10 +315,13 @@ class TestVectorizedStructReader {
                         new StructReaderBuilder(readSchema, fileSchema, constants)))
             .build()) {
       for (VectorHolder batch : batches) {
-        // a struct reader without presence information reads every row as present
+        // a struct read as nulls() is null on every row; one with no presence leaf is present
+        boolean allNull =
+            batch instanceof VectorHolder.ConstantVectorHolder
+                && ((VectorHolder.ConstantVectorHolder<?>) batch).getConstant() == null;
         NullabilityHolder nulls = batch.nullabilityHolder();
         for (int idx = 0; idx < batch.numValues(); idx++) {
-          structNulls.add(nulls != null && nulls.isNullAt(idx) == 1);
+          structNulls.add(allNull || (nulls != null && nulls.isNullAt(idx) == 1));
         }
       }
     }

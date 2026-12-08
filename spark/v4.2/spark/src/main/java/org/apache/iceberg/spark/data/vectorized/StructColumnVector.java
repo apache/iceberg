@@ -22,18 +22,14 @@ import java.util.List;
 import org.apache.iceberg.arrow.vectorized.NullabilityHolder;
 import org.apache.iceberg.arrow.vectorized.VectorHolder;
 import org.apache.iceberg.spark.SparkSchemaUtil;
-import org.apache.spark.sql.types.Decimal;
 import org.apache.spark.sql.vectorized.ColumnVector;
-import org.apache.spark.sql.vectorized.ColumnarArray;
-import org.apache.spark.sql.vectorized.ColumnarMap;
-import org.apache.spark.unsafe.types.UTF8String;
 
-public class StructColumnVector extends ColumnVector {
+public class StructColumnVector extends ChildrenOnlyColumnVector {
   private final ColumnVector[] children;
   private final NullabilityHolder nullabilityHolder;
 
   StructColumnVector(VectorHolder.StructVectorHolder holder) {
-    super(SparkSchemaUtil.convert(holder.icebergType()));
+    super(SparkSchemaUtil.convert(holder.icebergType()), "Struct column only supports getChild()");
     List<VectorHolder> childHolders = holder.childHolders();
     int numRows = holder.numValues();
     ColumnVectorBuilder builder = new ColumnVectorBuilder();
@@ -50,11 +46,6 @@ public class StructColumnVector extends ColumnVector {
     for (ColumnVector child : children) {
       child.close();
     }
-  }
-
-  @Override
-  public void closeIfFreeable() {
-    // See SPARK-50235, SPARK-50463
   }
 
   @Override
@@ -75,69 +66,5 @@ public class StructColumnVector extends ColumnVector {
   @Override
   public ColumnVector getChild(int ordinal) {
     return children[ordinal];
-  }
-
-  @Override
-  public boolean getBoolean(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public byte getByte(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public short getShort(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public int getInt(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public long getLong(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public float getFloat(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public double getDouble(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public Decimal getDecimal(int rowId, int precision, int scale) {
-    throw unsupported();
-  }
-
-  @Override
-  public UTF8String getUTF8String(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public byte[] getBinary(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public ColumnarArray getArray(int rowId) {
-    throw unsupported();
-  }
-
-  @Override
-  public ColumnarMap getMap(int rowId) {
-    throw unsupported();
-  }
-
-  private UnsupportedOperationException unsupported() {
-    return new UnsupportedOperationException("Struct column only supports getChild()");
   }
 }
