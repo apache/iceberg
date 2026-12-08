@@ -216,6 +216,7 @@ public class TestAppend extends AdaptiveMetadataTestBase {
     v3Table.newAppend().appendFile(FILE_A).commit();
     v3Table.newRowDelta().addDeletes(FILE_A_EQ_DELETES).commit();
     Snapshot v3Snapshot = v3Table.currentSnapshot();
+    long v3TimestampMicros = TimeUnit.MILLISECONDS.toMicros(v3Snapshot.timestampMillis());
 
     assertThat(v3Snapshot.allManifests(io)).hasSize(2);
     ManifestFile dataManifest = v3Snapshot.dataManifests(io).get(0);
@@ -225,6 +226,17 @@ public class TestAppend extends AdaptiveMetadataTestBase {
     upgraded.newAppend().appendFile(FILE_B).commit();
     Snapshot snapshot = upgraded.currentSnapshot();
     long snapshotId = snapshot.snapshotId();
+
+    ManifestFile root = RootManifestFile.from(snapshot, upgraded.location(), upgraded.io());
+    try (V4ManifestReader storedRoot =
+        V4ManifestReader.uncommitted(root, upgraded.io(), upgraded.schema(), upgraded.specs())
+            .metricsConfig(MetricsConfig.forTable(upgraded))
+            .tableLocation(upgraded.location())
+            .build()) {
+      assertThat(storedRoot)
+          .extracting(file -> file.tracking().snapshotTimestampMicros())
+          .containsExactly(null, v3TimestampMicros, v3TimestampMicros);
+    }
 
     validateFiles(
         readRoot(upgraded, snapshot),
@@ -242,8 +254,8 @@ public class TestAppend extends AdaptiveMetadataTestBase {
         statuses(EntryStatus.ADDED, EntryStatus.EXISTING, EntryStatus.EXISTING),
         timestamps(
             TimeUnit.MILLISECONDS.toMicros(snapshot.timestampMillis()),
-            TimeUnit.MILLISECONDS.toMicros(v3Snapshot.timestampMillis()),
-            TimeUnit.MILLISECONDS.toMicros(v3Snapshot.timestampMillis())));
+            v3TimestampMicros,
+            v3TimestampMicros));
   }
 
   @ParameterizedTest

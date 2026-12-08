@@ -62,17 +62,11 @@ class RootManifestProducer {
     appendedDataFiles.add(TrackedFileAdapters.asTrackedFile(dataFile, ops.current().schema()));
   }
 
-  TrackedFile apply(
-      TableMetadata base, Snapshot parent, long attemptSequenceNumber, long timestampMillis) {
+  TrackedFile apply(TableMetadata base, Snapshot parent, long attemptSequenceNumber) {
     RootMetadata root = RootMetadata.fromSnapshot(base, parent, io);
 
     manifestLocations.clear();
-    V4ManifestWriter rootWriter =
-        newRootWriter(
-            base,
-            attemptSequenceNumber,
-            TimeUnit.MILLISECONDS.toMicros(timestampMillis),
-            base.nextRowId());
+    V4ManifestWriter rootWriter = newRootWriter(base, attemptSequenceNumber, base.nextRowId());
     try (rootWriter) {
       for (TrackedFile added : appendedDataFiles) {
         rootWriter.append(added);
@@ -126,8 +120,7 @@ class RootManifestProducer {
     return ops.encryption().encrypt(rawOutputFile);
   }
 
-  private V4ManifestWriter newRootWriter(
-      TableMetadata base, long sequenceNumber, long snapshotTimestampMicros, long firstRowId) {
+  private V4ManifestWriter newRootWriter(TableMetadata base, long sequenceNumber, long firstRowId) {
     // always use the latest stats type to prevent dropping stats from new files in the root
     Types.StructType statsType =
         StatsUtil.statsWriteSchema(base.schema(), MetricsConfig.forTable(base));
@@ -139,7 +132,6 @@ class RootManifestProducer {
         base.currentSchemaId(),
         snapshotId,
         sequenceNumber,
-        snapshotTimestampMicros,
         firstRowId);
   }
 

@@ -305,14 +305,11 @@ class V4Metadata {
     RootTrackedFileWrapper(
         long commitSnapshotId,
         long commitSequenceNumber,
-        long commitSnapshotTimestampMicros,
         Map<Integer, PartitionSpec> specsById,
         Types.StructType partitionType,
         Types.StructType contentStatsType) {
       super(specsById, partitionType, contentStatsType);
-      this.trackingWrapper =
-          new RootTrackingWrapper(
-              commitSnapshotId, commitSequenceNumber, commitSnapshotTimestampMicros);
+      this.trackingWrapper = new RootTrackingWrapper(commitSnapshotId, commitSequenceNumber);
       this.manifestInfoWrapper = new ManifestInfoWrapper(commitSequenceNumber);
     }
 
@@ -546,12 +543,8 @@ class V4Metadata {
   }
 
   private static class RootTrackingWrapper extends TrackingWrapper {
-    private final long commitSnapshotTimestampMicros;
-
-    private RootTrackingWrapper(
-        long commitSnapshotId, long commitSequenceNumber, long commitSnapshotTimestampMicros) {
+    private RootTrackingWrapper(long commitSnapshotId, long commitSequenceNumber) {
       super(commitSnapshotId, commitSequenceNumber);
-      this.commitSnapshotTimestampMicros = commitSnapshotTimestampMicros;
     }
 
     private TrackingWrapper wrap(Tracking tracking, Long firstRowId, String location) {
@@ -573,15 +566,9 @@ class V4Metadata {
         case 5 -> firstRowId();
         case 6 -> wrapped().deletedPositions();
         case 7 -> wrapped().replacedPositions();
-        case 8 -> snapshotTimestampMicros(wrapped().snapshotTimestampMicros());
+        case 8 -> wrapped().snapshotTimestampMicros();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
-    }
-
-    private Long snapshotTimestampMicros(Long snapshotTimestampMicros) {
-      return snapshotTimestampMicros != null
-          ? snapshotTimestampMicros
-          : commitSnapshotTimestampMicros;
     }
   }
 
