@@ -233,18 +233,13 @@ public class GCPProperties implements Serializable {
     gcsAnalyticsCoreEnabled =
         PropertyUtil.propertyAsBoolean(properties, GCS_ANALYTICS_CORE_ENABLED, false);
 
-    ImmutableMap.Builder<String, String> contexts = ImmutableMap.builder();
-    for (Map.Entry<String, String> entry : properties.entrySet()) {
-      if (entry.getKey().startsWith(GCS_WRITE_OBJECT_CONTEXT_PREFIX)) {
-        String contextKey = entry.getKey().substring(GCS_WRITE_OBJECT_CONTEXT_PREFIX.length());
-        Preconditions.checkArgument(
-            !contextKey.isEmpty(),
-            "Invalid GCS write object-context property '%s': context key must not be empty",
-            entry.getKey());
-        contexts.put(contextKey, entry.getValue());
-      }
-    }
-    this.writeObjectContexts = contexts.buildOrThrow();
+    Preconditions.checkArgument(
+        !properties.containsKey(GCS_WRITE_OBJECT_CONTEXT_PREFIX),
+        "Invalid GCS write object-context property '%s': context key must not be empty",
+        GCS_WRITE_OBJECT_CONTEXT_PREFIX);
+    this.writeObjectContexts =
+        ImmutableMap.copyOf(
+            PropertyUtil.propertiesWithPrefix(properties, GCS_WRITE_OBJECT_CONTEXT_PREFIX));
   }
 
   public Optional<Integer> channelReadChunkSize() {
