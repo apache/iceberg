@@ -20,8 +20,12 @@ package org.apache.iceberg.flink;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Iterator;
+import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.types.variant.BinaryVariant;
 import org.apache.iceberg.RecordWrapperTestBase;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
@@ -29,7 +33,13 @@ import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.data.RandomRowData;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeWrapper;
+import org.apache.iceberg.variants.ShreddedObject;
+import org.apache.iceberg.variants.Variant;
+import org.apache.iceberg.variants.VariantMetadata;
+import org.apache.iceberg.variants.Variants;
+import org.junit.jupiter.api.Test;
 
 public class TestRowDataWrapper extends RecordWrapperTestBase {
 
@@ -57,6 +67,27 @@ public class TestRowDataWrapper extends RecordWrapperTestBase {
             assertThat(actualMilliseconds).as(message).isEqualTo(expectedMilliseconds);
           }
         });
+  }
+
+  @Test
+  void variantIsConverted() {
+    VariantMetadata metadata = Variants.metadata("name");
+    ShreddedObject object = Variants.object(metadata);
+    object.put("name", Variants.of("iceberg"));
+    Variant expected = Variant.of(metadata, object);
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "data", Types.VariantType.get()));
+
+    RowData rowData = GenericRowData.of(1, toBinaryVariant(expected));
+    StructLike wrapper =
+        new RowDataWrapper(FlinkSchemaUtil.convert(schema), schema.asStruct()).wrap(rowData);
+
+    Variant actual = wrapper.get(1, Variant.class);
+    assertThat(actual.metadata().get(0)).isEqualTo("name");
+    assertThat(actual.value().asObject().get("name").asPrimitive().get()).isEqualTo("iceberg");
   }
 
   @Override
@@ -90,5 +121,15 @@ public class TestRowDataWrapper extends RecordWrapperTestBase {
 
     assertThat(actual).isExhausted();
     assertThat(expected).isExhausted();
+  }
+
+  private static BinaryVariant toBinaryVariant(Variant variant) {
+    byte[] metadataBytes = new byte[variant.metadata().sizeInBytes()];
+    variant.metadata().writeTo(ByteBuffer.wrap(metadataBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+
+    byte[] valueBytes = new byte[variant.value().sizeInBytes()];
+    variant.value().writeTo(ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+
+    return new BinaryVariant(valueBytes, metadataBytes);
   }
 }

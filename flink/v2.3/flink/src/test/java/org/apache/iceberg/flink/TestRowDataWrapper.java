@@ -21,6 +21,8 @@ package org.apache.iceberg.flink;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.LocalDateTime;
 import java.util.Iterator;
 import java.util.List;
@@ -34,6 +36,7 @@ import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.runtime.typeutils.RowDataSerializer;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.flink.types.variant.BinaryVariant;
 import org.apache.iceberg.RecordWrapperTestBase;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
@@ -47,6 +50,10 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.StructLikeWrapper;
+import org.apache.iceberg.variants.ShreddedObject;
+import org.apache.iceberg.variants.Variant;
+import org.apache.iceberg.variants.VariantMetadata;
+import org.apache.iceberg.variants.Variants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -77,6 +84,48 @@ public class TestRowDataWrapper extends RecordWrapperTestBase {
             assertThat(actualMilliseconds).as(message).isEqualTo(expectedMilliseconds);
           }
         });
+  }
+
+  @ParameterizedTest(name = "binary={0}")
+  @ValueSource(booleans = {false, true})
+  void variantIsConverted(boolean binary) {
+    VariantMetadata metadata = Variants.metadata("name");
+    ShreddedObject object = Variants.object(metadata);
+    object.put("name", Variants.of("iceberg"));
+    Variant expected = Variant.of(metadata, object);
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "data", Types.VariantType.get()));
+
+    RowData rowData = GenericRowData.of(1, toBinaryVariant(expected));
+    StructLike wrapper = wrap(schema, rowData, binary);
+
+    Variant actual = wrapper.get(1, Variant.class);
+    assertThat(actual.metadata().get(0)).isEqualTo("name");
+    assertThat(actual.value().asObject().get("name").asPrimitive().get()).isEqualTo("iceberg");
+  }
+
+  @ParameterizedTest(name = "binary={0}")
+  @ValueSource(booleans = {false, true})
+  void listOfVariantsIsConverted(boolean binary) {
+    VariantMetadata metadata = Variants.metadata("name");
+    ShreddedObject object = Variants.object(metadata);
+    object.put("name", Variants.of("iceberg"));
+    Variant expected = Variant.of(metadata, object);
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(
+                1, "data", Types.ListType.ofOptional(2, Types.VariantType.get())));
+    RowData rowData =
+        GenericRowData.of(new GenericArrayData(new Object[] {toBinaryVariant(expected)}));
+
+    List<?> values = wrap(schema, rowData, binary).get(0, List.class);
+    Variant actual = (Variant) values.get(0);
+    assertThat(actual.metadata().get(0)).isEqualTo("name");
+    assertThat(actual.value().asObject().get("name").asPrimitive().get()).isEqualTo("iceberg");
   }
 
   @Override
@@ -281,5 +330,15 @@ public class TestRowDataWrapper extends RecordWrapperTestBase {
     RowType rowType = FlinkSchemaUtil.convert(schema);
     RowData data = binary ? new RowDataSerializer(rowType).toBinaryRow(row) : row;
     return new RowDataWrapper(rowType, schema.asStruct()).wrap(data);
+  }
+
+  private static BinaryVariant toBinaryVariant(Variant variant) {
+    byte[] metadataBytes = new byte[variant.metadata().sizeInBytes()];
+    variant.metadata().writeTo(ByteBuffer.wrap(metadataBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+
+    byte[] valueBytes = new byte[variant.value().sizeInBytes()];
+    variant.value().writeTo(ByteBuffer.wrap(valueBytes).order(ByteOrder.LITTLE_ENDIAN), 0);
+
+    return new BinaryVariant(valueBytes, metadataBytes);
   }
 }

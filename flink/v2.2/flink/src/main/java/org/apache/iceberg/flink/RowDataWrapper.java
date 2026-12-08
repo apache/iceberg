@@ -20,6 +20,7 @@ package org.apache.iceberg.flink;
 
 import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.LocalDateTime;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.TimestampData;
@@ -28,11 +29,16 @@ import org.apache.flink.table.types.logical.LocalZonedTimestampType;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.table.types.logical.TimestampType;
+import org.apache.flink.types.variant.BinaryVariant;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
+import org.apache.iceberg.variants.Variant;
+import org.apache.iceberg.variants.VariantMetadata;
+import org.apache.iceberg.variants.VariantValue;
 
 public class RowDataWrapper implements StructLike {
 
@@ -154,6 +160,26 @@ public class RowDataWrapper implements StructLike {
 
         RowDataWrapper nestedWrapper = new RowDataWrapper(rowType, structType);
         return (row, pos) -> nestedWrapper.wrap(row.getRow(pos, rowType.getFieldCount()));
+
+      case VARIANT:
+        return (row, pos) -> {
+          Object variant = row.getVariant(pos);
+          Preconditions.checkArgument(
+              variant instanceof BinaryVariant,
+              "Expected BinaryVariant but got: %s",
+              variant.getClass().getSimpleName());
+
+          BinaryVariant binaryVariant = (BinaryVariant) variant;
+          VariantMetadata metadata =
+              VariantMetadata.from(
+                  ByteBuffer.wrap(binaryVariant.getMetadata()).order(ByteOrder.LITTLE_ENDIAN));
+          VariantValue value =
+              VariantValue.from(
+                  metadata,
+                  ByteBuffer.wrap(binaryVariant.getValue()).order(ByteOrder.LITTLE_ENDIAN));
+
+          return Variant.of(metadata, value);
+        };
 
       default:
         return null;
