@@ -312,7 +312,7 @@ For details on how to serialize a schema to JSON, see Appendix C.
 
 ##### Vector
 
-A non-null `vector(E, D)` contains exactly D elements of element type E, and every element is non-null. The vector value may be null only when the vector field is optional.
+A `vector(E, D)` contains exactly `D` elements of element type `E`, where every element is non-null and finite.
 
 E must be one of the following vector element types:
 
