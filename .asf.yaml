@@ -37,6 +37,15 @@ github:
   pull_requests:
     # auto-delete head branches after being merged
     del_branch_on_merge: true
+    # Limit open, non-draft PRs per user without write access. See CONTRIBUTING.md.
+    creation_cap:
+      enabled: true
+      max_open_pull_requests: 5
+      # The cap is not applied to these contributors. ASF makes GitHub's bypass list
+      # match this list exactly, so a login added by hand in the repository settings
+      # is removed on the next sync. An unknown login fails the whole sync.
+      bypass_users:
+        - gaborkaszab
 
   protected_branches:
     main:
