@@ -1274,7 +1274,7 @@ public class TableMetadata implements Serializable {
         }
       }
 
-      this.lastSequenceNumber = snapshot.sequenceNumber();
+      this.lastSequenceNumber = Math.max(this.lastSequenceNumber, snapshot.sequenceNumber());
       snapshots.add(snapshot);
       snapshotsById.put(snapshot.snapshotId(), snapshot);
       changes.add(new MetadataUpdate.AddSnapshot(snapshot));

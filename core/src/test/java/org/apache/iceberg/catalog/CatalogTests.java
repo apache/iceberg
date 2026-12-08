@@ -2955,6 +2955,27 @@ public abstract class CatalogTests<C extends Catalog & SupportsNamespaces> {
   }
 
   @Test
+  public void testReplaceTransactionAfterTwoConcurrentCommits() {
+    C catalog = catalog();
+
+    if (requiresNamespaceCreate()) {
+      catalog.createNamespace(NS);
+    }
+
+    Table table = catalog.buildTable(TABLE, SCHEMA).create();
+
+    Transaction replace = catalog.buildTable(TABLE, SCHEMA).replaceTransaction();
+    replace.newFastAppend().appendFile(FILE_B).commit();
+
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.newFastAppend().appendFile(FILE_C).commit();
+
+    replace.commitTransaction();
+
+    assertFiles(catalog.loadTable(TABLE), FILE_B);
+  }
+
+  @Test
   public void testConcurrentReplaceTransactionSchema() {
     C catalog = catalog();
 
