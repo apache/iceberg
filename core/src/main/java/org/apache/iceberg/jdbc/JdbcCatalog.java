@@ -174,16 +174,15 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
     connections.run(
         conn -> {
           DatabaseMetaData dbMeta = conn.getMetaData();
+          String catalog = safeGetCatalog(conn);
+          String schemaPattern = escapeSearchPattern(dbMeta, safeGetSchema(conn));
 
           // check the existence of a table name
           Predicate<String> tableTest =
               name -> {
                 try (ResultSet result =
                     dbMeta.getTables(
-                        null /* catalog name */,
-                        null /* schemaPattern */,
-                        name /* tableNamePattern */,
-                        null /* types */)) {
+                        catalog, schemaPattern, name /* tableNamePattern */, null /* types */)) {
                   return result.next();
                 } catch (SQLException e) {
                   return false;
@@ -241,9 +240,14 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
       connections.run(
           conn -> {
             DatabaseMetaData dbMeta = conn.getMetaData();
+            String catalog = safeGetCatalog(conn);
+            String schemaPattern = escapeSearchPattern(dbMeta, safeGetSchema(conn));
             try (ResultSet typeColumn =
                 dbMeta.getColumns(
-                    null, null, JdbcUtil.CATALOG_TABLE_VIEW_NAME, JdbcUtil.RECORD_TYPE)) {
+                    catalog,
+                    schemaPattern,
+                    JdbcUtil.CATALOG_TABLE_VIEW_NAME,
+                    JdbcUtil.RECORD_TYPE)) {
               if (typeColumn.next()) {
                 LOG.debug("{} already supports views", JdbcUtil.CATALOG_TABLE_VIEW_NAME);
                 schemaVersion = JdbcUtil.SchemaVersion.V1;
@@ -280,6 +284,40 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
   private static boolean executeV1CatalogUpdate(Connection conn) throws SQLException {
     try (PreparedStatement stmt = conn.prepareStatement(JdbcUtil.V1_UPDATE_CATALOG_SQL)) {
       return stmt.execute();
+    }
+  }
+
+  private static String safeGetCatalog(Connection conn) {
+    try {
+      return conn.getCatalog();
+    } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+      return null;
+    }
+  }
+
+  private static String safeGetSchema(Connection conn) {
+    try {
+      return conn.getSchema();
+    } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+      return null;
+    }
+  }
+
+  private static String escapeSearchPattern(DatabaseMetaData dbMeta, String value) {
+    if (value == null) {
+      return null;
+    }
+    try {
+      String escape = dbMeta.getSearchStringEscape();
+      if (escape == null || escape.isEmpty()) {
+        return value;
+      }
+      return value
+          .replace(escape, escape + escape)
+          .replace("%", escape + "%")
+          .replace("_", escape + "_");
+    } catch (SQLException e) {
+      return value;
     }
   }
 
