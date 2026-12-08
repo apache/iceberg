@@ -60,6 +60,7 @@ public class TestBaseReader {
 
   private static final long PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
   private static final long ROW_PAUSE_NANOS = TimeUnit.MICROSECONDS.toNanos(50);
+  private static final int ROW_SAMPLE_INTERVAL = 64;
 
   @TempDir private Path temp;
 
@@ -256,12 +257,23 @@ public class TestBaseReader {
   private static class PausingRowReader extends BaseReader<Integer, FileScanTask> {
     private final long openPauseNanos;
     private final long rowPauseNanos;
+    private final long closePauseNanos;
 
     PausingRowReader(
         Table table, List<FileScanTask> tasks, long openPauseNanos, long rowPauseNanos) {
+      this(table, tasks, openPauseNanos, rowPauseNanos, 0L);
+    }
+
+    PausingRowReader(
+        Table table,
+        List<FileScanTask> tasks,
+        long openPauseNanos,
+        long rowPauseNanos,
+        long closePauseNanos) {
       super(table, table.io(), new BaseCombinedScanTask(tasks), null, false, true);
       this.openPauseNanos = openPauseNanos;
       this.rowPauseNanos = rowPauseNanos;
+      this.closePauseNanos = closePauseNanos;
     }
 
     @Override
@@ -272,7 +284,10 @@ public class TestBaseReader {
     @Override
     protected CloseableIterator<Integer> open(FileScanTask task) {
       pause(openPauseNanos);
-      return pausing(IntStream.range(0, (int) task.file().recordCount()).iterator(), rowPauseNanos);
+      return pausing(
+          IntStream.range(0, (int) task.file().recordCount()).iterator(),
+          rowPauseNanos,
+          closePauseNanos);
     }
   }
 
@@ -293,7 +308,9 @@ public class TestBaseReader {
     protected CloseableIterator<ColumnarBatch> open(FileScanTask task) {
       ColumnarBatch batch = new ColumnarBatch(new ColumnVector[0], 0);
       return pausing(
-          Collections.nCopies((int) task.file().recordCount(), batch).iterator(), batchPauseNanos);
+          Collections.nCopies((int) task.file().recordCount(), batch).iterator(),
+          batchPauseNanos,
+          0L);
     }
   }
 
@@ -325,6 +342,20 @@ public class TestBaseReader {
   }
 
   @Test
+  void scanDurationCountsEachCloseOnce() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(2, 1);
+    PausingRowReader reader = new PausingRowReader(table, tasks, 0L, 0L, PAUSE_NANOS);
+
+    long start = System.nanoTime();
+    while (reader.next()) {
+      // drain
+    }
+    long elapsedNanos = System.nanoTime() - start;
+
+    assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos + PAUSE_NANOS);
+  }
+
+  @Test
   void scanDurationCountsFirstRowOfEachFileOnce() throws IOException {
     List<FileScanTask> tasks = createFileScanTasks(2, 1);
     PausingRowReader reader = new PausingRowReader(table, tasks, 0L, PAUSE_NANOS);
@@ -340,7 +371,8 @@ public class TestBaseReader {
 
   @Test
   void scanDurationEstimatesTimeSpentReadingRows() throws IOException {
-    List<FileScanTask> tasks = createFileScanTasks(1, 2000);
+    int rowCount = 2000;
+    List<FileScanTask> tasks = createFileScanTasks(1, rowCount);
     PausingRowReader reader = new PausingRowReader(table, tasks, 0L, ROW_PAUSE_NANOS);
 
     long start = System.nanoTime();
@@ -349,8 +381,11 @@ public class TestBaseReader {
     }
     long elapsedNanos = System.nanoTime() - start;
 
-    // rows are timed from a random sample, so the estimate is only close to the elapsed time
-    assertThat(reader.scanDurationNanos()).isBetween(elapsedNanos / 2, elapsedNanos * 2);
+    // rows are timed from a random sample, so the estimate is only close to the time spent reading
+    // them, and a stall inside a sampled call is scaled up by the sample interval
+    long readNanos = rowCount * ROW_PAUSE_NANOS;
+    assertThat(reader.scanDurationNanos())
+        .isBetween(readNanos / 2, 2 * readNanos + ROW_SAMPLE_INTERVAL * (elapsedNanos - readNanos));
   }
 
   @Test
@@ -368,20 +403,25 @@ public class TestBaseReader {
     assertThat(reader.scanDurationNanos()).isBetween(2 * PAUSE_NANOS, elapsedNanos - PAUSE_NANOS);
   }
 
-  private static <T> CloseableIterator<T> pausing(Iterator<T> items, long pauseNanos) {
-    return CloseableIterator.withClose(
-        new Iterator<>() {
-          @Override
-          public boolean hasNext() {
-            return items.hasNext();
-          }
+  private static <T> CloseableIterator<T> pausing(
+      Iterator<T> items, long pauseNanos, long closePauseNanos) {
+    return new CloseableIterator<>() {
+      @Override
+      public boolean hasNext() {
+        return items.hasNext();
+      }
 
-          @Override
-          public T next() {
-            pause(pauseNanos);
-            return items.next();
-          }
-        });
+      @Override
+      public T next() {
+        pause(pauseNanos);
+        return items.next();
+      }
+
+      @Override
+      public void close() {
+        pause(closePauseNanos);
+      }
+    };
   }
 
   private static void pause(long nanos) {

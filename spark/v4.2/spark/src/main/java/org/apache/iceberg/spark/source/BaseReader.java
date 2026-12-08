@@ -69,10 +69,6 @@ import org.slf4j.LoggerFactory;
 abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private static final Logger LOG = LoggerFactory.getLogger(BaseReader.class);
   private static final int ROW_SAMPLE_INTERVAL = 64;
-  private static final int CLOCK_CALIBRATION_ROUNDS = 1000;
-  // a sampled window includes part of the clock reads around it, which scaling would charge to
-  // every row
-  private static final long CLOCK_OVERHEAD_NANOS = measureClockOverhead();
 
   private final Table table;
   private final EncryptingFileIO fileIO;
@@ -86,6 +82,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   // nanos, not millis: a single split can be read in well under a millisecond
   private long scanDurationNanos = 0L;
   private int callsUntilSample = nextSampleGap();
+  // a sampled window includes part of the clock reads around it, which scaling would charge to
+  // every row, so subtract the cheapest back-to-back clock read pair seen so far
+  private long clockFloorNanos = Long.MAX_VALUE;
 
   private Map<String, InputFile> lazyInputFiles;
   private CloseableIterator<T> currentIterator;
@@ -146,7 +145,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
    *
    * <p>Readers that do not time each call report a sampled estimate: moving to each file and
    * reading its first row are always timed, and the rest is scaled up from a random sample of
-   * calls. A single task's estimate can be far off, so only the sum across tasks is reliable.
+   * calls. A single task's estimate can be far off, and the sum across many tasks is closer.
    */
   protected long scanDurationNanos() {
     return scanDurationNanos;
@@ -184,6 +183,11 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
           this.currentTask = tasks.next();
           this.currentIterator = open(currentTask);
         } else {
+          if (!opened) {
+            opened = true;
+            openStartNanos = System.nanoTime();
+          }
+
           this.currentIterator.close();
           return false;
         }
@@ -218,8 +222,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       if (timeEachCall) {
         this.scanDurationNanos += callNanos;
       } else {
-        this.scanDurationNanos +=
-            Math.max(0L, callNanos - CLOCK_OVERHEAD_NANOS) * ROW_SAMPLE_INTERVAL;
+        long pairNanos = System.nanoTime() - endNanos;
+        this.clockFloorNanos = Math.min(clockFloorNanos, pairNanos);
+        this.scanDurationNanos += Math.max(0L, callNanos - clockFloorNanos) * ROW_SAMPLE_INTERVAL;
         this.callsUntilSample = nextSampleGap();
       }
     }
@@ -229,16 +234,6 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   // whose first row is much more expensive to read than the rest
   private static int nextSampleGap() {
     return ThreadLocalRandom.current().nextInt(1, 2 * ROW_SAMPLE_INTERVAL);
-  }
-
-  private static long measureClockOverhead() {
-    long minNanos = Long.MAX_VALUE;
-    for (int i = 0; i < CLOCK_CALIBRATION_ROUNDS; i++) {
-      long startNanos = System.nanoTime();
-      minNanos = Math.min(minNanos, System.nanoTime() - startNanos);
-    }
-
-    return minNanos;
   }
 
   public T get() {
