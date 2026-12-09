@@ -172,7 +172,8 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
       }
 
       try {
-        Expression expr = SparkV2Filters.convert(predicate);
+        // Do not prune with an inexact conversion of an unsupported predicate.
+        Expression expr = SparkV2Filters.convertExact(predicate);
 
         if (expr != null) {
           // try binding the expression to ensure it can be pushed down

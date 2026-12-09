@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.spark.extensions;
 
+import static org.apache.iceberg.expressions.Expressions.and;
 import static org.apache.iceberg.expressions.Expressions.bucket;
 import static org.apache.iceberg.expressions.Expressions.day;
 import static org.apache.iceberg.expressions.Expressions.equal;
@@ -28,6 +29,7 @@ import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.month;
 import static org.apache.iceberg.expressions.Expressions.notEqual;
+import static org.apache.iceberg.expressions.Expressions.notNull;
 import static org.apache.iceberg.expressions.Expressions.truncate;
 import static org.apache.iceberg.expressions.Expressions.year;
 import static org.apache.iceberg.spark.SystemFunctionPushDownHelper.STRUCT;
@@ -40,14 +42,21 @@ import static org.apache.iceberg.spark.SystemFunctionPushDownHelper.timestampStr
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import org.apache.iceberg.DataOperations;
+import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotSummary;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.ExpressionUtil;
+import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.source.PlanUtils;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.expressions.ApplyFunctionExpression;
 import org.apache.spark.sql.catalyst.expressions.Expression;
 import org.apache.spark.sql.catalyst.expressions.objects.StaticInvoke;
+import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -126,7 +135,8 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
     LogicalPlan optimizedPlan = df.queryExecution().optimizedPlan();
 
     checkExpressions(optimizedPlan, partitioned, "months");
-    checkPushedFilters(optimizedPlan, greaterThan(month("ts"), targetMonths));
+    checkPushedFilters(
+        optimizedPlan, and(notNull(month("ts")), greaterThan(month("ts"), targetMonths)));
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(5);
@@ -156,7 +166,7 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
     LogicalPlan optimizedPlan = df.queryExecution().optimizedPlan();
 
     checkExpressions(optimizedPlan, partitioned, "days");
-    checkPushedFilters(optimizedPlan, lessThan(day("ts"), targetDays));
+    checkPushedFilters(optimizedPlan, and(notNull(day("ts")), lessThan(day("ts"), targetDays)));
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(5);
@@ -184,7 +194,8 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
     LogicalPlan optimizedPlan = df.queryExecution().optimizedPlan();
 
     checkExpressions(optimizedPlan, partitioned, "hours");
-    checkPushedFilters(optimizedPlan, greaterThanOrEqual(hour("ts"), targetHours));
+    checkPushedFilters(
+        optimizedPlan, and(notNull(hour("ts")), greaterThanOrEqual(hour("ts"), targetHours)));
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(8);
@@ -212,7 +223,8 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
     LogicalPlan optimizedPlan = df.queryExecution().optimizedPlan();
 
     checkExpressions(optimizedPlan, partitioned, "bucket");
-    checkPushedFilters(optimizedPlan, lessThanOrEqual(bucket("id", 5), target));
+    checkPushedFilters(
+        optimizedPlan, and(notNull(bucket("id", 5)), lessThanOrEqual(bucket("id", 5), target)));
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(5);
@@ -240,7 +252,8 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
     LogicalPlan optimizedPlan = df.queryExecution().optimizedPlan();
 
     checkExpressions(optimizedPlan, partitioned, "bucket");
-    checkPushedFilters(optimizedPlan, notEqual(bucket("data", 5), target));
+    checkPushedFilters(
+        optimizedPlan, and(notNull(bucket("data", 5)), notEqual(bucket("data", 5), target)));
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(8);
@@ -273,6 +286,44 @@ public class TestSystemFunctionPushDownDQL extends ExtensionsTestBase {
 
     List<Object[]> actual = rowsToJava(df.collectAsList());
     assertThat(actual).hasSize(5);
+  }
+
+  @Test
+  public void testNullPartitionWithFunctionPredicates()
+      throws ParseException, NoSuchTableException {
+    createPartitionedTable(spark, tableName, "days(ts)");
+    // without column metrics, only the partition value decides whether the null row is read
+    sql(
+        "ALTER TABLE %s SET TBLPROPERTIES ('%s' 'none')",
+        tableName, TableProperties.DEFAULT_WRITE_METRICS_MODE);
+    sql("INSERT INTO %s VALUES (100, null, 'null-ts')", tableName);
+    String timestamp = "2018-11-20T00:00:00.000000+00:00";
+
+    // NULL is UNKNOWN for both ranges, and the transformed partition is evaluated exactly.
+    String lessThanQuery =
+        String.format(
+            "SELECT * FROM %s WHERE system.days(ts) < date('%s') ORDER BY id",
+            tableName, timestamp);
+    Dataset<Row> lessThanDf = spark.sql(lessThanQuery);
+    checkExpressions(lessThanDf.queryExecution().optimizedPlan(), true, "days");
+    assertThat(rowsToJava(lessThanDf.collectAsList())).hasSize(5);
+
+    String greaterThanQuery =
+        String.format(
+            "SELECT * FROM %s WHERE system.days(ts) > date('%s') ORDER BY id",
+            tableName, timestamp);
+    Dataset<Row> greaterThanDf = spark.sql(greaterThanQuery);
+    checkExpressions(greaterThanDf.queryExecution().optimizedPlan(), true, "days");
+    assertThat(rowsToJava(greaterThanDf.collectAsList())).hasSize(5);
+
+    sql("DELETE FROM %s WHERE NOT (system.days(ts) = DATE '2017-11-22')", tableName);
+    Snapshot snapshot = Spark3Util.loadIcebergTable(spark, tableName).currentSnapshot();
+    assertThat(snapshot.operation()).isEqualTo(DataOperations.DELETE);
+    assertThat(snapshot.summary()).containsEntry(SnapshotSummary.DELETED_FILES_PROP, "5");
+    assertEquals(
+        "The NULL partition must survive the metadata delete",
+        List.of(row(0L), row(1L), row(2L), row(3L), row(4L), row(100L)),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
   }
 
   private void checkExpressions(

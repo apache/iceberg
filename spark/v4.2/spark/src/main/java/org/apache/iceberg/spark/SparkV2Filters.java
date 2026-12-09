@@ -42,6 +42,7 @@ import static org.apache.iceberg.expressions.Expressions.truncate;
 import static org.apache.iceberg.expressions.Expressions.year;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -121,6 +122,145 @@ public class SparkV2Filters {
     }
 
     return expression;
+  }
+
+  /**
+   * Converts predicates preserving SQL NULL semantics, or returns null if unsupported.
+   *
+   * <p>The result must only match rows for which the Spark predicate evaluates to TRUE.
+   */
+  public static Expression convertExact(Predicate[] predicates) {
+    Expression result = Expressions.alwaysTrue();
+    for (Predicate predicate : predicates) {
+      Expression converted = convertExact(predicate);
+      if (converted == null) {
+        return null;
+      }
+
+      result = and(result, converted);
+    }
+
+    return result;
+  }
+
+  public static Expression convertExact(Predicate predicate) {
+    return convertExact(predicate, false);
+  }
+
+  // Push negation through the Spark tree before adding NULL guards to its leaves.
+  private static Expression convertExact(Predicate predicate, boolean negated) {
+    return switch (predicate.name()) {
+      case AND, OR -> {
+        Expression left = convertExact(childAtIndex(predicate, 0), negated);
+        Expression right = convertExact(childAtIndex(predicate, 1), negated);
+        if (left == null || right == null) {
+          yield null;
+        }
+
+        yield predicate.name().equals(AND) != negated ? and(left, right) : or(left, right);
+      }
+      case NOT -> convertExact(((Not) predicate).child(), !negated);
+      case EQ, EQ_NULL_SAFE, NOT_EQ, LT, LT_EQ, GT, GT_EQ ->
+          convertExactComparison(predicate, negated);
+      case IN -> convertExactIn(predicate, negated);
+      case STARTS_WITH -> {
+        if (!isRef(leftChild(predicate)) || !isLiteral(rightChild(predicate))) {
+          yield null;
+        }
+
+        if (convertLiteral(rightChild(predicate)) == null) {
+          yield Expressions.alwaysFalse();
+        }
+
+        Expression prefix = convert(predicate);
+        yield negated ? and(notNull(toTerm(leftChild(predicate))), not(prefix)) : prefix;
+      }
+      case TRUE, FALSE, IS_NULL, NOT_NULL -> {
+        Expression converted = convert(predicate);
+        yield converted == null ? null : negated ? not(converted) : converted;
+      }
+      default -> null;
+    };
+  }
+
+  private static Expression convertExactComparison(Predicate predicate, boolean negated) {
+    Pair<UnboundTerm<Object>, Object> children = predicateChildren(predicate);
+    if (children == null) {
+      return null;
+    }
+
+    Object value = children.second();
+    boolean nullSafe = predicate.name().equals(EQ_NULL_SAFE);
+    if (value == null && !nullSafe) {
+      // Neither an ordinary comparison to NULL nor its negation can be TRUE.
+      return Expressions.alwaysFalse();
+    }
+
+    if (!isSupportedComparisonLiteral(predicate, value)) {
+      return null;
+    }
+
+    Expression comparison = convert(predicate);
+    Expression result = negated ? not(comparison) : comparison;
+    if (nullSafe) {
+      return result;
+    }
+
+    // Equality and IS_NAN reject NULL; ranges can bind to an out-of-range constant.
+    Operation op = negated ? comparison.op().negate() : comparison.op();
+    UnboundTerm<Object> term = children.first();
+    return switch (op) {
+      case EQ, IS_NAN -> result;
+        // Spark orders NaN above non-NaN values, but Iceberg range metrics may prune NaNs.
+      case GT, GT_EQ ->
+          and(
+              notNull(term),
+              value instanceof Float || value instanceof Double ? or(result, isNaN(term)) : result);
+      default -> and(notNull(term), result);
+    };
+  }
+
+  private static boolean isSupportedComparisonLiteral(Predicate predicate, Object value) {
+    // Iceberg distinguishes signed zeros and does not support NaN range literals.
+    Operation op = FILTERS.get(predicate.name());
+    return !isFloatingZero(value)
+        && (!NaNUtil.isNaN(value) || op == Operation.EQ || op == Operation.NOT_EQ);
+  }
+
+  private static Expression convertExactIn(Predicate predicate, boolean negated) {
+    // NULL IN () depends on Spark's legacy empty-list behavior.
+    if (predicate.children().length <= 1 || !isSupportedInPredicate(predicate)) {
+      return null;
+    }
+
+    UnboundTerm<Object> term = toTerm(childAtIndex(predicate, 0));
+    if (term == null) {
+      return null;
+    }
+
+    List<Object> values =
+        Arrays.stream(predicate.children())
+            .skip(1)
+            .map(value -> convertLiteral((Literal<?>) value))
+            .collect(Collectors.toList());
+    if (negated && values.contains(null)) {
+      return Expressions.alwaysFalse();
+    }
+
+    List<Object> nonNullValues = values.stream().filter(Objects::nonNull).toList();
+    if (nonNullValues.isEmpty()) {
+      return Expressions.alwaysFalse();
+    } else if (nonNullValues.stream()
+        .anyMatch(value -> NaNUtil.isNaN(value) || isFloatingZero(value))) {
+      return null;
+    }
+
+    return negated ? and(notNull(term), notIn(term, nonNullValues)) : in(term, nonNullValues);
+  }
+
+  private static boolean isFloatingZero(Object value) {
+    return (value instanceof Float || value instanceof Double)
+        && ((Number) value).doubleValue() == 0.0;
   }
 
   @SuppressWarnings({"checkstyle:CyclomaticComplexity", "checkstyle:MethodLength"})
