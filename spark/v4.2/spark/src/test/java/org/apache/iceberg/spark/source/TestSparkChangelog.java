@@ -24,8 +24,9 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 class TestSparkChangelog extends TestBaseWithCatalog {
 
@@ -34,7 +35,7 @@ class TestSparkChangelog extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   void rejectsNativeChangelogScan() {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg "
@@ -49,7 +50,7 @@ class TestSparkChangelog extends TestBaseWithCatalog {
                 ChangelogContext.DeduplicationMode.NONE,
                 false));
 
-    assertThatThrownBy(() -> changelog.newScanBuilder(null))
+    assertThatThrownBy(() -> changelog.newScanBuilder(CaseInsensitiveStringMap.empty()))
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Spark CDC scan is not implemented");
   }
