@@ -148,14 +148,14 @@ public class TestSingleValueParser {
 
   @ParameterizedTest
   @FieldSource("VALID_FLOAT_AND_DOUBLE")
-  void validFloatAndDouble(Type type, String defaultJson, String expectedJson) {
-    assertThat(defaultValueParseAndUnParseRoundTrip(type, defaultJson)).isEqualTo(expectedJson);
+  void validFloatAndDouble(Type type, String json, String expectedJson) {
+    assertThat(defaultValueParseAndUnParseRoundTrip(type, json)).isEqualTo(expectedJson);
   }
 
   @ParameterizedTest
   @FieldSource("INVALID_FLOAT_AND_DOUBLE")
-  void testInvalidFloatAndDouble(Type type, String defaultJson) {
-    assertThatThrownBy(() -> SingleValueParser.fromJson(type, defaultJson))
+  void testInvalidFloatAndDouble(Type type, String json) {
+    assertThatThrownBy(() -> SingleValueParser.fromJson(type, json))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith("Cannot parse default as a %s value".formatted(type));
   }
