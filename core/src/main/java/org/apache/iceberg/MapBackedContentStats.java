@@ -88,10 +88,10 @@ class MapBackedContentStats implements ContentStats {
   @Override
   @SuppressWarnings("unchecked")
   public <T> FieldStats<T> statsFor(int fieldId) {
-    List<Integer> positions = partitionPositionsBySourceId.get(fieldId);
+    List<Integer> partitionPositions = partitionPositionsBySourceId.get(fieldId);
     // Schema is fixed for this instance; wrap() rebinds the metric maps. An id with no stats
     // in the current file is left uncached so a later file can still surface it.
-    if (positions == null && !containsFieldInMaps(fieldId)) {
+    if (partitionPositions == null && !containsFieldInMaps(fieldId)) {
       return null;
     }
 
@@ -100,8 +100,8 @@ class MapBackedContentStats implements ContentStats {
     }
 
     FieldStats<?> stats = statsById.get(fieldId);
-    if (stats != null && positions != null) {
-      return (FieldStats<T>) partitionSourceStats(fieldId, stats.type(), positions);
+    if (stats != null && partitionPositions != null) {
+      return (FieldStats<T>) partitionSourceStats(fieldId, stats.type(), partitionPositions);
     }
 
     return (FieldStats<T>) stats;
@@ -161,7 +161,7 @@ class MapBackedContentStats implements ContentStats {
     addKeys(ids, nanValueCounts);
     addKeys(ids, lowerBounds);
     addKeys(ids, upperBounds);
-    ids.addAll(partitionPositionsBySourceId.keySet());
+    addKeys(ids, partitionPositionsBySourceId);
     return ids;
   }
 
@@ -183,12 +183,12 @@ class MapBackedContentStats implements ContentStats {
   }
 
   private FieldStats<?> partitionSourceStats(
-      int sourceId, Types.StructType struct, List<Integer> positions) {
+      int sourceId, Types.StructType struct, List<Integer> partitionPositions) {
     Type sourceType = tableSchema.findType(sourceId);
     // a transform result is null only when the source value is null, so any field shows it
-    boolean allNull = partitionValue(positions.get(0)) == null;
+    boolean allNull = partitionValue(partitionPositions.get(0)) == null;
     // only identity partition values can be NaN
-    Integer identityPosition = identityPosition(positions);
+    Integer identityPosition = identityPosition(partitionPositions);
     boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
     Long recordCount = wrappedFile.recordCount();
     // column bounds contradict a null or NaN partition value, so the count isn't inferred
@@ -198,7 +198,7 @@ class MapBackedContentStats implements ContentStats {
     StatsUtil.PartitionSourceBounds<Object> bounds =
         allNull || allNaN
             ? NO_BOUNDS
-            : sourceBounds(sourceId, sourceType, positions, identityPosition != null);
+            : sourceBounds(sourceId, sourceType, partitionPositions, identityPosition != null);
     return new FieldStatsStruct<>(
         struct,
         bounds.lower(),
@@ -210,8 +210,8 @@ class MapBackedContentStats implements ContentStats {
         null);
   }
 
-  private Integer identityPosition(List<Integer> positions) {
-    for (int position : positions) {
+  private Integer identityPosition(List<Integer> partitionPositions) {
+    for (int position : partitionPositions) {
       if (wrappedSpec.fields().get(position).transform().isIdentity()) {
         return position;
       }
@@ -226,10 +226,10 @@ class MapBackedContentStats implements ContentStats {
 
   @SuppressWarnings("unchecked")
   private StatsUtil.PartitionSourceBounds<Object> sourceBounds(
-      int sourceId, Type sourceType, List<Integer> positions, boolean hasIdentity) {
+      int sourceId, Type sourceType, List<Integer> partitionPositions, boolean hasIdentity) {
     Comparator<Object> comparator = Comparators.forType(sourceType.asPrimitiveType());
     StatsUtil.PartitionSourceBounds<Object> partitionBounds = NO_BOUNDS;
-    for (int position : positions) {
+    for (int position : partitionPositions) {
       StatsUtil.PartitionSourceBounds<Object> fieldBounds =
           (StatsUtil.PartitionSourceBounds<Object>)
               StatsUtil.sourceBoundsFor(
