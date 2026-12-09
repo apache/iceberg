@@ -62,6 +62,9 @@ import org.apache.spark.sql.connector.expressions.FieldReference;
 import org.apache.spark.sql.connector.expressions.LiteralValue;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.UserDefinedScalarFunc;
+import org.apache.spark.sql.connector.expressions.aggregate.AggregateFunc;
+import org.apache.spark.sql.connector.expressions.aggregate.Aggregation;
+import org.apache.spark.sql.connector.expressions.aggregate.CountStar;
 import org.apache.spark.sql.connector.expressions.filter.And;
 import org.apache.spark.sql.connector.expressions.filter.Not;
 import org.apache.spark.sql.connector.expressions.filter.Or;
@@ -80,6 +83,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}")
 public class TestSparkScan extends TestBaseWithCatalog {
@@ -1246,6 +1251,28 @@ public class TestSparkScan extends TestBaseWithCatalog {
             tableName, tableName);
 
     assertThat(sums).containsExactlyInAnyOrder(row(1L), row(2L));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"VARIANT", "GEOMETRY(4326)", "GEOGRAPHY(4326)"})
+  public void groupByUnsupportedType(String type) {
+    withSQLConf(
+        ImmutableMap.of("spark.sql.geospatial.enabled", "true"),
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data %s) USING iceberg TBLPROPERTIES ('format-version'='3')",
+              tableName, type);
+          Table table = validationCatalog.loadTable(tableIdent);
+          SparkScanBuilder builder =
+              new SparkScanBuilder(spark, table, CaseInsensitiveStringMap.empty());
+          Aggregation aggregation =
+              new Aggregation(
+                  new AggregateFunc[] {new CountStar()},
+                  new Expression[] {FieldReference.column("data")});
+
+          assertThat(builder.pushAggregation(aggregation)).isFalse();
+          assertThat(builder.build()).isInstanceOf(SparkBatchQueryScan.class);
+        });
   }
 
   private ScanTask scanTaskWithSize(long sizeBytes) {
