@@ -124,4 +124,6 @@ Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-
 
 If nothing survives the merge and verification, say the change is clean in one line and list the skills that ran.
 
+End the report with the line for the PR's AI Disclosure block, for example `- Iceberg Review: run: 0 blocking, 2 should-fix, 3 nits`. The author updates it with what was addressed.
+
 Do not post to GitHub unless explicitly told to. A human must review AI-generated review comments before they're posted, and replies to review comments must never be auto-generated.
