@@ -376,7 +376,7 @@ public class TestDeltaTaskWriter extends TestBase {
     assertThat(actualRowSet("*")).isEqualTo(expectedRowSet(expectedRecord));
   }
 
-  @TestTemplate
+  @Test
   public void testTaskWritersShareInsertedRowTrackerFromResolver() throws IOException {
     createAndInitTable(false);
     InsertedRowTracker[] shared = new InsertedRowTracker[1];
@@ -419,7 +419,7 @@ public class TestDeltaTaskWriter extends TestBase {
         .isEqualTo(expectedRowSet(createRecord(1, "ccc"), createRecord(2, "bbb")));
   }
 
-  @TestTemplate
+  @Test
   public void testDeserializedTaskWriterFactoryUsesPrivateInsertedRowTrackers() throws Exception {
     createAndInitTable(false);
     AtomicInteger resolverCalls = new AtomicInteger();
@@ -449,7 +449,7 @@ public class TestDeltaTaskWriter extends TestBase {
         .allMatch(file -> file.content() == FileContent.EQUALITY_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testTaskWriterIgnoresSharedInsertedRowTrackerOfAnotherKeyType() throws IOException {
     createAndInitTable(false);
     Types.StructType dataKeyType = table.schema().select("data").asStruct();

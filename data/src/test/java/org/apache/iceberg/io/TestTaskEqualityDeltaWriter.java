@@ -547,7 +547,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     return set;
   }
 
-  @TestTemplate
+  @Test
   public void testSharedInsertedRowTrackerAcrossWriters() throws IOException {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema deleteSchema = table.schema().select("id");
@@ -623,7 +623,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         .isEqualTo(expectedRowSet(ImmutableList.of(createRecord(1, "ddd"))));
   }
 
-  @TestTemplate
+  @Test
   public void testSharedInsertedRowTrackerAcceptsRenamedKeyField() throws IOException {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema deleteSchema = table.schema().select("id");
@@ -649,7 +649,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testSharedInsertedRowTrackerRejectsMismatchedKeyType() {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema deleteSchema = table.schema().select("id");
@@ -665,7 +665,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         .hasMessageContaining("must match equality-delete schema");
   }
 
-  @TestTemplate
+  @Test
   public void testSharedInsertedRowTrackerRetiresRowDeletedThroughOtherWriter() throws IOException {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema deleteSchema = table.schema().select("id");
@@ -709,7 +709,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
             expectedRowSet(ImmutableList.of(createRecord(1, "ccc"), createRecord(2, "bbb"))));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertedRowTrackerKeyTypeCompatibility() {
     Types.NestedField id = table.schema().findField(idFieldId);
     Types.StructType keyType = Types.StructType.of(id);
