@@ -28,6 +28,7 @@ import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
 import org.apache.spark.sql.connector.catalog.SupportsRead;
 import org.apache.spark.sql.connector.catalog.TableCapability;
 import org.apache.spark.sql.connector.read.ScanBuilder;
+import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 public class SparkChangelogTable extends SparkChangelogBase
@@ -48,6 +49,11 @@ public class SparkChangelogTable extends SparkChangelogBase
   @Override
   Schema changelogSchema() {
     return schema;
+  }
+
+  @Override
+  public StructType schema() {
+    return sparkSchema();
   }
 
   @Override
