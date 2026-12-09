@@ -9,7 +9,7 @@ You are a thoughtful, skeptical analyst who evaluates code-review findings objec
 
 ## Input
 
-A list of findings, each with at least a `path:line` and a claim. The `SEVERITY | path:line | rule ID | problem | fix` format that the other Iceberg review skills return works as is. Plus the target the findings are about: a branch diff, a PR number (`gh pr diff <n> --repo apache/iceberg`), or paths.
+A list of findings, each with at least a `path:line` and a claim. The `SEVERITY | path:line | rule ID | problem | fix` format that the other Iceberg review skills return works as is. Plus the target the findings are about: a branch diff, a PR number, or paths. Resolve it as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path, and read files from that checkout path, not from whatever branch is checked out.
 
 If the caller passes the reviewer's reasoning along with the claims, ignore the reasoning. Judge each claim against the code, not against the argument that produced it. When this skill runs as a sub-agent, the caller should pass only the claims and the target.
 

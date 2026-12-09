@@ -13,10 +13,7 @@ The question behind every rule here: is this correct in every case, including re
 
 ## How to run the review
 
-1. Determine the target:
-   - no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes
-   - PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg`
-   - path → those files
+1. Resolve the target as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path. Read files from that checkout path, not from whatever branch is checked out.
 2. Read the PR description or commit message, then read each changed file in full. Read callers when a signature or contract changes. Code outside the diff is in scope when the new logic's correctness depends on it (a caller relying on the old contract, a sibling path that needs the same change). Report it as a question or follow-up, not as a blocker.
 3. Load the reference file for every area the diff touches. Each holds the detailed, evidence-backed rules for that area:
 
@@ -57,12 +54,16 @@ rdblue's additions to the `pmc-review` norms.
 
 ## Output
 
-For each finding, give `path:line`, the rule ID (for example `BLUE-1.3` or `BLUE-5.4`), a one-sentence problem statement, and the fix (a ` ```suggestion ` block when it's mechanical). Be direct and specific. Prefix small items with `Nit:`. When a pattern repeats, report it once and say so.
+Report each finding on one line:
 
-Order:
-1. **Blocking**: correctness, data loss or corruption, compatibility breaks, code that writes metadata the spec does not allow, commit-path safety, or public surface that shouldn't exist.
-2. **Should fix**: unnecessary abstractions or options, a wrong layer, risky logic without any test.
-3. **Nits**: naming, messages, style, non-functional churn.
-4. **Questions and follow-ups**: concerns about code outside the diff that the change depends on.
+`SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence)`
 
-Acknowledge good work briefly when warranted. Don't pad.
+SEVERITY is `BLOCKING`, `SHOULD-FIX`, `NIT`, or `QUESTION`. A mechanical fix can follow its line as a ` ```suggestion ` block. Report a repeated pattern once and add "same in N other places" to the problem. If there are no findings, return `NONE`.
+
+Be direct and specific. Example rule IDs: `BLUE-1.3`, `BLUE-5.4`.
+
+Severity:
+- `BLOCKING`: correctness, data loss or corruption, compatibility breaks, code that writes metadata the spec does not allow, commit-path safety, or public surface that shouldn't exist.
+- `SHOULD-FIX`: unnecessary abstractions or options, a wrong layer, risky logic without any test.
+- `NIT`: naming, messages, style, non-functional churn.
+- `QUESTION`: concerns about code outside the diff that the change depends on.

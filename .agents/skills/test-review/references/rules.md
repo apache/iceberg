@@ -8,7 +8,7 @@ Enforced by checkstyleTest; don't comment on these: `assertThatThrownBy` without
 
 [TST-1.1] Assert the exact end state: `containsExactly`, full-object or full-JSON equality, exact counts. Never `> 0`, bare `isEmpty()`, or `isNotNull()` as the only check. No `if` deciding which assertion runs. (members: nastra, rdblue, amogh-jahagirdar, pvary, aokolnychyi, szehon-ho, stevenzwu, singhpk234, RussellSpitzer, danielcweeks) "isEmpty() also passes if discovery breaks." — pvary
 
-[TST-1.2] A bug-fix or new-branch test must fail without the fix. Revert the production change locally, run the single test, restore. Write the most direct reproduction and name the untested branch. (members: nastra, rdblue, amogh-jahagirdar, pvary, RussellSpitzer, szehon-ho, stevenzwu, singhpk234) "this passes for me even without the fix" — nastra
+[TST-1.2] A bug-fix or new-branch test must fail without the fix. Check it with the worktree procedure in test-review SKILL.md step 4, never by reverting files in the working tree. Write the most direct reproduction and name the untested branch. (members: nastra, rdblue, amogh-jahagirdar, pvary, RussellSpitzer, szehon-ho, stevenzwu, singhpk234)
 
 [TST-1.3] Spy and `verify` the call that carries the fix (`verify(builder).credential(...)`), rather than fully mocking the code under test or asserting only `assertThatNoException()`. (members: RussellSpitzer, nastra, pvary, danielcweeks, rdblue) "We are testing our internal workings, not that the change actually solves the original problem" — pvary
 

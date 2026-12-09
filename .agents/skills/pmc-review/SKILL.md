@@ -13,10 +13,7 @@ Rules are ranked by **how many of those 10 members independently raise them**. A
 
 ## How to run the review
 
-1. Determine the target:
-   - no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes
-   - PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg`
-   - path → those files
+1. Resolve the target as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path. Read files from that checkout path, not from whatever branch is checked out.
 2. Read the PR description, then read each changed file in full. Read callers when a signature or contract changes. Code outside the diff is in scope when the new logic's correctness depends on it (a caller relying on the old contract, a sibling path that needs the same change). Report it as a question or follow-up, not as a blocker.
 3. Load the reference file for every area the diff touches:
 
@@ -27,7 +24,8 @@ Rules are ranked by **how many of those 10 members independently raise them**. A
 | `spark/`, `flink/`, `mr/`, `hive*/`, `kafka-connect/`, engine docs | [references/engines.md](references/engines.md) |
 
 4. Skip test files (`src/test/`, `src/integration/`, `src/testFixtures/`, `src/jmh/`); they belong entirely to the `test-review` skill. A missing test for risky production logic may still be reported as a single Should-fix finding, without reviewing test code.
-5. Report findings as described under Output. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
+5. For a PR or a branch, also check the title, description, and commit messages (`gh pr view <n> --repo apache/iceberg --json title,body,commits`, or `git log <upstream>/main..HEAD` with `<upstream>` as in `iceberg-review` Step 1) against section 3, including the AI Disclosure check in `PMC-3.4`. This skill is the only one that reviews them.
+6. Report findings as described under Output. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
 
 ## 1. Project norms (raised by 8–10 of the 10 members)
 
@@ -89,15 +87,19 @@ From AGENTS.md. Skip anything that doesn't apply to the target (for example a pa
 
 ## Output
 
-For each finding, give `path:line`, a one-sentence problem statement, and the fix (a ` ```suggestion ` block when it's mechanical). Tag it with the rule ID it violates (for example `PMC-1.3` or `PMC-6.7`) and, when useful, the members who hold that view ("raised by rdblue, nastra, danielcweeks"), so the author knows it isn't one person's taste. When a pattern repeats, report it once.
+Report each finding on one line:
 
-Order:
-1. **Blocking**: correctness (commit path, deletes, metrics and evaluators, planning), data loss, compatibility breaks, spec violations, security (fail-open auth or signing), or public surface that shouldn't exist.
-2. **Should fix**: wrong layer or config placement, risky logic with no test, unneeded abstractions, docs that don't match code, a missing AI Disclosure when there is evidence for one.
-3. **Nits**: naming, messages, style, churn, PR title and description format.
-4. **Questions and follow-ups**: concerns about code outside the diff that the change depends on.
+`SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence)`
 
-Don't pad. If the change is clean, say so in one line.
+SEVERITY is `BLOCKING`, `SHOULD-FIX`, `NIT`, or `QUESTION`. A mechanical fix can follow its line as a ` ```suggestion ` block. Report a repeated pattern once and add "same in N other places" to the problem. If there are no findings, return `NONE`.
+
+When useful, append the members who hold the view to the problem ("raised by rdblue, nastra, danielcweeks"), so the author knows it isn't one person's taste. Example rule IDs: `PMC-1.3`, `PMC-6.7`.
+
+Severity:
+- `BLOCKING`: correctness (commit path, deletes, metrics and evaluators, planning), data loss, compatibility breaks, spec violations, security (fail-open auth or signing), or public surface that shouldn't exist.
+- `SHOULD-FIX`: wrong layer or config placement, risky logic with no test, unneeded abstractions, docs that don't match code, a missing AI Disclosure when there is evidence for one.
+- `NIT`: naming, messages, style, churn, PR title and description format.
+- `QUESTION`: concerns about code outside the diff that the change depends on.
 
 ## Don't flag: these members disagree
 

@@ -34,7 +34,7 @@ Combines two sources:
 
 ## How to run the review
 
-1. Get the diff (no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes; PR number → `gh pr diff <n> --repo apache/iceberg`).
+1. Resolve the target as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path. Read files from that checkout path, not from whatever branch is checked out.
 2. List changed **public or protected** members in the RevAPI modules: signatures, visibility, removed or renamed members, new abstract or interface methods, `implements`/`extends` changes, constants, and `Serializable` classes. Also look at public classes in other modules (best-effort rule).
 3. Run `./gradlew revapi` (or `:iceberg-<module>:revapi`) when you can, and compare its output with the `revapi.yml` diff. Every entry must correspond to a real reported break, and every reported break must be either fixed or justified.
 4. Apply the checklist below. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
@@ -76,12 +76,19 @@ Combines two sources:
 
 ## Output
 
-For each finding, give `path:line` (or the `revapi.yml` entry), the rule ID (for example `REV-2.1`), the RevAPI code, and a one-sentence problem statement. Then give the fix: the non-breaking alternative as a ` ```suggestion `, or the corrected `revapiAcceptBreak` command and justification. Order the findings:
-1. **Blocking**: a break with a non-breaking alternative, a removal without a completed deprecation cycle, a behavior break, or an entry under the wrong version or artifact.
-2. **Should fix**: weak or placeholder justifications, stale or unrelated entries, an incomplete deprecation note, or internal callers still on the deprecated path.
-3. **Nits**: wording.
+Report each finding on one line:
 
-If the change has no compatibility impact, say so in one line.
+`SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence)`
+
+SEVERITY is `BLOCKING`, `SHOULD-FIX`, `NIT`, or `QUESTION`. A mechanical fix can follow its line as a ` ```suggestion ` block. Report a repeated pattern once and add "same in N other places" to the problem. If there are no findings, return `NONE`.
+
+Use the `revapi.yml` entry when there is no line, and put the RevAPI code in the problem. The fix is the non-breaking alternative, or the corrected `revapiAcceptBreak` command and justification. Example rule ID: `REV-2.1`.
+
+Severity:
+- `BLOCKING`: a break with a non-breaking alternative, a removal without a completed deprecation cycle, a behavior break, or an entry under the wrong version or artifact.
+- `SHOULD-FIX`: weak or placeholder justifications, stale or unrelated entries, an incomplete deprecation note, or internal callers still on the deprecated path.
+- `NIT`: wording.
+- `QUESTION`: concerns about code outside the diff that the change depends on.
 
 ## Don't flag: these PMC members disagree
 

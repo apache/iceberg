@@ -20,15 +20,27 @@ The skill files live in `.agents/skills/<name>/SKILL.md` at the repo root. Each 
 
 ## Step 1: resolve the target once
 
-- no argument → the current branch: `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes
-- a PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg`
-- a path → those files
+`<upstream>` is the remote that points at apache/iceberg (`git remote -v`; often `apache`, `upstream`, or `origin`). Run `git fetch <upstream> main` first so the base isn't stale.
 
-Save the diff and the list of changed files. If the diff is empty, say so and stop. Use the file list to decide which conditional skills run, and say which ones were skipped and why.
+- no argument → the current branch, including uncommitted changes: `git diff $(git merge-base HEAD <upstream>/main)`. Untracked files don't appear in it; add any that `git status` lists. The checkout path is the current checkout.
+- a PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg` for the description and the diff. Check out the PR head in its own worktree, so files are read from the PR and not from the local branch:
+  ```
+  git worktree prune
+  sha=$(gh pr view <n> --repo apache/iceberg --json headRefOid -q .headRefOid)
+  git fetch <upstream> "$sha"
+  git cat-file -e "$sha^{commit}"
+  git worktree add --detach ../iceberg-pr-<n> "$sha"
+  ```
+  GitHub serves PR head commits by SHA from the base repository, including PRs from forks. Only if that fetch fails, run `git fetch <upstream> pull/<n>/head` as a separate command; some setups reject that refspec, so never chain it into the same command. `git cat-file` confirms the exact head commit is present before the worktree is created.
+  `git worktree prune` clears entries left by interrupted runs. If `../iceberg-pr-<n>` already exists, reuse it when `git -C ../iceberg-pr-<n> rev-parse HEAD` equals `$sha` and `git -C ../iceberg-pr-<n> status --porcelain` is empty. If it is a worktree at another commit, remove it with `git worktree remove --force ../iceberg-pr-<n>` and add it again. If it isn't a worktree of this repository, stop and ask rather than delete it.
+  The checkout path is `../iceberg-pr-<n>`. Remove it with `git worktree remove ../iceberg-pr-<n>` after the review, including when the review stops early.
+- a path → those files; the checkout path is the current checkout.
+
+Save the diff, the list of changed files, and the checkout path, and pass all three to every later step and sub-run, including `skeptical-review`. If the diff is empty, say so and stop. Use the file list to decide which conditional skills run, and say which ones were skipped and why.
 
 ## Step 2: understand the change
 
-Read the PR description (or the commit messages), the changed files in full, and the callers of any changed signature. Then write:
+Read the PR description (or the commit messages), the changed files in full from the checkout path, and the callers of any changed signature. Then write:
 
 1. **Problem**: the user-facing issue in one or two sentences, and whether the PR description states it correctly.
 2. **Example**: a small concrete case: the input that misbehaves today, and what the change does with it.
@@ -43,13 +55,19 @@ Then look for a simpler solution that satisfies the same requirements. If a clea
 
 If your agent can run sub-agents or parallel tasks, run one per selected skill concurrently. Otherwise run the skills one after another in this order: `pmc-review`, `rdblue-review`, `spec-review`, `revapi-review`, `test-review`, `ai-slop-review`. Either way, each skill run gets the same brief:
 
-> Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it exactly to review <target: branch diff / PR #n / paths>. Read the changed files in full as that skill instructs. Do not post anything to GitHub and do not modify any files. Return findings only, one per line, in this format:
-> `SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence or a suggestion block)`
-> where SEVERITY is BLOCKING, SHOULD-FIX, NIT, or QUESTION, mapped from that skill's own ordering (QUESTION for questions and follow-ups about code outside the diff). After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them. If there are no findings, return `NONE`.
+> Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it to review <target: branch diff / PR #n / paths>. The diff is <diff>; read files from <checkout path>. Do not post anything to GitHub, do not modify files, and don't run Gradle or create worktrees: if the skill asks for a build check (test-review `TST-1.2`, revapi-review step 3), list the exact command after your findings under `CHECKS:` instead. Return findings in the format defined in the skill's Output section. After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them.
 
 Wait for every skill run to finish before merging, and don't report partial results as final. If one fails, rerun it once. If it fails again, report that it didn't run.
 
-## Step 4: merge
+## Step 4: run build checks one at a time
+
+Run the `CHECKS:` commands from Step 3 serially in the checkout path, never in parallel, since Gradle runs compete for the daemon and its locks:
+- revapi-review: `./gradlew revapi` (or the module task), compared with the `revapi.yml` diff as revapi-review step 3 describes.
+- test-review: the fail-without-fix check from test-review step 4 (`TST-1.2`), in its own worktree at the merge base. A test that doesn't compile there is inconclusive, not a failure: report it as such.
+
+Report each result as a finding in the same line format, with the owning skill's rule ID and severity, and include it in the merge. If a check can't run, say so in the report.
+
+## Step 5: merge
 
 1. **Deduplicate.** Findings are the same if they point at the same `path:line` (or the same small region) with the same underlying problem. Keep one finding, with the clearest wording and the best fix, and record every skill that raised it.
 2. **Resolve ownership conflicts**, so that one skill decides each topic:
@@ -62,9 +80,9 @@ Wait for every skill run to finish before merging, and don't report partial resu
 3. **Severity.** Use the highest severity any skill assigned. Promote a SHOULD-FIX to BLOCKING only if two or more skills independently mark it blocking-level (correctness, compatibility, data loss). QUESTION findings go under "Questions for the author" and are never promoted.
 4. **Agreement as signal.** When several skills raise the same finding, say so. It shows the finding reflects project norms, not one reviewer's taste.
 
-## Step 5: verify with skeptical-review
+## Step 6: verify with skeptical-review
 
-Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule ID | problem`) and the target, not the reasoning or the skill outputs behind them. Then apply its verdicts:
+Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule ID | problem`) and the target (the diff and the checkout path), not the reasoning or the skill outputs behind them. Then apply its verdicts:
 
 - `CONFIRMED`: keep the finding.
 - `DISPROVED`: drop it, and list it under "Dropped after verification" with the one-line reason.

@@ -13,7 +13,7 @@ Why it matters: "Including unnecessary changes increases what needs to be review
 
 ## How to run
 
-1. Get the diff (no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes; PR number → `gh pr diff <n> --repo apache/iceberg`; path → those files). Read the PR description or commit message to learn the stated purpose.
+1. Resolve the target as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path. Read files from that checkout path, not from whatever branch is checked out. Read the PR description or commit message to learn the stated purpose.
 2. Go through **every hunk** and ask: is this line needed for the stated purpose? Then apply the checklist below.
 3. Report findings (see Output). With `--fix`, apply only deletions and reverts that are clearly mechanical, and leave anything that needs judgment as a finding. Don't post to GitHub unless explicitly told to.
 
@@ -84,9 +84,18 @@ Why it matters: "Including unnecessary changes increases what needs to be review
 
 ## Output
 
-List findings grouped by checklist section. For each, give `path:line`, the rule ID (for example `SLOP-2.1`), what to delete or revert, and a one-line reason. Use a ` ```suggestion ` block for the replacement, which is often empty. Report a repeated pattern once with "same in N other places". End with a one-line count: `N hunks to revert, M comments/Javadoc to delete, K unused items`.
+Report each finding on one line:
 
-Severity: slop is never blocking. Use **Should fix** for unrelated hunks, unused code, and AI artifacts, and **Nit** for everything else. If nothing is found, say so in one line.
+`SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence)`
+
+SEVERITY is `BLOCKING`, `SHOULD-FIX`, `NIT`, or `QUESTION`. A mechanical fix can follow its line as a ` ```suggestion ` block. Report a repeated pattern once and add "same in N other places" to the problem. If there are no findings, return `NONE`.
+
+The fix says what to delete or revert, and its suggestion block is often empty. After the findings, add a one-line count: `N hunks to revert, M comments/Javadoc to delete, K unused items`. Example rule ID: `SLOP-2.1`.
+
+Severity (slop is never `BLOCKING`):
+- `SHOULD-FIX`: unrelated hunks, unused code, and AI artifacts.
+- `NIT`: everything else.
+- `QUESTION`: concerns about code outside the diff that the change depends on.
 
 ## Don't flag
 - Comments that explain a **non-obvious why**, such as an invariant, a workaround for an external bug, or a performance reason. "AI comment but I think it's useful context, it's not super obvious why we have this separate test without this comment." (amogh-jahagirdar)

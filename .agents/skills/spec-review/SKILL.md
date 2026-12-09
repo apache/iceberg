@@ -18,7 +18,7 @@ rdblue's governing principles:
 
 ## How to run the review
 
-1. Get the diff (no argument → `git diff $(git merge-base HEAD main)...HEAD -- format open-api site/docs`; PR number → `gh pr diff <n> --repo apache/iceberg`). Read the PR description to learn which feature or version this targets.
+1. Resolve the target as described in `iceberg-review` Step 1 (`.agents/skills/iceberg-review/SKILL.md`), unless the caller already passed the diff and a checkout path. Read files from that checkout path, not from whatever branch is checked out. Keep only changes under `format/`, `open-api/`, and `site/docs/`. Read the PR description to learn which feature or version this targets.
 2. Read every touched section **in full**, plus the sections it refers to. Many findings are "this is already stated in section X" or "this belongs in section Y".
 3. Apply the core checklist below to every change. Then load the references the diff needs:
    - `open-api/` changes → [references/rest-spec.md](references/rest-spec.md)
@@ -102,14 +102,19 @@ rdblue's governing principles:
 
 ## Output
 
-For each finding, give the `file:line` (or the section heading), the rule ID (for example `SPEC-2.1` or `SPEC-9.4`), a one-sentence problem statement, and the fix. Prefer a ` ```suggestion ` block with the exact replacement wording. Prefix small items with `Nit:`.
+Report each finding on one line:
 
-Order:
-1. **Blocking**: breaks compatibility or invalidates existing tables, ambiguous or conflicting requirements, two options, undefined behavior for real inputs, or normative changes without a dev-list discussion.
-2. **Should fix**: procedures instead of states, restated or misplaced rules, version noise, wrong terminology, over-specification, engine behavior in the spec.
-3. **Nits**: prose, formatting, and table churn.
+`SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence)`
 
-If the change is clean, say so in one line.
+SEVERITY is `BLOCKING`, `SHOULD-FIX`, `NIT`, or `QUESTION`. A mechanical fix can follow its line as a ` ```suggestion ` block. Report a repeated pattern once and add "same in N other places" to the problem. If there are no findings, return `NONE`.
+
+Use the section heading when there is no line, and prefer a suggestion block with the exact replacement wording. Example rule IDs: `SPEC-2.1`, `SPEC-9.4`.
+
+Severity:
+- `BLOCKING`: breaks compatibility or invalidates existing tables, ambiguous or conflicting requirements, two options, undefined behavior for real inputs, or normative changes without a dev-list discussion.
+- `SHOULD-FIX`: procedures instead of states, restated or misplaced rules, version noise, wrong terminology, over-specification, engine behavior in the spec.
+- `NIT`: prose, formatting, and table churn.
+- `QUESTION`: concerns about code outside the diff that the change depends on.
 
 ## Don't flag (contested)
 - How much writer and catalog expectation to spell out. rdblue, RussellSpitzer, and amogh-jahagirdar want a sparse spec, while singhpk234 asks for explicit writer and catalog expectations.
