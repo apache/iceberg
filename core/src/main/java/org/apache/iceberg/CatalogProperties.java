@@ -119,6 +119,18 @@ public class CatalogProperties {
 
   public static final long IO_MANIFEST_CACHE_MAX_CONTENT_LENGTH_DEFAULT = 8 * 1024 * 1024;
 
+  /**
+   * Controls whether {@code http} and {@code https} locations are read directly over HTTP, for
+   * example pre-signed URLs vended by a catalog, instead of being passed to the underlying storage.
+   * When enabled, writing, deleting, or listing those locations is rejected.
+   *
+   * <p>Only {@link org.apache.iceberg.io.BaseFileIO} implementations, such as {@code S3FileIO},
+   * honor this property.
+   */
+  public static final String IO_HTTP_URL_READS_ENABLED = "io.http-url-reads.enabled";
+
+  public static final boolean IO_HTTP_URL_READS_ENABLED_DEFAULT = false;
+
   public static final String URI = "uri";
   public static final String CLIENT_POOL_SIZE = "clients";
   public static final int CLIENT_POOL_SIZE_DEFAULT = 2;
