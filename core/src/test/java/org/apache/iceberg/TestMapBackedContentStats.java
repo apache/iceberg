@@ -359,6 +359,22 @@ class TestMapBackedContentStats {
     assertBounds(idStats, null, null);
   }
 
+  @Test
+  void doesNotInferNullCountWhenColumnHasBounds() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("id").build();
+    DataFile file =
+        dataFile(
+            spec,
+            Row.of((Object) null),
+            boundsMetrics(ID_FIELD_ID, Types.IntegerType.get(), 12, 15));
+
+    FieldStats<?> idStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, ID_FIELD_ID);
+    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.hasNullValueCount()).isFalse();
+    assertThat(idStats.hasNanValueCount()).isFalse();
+    assertBounds(idStats, null, null);
+  }
+
   private static Stream<Arguments> floatingPointPartitionValues() {
     return Stream.of(
         Arguments.of(Types.FloatType.get(), Float.NaN, RECORD_COUNT, null),
@@ -380,6 +396,20 @@ class TestMapBackedContentStats {
     assertThat(valueStats.nullValueCount()).isZero();
     assertThat(valueStats.nanValueCount()).isEqualTo(nanValueCount);
     assertBounds(valueStats, bound, bound);
+  }
+
+  @Test
+  void doesNotInferNaNCountWhenColumnHasBounds() {
+    Schema schema = new Schema(optional(1, "value", Types.FloatType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("value").build();
+    DataFile file =
+        dataFile(spec, Row.of(Float.NaN), boundsMetrics(1, Types.FloatType.get(), 1.0f, 2.0f));
+
+    FieldStats<?> valueStats = partitionSourceStats(schema, spec, file, 1);
+    assertThat(valueStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(valueStats.nullValueCount()).isZero();
+    assertThat(valueStats.hasNanValueCount()).isFalse();
+    assertBounds(valueStats, null, null);
   }
 
   private static Stream<Arguments> truncatedColumnBounds() {

@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import java.nio.ByteBuffer;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.iceberg.TestHelpers.Row;
@@ -957,25 +958,65 @@ class TestTrackedFileAdapters {
 
   @Test
   void dataTrackedFileAdapterReuseAcrossSpecs() {
-    PartitionSpec idSpec =
-        PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").withSpecId(0).build();
+    PartitionSpec identitySpec =
+        PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").withSpecId(1).build();
+    int width = 10;
+    PartitionSpec truncateSpec =
+        PartitionSpec.builderFor(TABLE_SCHEMA).truncate("id", width).withSpecId(2).build();
     PartitionSpec scoreSpec =
         PartitionSpec.builderFor(TABLE_SCHEMA)
             .add(SCORE_FIELD_ID, 1001, "score", Transforms.identity())
-            .withSpecId(1)
+            .withSpecId(3)
             .build();
     TrackedFileAdapters.DataTrackedFile adapter =
         TrackedFileAdapters.forDataFile(
-            TABLE_SCHEMA, ImmutableMap.of(idSpec.specId(), idSpec, scoreSpec.specId(), scoreSpec));
+            TABLE_SCHEMA,
+            ImmutableMap.of(
+                UNPARTITIONED_SPEC_ID,
+                UNPARTITIONED_SPEC,
+                identitySpec.specId(),
+                identitySpec,
+                truncateSpec.specId(),
+                truncateSpec,
+                scoreSpec.specId(),
+                scoreSpec));
+    Types.StructType idStatsType = StatsUtil.statsReadSchema(TABLE_SCHEMA, List.of(ID_FIELD_ID));
 
-    ContentStats idFileStats =
-        adapter.wrap(dataFile(idSpec, Row.of(17), new Metrics(RECORD_COUNT))).contentStats();
-    assertBounds(idFileStats.statsFor(ID_FIELD_ID), 17, 17);
+    ContentStats identityStats =
+        adapter.wrap(dataFile(identitySpec, Row.of(17), new Metrics(RECORD_COUNT))).contentStats();
+    assertThat(identityStats.type()).isEqualTo(idStatsType);
+    assertPartitionSourceStats(identityStats.statsFor(ID_FIELD_ID), 17, 17, null);
 
-    ContentStats scoreFileStats =
-        adapter.wrap(dataFile(scoreSpec, Row.of(17.0f), new Metrics(RECORD_COUNT))).contentStats();
-    assertThat(scoreFileStats.statsFor(ID_FIELD_ID)).isNull();
-    assertBounds(scoreFileStats.statsFor(SCORE_FIELD_ID), 17.0f, 17.0f);
+    Transform<Integer, Integer> truncate = Transforms.truncate(width);
+    int truncated = truncate.bind(Types.IntegerType.get()).apply(23);
+    ContentStats truncateStats =
+        adapter
+            .wrap(dataFile(truncateSpec, Row.of(truncated), new Metrics(RECORD_COUNT)))
+            .contentStats();
+    assertThat(truncateStats.type()).isEqualTo(idStatsType);
+    assertPartitionSourceStats(
+        truncateStats.statsFor(ID_FIELD_ID), truncated, truncated + width - 1, null);
+
+    ContentStats scoreStats =
+        adapter.wrap(dataFile(scoreSpec, Row.of(1.5f), new Metrics(RECORD_COUNT))).contentStats();
+    assertThat(scoreStats.type())
+        .isEqualTo(StatsUtil.statsReadSchema(TABLE_SCHEMA, List.of(SCORE_FIELD_ID)));
+    assertThat(scoreStats.statsFor(ID_FIELD_ID)).isNull();
+    assertPartitionSourceStats(scoreStats.statsFor(SCORE_FIELD_ID), 1.5f, 1.5f, 0L);
+
+    assertThat(adapter.wrap(DATA_FILE).contentStats()).isNull();
+  }
+
+  private static void assertPartitionSourceStats(
+      FieldStats<?> stats, Object lowerBound, Object upperBound, Long nanValueCount) {
+    assertThat(stats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(stats.nullValueCount()).isZero();
+    assertThat(stats.hasNanValueCount()).isEqualTo(nanValueCount != null);
+    if (nanValueCount != null) {
+      assertThat(stats.nanValueCount()).isEqualTo(nanValueCount);
+    }
+
+    assertBounds(stats, lowerBound, upperBound);
   }
 
   private static void assertBounds(FieldStats<?> stats, Object lowerBound, Object upperBound) {

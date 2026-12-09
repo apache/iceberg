@@ -42,7 +42,6 @@ class MapBackedContentStats implements ContentStats {
 
   private final Schema tableSchema;
   private final Map<Integer, FieldStats<?>> statsById = Maps.newHashMap();
-  private final Map<Integer, FieldStats<?>> partitionSourceStats = Maps.newHashMap();
 
   private ContentFile<?> wrappedFile;
   private PartitionSpec wrappedSpec;
@@ -73,7 +72,6 @@ class MapBackedContentStats implements ContentStats {
     this.wrappedFile = file;
     this.wrappedSpec = spec;
     this.partitionPositionsBySourceId = partitionPositionsBySourceId();
-    partitionSourceStats.clear();
     return this;
   }
 
@@ -109,10 +107,6 @@ class MapBackedContentStats implements ContentStats {
       return null;
     }
 
-    return partitionSourceStats.computeIfAbsent(sourceId, id -> sourceStats(id, positions));
-  }
-
-  private FieldStats<?> sourceStats(int sourceId, List<Integer> positions) {
     Type sourceType = tableSchema.findType(sourceId);
     Types.StructType struct =
         StatsUtil.fieldStatsStruct(
@@ -121,43 +115,72 @@ class MapBackedContentStats implements ContentStats {
       return null;
     }
 
-    // a partition value is null or NaN only when every source value is, so any field shows it
-    Object partitionValue = partitionValue(positions.get(0));
+    // a transform result is null only when the source value is null, so any field shows it
+    boolean allNull = partitionValue(positions.get(0)) == null;
+    // only identity partition values can be NaN
+    Integer identityPosition = identityPosition(positions);
+    boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
     Long recordCount = wrappedFile.recordCount();
-    boolean allNull = partitionValue == null;
-    boolean allNaN = NaNUtil.isNaN(partitionValue);
+    // column bounds contradict a null or NaN partition value, so the count isn't inferred
+    boolean hasColumnBounds =
+        bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
+    Long allValuesCount = hasColumnBounds ? null : recordCount;
     StatsUtil.PartitionSourceBounds<Object> bounds =
-        allNull || allNaN ? NO_BOUNDS : sourceBounds(sourceId, sourceType, positions);
+        allNull || allNaN
+            ? NO_BOUNDS
+            : sourceBounds(sourceId, sourceType, positions, identityPosition != null);
     return new FieldStatsStruct<>(
         struct,
         bounds.lower(),
         bounds.upper(),
         countOrDefault(valueCounts, sourceId, recordCount),
-        countOrDefault(nullValueCounts, sourceId, allNull ? recordCount : 0L),
+        countOrDefault(nullValueCounts, sourceId, allNull ? allValuesCount : Long.valueOf(0L)),
         countOrDefault(
-            nanValueCounts, sourceId, allNaN ? recordCount : zeroIfFloatingPoint(sourceType)),
+            nanValueCounts, sourceId, allNaN ? allValuesCount : zeroIfFloatingPoint(sourceType)),
         null);
+  }
+
+  private Integer identityPosition(List<Integer> positions) {
+    for (int position : positions) {
+      if (wrappedSpec.fields().get(position).transform().isIdentity()) {
+        return position;
+      }
+    }
+
+    return null;
   }
 
   private Object partitionValue(int position) {
     return wrappedFile.partition().get(position, Object.class);
   }
 
-  // column bounds may be truncated and partition bounds cover a range, so either may be narrower
   @SuppressWarnings("unchecked")
   private StatsUtil.PartitionSourceBounds<Object> sourceBounds(
-      int sourceId, Type sourceType, List<Integer> positions) {
+      int sourceId, Type sourceType, List<Integer> positions, boolean hasIdentity) {
     Comparator<Object> comparator = Comparators.forType(sourceType.asPrimitiveType());
-    StatsUtil.PartitionSourceBounds<Object> bounds = columnBounds(sourceId, sourceType);
+    StatsUtil.PartitionSourceBounds<Object> partitionBounds = NO_BOUNDS;
     for (int position : positions) {
       StatsUtil.PartitionSourceBounds<Object> fieldBounds =
           (StatsUtil.PartitionSourceBounds<Object>)
               StatsUtil.sourceBoundsFor(
                   tableSchema, wrappedSpec.fields().get(position), partitionValue(position));
-      bounds = narrowest(comparator, bounds, fieldBounds);
+      partitionBounds = narrowest(comparator, partitionBounds, fieldBounds);
     }
 
-    return bounds;
+    // identity partition values are exact
+    if (hasIdentity) {
+      return partitionBounds;
+    }
+
+    StatsUtil.PartitionSourceBounds<Object> columnBounds = columnBounds(sourceId, sourceType);
+    // string and binary column bounds may be truncated, so the truncate partition may be narrower
+    if (sourceType.typeId() == Type.TypeID.STRING || sourceType.typeId() == Type.TypeID.BINARY) {
+      return narrowest(comparator, columnBounds, partitionBounds);
+    }
+
+    return new StatsUtil.PartitionSourceBounds<>(
+        columnBounds.lower() != null ? columnBounds.lower() : partitionBounds.lower(),
+        columnBounds.upper() != null ? columnBounds.upper() : partitionBounds.upper());
   }
 
   private StatsUtil.PartitionSourceBounds<Object> columnBounds(int sourceId, Type sourceType) {
