@@ -58,10 +58,6 @@ class MapBackedContentStats implements ContentStats {
     this.tableSchema = tableSchema;
   }
 
-  MapBackedContentStats wrap(ContentFile<?> file) {
-    return wrap(file, PartitionSpec.unpartitioned());
-  }
-
   MapBackedContentStats wrap(ContentFile<?> file, PartitionSpec spec) {
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
@@ -82,6 +78,113 @@ class MapBackedContentStats implements ContentStats {
         && isEmpty(lowerBounds)
         && isEmpty(upperBounds)
         && partitionPositionsBySourceId.isEmpty();
+  }
+
+  @Override
+  public Iterable<FieldStats<?>> fieldStats() {
+    return Iterables.filter(Iterables.transform(statsFieldIds(), this::statsFor), Objects::nonNull);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  public <T> FieldStats<T> statsFor(int fieldId) {
+    FieldStats<?> sourceStats = partitionSourceStats(fieldId);
+    if (sourceStats != null) {
+      return (FieldStats<T>) sourceStats;
+    }
+
+    // Schema is fixed for this instance; wrap() rebinds the metric maps. An id absent
+    // from the current maps is left uncached so a later file can still surface it.
+    if (!containsFieldInMaps(fieldId)) {
+      return null;
+    }
+
+    if (!statsById.containsKey(fieldId)) {
+      statsById.put(fieldId, createFieldStats(fieldId));
+    }
+
+    return (FieldStats<T>) statsById.get(fieldId);
+  }
+
+  private FieldStats<?> createFieldStats(int fieldId) {
+    Types.NestedField field = tableSchema.findField(fieldId);
+    // A file can carry metrics for an id this schema does not have. Skip it.
+    if (field == null) {
+      return null;
+    }
+
+    Type fieldType = field.type();
+    Types.StructType struct =
+        StatsUtil.fieldStatsStruct(fieldType, StatsUtil.toBaseId(fieldId), MetricsModes.Full.get());
+    // null means a struct, list, or map, or an id outside the stats window. The schema is bound
+    // once during wrapper creation, so the cached null stays valid across wrap().
+    if (struct == null) {
+      return null;
+    }
+
+    return new MapBackedFieldStats<>(fieldId, fieldType, struct);
+  }
+
+  @Override
+  public Types.StructType type() {
+    if (type == null) {
+      this.type = StatsUtil.statsReadSchema(tableSchema, statsFieldIds());
+    }
+
+    return type;
+  }
+
+  @Override
+  public ContentStats copy() {
+    throw new UnsupportedOperationException("copy is not implemented");
+  }
+
+  @Override
+  public ContentStats copy(Set<Integer> fieldIds) {
+    throw new UnsupportedOperationException("copy is not implemented");
+  }
+
+  private boolean containsFieldInMaps(int fieldId) {
+    return containsId(valueCounts, fieldId)
+        || containsId(nullValueCounts, fieldId)
+        || containsId(nanValueCounts, fieldId)
+        || containsId(lowerBounds, fieldId)
+        || containsId(upperBounds, fieldId);
+  }
+
+  private Set<Integer> statsFieldIds() {
+    Set<Integer> ids =
+        Sets.newHashSetWithExpectedSize(valueCounts == null ? 0 : valueCounts.size());
+    addKeys(ids, valueCounts);
+    addKeys(ids, nullValueCounts);
+    addKeys(ids, nanValueCounts);
+    addKeys(ids, lowerBounds);
+    addKeys(ids, upperBounds);
+    ids.addAll(partitionPositionsBySourceId.keySet());
+    return ids;
+  }
+
+  private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
+    if (map != null) {
+      ids.addAll(map.keySet());
+    }
+  }
+
+  private static boolean containsId(Map<Integer, ?> map, int id) {
+    return map != null && map.containsKey(id);
+  }
+
+  private static boolean isEmpty(Map<?, ?> map) {
+    return map == null || map.isEmpty();
+  }
+
+  private static Long countOrDefault(Map<Integer, Long> counts, int id, Long defaultCount) {
+    Long count = counts != null ? counts.get(id) : null;
+    return count != null ? count : defaultCount;
+  }
+
+  private static ByteBuffer bound(Map<Integer, ByteBuffer> bounds, int id) {
+    return bounds != null ? bounds.get(id) : null;
   }
 
   private Map<Integer, List<Integer>> partitionPositionsBySourceId() {
@@ -198,10 +301,6 @@ class MapBackedContentStats implements ContentStats {
         nonNullOrMin(comparator, left.upper(), right.upper()));
   }
 
-  private static Long zeroIfFloatingPoint(Type type) {
-    return StatsUtil.isFloatingPoint(type) ? 0L : null;
-  }
-
   // a null bound is unbounded
   private static Object nonNullOrMax(Comparator<Object> comparator, Object left, Object right) {
     if (left == null || right == null) {
@@ -219,111 +318,8 @@ class MapBackedContentStats implements ContentStats {
     return comparator.compare(left, right) <= 0 ? left : right;
   }
 
-  @Override
-  public Iterable<FieldStats<?>> fieldStats() {
-    return Iterables.filter(Iterables.transform(statsFieldIds(), this::statsFor), Objects::nonNull);
-  }
-
-  @Override
-  @SuppressWarnings("unchecked")
-  public <T> FieldStats<T> statsFor(int fieldId) {
-    FieldStats<?> sourceStats = partitionSourceStats(fieldId);
-    if (sourceStats != null) {
-      return (FieldStats<T>) sourceStats;
-    }
-
-    // Schema is fixed for this instance; wrap() rebinds the metric maps. An id absent
-    // from the current maps is left uncached so a later file can still surface it.
-    if (!containsFieldInMaps(fieldId)) {
-      return null;
-    }
-
-    if (!statsById.containsKey(fieldId)) {
-      statsById.put(fieldId, createFieldStats(fieldId));
-    }
-
-    return (FieldStats<T>) statsById.get(fieldId);
-  }
-
-  private FieldStats<?> createFieldStats(int fieldId) {
-    Types.NestedField field = tableSchema.findField(fieldId);
-    // A file can carry metrics for an id this schema does not have. Skip it.
-    if (field == null) {
-      return null;
-    }
-
-    Type fieldType = field.type();
-    Types.StructType struct =
-        StatsUtil.fieldStatsStruct(fieldType, StatsUtil.toBaseId(fieldId), MetricsModes.Full.get());
-    // null means a struct, list, or map, or an id outside the stats window. The schema is bound
-    // once during wrapper creation, so the cached null stays valid across wrap().
-    if (struct == null) {
-      return null;
-    }
-
-    return new MapBackedFieldStats<>(fieldId, fieldType, struct);
-  }
-
-  @Override
-  public Types.StructType type() {
-    if (type == null) {
-      this.type = StatsUtil.statsReadSchema(tableSchema, statsFieldIds());
-    }
-
-    return type;
-  }
-
-  @Override
-  public ContentStats copy() {
-    throw new UnsupportedOperationException("copy is not implemented");
-  }
-
-  @Override
-  public ContentStats copy(Set<Integer> fieldIds) {
-    throw new UnsupportedOperationException("copy is not implemented");
-  }
-
-  private boolean containsFieldInMaps(int fieldId) {
-    return containsId(valueCounts, fieldId)
-        || containsId(nullValueCounts, fieldId)
-        || containsId(nanValueCounts, fieldId)
-        || containsId(lowerBounds, fieldId)
-        || containsId(upperBounds, fieldId);
-  }
-
-  private Set<Integer> statsFieldIds() {
-    Set<Integer> ids =
-        Sets.newHashSetWithExpectedSize(valueCounts == null ? 0 : valueCounts.size());
-    addKeys(ids, valueCounts);
-    addKeys(ids, nullValueCounts);
-    addKeys(ids, nanValueCounts);
-    addKeys(ids, lowerBounds);
-    addKeys(ids, upperBounds);
-    ids.addAll(partitionPositionsBySourceId.keySet());
-    return ids;
-  }
-
-  private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
-    if (map != null) {
-      ids.addAll(map.keySet());
-    }
-  }
-
-  private static boolean containsId(Map<Integer, ?> map, int id) {
-    return map != null && map.containsKey(id);
-  }
-
-  private static boolean isEmpty(Map<?, ?> map) {
-    return map == null || map.isEmpty();
-  }
-
-  private static Long countOrDefault(Map<Integer, Long> counts, int id, Long defaultCount) {
-    Long count = counts != null ? counts.get(id) : null;
-    return count != null ? count : defaultCount;
-  }
-
-  private static ByteBuffer bound(Map<Integer, ByteBuffer> bounds, int id) {
-    return bounds != null ? bounds.get(id) : null;
+  private static Long zeroIfFloatingPoint(Type type) {
+    return StatsUtil.isFloatingPoint(type) ? 0L : null;
   }
 
   /** Reusable {@link FieldStats} view over one field's entries in a {@link ContentFile}'s maps. */
