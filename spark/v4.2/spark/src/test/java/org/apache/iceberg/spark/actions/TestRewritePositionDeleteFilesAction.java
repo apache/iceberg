@@ -663,6 +663,51 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
   }
 
   @Test
+  public void partitionEvolutionAddWithNullPartitionValues() throws Exception {
+    Table table = createTableUnpartitioned(1, 2);
+    writePosDeletesForFiles(table, 1, 1, TestHelpers.dataFiles(table));
+    List<DeleteFile> oldSpecDeleteFiles = deleteFiles(table);
+    assertThat(oldSpecDeleteFiles).hasSize(1);
+
+    // null partition values of the new spec are equal to the unpartitioned spec after coercion
+    table.updateSpec().addField("c1").commit();
+    spark
+        .createDataFrame(
+            ImmutableList.of(
+                new ThreeColumnRecord(null, "a", "a"), new ThreeColumnRecord(null, "b", "b")),
+            ThreeColumnRecord.class)
+        .coalesce(1)
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .save(name(table));
+    table.refresh();
+    List<DataFile> newSpecDataFiles =
+        TestHelpers.dataFiles(table).stream()
+            .filter(file -> file.specId() == table.spec().specId())
+            .collect(Collectors.toList());
+    writePosDeletesForFiles(table, 1, 1, newSpecDataFiles);
+    assertThat(deleteFiles(table)).hasSize(2);
+
+    List<Object[]> expectedRecords = records(table);
+    List<Object[]> expectedDeletes = deleteRecords(table);
+    List<DeleteFile> rewrittenDeleteFiles = deleteFiles(table);
+
+    Result result =
+        SparkActions.get(spark)
+            .rewritePositionDeletes(table)
+            .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+            .execute();
+
+    List<DeleteFile> newDeleteFiles = deleteFiles(table);
+    assertThat(newDeleteFiles).as("New delete files").hasSize(2);
+    assertNotContains(rewrittenDeleteFiles, newDeleteFiles);
+    checkResult(result, rewrittenDeleteFiles, newDeleteFiles, 2);
+    assertEquals("Rows must match", expectedRecords, records(table));
+    assertEquals("Position deletes must match", expectedDeletes, deleteRecords(table));
+  }
+
+  @Test
   public void testPartitionEvolutionRemove() throws Exception {
     Table table = createTablePartitioned(2, 2, SCALE);
     List<DataFile> dataFilesUnpartitioned = TestHelpers.dataFiles(table);
