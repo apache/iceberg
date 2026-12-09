@@ -19,22 +19,34 @@
 package org.apache.iceberg;
 
 import java.nio.ByteBuffer;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.NaNUtil;
 
 /** Reusable {@link ContentStats} view over a {@link ContentFile}'s stat maps. */
 class MapBackedContentStats implements ContentStats {
+  private static final StatsUtil.PartitionSourceBounds<Object> NO_BOUNDS =
+      new StatsUtil.PartitionSourceBounds<>(null, null);
+
   private final Schema tableSchema;
   private final Map<Integer, FieldStats<?>> statsById = Maps.newHashMap();
+  private final Map<Integer, FieldStats<?>> partitionSourceStats = Maps.newHashMap();
 
+  private ContentFile<?> wrappedFile;
+  private PartitionSpec wrappedSpec;
+  private Map<Integer, List<Integer>> partitionPositionsBySourceId = Map.of();
   private Types.StructType type;
   private Map<Integer, Long> valueCounts;
   private Map<Integer, Long> nullValueCounts;
@@ -48,13 +60,140 @@ class MapBackedContentStats implements ContentStats {
   }
 
   MapBackedContentStats wrap(ContentFile<?> file) {
+    return wrap(file, PartitionSpec.unpartitioned());
+  }
+
+  MapBackedContentStats wrap(ContentFile<?> file, PartitionSpec spec) {
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
     this.nanValueCounts = file.nanValueCounts();
     this.lowerBounds = file.lowerBounds();
     this.upperBounds = file.upperBounds();
     this.type = null;
+    this.wrappedFile = file;
+    this.wrappedSpec = spec;
+    this.partitionPositionsBySourceId = partitionPositionsBySourceId();
+    partitionSourceStats.clear();
     return this;
+  }
+
+  boolean isEmpty() {
+    return isEmpty(valueCounts)
+        && isEmpty(nullValueCounts)
+        && isEmpty(nanValueCounts)
+        && isEmpty(lowerBounds)
+        && isEmpty(upperBounds)
+        && partitionPositionsBySourceId.isEmpty();
+  }
+
+  private Map<Integer, List<Integer>> partitionPositionsBySourceId() {
+    Map<Integer, List<Integer>> positionsBySourceId = Maps.newHashMap();
+    List<PartitionField> fields = wrappedSpec.fields();
+    for (int position = 0; position < fields.size(); position += 1) {
+      PartitionField field = fields.get(position);
+      if (field.transform().isVoid()) {
+        continue;
+      }
+
+      positionsBySourceId
+          .computeIfAbsent(field.sourceId(), id -> Lists.newArrayList())
+          .add(position);
+    }
+
+    return positionsBySourceId;
+  }
+
+  private FieldStats<?> partitionSourceStats(int sourceId) {
+    List<Integer> positions = partitionPositionsBySourceId.get(sourceId);
+    if (positions == null) {
+      return null;
+    }
+
+    return partitionSourceStats.computeIfAbsent(sourceId, id -> sourceStats(id, positions));
+  }
+
+  private FieldStats<?> sourceStats(int sourceId, List<Integer> positions) {
+    Type sourceType = tableSchema.findType(sourceId);
+    Types.StructType struct =
+        StatsUtil.fieldStatsStruct(
+            sourceType, StatsUtil.toBaseId(sourceId), MetricsModes.Full.get());
+    if (struct == null) {
+      return null;
+    }
+
+    // a partition value is null or NaN only when every source value is, so any field shows it
+    Object partitionValue = partitionValue(positions.get(0));
+    Long recordCount = wrappedFile.recordCount();
+    boolean allNull = partitionValue == null;
+    boolean allNaN = NaNUtil.isNaN(partitionValue);
+    StatsUtil.PartitionSourceBounds<Object> bounds =
+        allNull || allNaN ? NO_BOUNDS : sourceBounds(sourceId, sourceType, positions);
+    return new FieldStatsStruct<>(
+        struct,
+        bounds.lower(),
+        bounds.upper(),
+        countOrDefault(valueCounts, sourceId, recordCount),
+        countOrDefault(nullValueCounts, sourceId, allNull ? recordCount : 0L),
+        countOrDefault(
+            nanValueCounts, sourceId, allNaN ? recordCount : zeroIfFloatingPoint(sourceType)),
+        null);
+  }
+
+  private Object partitionValue(int position) {
+    return wrappedFile.partition().get(position, Object.class);
+  }
+
+  // column bounds may be truncated and partition bounds cover a range, so either may be narrower
+  @SuppressWarnings("unchecked")
+  private StatsUtil.PartitionSourceBounds<Object> sourceBounds(
+      int sourceId, Type sourceType, List<Integer> positions) {
+    Comparator<Object> comparator = Comparators.forType(sourceType.asPrimitiveType());
+    StatsUtil.PartitionSourceBounds<Object> bounds = columnBounds(sourceId, sourceType);
+    for (int position : positions) {
+      StatsUtil.PartitionSourceBounds<Object> fieldBounds =
+          (StatsUtil.PartitionSourceBounds<Object>)
+              StatsUtil.sourceBoundsFor(
+                  tableSchema, wrappedSpec.fields().get(position), partitionValue(position));
+      bounds = narrowest(comparator, bounds, fieldBounds);
+    }
+
+    return bounds;
+  }
+
+  private StatsUtil.PartitionSourceBounds<Object> columnBounds(int sourceId, Type sourceType) {
+    return new StatsUtil.PartitionSourceBounds<>(
+        Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId)),
+        Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId)));
+  }
+
+  private static StatsUtil.PartitionSourceBounds<Object> narrowest(
+      Comparator<Object> comparator,
+      StatsUtil.PartitionSourceBounds<Object> left,
+      StatsUtil.PartitionSourceBounds<Object> right) {
+    return new StatsUtil.PartitionSourceBounds<>(
+        nonNullOrMax(comparator, left.lower(), right.lower()),
+        nonNullOrMin(comparator, left.upper(), right.upper()));
+  }
+
+  private static Long zeroIfFloatingPoint(Type type) {
+    return StatsUtil.isFloatingPoint(type) ? 0L : null;
+  }
+
+  // a null bound is unbounded
+  private static Object nonNullOrMax(Comparator<Object> comparator, Object left, Object right) {
+    if (left == null || right == null) {
+      return left != null ? left : right;
+    }
+
+    return comparator.compare(left, right) >= 0 ? left : right;
+  }
+
+  private static Object nonNullOrMin(Comparator<Object> comparator, Object left, Object right) {
+    if (left == null || right == null) {
+      return left != null ? left : right;
+    }
+
+    return comparator.compare(left, right) <= 0 ? left : right;
   }
 
   @Override
@@ -65,9 +204,14 @@ class MapBackedContentStats implements ContentStats {
   @Override
   @SuppressWarnings("unchecked")
   public <T> FieldStats<T> statsFor(int fieldId) {
+    FieldStats<?> sourceStats = partitionSourceStats(fieldId);
+    if (sourceStats != null) {
+      return (FieldStats<T>) sourceStats;
+    }
+
     // Schema is fixed for this instance; wrap() rebinds the metric maps. An id absent
     // from the current maps is left uncached so a later file can still surface it.
-    if (!containsFieldInMaps(fieldId)) {
+    if (!containsField(fieldId)) {
       return null;
     }
 
@@ -116,8 +260,9 @@ class MapBackedContentStats implements ContentStats {
     throw new UnsupportedOperationException("copy is not implemented");
   }
 
-  private boolean containsFieldInMaps(int fieldId) {
-    return containsId(valueCounts, fieldId)
+  private boolean containsField(int fieldId) {
+    return partitionPositionsBySourceId.containsKey(fieldId)
+        || containsId(valueCounts, fieldId)
         || containsId(nullValueCounts, fieldId)
         || containsId(nanValueCounts, fieldId)
         || containsId(lowerBounds, fieldId)
@@ -132,6 +277,7 @@ class MapBackedContentStats implements ContentStats {
     addKeys(ids, nanValueCounts);
     addKeys(ids, lowerBounds);
     addKeys(ids, upperBounds);
+    ids.addAll(partitionPositionsBySourceId.keySet());
     return ids;
   }
 
@@ -143,6 +289,19 @@ class MapBackedContentStats implements ContentStats {
 
   private static boolean containsId(Map<Integer, ?> map, int id) {
     return map != null && map.containsKey(id);
+  }
+
+  private static boolean isEmpty(Map<?, ?> map) {
+    return map == null || map.isEmpty();
+  }
+
+  private static Long countOrDefault(Map<Integer, Long> counts, int id, Long defaultCount) {
+    Long count = counts != null ? counts.get(id) : null;
+    return count != null ? count : defaultCount;
+  }
+
+  private static ByteBuffer bound(Map<Integer, ByteBuffer> bounds, int id) {
+    return bounds != null ? bounds.get(id) : null;
   }
 
   /** Reusable {@link FieldStats} view over one field's entries in a {@link ContentFile}'s maps. */

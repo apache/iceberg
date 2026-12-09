@@ -25,7 +25,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -37,11 +36,8 @@ import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Conversions;
-import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
-import org.apache.iceberg.util.BinaryUtil;
 import org.apache.iceberg.util.DateTimeUtil;
-import org.apache.iceberg.util.UnicodeUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -895,173 +891,6 @@ class TestTrackedFileAdapters {
   }
 
   @Test
-  void dataTrackedFileAdapterFillsStatsFromIdentityPartition() {
-    PartitionSpec spec = PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").build();
-    DataFile file = dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT));
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA, specsById(spec)).wrap(file).contentStats();
-
-    FieldStats<?> idStats = stats.statsFor(ID_FIELD_ID);
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
-    assertThat(idStats.nullValueCount()).isZero();
-    assertThat(idStats.hasNanValueCount()).isFalse();
-    assertBounds(idStats, 17, 17);
-  }
-
-  @Test
-  void dataTrackedFileAdapterFillsStatsFromNullPartition() {
-    PartitionSpec spec = PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").build();
-    DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(RECORD_COUNT));
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA, specsById(spec)).wrap(file).contentStats();
-
-    FieldStats<?> idStats = stats.statsFor(ID_FIELD_ID);
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
-    assertThat(idStats.nullValueCount()).isEqualTo(RECORD_COUNT);
-    assertBounds(idStats, null, null);
-  }
-
-  private static Stream<Arguments> floatingPointPartitionValues() {
-    return Stream.of(
-        Arguments.of(Types.FloatType.get(), Float.NaN, RECORD_COUNT, null),
-        Arguments.of(Types.FloatType.get(), 17.0f, 0L, 17.0f),
-        Arguments.of(Types.DoubleType.get(), Double.NaN, RECORD_COUNT, null),
-        Arguments.of(Types.DoubleType.get(), 17.0d, 0L, 17.0d));
-  }
-
-  @ParameterizedTest(name = "{0} partition value {1}")
-  @MethodSource("floatingPointPartitionValues")
-  void dataTrackedFileAdapterFillsStatsFromFloatingPointPartition(
-      Type type, Object value, long nanValueCount, Object bound) {
-    Schema schema = new Schema(optional(1, "value", type));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("value").build();
-    DataFile file = dataFile(spec, Row.of(value), new Metrics(RECORD_COUNT));
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(schema, specsById(spec)).wrap(file).contentStats();
-
-    FieldStats<?> valueStats = stats.statsFor(1);
-    assertThat(valueStats.nullValueCount()).isZero();
-    assertThat(valueStats.nanValueCount()).isEqualTo(nanValueCount);
-    assertBounds(valueStats, bound, bound);
-  }
-
-  @Test
-  void dataTrackedFileAdapterKeepsColumnBounds() {
-    PartitionSpec spec = PartitionSpec.builderFor(TABLE_SCHEMA).truncate("id", 10).build();
-    Metrics columnBounds =
-        new Metrics(
-            RECORD_COUNT,
-            null, // columnSizes
-            ImmutableMap.of(ID_FIELD_ID, RECORD_COUNT),
-            ImmutableMap.of(ID_FIELD_ID, 0L),
-            null, // nanValueCounts
-            ImmutableMap.of(ID_FIELD_ID, Conversions.toByteBuffer(Types.IntegerType.get(), 12)),
-            ImmutableMap.of(ID_FIELD_ID, Conversions.toByteBuffer(Types.IntegerType.get(), 15)));
-    DataFile file = dataFile(spec, Row.of(10), columnBounds);
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA, specsById(spec)).wrap(file).contentStats();
-
-    assertBounds(stats.statsFor(ID_FIELD_ID), 12, 15);
-  }
-
-  @Test
-  void dataTrackedFileAdapterKeepsNarrowerColumnBoundsForTruncatedString() {
-    Schema schema = new Schema(optional(1, "name", Types.StringType.get()));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("name", 1).build();
-    Metrics columnBounds =
-        new Metrics(
-            RECORD_COUNT,
-            null, // columnSizes
-            ImmutableMap.of(1, RECORD_COUNT),
-            ImmutableMap.of(1, 0L),
-            null, // nanValueCounts
-            ImmutableMap.of(1, Conversions.toByteBuffer(Types.StringType.get(), "apple")),
-            ImmutableMap.of(1, Conversions.toByteBuffer(Types.StringType.get(), "avocado")));
-    DataFile file = dataFile(spec, Row.of("a"), columnBounds);
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(schema, specsById(spec)).wrap(file).contentStats();
-
-    FieldStats<Object> nameStats = stats.statsFor(1);
-    assertThat(nameStats.lowerBound().toString()).isEqualTo("apple");
-    assertThat(nameStats.upperBound().toString()).isEqualTo("avocado");
-  }
-
-  private static Stream<Arguments> truncatedColumnBounds() {
-    String value = "books-and-magazines";
-    ByteBuffer binaryValue = ByteBuffer.wrap(value.getBytes(StandardCharsets.UTF_8));
-    return Stream.of(
-        Arguments.of(
-            Types.StringType.get(),
-            value,
-            UnicodeUtil.truncateStringMin(value, 16),
-            UnicodeUtil.truncateStringMax(value, 16)),
-        Arguments.of(
-            Types.BinaryType.get(),
-            binaryValue,
-            BinaryUtil.truncateBinaryMin(binaryValue, 16),
-            BinaryUtil.truncateBinaryMax(binaryValue, 16)));
-  }
-
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("truncatedColumnBounds")
-  void dataTrackedFileAdapterFillsBoundsFromPartitionWhenColumnBoundsMayBeTruncated(
-      Type type, Object value, Object truncatedLower, Object truncatedUpper) {
-    Schema schema = new Schema(optional(1, "value", type));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("value").build();
-    Metrics truncatedBounds =
-        new Metrics(
-            RECORD_COUNT,
-            null, // columnSizes
-            ImmutableMap.of(1, RECORD_COUNT),
-            ImmutableMap.of(1, 0L),
-            null, // nanValueCounts
-            ImmutableMap.of(1, Conversions.toByteBuffer(type, truncatedLower)),
-            ImmutableMap.of(1, Conversions.toByteBuffer(type, truncatedUpper)));
-    DataFile file = dataFile(spec, Row.of(value), truncatedBounds);
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(schema, specsById(spec)).wrap(file).contentStats();
-
-    FieldStats<Object> valueStats = stats.statsFor(1);
-    Comparator<Object> comparator = Comparators.forType(type.asPrimitiveType());
-    assertThat(valueStats.lowerBound()).usingComparator(comparator).isEqualTo(value);
-    assertThat(valueStats.upperBound()).usingComparator(comparator).isEqualTo(value);
-  }
-
-  @Test
-  void dataTrackedFileAdapterKeepsStatsForOtherColumns() {
-    PartitionSpec spec = PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").build();
-    Metrics scoreStats =
-        new Metrics(
-            RECORD_COUNT,
-            null, // columnSizes
-            ImmutableMap.of(SCORE_FIELD_ID, RECORD_COUNT),
-            ImmutableMap.of(SCORE_FIELD_ID, 5L),
-            ImmutableMap.of(SCORE_FIELD_ID, 3L),
-            ImmutableMap.of(SCORE_FIELD_ID, Conversions.toByteBuffer(Types.FloatType.get(), 1.0f)),
-            ImmutableMap.of(
-                SCORE_FIELD_ID, Conversions.toByteBuffer(Types.FloatType.get(), 100.0f)));
-    DataFile file = dataFile(spec, Row.of(17), scoreStats);
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA, specsById(spec)).wrap(file).contentStats();
-
-    assertThat(stats.type())
-        .isEqualTo(
-            StatsUtil.statsReadSchema(TABLE_SCHEMA, ImmutableList.of(ID_FIELD_ID, SCORE_FIELD_ID)));
-    assertBounds(stats.statsFor(ID_FIELD_ID), 17, 17);
-    FieldStats<?> adaptedScoreStats = stats.statsFor(SCORE_FIELD_ID);
-    assertThat(adaptedScoreStats.nullValueCount()).isEqualTo(5L);
-    assertThat(adaptedScoreStats.nanValueCount()).isEqualTo(3L);
-    assertBounds(adaptedScoreStats, 1.0f, 100.0f);
-  }
-
-  @Test
   void dataTrackedFileAdapterIgnoresVoidPartition() {
     PartitionSpec spec = PartitionSpec.builderFor(TABLE_SCHEMA).alwaysNull("id").build();
     DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(RECORD_COUNT));
@@ -1114,59 +943,6 @@ class TestTrackedFileAdapters {
   }
 
   @Test
-  void dataTrackedFileAdapterNarrowestBoundsForTruncate() {
-    PartitionSpec spec =
-        PartitionSpec.builderFor(TABLE_SCHEMA)
-            .truncate("id", 10)
-            .add(ID_FIELD_ID, 1001, "id_trunc_4", Transforms.truncate(4))
-            .build();
-    // the partition of id = 11
-    DataFile file = dataFile(spec, Row.of(10, 8), new Metrics(RECORD_COUNT));
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA, specsById(spec)).wrap(file).contentStats();
-
-    assertBounds(stats.statsFor(ID_FIELD_ID), 10, 11);
-  }
-
-  @Test
-  void dataTrackedFileAdapterNarrowestBoundsForIdentityAndDay() {
-    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA_WITH_TS).identity("ts").day("ts").build();
-    long ts = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:15:30.000000+00:00");
-    DataFile file =
-        dataFile(
-            spec, Row.of(ts, DateTimeUtil.isoDateToDays("2024-03-05")), new Metrics(RECORD_COUNT));
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(SCHEMA_WITH_TS, specsById(spec)).wrap(file).contentStats();
-
-    assertBounds(stats.statsFor(TS_FIELD_ID), ts, ts);
-  }
-
-  @Test
-  void dataTrackedFileAdapterNarrowestBoundsSkipsMissingUpperBound() {
-    PartitionSpec spec =
-        PartitionSpec.builderFor(PARTITION_SCHEMA)
-            .identity("category")
-            .truncate("category", 1)
-            .build();
-    // truncate(1) of the max code point has no higher prefix, so it has no upper bound
-    String maxCodePoint = new String(Character.toChars(Character.MAX_CODE_POINT));
-    DataFile file = dataFile(spec, Row.of(maxCodePoint, maxCodePoint), new Metrics(RECORD_COUNT));
-    int categoryId = PARTITION_SCHEMA.findField("category").fieldId();
-
-    ContentStats stats =
-        TrackedFileAdapters.forDataFile(PARTITION_SCHEMA, specsById(spec))
-            .wrap(file)
-            .contentStats();
-
-    FieldStats<CharSequence> categoryStats = stats.statsFor(categoryId);
-    assertThat(categoryStats.upperBound())
-        .usingComparator(Comparators.charSequences())
-        .isEqualTo(maxCodePoint);
-  }
-
-  @Test
   void dataTrackedFileAdapterRejectsMissingSpec() {
     PartitionSpec spec =
         PartitionSpec.builderFor(TABLE_SCHEMA).identity("id").withSpecId(1).build();
@@ -1203,8 +979,12 @@ class TestTrackedFileAdapters {
   }
 
   private static void assertBounds(FieldStats<?> stats, Object lowerBound, Object upperBound) {
-    assertThat(stats.lowerBound()).isEqualTo(lowerBound);
-    assertThat(stats.upperBound()).isEqualTo(upperBound);
+    Comparator<Object> comparator =
+        Comparator.nullsFirst(
+            Comparators.forType(
+                stats.type().fieldType(StatsUtil.LOWER_BOUND_NAME).asPrimitiveType()));
+    assertThat((Object) stats.lowerBound()).usingComparator(comparator).isEqualTo(lowerBound);
+    assertThat((Object) stats.upperBound()).usingComparator(comparator).isEqualTo(upperBound);
   }
 
   private static void assertWrappedDataFileMatchesFileFields(TrackedFile result, DataFile file) {

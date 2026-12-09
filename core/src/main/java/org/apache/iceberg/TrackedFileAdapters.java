@@ -20,20 +20,11 @@ package org.apache.iceberg;
 
 import java.io.Serializable;
 import java.nio.ByteBuffer;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.types.Comparators;
-import org.apache.iceberg.types.Conversions;
-import org.apache.iceberg.types.Type;
-import org.apache.iceberg.util.NaNUtil;
 
 /**
  * Adapts between the {@link TrackedFile} model and the {@link DataFile} / {@link DeleteFile} /
@@ -627,21 +618,17 @@ class TrackedFileAdapters {
           "Invalid content for data file: %s",
           newFile.content());
 
-      this.file = newFile;
-      this.stats = wrapStats(fileWithPartitionSourceStats());
-    }
-
-    private ContentStats wrapStats(DataFile dataFile) {
-      return hasContentStats(dataFile) ? statsWrapper.wrap(dataFile) : null;
-    }
-
-    private DataFile fileWithPartitionSourceStats() {
-      PartitionSpec spec = specsById.get(file.specId());
+      PartitionSpec spec = specsById.get(newFile.specId());
       Preconditions.checkArgument(
-          spec != null, "Cannot find partition spec for spec ID: %s", file.specId());
+          spec != null, "Cannot find partition spec for spec ID: %s", newFile.specId());
+      validatePartitionSources(newFile, spec);
 
-      Set<Integer> partitionSourceIds = Sets.newHashSet();
-      Set<Integer> floatingPointSourceIds = Sets.newHashSet();
+      this.file = newFile;
+      MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile, spec);
+      this.stats = wrappedStats.isEmpty() ? null : wrappedStats;
+    }
+
+    private void validatePartitionSources(DataFile newFile, PartitionSpec spec) {
       for (PartitionField field : spec.fields()) {
         if (field.transform().isVoid()) {
           continue;
@@ -650,162 +637,14 @@ class TrackedFileAdapters {
         Preconditions.checkArgument(
             field.transform().preservesOrder(),
             "Cannot convert data file %s: partition field does not preserve order: %s",
-            file.location(),
+            newFile.location(),
             field);
-        Type sourceType = tableSchema.findType(field.sourceId());
         Preconditions.checkArgument(
-            sourceType != null,
+            tableSchema.findField(field.sourceId()) != null,
             "Cannot convert data file %s: partition source column was dropped: %s",
-            file.location(),
+            newFile.location(),
             field);
-
-        partitionSourceIds.add(field.sourceId());
-        if (StatsUtil.isFloatingPoint(sourceType)) {
-          floatingPointSourceIds.add(field.sourceId());
-        }
       }
-
-      if (partitionSourceIds.isEmpty()) {
-        return file;
-      }
-
-      Map<Integer, Long> valueCounts =
-          fillFromPartition(file.valueCounts(), partitionSourceIds, id -> file.recordCount());
-      Map<Integer, Long> nullValueCounts =
-          fillFromPartition(file.nullValueCounts(), partitionSourceIds, this::nullValueCount);
-      Map<Integer, Long> nanValueCounts =
-          fillFromPartition(file.nanValueCounts(), floatingPointSourceIds, this::nanValueCount);
-      Map<Integer, ByteBuffer> lowerBounds =
-          fillFromPartition(file.lowerBounds(), partitionSourceIds, id -> boundsFor(id).lower());
-      Map<Integer, ByteBuffer> upperBounds =
-          fillFromPartition(file.upperBounds(), partitionSourceIds, id -> boundsFor(id).upper());
-
-      return new Delegates.DelegatingDataFile(file) {
-        @Override
-        public Map<Integer, Long> valueCounts() {
-          return valueCounts;
-        }
-
-        @Override
-        public Map<Integer, Long> nullValueCounts() {
-          return nullValueCounts;
-        }
-
-        @Override
-        public Map<Integer, Long> nanValueCounts() {
-          return nanValueCounts;
-        }
-
-        @Override
-        public Map<Integer, ByteBuffer> lowerBounds() {
-          return lowerBounds;
-        }
-
-        @Override
-        public Map<Integer, ByteBuffer> upperBounds() {
-          return upperBounds;
-        }
-      };
-    }
-
-    // a null or NaN partition value means every row's source value is null or NaN
-    private long nullValueCount(int sourceColumnId) {
-      return partitionValueFor(sourceColumnId) == null ? file.recordCount() : 0L;
-    }
-
-    private long nanValueCount(int sourceColumnId) {
-      return NaNUtil.isNaN(partitionValueFor(sourceColumnId)) ? file.recordCount() : 0L;
-    }
-
-    private StatsUtil.PartitionSourceBounds<ByteBuffer> boundsFor(int sourceColumnId) {
-      Type type = tableSchema.findType(sourceColumnId);
-      StatsUtil.PartitionSourceBounds<?> bounds = narrowestBoundsFor(sourceColumnId, type);
-      return new StatsUtil.PartitionSourceBounds<>(
-          Conversions.toByteBuffer(type, bounds.lower()),
-          Conversions.toByteBuffer(type, bounds.upper()));
-    }
-
-    private <T> StatsUtil.PartitionSourceBounds<T> narrowestBoundsFor(
-        int sourceColumnId, Type type) {
-      Comparator<T> comparator = Comparators.forType(type.asPrimitiveType());
-      T lower = columnBound(file.lowerBounds(), sourceColumnId, type);
-      T upper = columnBound(file.upperBounds(), sourceColumnId, type);
-      for (int position : partitionFieldPositionsFor(sourceColumnId)) {
-        StatsUtil.PartitionSourceBounds<T> bounds = sourceBoundsFor(position);
-        // a null or NaN partition value has no bounds
-        if (bounds == null) {
-          return new StatsUtil.PartitionSourceBounds<>(null, null);
-        }
-
-        lower = max(comparator, lower, bounds.lower());
-        upper = min(comparator, upper, bounds.upper());
-      }
-
-      return new StatsUtil.PartitionSourceBounds<>(lower, upper);
-    }
-
-    private static <T> T columnBound(Map<Integer, ByteBuffer> bounds, int columnId, Type type) {
-      ByteBuffer bound = bounds != null ? bounds.get(columnId) : null;
-      return bound != null ? Conversions.fromByteBuffer(type, bound) : null;
-    }
-
-    // a null bound is unbounded, such as a truncate upper bound when the prefix is all max
-    // characters or bytes
-    private static <T> T max(Comparator<T> comparator, T left, T right) {
-      if (left == null || right == null) {
-        return left != null ? left : right;
-      }
-
-      return comparator.compare(left, right) >= 0 ? left : right;
-    }
-
-    private static <T> T min(Comparator<T> comparator, T left, T right) {
-      if (left == null || right == null) {
-        return left != null ? left : right;
-      }
-
-      return comparator.compare(left, right) <= 0 ? left : right;
-    }
-
-    @SuppressWarnings("unchecked")
-    private <T> StatsUtil.PartitionSourceBounds<T> sourceBoundsFor(int position) {
-      PartitionField field = specsById.get(file.specId()).fields().get(position);
-      Object partitionValue = file.partition().get(position, Object.class);
-      return (StatsUtil.PartitionSourceBounds<T>)
-          StatsUtil.sourceBoundsFor(tableSchema, field, partitionValue);
-    }
-
-    private Object partitionValueFor(int sourceColumnId) {
-      int position = partitionFieldPositionsFor(sourceColumnId).get(0);
-      return file.partition().get(position, Object.class);
-    }
-
-    // returns the partition tuple positions of this source column's non-void partition fields
-    private List<Integer> partitionFieldPositionsFor(int sourceColumnId) {
-      List<Integer> positions = Lists.newArrayList();
-      List<PartitionField> fields = specsById.get(file.specId()).fields();
-      for (int position = 0; position < fields.size(); position += 1) {
-        PartitionField field = fields.get(position);
-        if (field.sourceId() == sourceColumnId && !field.transform().isVoid()) {
-          positions.add(position);
-        }
-      }
-
-      return positions;
-    }
-
-    private static <T> Map<Integer, T> fillFromPartition(
-        Map<Integer, T> columnValues,
-        Set<Integer> partitionSourceIds,
-        Function<Integer, T> valueFromPartition) {
-      Set<Integer> columnValueIds = columnValues != null ? columnValues.keySet() : Set.of();
-      Set<Integer> allIds = Sets.union(columnValueIds, partitionSourceIds);
-      return Maps.asMap(
-          allIds,
-          id ->
-              partitionSourceIds.contains(id)
-                  ? valueFromPartition.apply(id)
-                  : columnValues.get(id));
     }
 
     @Override
@@ -1258,18 +1097,6 @@ class TrackedFileAdapters {
       case ADDED -> EntryStatus.ADDED;
       case DELETED -> EntryStatus.DELETED;
     };
-  }
-
-  private static boolean hasContentStats(ContentFile<?> file) {
-    return isPresent(file.valueCounts())
-        || isPresent(file.nullValueCounts())
-        || isPresent(file.nanValueCounts())
-        || isPresent(file.lowerBounds())
-        || isPresent(file.upperBounds());
-  }
-
-  private static boolean isPresent(Map<?, ?> map) {
-    return map != null && !map.isEmpty();
   }
 
   /**
