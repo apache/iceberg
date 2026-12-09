@@ -185,13 +185,13 @@ class MapBackedContentStats implements ContentStats {
   private FieldStats<?> partitionSourceStats(
       int sourceId, Types.StructType struct, List<Integer> partitionPositions) {
     Type sourceType = tableSchema.findType(sourceId);
-    // a transform result is null only when the source value is null, so any field shows it
+    // transforms return null only for null input, so checking one field is enough
     boolean allNull = partitionValue(partitionPositions.get(0)) == null;
     // only identity partition values can be NaN
     Integer identityPosition = identityPosition(partitionPositions);
     boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
     Long recordCount = wrappedFile.recordCount();
-    // column bounds contradict a null or NaN partition value, so the count isn't inferred
+    // column bounds here mean the stats disagree, so the count isn't inferred
     boolean hasColumnBounds =
         bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
     Long allValuesCount = hasColumnBounds ? null : recordCount;
