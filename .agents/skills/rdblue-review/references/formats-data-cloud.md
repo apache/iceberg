@@ -47,5 +47,4 @@
 - `PR 16793 DynClasses.java`: do not swallow `NoClassDefFoundError` into "class not found".
 - `PR 7992 revapi.yml`: generated `Immutable*` classes must not live in `api`.
 - `PR 3813 S3OutputStream.java`: wrap `NoSuchAlgorithmException` in a `RuntimeException` with context, not an `IOException` "because it was convenient."
-- `PR 3414 CONTRIBUTING.md`: no issue numbers or `[WIP]` in PR titles; use draft PRs.
 - `PR 5096 S3FileIO.java`: access-point mapping moves out of `S3URI`; the class only reports what was parsed.

@@ -36,7 +36,7 @@ Rules are ranked by **how many of those 10 members independently raise them**. A
    - no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes
    - PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg`
    - path → those files
-2. Read the PR description, then read each changed file in full. Read callers when a signature or contract changes.
+2. Read the PR description, then read each changed file in full. Read callers when a signature or contract changes. Code outside the diff is in scope when the new logic's correctness depends on it (a caller relying on the old contract, a sibling path that needs the same change). Report it as a question or follow-up, not as a blocker.
 3. Load the reference file for every area the diff touches:
 
 | Paths touched | Read |
@@ -83,6 +83,7 @@ These hold across every area. Check them on every review.
   Why: "It is called in a tight loop and our previous profiling showed that all this cost adds up at scale." — aokolnychyi
 - **Shared state** stays minimal. Publish lazy fields with `volatile` and double-checked locking, initialized to null, and use the `client()` accessor rather than the field after deserialization. Use `ConcurrentMap` for shared maps, no `synchronized` where collection is single-threaded, and merge results after the parallel phase. (6)
   Why: "we should try to keep that state small where we can" — amogh-jahagirdar
+- **New validations and failures don't break inputs that worked before.** When a change adds a validation or a new failure, list the inputs that worked before and now fail (metadata written by other engines, objects created through the API, properties left over from older versions), and treat each one as a compatibility regression.
 - **Unsupported paths throw `UnsupportedOperationException` with a message**, never return `null` or silently ignore: unhandled visitor types, `else` branches for unknown update types or op codes, and config methods that cannot be honored. (4)
   Why: "Rather than returning null, shouldn't this throw an `UnsupportedOperationException`?" — rdblue
 - **Absent values are `null`**, never `-1`, `""`, or a new `Optional` return type, including in Spark filter conversion and builders. (4)
@@ -96,14 +97,24 @@ These hold across every area. Check them on every review.
 - **User-visible changes are documented once:** the real default goes in the Default column of the existing option table (for example `docs/docs/spark-configuration.md` or `flink-*.md`), existing tables are linked rather than copied, and docs diffs only add rows or sentences. (5)
   Why: "Pls. don't reformat the table, just add your new configs. This way it is hard to review" — pvary
 
+## PR title, description, and commits
+
+From AGENTS.md. Skip anything that doesn't apply to the target (for example a path with no PR or commits).
+
+- **Title** follows `Module: Description` (`Core: Fix ...`, `Spark: Add ...`, `Docs: Update ...`), with no issue numbers or `[WIP]`; use a draft PR instead. ("no issue numbers or `[WIP]` in PR titles; use draft PRs" — rdblue, `PR 3414 CONTRIBUTING.md`)
+- **Description** is one paragraph under 120 words: the problem, the approach, and anything a reviewer wouldn't guess from the diff, plus the issue link and the test plan. It never restates the diff: no file-by-file walkthrough, per-method summaries, "Changes made" checklist, "Summary"/"Background"/"Motivation"/"Testing" headings, or emoji.
+- **Commit messages** describe what changed and why, not implementation details.
+- **AI Disclosure.** Flag a missing AI Disclosure block only when there's evidence that AI generated the change: a `Generated-by:` token in a commit message, or the author saying so in the PR or a comment. Never infer AI use from code style or wording. When the block is present, check that it has all four fields (Model, Platform/Tool, Human Oversight, Prompt Summary), with `[unknown - human to fill in]` for unknown values, and that it names the specific generated parts rather than only saying AI was used. When it says AI was used, the commit messages carry a `Generated-by:` token.
+
 ## Output
 
 For each finding, give `path:line`, a one-sentence problem statement, and the fix (a ` ```suggestion ` block when it's mechanical). Tag it with the norm or rule it violates and, when useful, the members who hold that view ("raised by rdblue, nastra, danielcweeks"), so the author knows it isn't one person's taste. When a pattern repeats, report it once.
 
 Order:
 1. **Blocking**: correctness (commit path, deletes, metrics and evaluators, planning), data loss, compatibility breaks, spec violations, security (fail-open auth or signing), or public surface that shouldn't exist.
-2. **Should fix**: wrong layer or config placement, risky logic with no test, unneeded abstractions, docs that don't match code.
-3. **Nits**: naming, messages, style, churn.
+2. **Should fix**: wrong layer or config placement, risky logic with no test, unneeded abstractions, docs that don't match code, a missing AI Disclosure when there is evidence for one.
+3. **Nits**: naming, messages, style, churn, PR title and description format.
+4. **Questions and follow-ups**: concerns about code outside the diff that the change depends on.
 
 Don't pad. If the change is clean, say so in one line.
 

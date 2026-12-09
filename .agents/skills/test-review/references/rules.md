@@ -181,8 +181,6 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 
 12.4 Don't change an existing test's semantics without saying why in the PR. Removing a test raises "are we losing test coverage?" (members: nastra)
 
-12.5 The PR description states the test plan (AGENTS.md; no member attribution).
-
 ## 13. Naming and structure
 
 13.1 New test classes and methods are package-private. New methods drop the `test` prefix (AGENTS.md). An existing class keeps its own pattern. (members: nastra, amogh-jahagirdar, danielcweeks, pvary, RussellSpitzer, szehon-ho, singhpk234, stevenzwu) "nit: Keep the test naming pattern per file pls." — pvary

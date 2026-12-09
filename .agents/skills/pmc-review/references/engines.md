@@ -51,7 +51,7 @@
 - **In Spark view code, validate SQL only in analyzer check rules, do runtime checks in Exec nodes, and do not shadow Spark's own checks.** — members: rdblue, szehon-ho, nastra-nontest — check: view check rules reject `ALTER VIEW ... AS` and view properties Spark owns (`format-version`, `location`, `provider`); temp-object checks match Spark V1 output; persisted view metadata is not silently rewritten.
   Why: "Check rules are intended to ensure that SQL is correct and valid, not to check the execution" — rdblue.
 
-- **Reject unknown, contradictory, or no-op engine options with `Preconditions.checkArgument` and never silently ignore them.** (older) — members: RussellSpitzer, aokolnychyi, szehon-ho — check: option parsing validates against `validOptions()` and names the valid values; checks run at the setter or in `doExecute` for table-state-dependent options.
+- **Reject unknown, contradictory, or no-op engine options with `Preconditions.checkArgument` and never silently ignore them.** (older) — members: RussellSpitzer, aokolnychyi, szehon-ho — check: option parsing validates against `validOptions()` and names the valid values; checks run at the setter or in `doExecute` for table-state-dependent options. Options that older versions accepted fall under the SKILL.md rule on new validations and are not rejected.
   Why: "I have a personal dislike of noop options" — RussellSpitzer.
 
 ### Specialist rules (1–2 members, correctness-critical or emphatic)

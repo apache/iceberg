@@ -28,7 +28,7 @@ Summarizes the change, looks for a simpler approach, then runs all the Iceberg r
 
 | Skill | Lens | Runs when |
 |---|---|---|
-| `pmc-review` | Consensus of the 10 most active Java PMC reviewers | always |
+| `pmc-review` | Consensus of the 10 most active Java PMC reviewers, plus the PR title, description, commit messages, and AI Disclosure | always |
 | `rdblue-review` | Rules only rdblue raises on Java production code (commit and retry correctness, expression semantics, area specifics); complements `pmc-review` without repeating it | the diff touches Java/Scala main sources |
 | `spec-review` | rdblue on spec documents: requirements, RFC 2119, compatibility, REST schema design | the diff touches `format/*.md`, `open-api/*.yaml`, or spec pages under `site/docs/` |
 | `ai-slop-review` | What to delete: AI artifacts, useless comments/Javadoc, unrelated hunks, unused or speculative code, defensive noise | always |
@@ -64,7 +64,7 @@ If your agent can run sub-agents or parallel tasks, run one per selected skill c
 
 > Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it exactly to review <target: branch diff / PR #n / paths>. Read the changed files in full as that skill instructs. Do not post anything to GitHub and do not modify any files. Return findings only, one per line, in this format:
 > `SEVERITY | path:line | rule or norm | problem (one sentence) | fix (one sentence or a suggestion block)`
-> where SEVERITY is BLOCKING, SHOULD-FIX, or NIT, mapped from that skill's own ordering. After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them. If there are no findings, return `NONE`.
+> where SEVERITY is BLOCKING, SHOULD-FIX, NIT, or QUESTION, mapped from that skill's own ordering (QUESTION for questions and follow-ups about code outside the diff). After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them. If there are no findings, return `NONE`.
 
 Wait for every skill run to finish before merging, and don't report partial results as final. If one fails, rerun it once. If it fails again, report that it didn't run.
 
@@ -77,7 +77,8 @@ Wait for every skill run to finish before merging, and don't report partial resu
    - **Spec-document wording and structure**: `spec-review` decides. Drop spec-text findings from other skills that conflict with it.
    - **Deletions and reverts** (useless comments, churn, unused code): when `ai-slop-review` and another skill raise the same item, keep one finding and credit both.
    - **Contested topics**: if any skill's "Don't flag" section covers a finding, drop it, even if another skill raised it.
-3. **Severity.** Use the highest severity any skill assigned. Promote a SHOULD-FIX to BLOCKING only if two or more skills independently mark it blocking-level (correctness, compatibility, data loss).
+   - **Opposite edits**: when two findings suggest opposite edits on the same region and the rules above don't decide it, keep one or ask the author: move it to "Questions for the author" with both options.
+3. **Severity.** Use the highest severity any skill assigned. Promote a SHOULD-FIX to BLOCKING only if two or more skills independently mark it blocking-level (correctness, compatibility, data loss). QUESTION findings go under "Questions for the author" and are never promoted.
 4. **Agreement as signal.** When several skills raise the same finding, say so. It shows the finding reflects project norms, not one reviewer's taste.
 
 ## Step 5: verify with skeptical-review

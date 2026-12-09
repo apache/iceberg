@@ -36,7 +36,7 @@ The question behind every rule here: is this correct in every case, including re
    - no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes
    - PR number → `gh pr view <n> --repo apache/iceberg` and `gh pr diff <n> --repo apache/iceberg`
    - path → those files
-2. Read the PR description or commit message, then read each changed file in full. Read callers when a signature or contract changes.
+2. Read the PR description or commit message, then read each changed file in full. Read callers when a signature or contract changes. Code outside the diff is in scope when the new logic's correctness depends on it (a caller relying on the old contract, a sibling path that needs the same change). Report it as a question or follow-up, not as a blocker.
 3. Load the reference file for every area the diff touches. Each holds the detailed, evidence-backed rules for that area:
 
 | Paths touched | Read |
@@ -78,5 +78,6 @@ Order:
 1. **Blocking**: correctness, data loss or corruption, compatibility breaks, code that writes metadata the spec does not allow, commit-path safety, or public surface that shouldn't exist.
 2. **Should fix**: unnecessary abstractions or options, a wrong layer, risky logic without any test.
 3. **Nits**: naming, messages, style, non-functional churn.
+4. **Questions and follow-ups**: concerns about code outside the diff that the change depends on.
 
 Acknowledge good work briefly when warranted. Don't pad.
