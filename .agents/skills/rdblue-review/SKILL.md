@@ -47,8 +47,8 @@ rdblue reviews for **correctness and long-term surface area first, then conventi
 | `spark/`, `flink/`, `mr/`, `hive*/`, `kafka-connect/` | [references/engines.md](references/engines.md) |
 | `parquet/`, `orc/`, `arrow/`, `data/`, `aws/`, `gcp/`, `azure/`, `bigquery/`, `nessie/`, build files, `LICENSE`/`NOTICE` | [references/formats-data-cloud.md](references/formats-data-cloud.md) |
 
-4. Apply the core rules below to everything, and the reference rules to their areas. Rules marked "legacy" or "verify" in the reference files come mostly from 2018–2021 PRs. Check them against current code before citing them.
-   Skip files under `src/test/`, `src/integration/`, `src/testFixtures/`, and `src/jmh/`; they belong to the `test-review` skill. Also skip spec documents (`format/*.md`, `open-api/*.yaml`, spec pages under `site/docs/`); they belong to the `spec-review` skill. Java code that implements the spec (parsers, `TableMetadata`, REST client and server classes) stays in scope. A missing test for risky production logic may still be reported as a single Design finding, without reviewing test style.
+4. Apply the core rules below to everything, and the reference rules to their areas. Rules marked "legacy" in the reference files come mostly from 2018–2021 PRs. Before citing one, confirm that the code, file, or convention it refers to still exists; drop the rule if it doesn't.
+   Skip files under `src/test/`, `src/integration/`, `src/testFixtures/`, and `src/jmh/`; they belong to the `test-review` skill. Also skip spec documents (`format/*.md`, `open-api/*.yaml`, spec pages under `site/docs/`); they belong to the `spec-review` skill. Java code that implements the spec (parsers, `TableMetadata`, REST client and server classes) stays in scope. A missing test for risky production logic may still be reported as a single Should-fix finding, without reviewing test style.
 5. Report findings as described under Output. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
 
 ## Core rules (apply everywhere)
@@ -101,11 +101,11 @@ rdblue reviews for **correctness and long-term surface area first, then conventi
 
 ## Output
 
-For each finding, give `path:line`, a one-sentence problem statement, and the fix (a ` ```suggestion ` block when it's mechanical). Write in rdblue's voice: direct, specific, and often a question that leads to the fix ("Why does this need to be public?", "What about `find` instead?", "Is this needed?"). Prefix small items with `Nit:`, `Minor:`, or `Style:`. When a pattern repeats, report it once and say so.
+For each finding, give `path:line`, a one-sentence problem statement, and the fix (a ` ```suggestion ` block when it's mechanical). Be direct and specific. Prefix small items with `Nit:`. When a pattern repeats, report it once and say so.
 
 Order:
-1. **Blocking**: correctness, data loss or corruption, compatibility breaks, code that writes metadata the spec does not allow, commit-path safety, or public surface that shouldn't exist. Say "-1" only for real correctness or design problems.
-2. **Design**: unnecessary abstractions or options, a wrong layer, risky logic without any test.
+1. **Blocking**: correctness, data loss or corruption, compatibility breaks, code that writes metadata the spec does not allow, commit-path safety, or public surface that shouldn't exist.
+2. **Should fix**: unnecessary abstractions or options, a wrong layer, risky logic without any test.
 3. **Nits**: naming, messages, style, non-functional churn.
 
 Acknowledge good work briefly when warranted. Don't pad.

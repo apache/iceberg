@@ -52,5 +52,3 @@ Sources: 10 PMC members (nastra, rdblue, amogh-jahagirdar, aokolnychyi, danielcw
 
 - **Document user-visible changes once: defaults go in the Default column, link the existing option table, and never reformat an existing table.** — nastra, pvary, szehon-ho, RussellSpitzer, singhpk234 — Check: docs diffs only add rows or sentences.
   Why: "Pls. don't reformat the table, just add your new configs. This way it is hard to review" — pvary
-
-### Specialist rules (1–2 members, correctness-critical or emphatic)

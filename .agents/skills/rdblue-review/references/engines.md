@@ -147,8 +147,3 @@ Counts are approximate totals of merged input themes. Much evidence is from low-
 
 - `PR 2210` (Spark import): identity partitions only, no inference. "Inferring too much seems like it would lead to bad data to me."
 - `PR 1393` (Flink catalog): never infer schema changes by diffing names. "Guessing which one was intended by the user is not okay because it would corrupt data."
-
-### Signature phrasing
-
-- "Nit:" / "Minor:"
-- "How about ...?" / "What about ...?"

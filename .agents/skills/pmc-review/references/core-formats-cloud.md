@@ -68,7 +68,7 @@ Scope: rules tagged core, formats, cloud, or build, plus rules whose subject is 
 - **Metrics and bounds must be provably correct or omitted: null means "not collected", never under-cover a range, and key by field ID** — members: rdblue, szehon, stevenzwu — Check `MetricsUtil`, `ParquetUtil.fileMetrics`; `containsKey`, not `value != null`; bloom filters hash with the file's Parquet type; `Float.isNaN` for NaN bounds.
   Why: "Dropping the box is safe where throwing is not, because metrics are optional." — szehon
 
-- **Declare dependency versions in `gradle/libs.versions.toml` (or `versions.props`), with no version ranges and no inline versions in `build.gradle`** — members: nastra, rdblue, pvary — `libs.*` references so Dependabot works; `compileOnly` for Hadoop; relocate only bundled packages, under `org.apache.iceberg.relocated`.
+- **Declare dependency versions in `gradle/libs.versions.toml`, with no version ranges and no inline versions in `build.gradle`** — members: nastra, rdblue, pvary — `libs.*` references so Dependabot works; `compileOnly` for Hadoop; relocate only bundled packages, under `org.apache.iceberg.relocated`.
   Why: "this should be referencing the version defined in `libs.versions.toml`" — nastra
 
 - **Keep LICENSE and NOTICE equal to what the runtime jar actually bundles** — members: rdblue, danielcweeks, nastra, RussellSpitzer, amogh — Trace entries in the shaded jar (`zipgrep`, relocations, runtime-deps); exclude provided and test-only deps; no versions in license text; the same fix in every runtime bundle (Spark, Flink, Kafka Connect); update LICENSE and NOTICE in the change that adds the dependency.

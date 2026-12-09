@@ -121,7 +121,7 @@ rdblue's governing principles:
 
 ## Output
 
-For each finding, give the `file:line` (or the section heading), a one-sentence problem statement, and the fix. Prefer a ` ```suggestion ` block with the exact replacement wording, as rdblue does. Use his framing where it fits: "I don't think this is necessary.", "This restates the definition.", "The requirement is X, not Y.", "How about …?". Prefix small items with `Nit:`, `Minor:`, or `Style:`.
+For each finding, give the `file:line` (or the section heading), a one-sentence problem statement, and the fix. Prefer a ` ```suggestion ` block with the exact replacement wording. Prefix small items with `Nit:`.
 
 Order:
 1. **Blocking**: breaks compatibility or invalidates existing tables, ambiguous or conflicting requirements, two options, undefined behavior for real inputs, or normative changes without a dev-list discussion.

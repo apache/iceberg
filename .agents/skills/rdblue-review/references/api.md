@@ -88,11 +88,3 @@ Counts are approximate sums. PR numbers below ~6000 (inferred 2019-2021) may be 
 - **View API: one builder; a replaced version carries nothing over; no purge flag** (~40). Check: `buildView(...)` with `withQuery`; default catalog and namespace on the version; dialect only in the SQL representation.
   Why: "I don't think that we want an API that carries over _anything_ from the last version."
   Example: `PR 4925 ViewCatalog.java` — "I don't think there should be a purge option."
-
-
-### Signature phrasing
-- "Nit:" / "Minor:" / "Style:"
-- "Can you ..." / "Could you ..."
-- "Why ...?" / "I'd prefer ..."
-- "I don't think that ..."
-- "What about ...?" / "How about ...?"

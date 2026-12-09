@@ -38,7 +38,7 @@ Other Iceberg review skills (`pmc-review`, `rdblue-review`, `iceberg-review`) le
 1. Get the diff (no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes; PR number → `gh pr diff <n> --repo apache/iceberg`; path → those files).
 2. Keep only test files: paths under `src/test/`, `src/integration/`, `src/testFixtures/`, or `src/jmh/`, or named `Test*.java` or `*TestBase.java`. If none changed, say so and stop.
 3. Read each changed test file in full, not just the hunk, so you know the class's base classes, parameterization, and existing conventions. Also read the production change the tests are meant to cover.
-4. **For a bug fix, check that the new test fails without the fix** (rule 1.2). When you can, stash the production change, run the single test (`./gradlew :<module>:test --tests "<Class>.<method>"`), and restore. Report the result either way.
+4. **For a bug fix, check that the new test fails without the fix** (rule 1.2). When you can, create a separate worktree (`git worktree add`) at the merge base, copy the changed test files into it, run the single test there (`./gradlew :<module>:test --tests "<Class>.<method>"`), and remove the worktree. Never stash or revert files in the main working tree: other review skills may be reading it in parallel. Report the result either way.
 5. Apply the checklist in [references/rules.md](references/rules.md), sections 1–13. Skip anything checkstyle already enforces (listed at the top of the rules); CI reports it anyway.
 6. Report findings (see Output). Don't post to GitHub unless explicitly told to; a human must review AI-generated review comments before they're posted.
 
@@ -57,7 +57,7 @@ Other Iceberg review skills (`pmc-review`, `rdblue-review`, `iceberg-review`) le
 For each finding, give `path:line`, the rule number (for example `rules 2.1`), a one-sentence problem statement, and the fix, as a ` ```suggestion ` block when it's mechanical. Report a repeated pattern once with "same in N other places". Prefix minor items with `nit:`.
 
 Group findings as:
-- **Must fix**: the test doesn't prove the change (fails without the fix, vacuous or missing assertions), a flakiness risk, coverage removed silently, a test in the wrong module or suite, or a test-only hook added to production code.
+- **Blocking**: the test doesn't prove the change (fails without the fix, vacuous or missing assertions), a flakiness risk, coverage removed silently, a test in the wrong module or suite, or a test-only hook added to production code.
 - **Should fix**: weak AssertJ usage, missing edge cases, parameterization or matrix size, fixtures or expected values built with the code under test, setup noise.
 - **Nit**: naming, comments, structure, small style issues.
 
