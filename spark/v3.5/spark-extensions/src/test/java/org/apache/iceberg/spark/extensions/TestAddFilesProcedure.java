@@ -39,9 +39,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -63,13 +60,14 @@ import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestAddFilesProcedure extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -93,7 +91,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   private final String sourceTableName = "source_table";
@@ -110,7 +108,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void addDataUnpartitioned() {
     createUnpartitionedFileTable("parquet");
 
@@ -129,7 +127,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void deleteAndAddBackUnpartitioned() {
     createUnpartitionedFileTable("parquet");
 
@@ -177,7 +175,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addAvroFile() throws Exception {
     // Spark Session Catalog cannot load metadata tables
     // with "The namespace in session catalog must have exactly one name part"
@@ -254,7 +252,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataUnpartitionedHive() {
     createUnpartitionedHiveTable();
 
@@ -271,7 +269,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataUnpartitionedExtraCol() {
     createUnpartitionedFileTable("parquet");
 
@@ -290,7 +288,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataUnpartitionedMissingCol() {
     createUnpartitionedFileTable("parquet");
 
@@ -309,7 +307,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataPartitionedMissingCol() {
     createPartitionedFileTable("parquet");
 
@@ -328,7 +326,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataPartitioned() {
     createPartitionedFileTable("parquet");
 
@@ -393,7 +391,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataPartitionedHive() {
     createPartitionedHiveTable();
 
@@ -411,7 +409,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addPartitionToPartitioned() {
     createPartitionedFileTable("parquet");
 
@@ -431,7 +429,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void deleteAndAddBackPartitioned() {
     createPartitionedFileTable("parquet");
 
@@ -458,7 +456,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addPartitionToPartitionedSnapshotIdInheritanceEnabledInTwoRuns()
       throws NoSuchTableException, ParseException {
     createPartitionedFileTable("parquet");
@@ -487,7 +485,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     verifyUUIDInPath();
   }
 
-  @TestTemplate
+  @Test
   public void addPartitionsFromHiveSnapshotInheritanceEnabled()
       throws NoSuchTableException, ParseException {
     createPartitionedHiveTable();
@@ -510,7 +508,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     verifyUUIDInPath();
   }
 
-  @TestTemplate
+  @Test
   public void addDataPartitionedByDateToPartitioned() {
     createDatePartitionedFileTable("parquet");
 
@@ -529,7 +527,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, date FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addDataPartitionedVerifyPartitionTypeInferredCorrectly() {
     createTableWithTwoPartitions("parquet");
 
@@ -548,7 +546,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql(sqlFormat, tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addFilteredPartitionsToPartitioned() {
     createCompositePartitionedTable("parquet");
 
@@ -568,7 +566,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addFilteredPartitionsToPartitioned2() {
     createCompositePartitionedTable("parquet");
 
@@ -590,7 +588,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addFilteredPartitionsToPartitionedWithNullValueFilteringOnId() {
     createCompositePartitionedTableWithNullValueInPartitionColumn("parquet");
 
@@ -610,7 +608,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addFilteredPartitionsToPartitionedWithNullValueFilteringOnDept() {
     createCompositePartitionedTableWithNullValueInPartitionColumn("parquet");
 
@@ -632,7 +630,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addAllPartitionsToPartitionedWithNullValue() {
     createCompositePartitionedTableWithNullValueInPartitionColumn("parquet");
 
@@ -653,7 +651,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addAllPartitionsToNonStringPartitionedWithNullValue() {
     createPartitionedTableWithNullValueInPartitionColumnOnId("parquet");
 
@@ -674,7 +672,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addPartitionsWithNullValueShouldAddFilesToNullPartition() {
     // This test is to ensure that "null" string partition is not incorrectly created.
 
@@ -708,7 +706,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         actualRows);
   }
 
-  @TestTemplate
+  @Test
   public void addFileTableOldSpecDataAfterPartitionSpecEvolved()
       throws NoSuchTableException, ParseException {
     createPartitionedFileTable("parquet");
@@ -731,9 +729,8 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                       catalogName, tableName, fileTableDir.getAbsolutePath()))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining(
-              String.format(
-                  "Cannot find a partition spec in Iceberg table %s that matches the partition columns ([id]) in input table",
-                  tableName));
+              "Cannot find a partition spec in Iceberg table %s that matches the partition columns ([id]) in input table",
+              tableName);
       return;
     }
 
@@ -762,7 +759,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
     verifyUUIDInPath();
   }
 
-  @TestTemplate
+  @Test
   public void addFileTableNoCompatibleSpec() {
     createPartitionedFileTable("parquet");
     createIcebergTable(
@@ -780,12 +777,11 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                     catalogName, tableName, fileTableDir.getAbsolutePath()))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining(
-            String.format(
-                "Cannot find a partition spec in Iceberg table %s that matches the partition columns (%s) in input table",
-                fullTableName, "[id]"));
+            "Cannot find a partition spec in Iceberg table %s that matches the partition columns (%s) in input table",
+            fullTableName, "[id]");
   }
 
-  @TestTemplate
+  @Test
   public void addWeirdCaseHiveTable() {
     createWeirdCaseTable();
 
@@ -831,7 +827,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, `naMe`, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void addPartitionToPartitionedHive() {
     createPartitionedHiveTable();
 
@@ -851,7 +847,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void invalidDataImport() {
     createPartitionedFileTable("parquet");
 
@@ -876,7 +872,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         .hasMessageContaining("that matches the partition columns");
   }
 
-  @TestTemplate
+  @Test
   public void invalidDataImportPartitioned() {
     createUnpartitionedFileTable("parquet");
 
@@ -902,7 +898,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         .hasMessageContaining("that matches the partition columns");
   }
 
-  @TestTemplate
+  @Test
   public void partitionColumnCountMismatchInFilter() {
     createPartitionedHiveTable();
 
@@ -920,7 +916,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                 + " is greater than the number of partitioned columns in table (1)");
   }
 
-  @TestTemplate
+  @Test
   public void invalidPartitionColumnsInFilter() {
     createPartitionedHiveTable();
 
@@ -940,7 +936,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Valid partition columns: [%s]", icebergTablePartitionNames);
   }
 
-  @TestTemplate
+  @Test
   public void addTwice() {
     createPartitionedHiveTable();
 
@@ -975,7 +971,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s WHERE id = 2 ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void duplicateDataPartitioned() {
     createPartitionedHiveTable();
 
@@ -1003,7 +999,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                 + " exist within the target table");
   }
 
-  @TestTemplate
+  @Test
   public void duplicateDataPartitionedAllowed() {
     createPartitionedHiveTable();
 
@@ -1040,7 +1036,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s", tableName, tableName));
   }
 
-  @TestTemplate
+  @Test
   public void duplicateDataUnpartitioned() {
     createUnpartitionedHiveTable();
 
@@ -1059,7 +1055,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
                 + " exist within the target table");
   }
 
-  @TestTemplate
+  @Test
   public void duplicateDataUnpartitionedAllowed() {
     createUnpartitionedHiveTable();
 
@@ -1086,7 +1082,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyImportDoesNotThrow() {
     createIcebergTable("id Integer, name String, dept String, subdept String");
 
@@ -1115,7 +1111,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedImportFromEmptyPartitionDoesNotThrow() {
     createPartitionedHiveTable();
 
@@ -1143,7 +1139,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testAddFilesWithParallelism() {
     createUnpartitionedHiveTable();
 
@@ -1165,7 +1161,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testAddFilesPartitionedWithParallelism() {
     createPartitionedHiveTable();
 
@@ -1185,7 +1181,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         sql("SELECT id, name, dept, subdept FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testAddFilesWithInvalidParallelism() {
     createUnpartitionedHiveTable();
 
@@ -1201,7 +1197,7 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
         .hasMessage("Parallelism should be larger than 0");
   }
 
-  @TestTemplate
+  @Test
   public void testAddFilesToTableWithManySpecs() {
     createPartitionedHiveTable();
     createIcebergTable("id Integer, name String, dept String, subdept String"); // Spec 0
@@ -1445,12 +1441,8 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
       List<Object[]> result, long expectedAddedFilesCount, long expectedChangedPartitionCount) {
     Object[] output = Iterables.getOnlyElement(result);
     assertThat(output[0]).isEqualTo(expectedAddedFilesCount);
-    if (formatVersion == 1) {
-      assertThat(output[1]).isEqualTo(expectedChangedPartitionCount);
-    } else {
-      // the number of changed partitions may not be populated in v2 tables
-      assertThat(output[1]).isIn(expectedChangedPartitionCount, null);
-    }
+    // the number of changed partitions may not be populated when manifests are appended
+    assertThat(output[1]).isIn(expectedChangedPartitionCount, null);
   }
 
   private void manifestSpecMatchesTableSpec() throws NoSuchTableException, ParseException {
