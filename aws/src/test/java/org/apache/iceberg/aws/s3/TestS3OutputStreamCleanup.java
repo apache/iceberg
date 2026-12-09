@@ -31,12 +31,22 @@ import java.io.File;
 import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.metrics.MetricsContext;
+import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -51,6 +61,78 @@ import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 
 class TestS3OutputStreamCleanup {
   @TempDir private Path tmpDir;
+
+  /**
+   * Verify that a Parquet row-group write failure releases the S3 staging file without publishing
+   * the partial object. The close should fail and leave the staging directory empty.
+   */
+  @Test
+  void parquetWriteFailureCleansUpS3Staging() throws IOException {
+    S3Client s3 = mock(S3Client.class);
+    Schema schema = new Schema(Types.NestedField.required(1, "payload", Types.StringType.get()));
+    GenericRecord row = GenericRecord.create(schema);
+    row.setField("payload", "x".repeat(64 * 1024));
+    int partialWriteLength = 16;
+    String location = "s3://test-bucket/path/to/file.parquet";
+    S3FileIOProperties properties =
+        new S3FileIOProperties(
+            ImmutableMap.of(S3FileIOProperties.STAGING_DIRECTORY, tmpDir.toString()));
+    S3OutputStream stream =
+        new S3OutputStream(s3, new S3URI(location), properties, MetricsContext.nullMetrics()) {
+          @Override
+          OutputStream createStagingOutputStream(File stagingFile) throws IOException {
+            return new FilterOutputStream(Files.newOutputStream(stagingFile.toPath())) {
+              private boolean failed;
+
+              @Override
+              public void write(byte[] bytes, int offset, int length) throws IOException {
+                if (length >= partialWriteLength && !failed) {
+                  failed = true;
+                  out.write(bytes, offset, partialWriteLength);
+                  throw new IOException("No space left on device");
+                }
+
+                out.write(bytes, offset, length);
+              }
+            };
+          }
+        };
+    OutputFile file = mock(OutputFile.class);
+    when(file.location()).thenReturn(location);
+    when(file.createOrOverwrite()).thenReturn(stream);
+
+    FileAppender<Record> writer =
+        Parquet.write(file)
+            .schema(schema)
+            .createWriterFunc(GenericParquetWriter::create)
+            .overwrite()
+            .set(TableProperties.PARQUET_COMPRESSION, "uncompressed")
+            .set(TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES, "1024")
+            .set(TableProperties.PARQUET_ROW_GROUP_CHECK_MIN_RECORD_COUNT, "1")
+            .build();
+
+    assertThatThrownBy(() -> writer.add(row))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessage("Failed to flush row group")
+        .hasRootCauseMessage("No space left on device");
+
+    assertThat(tmpDir.toFile().listFiles())
+        .singleElement()
+        .satisfies(
+            stagingFile ->
+                assertThat(stagingFile.length()).isGreaterThanOrEqualTo(partialWriteLength));
+
+    assertThatThrownBy(writer::close)
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessage("Failed to flush row group");
+
+    try (Stream<Path> files = Files.list(tmpDir)) {
+      assertThat(files.count()).as("remaining S3 staging files").isZero();
+    }
+
+    verify(s3, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    verify(s3, never()).completeMultipartUpload(any(CompleteMultipartUploadRequest.class));
+  }
 
   /**
    * Purpose: Verify that S3OutputStream skips PutObject upload and deletes its local staging file
