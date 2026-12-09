@@ -41,6 +41,8 @@ import org.apache.parquet.crypto.InternalFileEncryptor;
 import org.apache.parquet.hadoop.ColumnChunkPageWriteStore;
 import org.apache.parquet.hadoop.ParquetFileWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
+import org.apache.parquet.io.DelegatingPositionOutputStream;
+import org.apache.parquet.io.PositionOutputStream;
 import org.apache.parquet.schema.MessageType;
 
 class ParquetWriter<T> implements FileAppender<T>, Closeable {
@@ -70,6 +72,8 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
   private long rowGroupUncompressedSize = 0;
   private boolean closed;
   private ParquetFileWriter writer;
+  private PositionOutputStream outputStream;
+  private boolean outputStreamClosed;
   private int rowGroupOrdinal;
 
   private static final String COLUMN_INDEX_TRUNCATE_LENGTH = "parquet.columnindex.truncate.length";
@@ -117,7 +121,7 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
       try {
         this.writer =
             new ParquetFileWriter(
-                ParquetIO.file(output, conf),
+                trackingOutputFile(ParquetIO.file(output, conf)),
                 parquetSchema,
                 writeMode,
                 targetRowGroupSize,
@@ -136,6 +140,60 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
         throw new UncheckedIOException("Failed to start Parquet file writer", e);
       }
     }
+  }
+
+  private org.apache.parquet.io.OutputFile trackingOutputFile(
+      org.apache.parquet.io.OutputFile delegate) {
+    return new org.apache.parquet.io.OutputFile() {
+      @Override
+      public PositionOutputStream create(long blockSizeHint) throws IOException {
+        return trackOutputStream(delegate.create(blockSizeHint));
+      }
+
+      @Override
+      public PositionOutputStream createOrOverwrite(long blockSizeHint) throws IOException {
+        return trackOutputStream(delegate.createOrOverwrite(blockSizeHint));
+      }
+
+      @Override
+      public boolean supportsBlockSize() {
+        return delegate.supportsBlockSize();
+      }
+
+      @Override
+      public long defaultBlockSize() {
+        return delegate.defaultBlockSize();
+      }
+
+      @Override
+      public String getPath() {
+        return delegate.getPath();
+      }
+    };
+  }
+
+  private PositionOutputStream trackOutputStream(PositionOutputStream delegate) {
+    PositionOutputStream tracked =
+        new DelegatingPositionOutputStream(delegate) {
+          @Override
+          public long getPos() throws IOException {
+            return delegate.getPos();
+          }
+
+          @Override
+          public void close() throws IOException {
+            if (!outputStreamClosed) {
+              try {
+                super.close();
+              } finally {
+                outputStreamClosed = true;
+              }
+            }
+          }
+        };
+    this.outputStream = tracked;
+    this.outputStreamClosed = false;
+    return tracked;
   }
 
   @Override
@@ -294,12 +352,64 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
   public void close() throws IOException {
     if (!closed) {
       this.closed = true;
-      flushRowGroup(true);
-      writeStore.close();
-      if (writer != null) {
-        writer.end(metadata);
+      Throwable failure = runCloseAction(null, () -> flushRowGroup(true));
+      failure = runCloseAction(failure, writeStore::close);
+      failure = closeFileWriter(failure);
+      if (outputStream != null && !outputStreamClosed) {
+        failure = runCloseAction(failure, outputStream::close);
       }
-      codecFactory.release();
+      failure = runCloseAction(failure, codecFactory::release);
+      rethrowCloseFailure(failure);
+    }
+  }
+
+  private Throwable closeFileWriter(Throwable existingFailure) {
+    if (writer == null) {
+      return existingFailure;
+    }
+
+    Throwable failure = existingFailure;
+    if (failure == null) {
+      failure = runCloseAction(null, () -> writer.end(metadata));
+    }
+    if (failure != null) {
+      failure = runCloseAction(failure, writer::close);
+    }
+    return failure;
+  }
+
+  @FunctionalInterface
+  private interface CloseAction {
+    void run() throws IOException;
+  }
+
+  private static Throwable runCloseAction(Throwable existingFailure, CloseAction action) {
+    try {
+      action.run();
+      return existingFailure;
+    } catch (Throwable t) {
+      if (existingFailure == null) {
+        return t;
+      }
+      if (existingFailure != t) {
+        existingFailure.addSuppressed(t);
+      }
+      return existingFailure;
+    }
+  }
+
+  private static void rethrowCloseFailure(Throwable failure) throws IOException {
+    if (failure == null) {
+      return;
+    }
+    if (failure instanceof IOException ioException) {
+      throw ioException;
+    } else if (failure instanceof RuntimeException runtimeException) {
+      throw runtimeException;
+    } else if (failure instanceof Error error) {
+      throw error;
+    } else {
+      throw new IOException("Failed to close Parquet writer", failure);
     }
   }
 }
