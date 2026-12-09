@@ -176,6 +176,10 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
     Tracking tracking = mode == Mode.CHANGES ? manifest.tracking() : null;
     if (tracking != null) {
+      Preconditions.checkArgument(
+          tracking.status() != EntryStatus.MODIFIED || tracking.modifiedSnapshotId() != null,
+          "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
+          manifest.path());
       boolean removedInSnapshot = changeSnapshotId.equals(tracking.snapshotId());
       this.isManifestDeleted = removedInSnapshot && tracking.status() == EntryStatus.DELETED;
       this.isManifestReplaced = removedInSnapshot && tracking.status() == EntryStatus.REPLACED;

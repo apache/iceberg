@@ -616,7 +616,7 @@ class TestV4ManifestReader {
             false, // tight stats
             null, // sort order id
             null, // dv
-            MANIFEST_INFO,
+            new ManifestInfoStruct(0, 0, 0, 0, 0, 0L, 0L, 0L, 0L, 0L, 5L, null, FORMAT_VERSION_V4),
             null, // key metadata
             null, // split offsets
             null); // column files
@@ -1147,6 +1147,23 @@ class TestV4ManifestReader {
     assertThat(read(builder))
         .as("a reference removed in an earlier snapshot records no changes in this snapshot")
         .isEmpty();
+  }
+
+  @Test
+  public void changesRejectsModifiedReferenceWithoutModificationSnapshot() {
+    ManifestFile manifest = v4Manifest(FileFormat.PARQUET.addExtension("s3://bucket/leaf"));
+    when(manifest.tracking())
+        .thenReturn(
+            new TrackingStruct(EntryStatus.MODIFIED, 10L, 1L, 1L, null, 1_000L, null, null, null));
+
+    assertThatThrownBy(
+            () ->
+                V4ManifestReader.changes(manifest, 11L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
+                    .build())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
+            manifest.path());
   }
 
   @ParameterizedTest
