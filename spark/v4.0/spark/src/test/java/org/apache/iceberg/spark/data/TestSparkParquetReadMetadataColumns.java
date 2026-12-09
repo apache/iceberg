@@ -30,9 +30,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.DeleteFilter;
 import org.apache.iceberg.expressions.Expression;
@@ -59,11 +56,14 @@ import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "vectorized = {0}")
+@MethodSource("parameters")
 public class TestSparkParquetReadMetadataColumns {
   private static final Schema DATA_SCHEMA =
       new Schema(
@@ -111,7 +111,6 @@ public class TestSparkParquetReadMetadataColumns {
     }
   }
 
-  @Parameters(name = "vectorized = {0}")
   public static Object[][] parameters() {
     return new Object[][] {new Object[] {false}, new Object[] {true}};
   }
@@ -157,12 +156,12 @@ public class TestSparkParquetReadMetadataColumns {
             .getKeyValueMetaData());
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbers() throws IOException {
     readAndValidate(null, null, null, EXPECTED_ROWS);
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithDelete() throws IOException {
     assumeThat(vectorized).isTrue();
 
@@ -189,7 +188,7 @@ public class TestSparkParquetReadMetadataColumns {
     validate(expectedRowsAfterDelete, builder, deleteFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithFilter() throws IOException {
     // current iceberg supports row group filter.
     for (int i = 1; i < 5; i += 1) {
@@ -203,7 +202,7 @@ public class TestSparkParquetReadMetadataColumns {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithSplits() throws IOException {
     ParquetFileReader fileReader =
         new ParquetFileReader(

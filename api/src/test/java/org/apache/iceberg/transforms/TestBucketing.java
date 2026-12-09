@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import org.apache.avro.util.Utf8;
@@ -38,9 +39,39 @@ import org.apache.iceberg.util.BucketUtil;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestBucketing {
   private static final HashFunction MURMUR3 = Hashing.murmur3_32_fixed();
+
+  // All bit patterns in the range 0x7f800001 to 0x7fffffff
+  // and 0xff800001 to 0xffffffff are considered NaNs.
+  private static final List<Float> FLOAT_NANS =
+      List.of(
+          Float.NaN,
+          Float.intBitsToFloat(0x7f800001),
+          Float.intBitsToFloat(0x7f9abcde),
+          Float.intBitsToFloat(0x7fedcba9),
+          Float.intBitsToFloat(0x7fffffff),
+          Float.intBitsToFloat(0xff800001),
+          Float.intBitsToFloat(0xff9abcde),
+          Float.intBitsToFloat(0xffedcba9),
+          Float.intBitsToFloat(0xffffffff));
+
+  // All bit patterns in the range 0x7ff0000000000001L to 0x7fffffffffffffffL
+  // and 0xfff0000000000001L to 0xffffffffffffffffL are considered NaNs.
+  private static final List<Double> DOUBLE_NANS =
+      List.of(
+          Double.NaN,
+          Double.longBitsToDouble(0x7ff0000000000001L),
+          Double.longBitsToDouble(0x7ff123456789abcdL),
+          Double.longBitsToDouble(0x7ffdcba987654321L),
+          Double.longBitsToDouble(0x7fffffffffffffffL),
+          Double.longBitsToDouble(0xfff0000000000001L),
+          Double.longBitsToDouble(0xfff123456789abcdL),
+          Double.longBitsToDouble(0xfffdcba987654321L),
+          Double.longBitsToDouble(0xffffffffffffffffL));
   private static Constructor<UUID> uuidBytesConstructor;
 
   @BeforeAll
@@ -253,56 +284,26 @@ public class TestBucketing {
         .isEqualTo(BucketUtil.hash(-0.0));
   }
 
-  @Test
-  public void testFloatNaN() {
+  @ParameterizedTest
+  @FieldSource("FLOAT_NANS")
+  public void floatNaN(float value) {
     double canonicalNaN = Double.longBitsToDouble(0x7ff8000000000000L);
 
-    // All bit patterns in the range 0x7f800001 to 0x7fffffff
-    // and 0xff800001 to 0xffffffff are considered NaNs.
-    float[] testNaNs = {
-      Float.NaN,
-      Float.intBitsToFloat(0x7f800001),
-      Float.intBitsToFloat(0x7f9abcde),
-      Float.intBitsToFloat(0x7fedcba9),
-      Float.intBitsToFloat(0x7fffffff),
-      Float.intBitsToFloat(0xff800001),
-      Float.intBitsToFloat(0xff9abcde),
-      Float.intBitsToFloat(0xffedcba9),
-      Float.intBitsToFloat(0xffffffff),
-    };
-
-    for (float value : testNaNs) {
-      assertThat(Float.isNaN(value)).as("Bit pattern is expected to be NaN.").isTrue();
-      assertThat(BucketUtil.hash(canonicalNaN))
-          .as("All NaN representations should result in the same hash")
-          .isEqualTo(BucketUtil.hash(value));
-    }
+    assertThat(Float.isNaN(value)).as("Bit pattern is expected to be NaN.").isTrue();
+    assertThat(BucketUtil.hash(canonicalNaN))
+        .as("All NaN representations should result in the same hash")
+        .isEqualTo(BucketUtil.hash(value));
   }
 
-  @Test
-  public void testDoubleNaN() {
+  @ParameterizedTest
+  @FieldSource("DOUBLE_NANS")
+  public void doubleNaN(double value) {
     double canonicalNaN = Double.longBitsToDouble(0x7ff8000000000000L);
 
-    // All bit patterns in the range 0x7ff0000000000001L to 0x7fffffffffffffffL
-    // and 0xfff0000000000001L to 0xffffffffffffffffL are considered NaNs.
-    double[] testNaNs = {
-      Double.NaN,
-      Double.longBitsToDouble(0x7ff0000000000001L),
-      Double.longBitsToDouble(0x7ff123456789abcdL),
-      Double.longBitsToDouble(0x7ffdcba987654321L),
-      Double.longBitsToDouble(0x7fffffffffffffffL),
-      Double.longBitsToDouble(0xfff0000000000001L),
-      Double.longBitsToDouble(0xfff123456789abcdL),
-      Double.longBitsToDouble(0xfffdcba987654321L),
-      Double.longBitsToDouble(0xffffffffffffffffL),
-    };
-
-    for (double value : testNaNs) {
-      assertThat(Double.isNaN(value)).as("Bit pattern is expected to be NaN.").isTrue();
-      assertThat(BucketUtil.hash(canonicalNaN))
-          .as("All NaN representations should result in the same hash")
-          .isEqualTo(BucketUtil.hash(value));
-    }
+    assertThat(Double.isNaN(value)).as("Bit pattern is expected to be NaN.").isTrue();
+    assertThat(BucketUtil.hash(canonicalNaN))
+        .as("All NaN representations should result in the same hash")
+        .isEqualTo(BucketUtil.hash(value));
   }
 
   @Test

@@ -26,10 +26,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.UUID;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestExpressionParser {
 
@@ -54,10 +57,8 @@ public class TestExpressionParser {
           required(117, "time", Types.TimeType.get()));
   private static final Schema SCHEMA = new Schema(SUPPORTED_PRIMITIVES.fields());
 
-  @Test
-  public void testSimpleExpressions() {
-    Expression[] expressions =
-        new Expression[] {
+  private static final List<Expression> SIMPLE_EXPRESSIONS =
+      List.of(
           Expressions.alwaysFalse(),
           Expressions.alwaysTrue(),
           Expressions.equal("id", 100),
@@ -94,23 +95,23 @@ public class TestExpressionParser {
           Expressions.or(
               Expressions.greaterThan(Expressions.day("ts"), "2022-08-14"),
               Expressions.equal("date", "2022-08-14")),
-          Expressions.not(Expressions.in("l", 1, 2, 3, 4))
-        };
+          Expressions.not(Expressions.in("l", 1, 2, 3, 4)));
 
-    for (Expression expr : expressions) {
-      Expression bound = Binder.bind(SUPPORTED_PRIMITIVES, expr);
-      String boundJson = ExpressionParser.toJson(bound, true);
-      String unboundJson = ExpressionParser.toJson(expr, true);
+  @ParameterizedTest
+  @FieldSource("SIMPLE_EXPRESSIONS")
+  public void simpleExpressions(Expression expr) {
+    Expression bound = Binder.bind(SUPPORTED_PRIMITIVES, expr);
+    String boundJson = ExpressionParser.toJson(bound, true);
+    String unboundJson = ExpressionParser.toJson(expr, true);
 
-      assertThat(boundJson)
-          .as("Bound and unbound should produce identical json")
-          .isEqualTo(unboundJson);
+    assertThat(boundJson)
+        .as("Bound and unbound should produce identical json")
+        .isEqualTo(unboundJson);
 
-      Expression parsed = ExpressionParser.fromJson(boundJson, SCHEMA);
-      assertThat(ExpressionUtil.equivalent(expr, parsed, SUPPORTED_PRIMITIVES, true))
-          .as("Round-trip value should be equivalent")
-          .isTrue();
-    }
+    Expression parsed = ExpressionParser.fromJson(boundJson, SCHEMA);
+    assertThat(ExpressionUtil.equivalent(expr, parsed, SUPPORTED_PRIMITIVES, true))
+        .as("Round-trip value should be equivalent")
+        .isTrue();
   }
 
   @Test

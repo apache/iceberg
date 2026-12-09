@@ -18,7 +18,7 @@
  */
 package org.apache.iceberg;
 
-import static org.apache.iceberg.TestHelpers.ALL_VERSIONS;
+import static org.apache.iceberg.TestHelpers.V3_AND_BELOW;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -54,10 +54,13 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ScanTaskUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestBase {
   // Schema passed to create tables
   public static final Schema SCHEMA =
@@ -230,12 +233,12 @@ public class TestBase {
   protected File metadataDir = null;
   public TestTables.TestTable table = null;
 
-  @Parameters(name = "formatVersion = {0}")
-  protected static List<Integer> formatVersions() {
-    return ALL_VERSIONS;
+  protected static List<?> parameters() {
+    return V3_AND_BELOW;
   }
 
-  @Parameter protected int formatVersion;
+  @Parameter(0)
+  protected int formatVersion;
 
   @SuppressWarnings("checkstyle:MemberName")
   protected TableAssertions V1Assert;
@@ -451,9 +454,6 @@ public class TestBase {
         break;
       case 3:
         manifestEntrySchema = V3Metadata.entrySchema(table.spec().partitionType());
-        break;
-      case 4:
-        manifestEntrySchema = V4Metadata.entrySchema(table.spec().partitionType());
         break;
       default:
         throw new IllegalArgumentException(

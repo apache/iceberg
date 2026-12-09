@@ -20,15 +20,15 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestTransformSerialization extends PartitionSpecTestBase {
-  @Test
-  public void testTransforms() throws Exception {
-    for (PartitionSpec spec : SPECS) {
-      assertThat(TestHelpers.roundTripSerialize(spec))
-          .as("Deserialization should produce equal partition spec")
-          .isEqualTo(spec);
-    }
+  @ParameterizedTest
+  @FieldSource("SPECS")
+  public void transforms(PartitionSpec spec) throws Exception {
+    assertThat(TestHelpers.roundTripSerialize(spec))
+        .as("Deserialization should produce equal partition spec")
+        .isEqualTo(spec);
   }
 }

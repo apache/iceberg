@@ -24,15 +24,18 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
-import java.util.Set;
+import java.util.List;
 import java.util.function.BiFunction;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.types.Types;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 /**
  * This test class ensures that metrics evaluators could handle NaN as upper/lower bounds correctly.
@@ -84,87 +87,81 @@ public class TestMetricsEvaluatorsNaNHandling {
               .put(5, toByteBuffer(Types.FloatType.get(), 22F))
               .buildOrThrow());
 
-  private static final Set<BiFunction<String, Number, Expression>> LESS_THAN_EXPRESSIONS =
-      ImmutableSet.of(Expressions::lessThan, Expressions::lessThanOrEqual);
+  private static final List<Named<BiFunction<String, Number, Expression>>> LESS_THAN_EXPRESSIONS =
+      ImmutableList.of(
+          Named.of("lessThan", Expressions::lessThan),
+          Named.of("lessThanOrEqual", Expressions::lessThanOrEqual));
 
-  private static final Set<BiFunction<String, Number, Expression>> GREATER_THAN_EXPRESSIONS =
-      ImmutableSet.of(Expressions::greaterThan, Expressions::greaterThanOrEqual);
+  private static final List<Named<BiFunction<String, Number, Expression>>>
+      GREATER_THAN_EXPRESSIONS =
+          ImmutableList.of(
+              Named.of("greaterThan", Expressions::greaterThan),
+              Named.of("greaterThanOrEqual", Expressions::greaterThanOrEqual));
 
-  @Test
-  public void testInclusiveMetricsEvaluatorLessThanAndLessThanOrEqual() {
-    for (BiFunction<String, Number, Expression> func : LESS_THAN_EXPRESSIONS) {
-      boolean shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+  @ParameterizedTest
+  @FieldSource("LESS_THAN_EXPRESSIONS")
+  public void inclusiveMetricsEvaluatorLessThanAndLessThanOrEqual(
+      BiFunction<String, Number, Expression> func) {
+    boolean shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: 1 is smaller than lower bound").isFalse();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: 1 is smaller than lower bound").isFalse();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
-      assertThat(shouldRead).as("Should match: 10 is larger than lower bound").isTrue();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
+    assertThat(shouldRead).as("Should match: 10 is larger than lower bound").isTrue();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
-      assertThat(shouldRead).as("Should match: no visibility").isTrue();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should match: no visibility").isTrue();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 1F))
-              .eval(FILE);
-      assertThat(shouldRead).as("Should not match: 1 is smaller than lower bound").isFalse();
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: 1 is smaller than lower bound").isFalse();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 10F))
-              .eval(FILE);
-      assertThat(shouldRead).as("Should match: 10 larger than lower bound").isTrue();
-    }
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 10F))
+            .eval(FILE);
+    assertThat(shouldRead).as("Should match: 10 larger than lower bound").isTrue();
   }
 
-  @Test
-  public void testInclusiveMetricsEvaluatorGreaterThanAndGreaterThanOrEqual() {
-    for (BiFunction<String, Number, Expression> func : GREATER_THAN_EXPRESSIONS) {
-      boolean shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+  @ParameterizedTest
+  @FieldSource("GREATER_THAN_EXPRESSIONS")
+  public void inclusiveMetricsEvaluatorGreaterThanAndGreaterThanOrEqual(
+      BiFunction<String, Number, Expression> func) {
+    boolean shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
-      assertThat(shouldRead).as("Should match: upper bound is larger than 1").isTrue();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should match: upper bound is larger than 1").isTrue();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
-      assertThat(shouldRead).as("Should match: upper bound is larger than 10").isTrue();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
+    assertThat(shouldRead).as("Should match: upper bound is larger than 10").isTrue();
 
-      shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
-      assertThat(shouldRead).as("Should match: no visibility").isTrue();
+    shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should match: no visibility").isTrue();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 1F))
-              .eval(FILE);
-      assertThat(shouldRead).as("Should match: 1 is smaller than upper bound").isTrue();
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should match: 1 is smaller than upper bound").isTrue();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 10F))
-              .eval(FILE);
-      assertThat(shouldRead).as("Should match: 10 is smaller than upper bound").isTrue();
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 10F))
+            .eval(FILE);
+    assertThat(shouldRead).as("Should match: 10 is smaller than upper bound").isTrue();
 
-      shouldRead =
-          new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30))
-              .eval(FILE);
-      assertThat(shouldRead).as("Should not match: 30 is greater than upper bound").isFalse();
-    }
+    shouldRead =
+        new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: 30 is greater than upper bound").isFalse();
   }
 
   @Test
@@ -310,59 +307,51 @@ public class TestMetricsEvaluatorsNaNHandling {
     assertThat(shouldRead).as("Should match: no visibility").isTrue();
   }
 
-  @Test
-  public void testStrictMetricsEvaluatorLessThanAndLessThanOrEqual() {
-    for (BiFunction<String, Number, Expression> func : LESS_THAN_EXPRESSIONS) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+  @ParameterizedTest
+  @FieldSource("LESS_THAN_EXPRESSIONS")
+  public void strictMetricsEvaluatorLessThanAndLessThanOrEqual(
+      BiFunction<String, Number, Expression> func) {
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: 10 is less than upper bound").isFalse();
+    shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: 10 is less than upper bound").isFalse();
 
-      shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: no visibility").isFalse();
+    shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: no visibility").isFalse();
 
-      shouldRead =
-          new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead =
-          new StrictMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30F)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: nan value exists").isFalse();
-    }
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30F)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: nan value exists").isFalse();
   }
 
-  @Test
-  public void testStrictMetricsEvaluatorGreaterThanAndGreaterThanOrEqual() {
-    for (BiFunction<String, Number, Expression> func : GREATER_THAN_EXPRESSIONS) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+  @ParameterizedTest
+  @FieldSource("GREATER_THAN_EXPRESSIONS")
+  public void strictMetricsEvaluatorGreaterThanAndGreaterThanOrEqual(
+      BiFunction<String, Number, Expression> func) {
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
-      assertThat(shouldRead).as("Should match: 1 is smaller than lower bound").isTrue();
+    shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should match: 1 is smaller than lower bound").isTrue();
 
-      shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: 10 is larger than lower bound").isFalse();
+    shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("max_nan", 10D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: 10 is larger than lower bound").isFalse();
 
-      shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: no visibility").isFalse();
+    shouldRead = new StrictMetricsEvaluator(SCHEMA, func.apply("min_max_nan", 1F)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: no visibility").isFalse();
 
-      shouldRead =
-          new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
-      assertThat(shouldRead)
-          .as("Should not match: all nan column doesn't contain number")
-          .isFalse();
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
 
-      shouldRead =
-          new StrictMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30)).eval(FILE);
-      assertThat(shouldRead).as("Should not match: nan value exists").isFalse();
-    }
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 30)).eval(FILE);
+    assertThat(shouldRead).as("Should not match: nan value exists").isFalse();
   }
 
   @Test
