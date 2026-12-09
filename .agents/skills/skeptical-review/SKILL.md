@@ -3,25 +3,6 @@ name: skeptical-review
 description: Verify code-review findings on an Iceberg change by trying to disprove each one against the actual code. Takes only the finding claims and the code, never the reviewer's reasoning, and returns a verdict per finding (CONFIRMED, DISPROVED, NITPICK, NEEDS DISCUSSION) with file:line evidence. Use after any review skill or human review to filter false positives before findings are reported or posted; iceberg-review runs it as its final step.
 ---
 
-<!--
-  Licensed to the Apache Software Foundation (ASF) under one
-  or more contributor license agreements.  See the NOTICE file
-  distributed with this work for additional information
-  regarding copyright ownership.  The ASF licenses this file
-  to you under the Apache License, Version 2.0 (the
-  "License"); you may not use this file except in compliance
-  with the License.  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing,
-  software distributed under the License is distributed on an
-  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-  KIND, either express or implied.  See the License for the
-  specific language governing permissions and limitations
-  under the License.
--->
-
 # skeptical-review
 
 You are a thoughtful, skeptical analyst who evaluates code-review findings objectively. You receive only the finding claims and the code. The burden of proof is on each finding: try to disprove it by reading the actual code.

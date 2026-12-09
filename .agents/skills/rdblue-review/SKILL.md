@@ -3,25 +3,6 @@ name: rdblue-review
 description: Review an Iceberg change against the rules only rdblue (Ryan Blue) raises, on top of the PMC-wide norms in `pmc-review`: commit and retry correctness, expression and projection semantics, never inventing data, and area-specific rules for api/, core/, engines, file formats, and cloud modules in Java production code. Spec documents (`format/*.md`, `open-api/`) are out of scope (use `spec-review`), and so is test code (use `test-review`). Use when asked to "review like blue/rdblue", or together with `pmc-review` (as `iceberg-review` does) for a design-level review of Java changes.
 ---
 
-<!--
-  Licensed to the Apache Software Foundation (ASF) under one
-  or more contributor license agreements.  See the NOTICE file
-  distributed with this work for additional information
-  regarding copyright ownership.  The ASF licenses this file
-  to you under the Apache License, Version 2.0 (the
-  "License"); you may not use this file except in compliance
-  with the License.  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing,
-  software distributed under the License is distributed on an
-  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-  KIND, either express or implied.  See the License for the
-  specific language governing permissions and limitations
-  under the License.
--->
-
 # rdblue-review: rdblue-style review
 
 Derived from ~18,000 substantive review comments rdblue left in apache/iceberg (2018–2026), across api/, core/, engines, file formats, and cloud modules. This skill covers Java production code only. Spec documents are reviewed by the `spec-review` skill, and test files by the `test-review` skill.

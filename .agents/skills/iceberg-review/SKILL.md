@@ -3,25 +3,6 @@ name: iceberg-review
 description: Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.
 ---
 
-<!--
-  Licensed to the Apache Software Foundation (ASF) under one
-  or more contributor license agreements.  See the NOTICE file
-  distributed with this work for additional information
-  regarding copyright ownership.  The ASF licenses this file
-  to you under the Apache License, Version 2.0 (the
-  "License"); you may not use this file except in compliance
-  with the License.  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing,
-  software distributed under the License is distributed on an
-  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-  KIND, either express or implied.  See the License for the
-  specific language governing permissions and limitations
-  under the License.
--->
-
 # iceberg-review
 
 Summarizes the change, looks for a simpler approach, then runs all the Iceberg reviewer skills on it, merges the results, and verifies the merged findings with `skeptical-review`:

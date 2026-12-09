@@ -3,25 +3,6 @@ name: spec-review
 description: Review changes to Iceberg specification documents the way Ryan Blue (rdblue) reviews them: requirements and valid states instead of procedures, precise RFC 2119 wording, one source of truth per rule, forward/backward compatibility, version gating, consistent terminology, minimal REST schemas, and minimal spec diffs. Use for any change to format/*.md (table, view, UDF, expressions, puffin, index specs), open-api/rest-catalog-open-api.yaml, or spec pages under site/docs/. Java code that implements the spec is out of scope (use rdblue-review / pmc-review).
 ---
 
-<!--
-  Licensed to the Apache Software Foundation (ASF) under one
-  or more contributor license agreements.  See the NOTICE file
-  distributed with this work for additional information
-  regarding copyright ownership.  The ASF licenses this file
-  to you under the Apache License, Version 2.0 (the
-  "License"); you may not use this file except in compliance
-  with the License.  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing,
-  software distributed under the License is distributed on an
-  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-  KIND, either express or implied.  See the License for the
-  specific language governing permissions and limitations
-  under the License.
--->
-
 # spec-review
 
 Distilled mostly from rdblue's 1,406 review comments on Iceberg spec documents (2019–2026): `format/spec.md` (703), `open-api/rest-catalog-open-api.yaml` (328), the site spec pages, and the UDF, expressions, puffin, view, index, and mumbling specs. Where other PMC members back the same rule, they're named.

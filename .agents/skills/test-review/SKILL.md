@@ -3,25 +3,6 @@ name: test-review
 description: Review test code in an Iceberg change against the combined test-review feedback of the 10 PMC members who most heavily review the Java codebase: whether tests prove the change, exception and AssertJ usage, parameterization and format versions, test placement, edge cases, one behavior per test, flakiness and resources, fixtures and expected values, and diff hygiene in src/test, src/integration, src/testFixtures, and src/jmh. It has the final say on test conventions for the other Iceberg review skills.
 ---
 
-<!--
-  Licensed to the Apache Software Foundation (ASF) under one
-  or more contributor license agreements.  See the NOTICE file
-  distributed with this work for additional information
-  regarding copyright ownership.  The ASF licenses this file
-  to you under the Apache License, Version 2.0 (the
-  "License"); you may not use this file except in compliance
-  with the License.  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing,
-  software distributed under the License is distributed on an
-  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-  KIND, either express or implied.  See the License for the
-  specific language governing permissions and limitations
-  under the License.
--->
-
 # test-review
 
 Built from the test-code review feedback of the 10 PMC members who most heavily review the Iceberg Java codebase: rdblue, nastra, aokolnychyi, pvary, RussellSpitzer, stevenzwu, amogh-jahagirdar, szehon-ho, danielcweeks, and singhpk234. Every rule in [references/rules.md](references/rules.md) lists the members who raise it.
