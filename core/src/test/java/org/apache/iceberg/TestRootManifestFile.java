@@ -167,7 +167,6 @@ class TestRootManifestFile {
     Mockito.when(snapshot.rootManifestLocation()).thenReturn("metadata/root.parquet");
     Mockito.when(snapshot.snapshotId()).thenReturn(SNAPSHOT_ID);
     Mockito.when(snapshot.sequenceNumber()).thenReturn(SEQUENCE_NUMBER);
-    Mockito.when(snapshot.rootSizeInBytes()).thenReturn(LENGTH);
     Mockito.when(snapshot.firstRowId()).thenReturn(FIRST_ROW_ID);
 
     RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table");
@@ -175,10 +174,20 @@ class TestRootManifestFile {
     assertThat(root.path())
         .as("relative root location should resolve against the table location")
         .isEqualTo("s3://bucket/db/table/metadata/root.parquet");
-    assertThat(root.length()).isEqualTo(LENGTH);
     assertThat(root.snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(root.sequenceNumber()).isEqualTo(SEQUENCE_NUMBER);
     assertThat(root.firstRowId()).isEqualTo(FIRST_ROW_ID);
+  }
+
+  @Test
+  void fromUsesSnapshotRootSize() {
+    Snapshot snapshot = Mockito.mock(Snapshot.class);
+    Mockito.when(snapshot.rootManifestLocation()).thenReturn(LOCATION);
+    Mockito.when(snapshot.rootSizeInBytes()).thenReturn(LENGTH);
+
+    RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table");
+
+    assertThat(root.length()).isEqualTo(LENGTH);
   }
 
   @Test
