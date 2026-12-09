@@ -41,6 +41,7 @@ import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.TypeUtil;
@@ -2031,6 +2032,42 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
     }
 
     assertThat(actualContents).containsExactlyInAnyOrder(0, 0, 0, 0, 2, 2);
+  }
+
+  @Test
+  public void allFilesFirstRowIdAfterUpgradeToV3() throws IOException {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+    table.newFastAppend().appendFile(FILE_B).commit();
+
+    Map<String, Long> expected = firstRowIds(new FilesTable(table));
+    assertThat(expected).hasSize(2).doesNotContainValue(null);
+
+    assertThat(firstRowIds(new AllFilesTable(table))).isEqualTo(expected);
+    assertThat(firstRowIds(new AllDataFilesTable(table))).isEqualTo(expected);
+  }
+
+  private Map<String, Long> firstRowIds(Table metadataTable) throws IOException {
+    TableScan scan = metadataTable.newScan().select("file_path", "first_row_id");
+    Accessor<StructLike> pathAccessor =
+        scan.schema().accessorForField(DataFile.FILE_PATH.fieldId());
+    Accessor<StructLike> rowIdAccessor =
+        scan.schema().accessorForField(DataFile.FIRST_ROW_ID.fieldId());
+
+    Map<String, Long> firstRowIds = Maps.newHashMap();
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+      for (FileScanTask task : tasks) {
+        try (CloseableIterable<StructLike> rows = task.asDataTask().rows()) {
+          for (StructLike row : rows) {
+            firstRowIds.put(pathAccessor.get(row).toString(), (Long) rowIdAccessor.get(row));
+          }
+        }
+      }
+    }
+
+    return firstRowIds;
   }
 
   private int rowCount(TableScan scan) throws IOException {
