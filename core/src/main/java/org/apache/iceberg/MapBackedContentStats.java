@@ -88,14 +88,10 @@ class MapBackedContentStats implements ContentStats {
   @Override
   @SuppressWarnings("unchecked")
   public <T> FieldStats<T> statsFor(int fieldId) {
-    FieldStats<?> sourceStats = partitionSourceStats(fieldId);
-    if (sourceStats != null) {
-      return (FieldStats<T>) sourceStats;
-    }
-
-    // Schema is fixed for this instance; wrap() rebinds the metric maps. An id absent
-    // from the current maps is left uncached so a later file can still surface it.
-    if (!containsFieldInMaps(fieldId)) {
+    List<Integer> positions = partitionPositionsBySourceId.get(fieldId);
+    // Schema is fixed for this instance; wrap() rebinds the metric maps. An id with no stats
+    // in the current file is left uncached so a later file can still surface it.
+    if (positions == null && !containsFieldInMaps(fieldId)) {
       return null;
     }
 
@@ -103,7 +99,12 @@ class MapBackedContentStats implements ContentStats {
       statsById.put(fieldId, createFieldStats(fieldId));
     }
 
-    return (FieldStats<T>) statsById.get(fieldId);
+    FieldStats<?> stats = statsById.get(fieldId);
+    if (stats != null && positions != null) {
+      return (FieldStats<T>) partitionSourceStats(fieldId, stats.type(), positions);
+    }
+
+    return (FieldStats<T>) stats;
   }
 
   private FieldStats<?> createFieldStats(int fieldId) {
@@ -181,20 +182,9 @@ class MapBackedContentStats implements ContentStats {
     return positionsBySourceId;
   }
 
-  private FieldStats<?> partitionSourceStats(int sourceId) {
-    List<Integer> positions = partitionPositionsBySourceId.get(sourceId);
-    if (positions == null) {
-      return null;
-    }
-
+  private FieldStats<?> partitionSourceStats(
+      int sourceId, Types.StructType struct, List<Integer> positions) {
     Type sourceType = tableSchema.findType(sourceId);
-    Types.StructType struct =
-        StatsUtil.fieldStatsStruct(
-            sourceType, StatsUtil.toBaseId(sourceId), MetricsModes.Full.get());
-    if (struct == null) {
-      return null;
-    }
-
     // a transform result is null only when the source value is null, so any field shows it
     boolean allNull = partitionValue(positions.get(0)) == null;
     // only identity partition values can be NaN
