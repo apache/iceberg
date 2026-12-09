@@ -44,6 +44,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
 
@@ -594,6 +595,147 @@ public class TestRewriteTablePathUtil extends TestBase {
         .containsExactly(
             Pair.of(
                 FILE_A_EQUALITY_DELETES.location(), "/path/new/data-a-equality-deletes.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestKeepsDataSequenceNumberOfAddedEntry() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    long snapshotId = 3L;
+    long sequenceNumber = 3L;
+    long startSequenceNumber = 1L;
+    // FILE_A was added by a compaction with the data sequence number at which it started;
+    // FILE_B was added by an append and inherits the sequence number of its manifest
+    ManifestFile manifest =
+        committedManifest(
+            writeManifest(
+                snapshotId,
+                manifestEntry(
+                    ManifestEntry.Status.ADDED, snapshotId, startSequenceNumber, null, FILE_A),
+                manifestEntry(ManifestEntry.Status.ADDED, snapshotId, null, null, FILE_B)),
+            sequenceNumber);
+
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    RewriteTablePathUtil.rewriteDataManifest(
+        manifest,
+        0L,
+        Set.of(),
+        output,
+        table.io(),
+        formatVersion,
+        table.specs(),
+        "/path/to/",
+        "/path/new/");
+
+    Map<String, Long> dataSequenceNumbers = Maps.newHashMap();
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(rewrittenManifest(manifest, output), table.io(), table.specs())) {
+      for (ManifestEntry<DataFile> rewritten : reader.entries()) {
+        dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+      }
+    }
+
+    assertThat(dataSequenceNumbers)
+        .as("An added entry should keep its data sequence number")
+        .containsOnly(
+            entry("/path/new/data-a.parquet", startSequenceNumber),
+            entry("/path/new/data-b.parquet", sequenceNumber));
+  }
+
+  @Test
+  void rewriteDeleteManifestKeepsDataSequenceNumberOfAddedEntry() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    long snapshotId = 3L;
+    long sequenceNumber = 3L;
+    long startSequenceNumber = 1L;
+    // a delete file that was added with a data sequence number of its own, e.g. by a rewrite
+    ManifestFile manifest =
+        committedManifest(
+            writeManifest(
+                snapshotId,
+                manifestEntry(
+                    ManifestEntry.Status.ADDED,
+                    snapshotId,
+                    startSequenceNumber,
+                    null,
+                    FILE_A_EQUALITY_DELETES)),
+            sequenceNumber);
+
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    RewriteTablePathUtil.rewriteDeleteManifest(
+        manifest,
+        0L,
+        Set.of(),
+        output,
+        table.io(),
+        formatVersion,
+        table.specs(),
+        "/path/to/",
+        "/path/new/",
+        "/staging/",
+        ImmutableMap.of());
+
+    try (ManifestReader<DeleteFile> reader =
+        ManifestFiles.readDeleteManifest(
+            rewrittenManifest(manifest, output), table.io(), table.specs())) {
+      ManifestEntry<DeleteFile> rewritten = Iterables.getOnlyElement(reader.entries());
+      assertThat(rewritten.dataSequenceNumber())
+          .as("An added entry should keep its data sequence number")
+          .isEqualTo(startSequenceNumber);
+    }
+  }
+
+  // the manifest as the manifest list of its snapshot tracks it once the snapshot is committed
+  private ManifestFile committedManifest(ManifestFile manifest, long sequenceNumber) {
+    return manifestFile(
+        manifest.path(),
+        manifest.length(),
+        manifest.content(),
+        manifest.snapshotId(),
+        sequenceNumber);
+  }
+
+  // the rewritten manifest as the manifest list of the copied table tracks it
+  private ManifestFile rewrittenManifest(ManifestFile source, OutputFile rewritten) {
+    InputFile input = rewritten.toInputFile();
+    return manifestFile(
+        input.location(),
+        input.getLength(),
+        source.content(),
+        source.snapshotId(),
+        source.sequenceNumber());
+  }
+
+  private ManifestFile manifestFile(
+      String path, long length, ManifestContent content, Long snapshotId, long sequenceNumber) {
+    return new GenericManifestFile(
+        path,
+        length,
+        SPEC.specId(),
+        content,
+        sequenceNumber,
+        sequenceNumber,
+        snapshotId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   @Test
