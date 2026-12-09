@@ -97,6 +97,21 @@ class TestTrackingStruct {
   }
 
   @Test
+  void setReplacesPreviouslyReadPositions() {
+    TrackingStruct tracking = new TrackingStruct();
+    tracking.set(pos("deleted_positions"), DELETED_POSITIONS.buffer());
+    tracking.set(pos("replaced_positions"), REPLACED_POSITIONS.buffer());
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+
+    tracking.set(pos("deleted_positions"), REPLACED_POSITIONS.buffer());
+    tracking.set(pos("replaced_positions"), null);
+
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions()).isNull();
+  }
+
+  @Test
   void getByPosition() {
     TrackingStruct tracking =
         new TrackingStruct(
@@ -145,7 +160,7 @@ class TestTrackingStruct {
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
 
-    Tracking copy = tracking.copy();
+    TrackingStruct copy = tracking.copy();
 
     assertThat(copy.status()).isEqualTo(EntryStatus.MODIFIED);
     assertThat(copy.snapshotId()).isEqualTo(tracking.snapshotId());
@@ -159,11 +174,16 @@ class TestTrackingStruct {
     assertThat(copy.manifestLocation()).isEqualTo(tracking.manifestLocation());
     assertThat(copy.manifestPos()).isEqualTo(tracking.manifestPos());
 
-    // verify deep copy of ByteBuffer backing arrays
-    assertThat(copy.deletedPositions().buffer().array())
-        .isNotSameAs(tracking.deletedPositions().buffer().array());
-    assertThat(copy.replacedPositions().buffer().array())
-        .isNotSameAs(tracking.replacedPositions().buffer().array());
+    byte[] originalDeleted = tracking.get(pos("deleted_positions"), ByteBuffer.class).array();
+    assertThat(copy.get(pos("deleted_positions"), ByteBuffer.class).array())
+        .as("copy should not share the deleted positions array")
+        .isNotSameAs(originalDeleted)
+        .containsExactly(originalDeleted);
+    byte[] originalReplaced = tracking.get(pos("replaced_positions"), ByteBuffer.class).array();
+    assertThat(copy.get(pos("replaced_positions"), ByteBuffer.class).array())
+        .as("copy should not share the replaced positions array")
+        .isNotSameAs(originalReplaced)
+        .containsExactly(originalReplaced);
   }
 
   @ParameterizedTest
@@ -384,6 +404,9 @@ class TestTrackingStruct {
             1_700_000_000_123_456L); // snapshotTimestampMicros
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
+    // parse the positions so the round trip starts from a struct with parsed bitmaps
+    tracking.deletedPositions();
+    tracking.replacedPositions();
 
     Tracking deserialized = roundTripSerializer.apply(tracking);
 

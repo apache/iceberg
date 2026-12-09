@@ -558,10 +558,6 @@ class V4Metadata {
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
     }
-
-    private static ByteBuffer bitmapBuffer(ManifestBitmap bitmap) {
-      return bitmap != null ? bitmap.buffer() : null;
-    }
   }
 
   private static final Types.StructType MANIFEST_INFO_TYPE =
@@ -628,7 +624,7 @@ class V4Metadata {
         case 8 -> wrapped.replacedRowsCount();
         case 9 -> wrapped.modifiedRowsCount();
         case 10 -> minSequenceNumber();
-        case 11 -> mdvBuffer();
+        case 11 -> bitmapBuffer(wrapped.manifestDeletionVector());
         case 12 -> wrapped.formatVersion();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
@@ -640,11 +636,6 @@ class V4Metadata {
       }
 
       return wrapped.minSequenceNumber();
-    }
-
-    private ByteBuffer mdvBuffer() {
-      ManifestBitmap mdv = wrapped.manifestDeletionVector();
-      return mdv != null ? mdv.buffer() : null;
     }
   }
 
@@ -828,5 +819,9 @@ class V4Metadata {
         default -> throw new UnsupportedOperationException("Unsupported stats offset: " + offset);
       };
     }
+  }
+
+  private static ByteBuffer bitmapBuffer(ManifestBitmap bitmap) {
+    return bitmap != null ? bitmap.buffer() : null;
   }
 }
