@@ -73,6 +73,8 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 | `assertThrows(E.class, () -> call())` or `@Test(expected=E.class)` | `assertThatThrownBy(() -> call()).isInstanceOf(E.class).hasMessage("...")` |
 | `assertThatNoException().isThrownBy(...)` as the only check | assert the returned state or `verify(...)` |
 
+3.6 Compare structs with `asStruct()` or whole objects, never `toString()`. (members: rdblue) "Anything asserted here is over-matching the existing implementation and limits our ability to make changes later." — rdblue
+
 ## 4. Descriptions
 
 4.1 Put `.as("%s ...", arg)` before the terminal matcher (it is ignored after) where AssertJ's output lacks context: boolean assertions, precondition checks, `assumeThat` skips. Skip it on `hasSize`, `isEqualTo`, `isEmpty`, where the output already shows the values. (members: rdblue, amogh-jahagirdar, danielcweeks, stevenzwu, nastra, szehon-ho) "Wont the assert message in the end already have the expected value from hasSize()?" — szehon-ho
@@ -149,6 +151,8 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 
 10.5 Expected values use the object model the reader returns (`LocalDate`, `byte[]` for fixed). JSON keys follow the spec: kebab-case, `metadata-location`, `+00:00` not `Z`. (members: rdblue)
 
+10.6 Test data uses distinct values so replaced and unchanged rows differ, includes a multi-byte character (U+2603) for string handling, and tests filter logic against a counterexample. (members: rdblue) "this should include a test for a multi-byte character. I typically use U+2603." — rdblue
+
 ## 11. Setup minimalism and existing infrastructure
 
 11.1 Use existing helpers and constants instead of literals or copies: `TestHelpers.ALL_VERSIONS`/`V2_AND_ABOVE`/`waitUntilAfter`, `TestHelpers.KryoHelpers`, `TableProperties.*`, `InMemoryOutputFile`, `CatalogTests`, `FileGenerationUtil.generateDataFile`, `Comparators.forType`. (members: nastra, rdblue, RussellSpitzer, pvary, aokolnychyi, amogh-jahagirdar, szehon-ho) "Otherwise a rename breaks the test for no reason." — nastra
@@ -162,6 +166,8 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 11.5 Prefer JUnit 5 extensions (`@RegisterExtension private static final ...`, `RESTServerExtension`) over setup utility classes. (members: nastra, danielcweeks)
 
 11.6 Import relocated Guava (`org.apache.iceberg.relocated.com.google.common...`) only. (members: nastra)
+
+11.7 Keep engine suites cheap: one catalog and one file format unless the test is about them, shared setup in `@BeforeEach`, and reusable helpers in utility classes. (members: rdblue)
 
 ## 12. Diff hygiene in tests
 

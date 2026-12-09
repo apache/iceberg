@@ -20,17 +20,6 @@
 ## API, table spec, and REST spec
 
 ### Consensus rules (3+ PMC members)
-- **Add no public member without a caller in the same change; default to package-private, `@Internal`, or a `*Util` class in the owning module** — members: rdblue, aokolnychyi, amogh-jahagirdar, danielcweeks, nastra, pvary, RussellSpitzer, singhpk234, stevenzwu, szehon-ho — check: new public members on `Table`, `Catalog`, `Snapshot`, `ContentFile`, and `api/` interfaces; no public `@VisibleForTesting` hooks; `ErrorResponseParser` exposes only `toJson`/`fromJson`.
-  Why: "We shouldn't expose internal complexity through the API unless it is really needed." — rdblue
-
-- **Released APIs stay source and binary compatible: new interface methods get `default` bodies, old overloads delegate, removals are deprecated first** — members: rdblue, aokolnychyi, nastra, pvary, RussellSpitzer, stevenzwu, szehon-ho, danielcweeks, amogh-jahagirdar, singhpk234 — check: a new method with no prior behavior throws `UnsupportedOperationException`; deprecations read `@deprecated since X, will be removed in Y; use {@link ...} instead`; keep old constructors and signatures (e.g. `FileScanTaskParser`); never add a `revapi.yml` exception to hide a break; avoid boolean-flag overloads.
-  Why: "All newly added methods should have default implementations throwing an exception." — aokolnychyi
-
-- **Public method names drop the `get` prefix and describe the behavior** — members: rdblue, aokolnychyi, amogh-jahagirdar, danielcweeks, nastra, pvary, RussellSpitzer, stevenzwu, szehon-ho — check: `valueCount()`, `find`/`load`/`create`/`parse`; `fetch` only for real I/O; `with` only on builders; units in names (`...Millis`, `...Nanos`).
-  Why: "We avoid using `get` in method names because it adds no value." — rdblue
-
-- **`api/` Javadoc states the caller's contract in one sentence, then nulls, throws, and defaults** — members: rdblue, aokolnychyi, RussellSpitzer, stevenzwu, szehon-ho, pvary, singhpk234, danielcweeks — check: keep `@param`/`@return` (`@return this for method chaining`); no field, cache, or algorithm names; `@throws` on interface methods; no "we"/"I".
-  Why: "Callers don't need to worry about field IDs, so we can remove these comments." — rdblue
 
 - **Spec text states requirements once: no rationale, future plans, implementer how-to, Java pseudo-code, or engine behavior** — members: rdblue, amogh-jahagirdar, danielcweeks, RussellSpitzer, stevenzwu, pvary, szehon-ho — check: in `format/spec.md`, `expressions-spec.md`, `view-spec.md`, and index specs, delete "future" sections, restated formulas, and "what it is not" clauses; link to the defining section; specify states and invariants, not procedures.
   Why: "I'm generally in favor of trying to keep the spec as sparse as possible." — RussellSpitzer
@@ -53,14 +42,11 @@
 - **One term per concept, defined once, reusing spec vocabulary** — members: rdblue, amogh-jahagirdar, stevenzwu, szehon-ho, danielcweeks, RussellSpitzer — check: "location" not "path", treated as an opaque string (no `java.net.URI` parsing); `tight-bounds` not `exact-bounds`; "optional" not "nullable"; kebab-case property and enum values.
   Why: "I think we have been moving away from 'path' and using 'location' more." — rdblue
 
-- **Public and `api/` types avoid third-party, engine, and functional types; `null` over `Optional`** — members: rdblue, aokolnychyi, RussellSpitzer, danielcweeks, szehon-ho — check: no Guava, Jackson, JTS/`Geography`, Hadoop, Scala, `java.time`/`ChronoUnit`, `Stream`, or `Optional` in signatures; no `Function`/`BiFunction` parameters or `Map<String,Object>` bags (use a named context object such as `LoadContext`).
+- **Public and `api/` types avoid third-party, engine, and functional types** — members: rdblue, aokolnychyi, RussellSpitzer, danielcweeks, szehon-ho — check: no Guava, Jackson, JTS/`Geography`, Hadoop, Scala, `java.time`/`ChronoUnit`, `Stream`, or `Optional` in signatures; no `Function`/`BiFunction` parameters or `Map<String,Object>` bags (use a named context object such as `LoadContext`).
   Why: "I would rather not expose Java's time library in Iceberg's API." — rdblue
 
-- **Absent, null, and empty are distinct states** — members: rdblue, aokolnychyi, stevenzwu, szehon-ho — check: spec says null means unknown and 0 means absent for counts; REST "absent key means unsupported, explicit null means end of results"; `containsKey` for untracked stats; `null`, not `-1`, for missing values in `api/`.
+- **Absent, null, and empty are distinct states** — members: rdblue, aokolnychyi, stevenzwu, szehon-ho — check: spec says null means unknown and 0 means absent for counts; REST "absent key means unsupported, explicit null means end of results"; `containsKey` for untracked stats.
   Why: "In my view, null means unknown and 0 means absent." — aokolnychyi
-
-- **Unsupported paths throw `UnsupportedOperationException` with a message; never return null or silently ignore** — members: rdblue, RussellSpitzer, singhpk234, danielcweeks — check: unhandled visitor types, `else` branches for unknown update types or op codes, and config methods that cannot be honored.
-  Why: "Rather than returning null, shouldn't this throw an `UnsupportedOperationException`?" — rdblue
 
 - **REST enums and extensible values stay open for newer peers** — members: rdblue, nastra, amogh-jahagirdar, stevenzwu — check: kebab-case enum strings; extensible sets are string lists or carry an `UNKNOWN` value; closed enums only for stable finite sets (`FileFormat`, `SortDirection`, `NullOrder`); capabilities are route groups, not authorization requirements.
   Why: "I think this should have an `UNKNOWN` for forward/backward compatibility. Imagine a client/server that use different Iceberg versions" — nastra
@@ -87,40 +73,14 @@
   Why: "define the `pageToken` and `pageSize` parameter in the common area and then just reference that" — danielcweeks
 
 ### Specialist rules (1–2 members, correctness-critical or emphatic)
-- **`initial-default` is set only at column creation; `write-default` changes freely** — rdblue (older) — check: `initial-default` assigned only on the add-column path of `UpdateSchema`; no type promotion that changes bucket results.
-  Why: "The initial default can only be set when the column is created." — rdblue
-
-- **Expression semantics are two-valued; NaN is tested explicitly with `IS NaN`** — rdblue — check: evaluators in `org.apache.iceberg.expressions` ignore SQL three-valued logic; `expressions-spec.md` states NaN handling.
-  Why: "Iceberg expressions implement normal logic and ignore 3-value logic." — rdblue
-
-- **Inclusive projections match whenever the original predicate might match; strict projections only when it must** — rdblue — check: `ProjectionUtil` and `Projections` inclusive results never drop a file that could match.
-  Why: "The definition of an inclusive projection is that the projected predicate must match if the original predicate would match." — rdblue
 
 - **Variant is a `Type` only, not a primitive or nested type; check it with `Type.isVariantType()`** — rdblue, danielcweeks — check: `MISSING` is a concrete `VariantValue`, not null.
   Why: "I don't think that variant should be either a primitive type or a nested type." — rdblue
 
-- **Encryption key metadata stays a `ByteBuffer` until passed to `EncryptingFileIO`; key properties agree across catalogs in metadata.json** — rdblue, singhpk234 — check: `kms-type` and `kms-impl` agree.
-  Why: "It should remain encrypted until this object is passed into `EncryptingFileIO`." — rdblue
-
-- **Bounds and metrics are optional: omit untrustworthy ones rather than fail the write, and never under-cover** — szehon-ho, rdblue — check: bounds contain every value; malformed geometry drops column bounds.
-  Why: "Dropping the box is safe where throwing is not, because metrics are optional." — szehon-ho
-
-- **Single-value JSON is lossless: `timestamptz` carries an offset, decimals are strings, defaults keyed by field ID** — rdblue (older) — check: `SingleValueParser` round-trips.
-  Why: "The single-value JSON serialization should be lossless." — rdblue
-
-- **Geometry CRS passes through unchanged, default `OGC:CRS84` normalized to null; no implicit casts** — rdblue — check: `crs84()` rather than `get()`; literals typed exactly.
-  Why: "Iceberg needs to be compatible with whatever casts or type conversions logic is correct at the engine level." — rdblue
-
-- **`ViewCatalog` has one `buildView(...)` builder; a replaced version carries nothing over; no purge flag** — rdblue (older) — check: dialect only in the SQL representation.
-  Why: "I don't think there should be a purge option." — rdblue
-
-- **REST updates that send changes use POST; PUT is only for full-state replacement** — rdblue (older) — check: delta endpoints take `MetadataUpdate` lists, not complete-state bodies.
-  Why: "Since we are sending changes and not the complete state, `POST` is better." — rdblue
-
 - **Materialized-view spec allows any valid consumer behavior; MV lineage lives on the snapshot** — stevenzwu, szehon-ho — check: `view-spec.md` does not restrict consumers to evaluating the view query.
   Why: "this wording restricts the consumer behavior to `evaluate the view query`." — stevenzwu
 
-- **Vended credentials are catalog-scoped, carry an expiry, and are not standardized per storage** — danielcweeks, nastra — check: `storage-credentials` carries only `prefix` and `config`; no scan FileIO before `planFiles()` returns credentials.
+- **Vended credentials are catalog-scoped, carry an expiry, and are not standardized per storage; credential providers and HTTP clients are reused, not rebuilt per refresh** — danielcweeks, nastra, singhpk234 — check: `storage-credentials` carries only `prefix` and `config`; the credential provider belongs on the FileIO; no scan FileIO before `planFiles()` returns credentials.
   Why: "very dangerous from a security posture to expose unbounded credentials." — danielcweeks
 
 - **`HTTPClient` never defaults to an empty auth session** — danielcweeks — check: `AuthSession.EMPTY` is not a default; requests without an explicit session fail.

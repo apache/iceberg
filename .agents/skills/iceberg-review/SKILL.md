@@ -29,7 +29,7 @@ Runs all the Iceberg reviewer skills on one change, merges the results, and veri
 | Skill | Lens | Runs when |
 |---|---|---|
 | `pmc-review` | Consensus of the 10 most active Java PMC reviewers | always |
-| `rdblue-review` | rdblue on Java production code: correctness, surface area, naming, diff hygiene | the diff touches Java/Scala main sources |
+| `rdblue-review` | Rules only rdblue raises on Java production code (commit and retry correctness, expression semantics, area specifics); complements `pmc-review` without repeating it | the diff touches Java/Scala main sources |
 | `spec-review` | rdblue on spec documents: requirements, RFC 2119, compatibility, REST schema design | the diff touches `format/*.md`, `open-api/*.yaml`, or spec pages under `site/docs/` |
 | `ai-slop-review` | What to delete: AI artifacts, useless comments/Javadoc, unrelated hunks, unused or speculative code, defensive noise | always |
 | `test-review` | All test code: whether tests prove the change, assertions, placement, flakiness, conventions | the diff touches `src/test/`, `src/integration/`, `src/testFixtures/`, `src/jmh/`, or `Test*.java` / `*TestBase.java` |

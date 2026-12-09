@@ -1,6 +1,6 @@
 ---
 name: rdblue-review
-description: Review an Iceberg change the way rdblue (Ryan Blue) does: API surface and compatibility, commit-path correctness, naming, error messages, and diff hygiene in Java production code. Spec documents (`format/*.md`, `open-api/`) are out of scope (use `spec-review`), and so is test code (use `test-review`). Use when asked to "review like blue/rdblue", for a design-level review of api/, core/, engine, or format-module Java changes, or before opening a PR that touches public APIs.
+description: Review an Iceberg change against the rules only rdblue (Ryan Blue) raises, on top of the PMC-wide norms in `pmc-review`: commit and retry correctness, expression and projection semantics, never inventing data, and area-specific rules for api/, core/, engines, file formats, and cloud modules in Java production code. Spec documents (`format/*.md`, `open-api/`) are out of scope (use `spec-review`), and so is test code (use `test-review`). Use when asked to "review like blue/rdblue", or together with `pmc-review` (as `iceberg-review` does) for a design-level review of Java changes.
 ---
 
 <!--
@@ -26,10 +26,9 @@ description: Review an Iceberg change the way rdblue (Ryan Blue) does: API surfa
 
 Derived from ~18,000 substantive review comments rdblue left in apache/iceberg (2018–2026), across api/, core/, engines, file formats, and cloud modules. This skill covers Java production code only. Spec documents are reviewed by the `spec-review` skill, and test files by the `test-review` skill.
 
-rdblue reviews for **correctness and long-term surface area first, then convention**. Every review asks three questions:
-1. Is this correct in every case, including retries, concurrent commits, old readers, and unknown values?
-2. Does this add surface (public methods, properties, options) that the change does not need? "We can always expose more, but it's hard to go the other way."
-3. Does the diff contain anything unrelated to its purpose?
+This skill holds only the rules rdblue raises that the other PMC members don't. Norms rdblue shares with other members (PR hygiene, naming, style, error messages, Javadoc, compatibility, visibility, unused code, config placement, commit-state exceptions, hot paths, logging) are owned by `pmc-review` and are not repeated here, so don't report them from this skill. For a complete review, run it with `pmc-review` or use `iceberg-review`.
+
+The question behind every rule here: is this correct in every case, including retries, concurrent commits, old readers, and unknown values?
 
 ## How to run the review
 
@@ -47,57 +46,29 @@ rdblue reviews for **correctness and long-term surface area first, then conventi
 | `spark/`, `flink/`, `mr/`, `hive*/`, `kafka-connect/` | [references/engines.md](references/engines.md) |
 | `parquet/`, `orc/`, `arrow/`, `data/`, `aws/`, `gcp/`, `azure/`, `bigquery/`, `nessie/`, build files, `LICENSE`/`NOTICE` | [references/formats-data-cloud.md](references/formats-data-cloud.md) |
 
-4. Apply the core rules below to everything, and the reference rules to their areas. Rules marked "legacy" in the reference files come mostly from 2018–2021 PRs. Before citing one, confirm that the code, file, or convention it refers to still exists; drop the rule if it doesn't.
-   Skip files under `src/test/`, `src/integration/`, `src/testFixtures/`, and `src/jmh/`; they belong to the `test-review` skill. Also skip spec documents (`format/*.md`, `open-api/*.yaml`, spec pages under `site/docs/`); they belong to the `spec-review` skill. Java code that implements the spec (parsers, `TableMetadata`, REST client and server classes) stays in scope. A missing test for risky production logic may still be reported as a single Should-fix finding, without reviewing test style.
+4. Apply the rules below to everything, and the reference rules to their areas. Rules marked "legacy" in the reference files come mostly from 2018–2021 PRs. Before citing one, confirm that the code, file, or convention it refers to still exists; drop the rule if it doesn't.
+   Skip files under `src/test/`, `src/integration/`, `src/testFixtures/`, and `src/jmh/`; they belong to the `test-review` skill. Also skip spec documents (`format/*.md`, `open-api/*.yaml`, spec pages under `site/docs/`); they belong to the `spec-review` skill. Java code that implements the spec (parsers, `TableMetadata`, REST client and server classes) stays in scope.
 5. Report findings as described under Output. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
 
-## Core rules (apply everywhere)
+## Rules (apply everywhere)
 
-### Correctness over convenience
-- **Never hide a successful commit or silently change one.** No code after `TableOperations.commit`. On unknown commit state, never delete files. "It is not correct to silently modify commits, even if we think we're doing the right thing."
-- **Validations that can be invalidated by a retry belong in `apply()`**, not in configuration methods or constructors. Keep validations as independent checks. A conflict-detection filter is an optimization, not a switch that disables a check.
-- **Inclusive projections and metrics evaluators must match whenever the original might.** Strict evaluation must hold only when guaranteed. Unknown stats, NaN, or nulls mean "might match", never a skipped file.
-- **Pushdown and filter conversion never throws or changes semantics.** An unconvertible predicate returns `null` (no pushdown).
-- **Never invent data:** don't assign missing field IDs, infer schema changes by diffing names, or guess partitions. "Guessing which one was intended by the user is not okay because it would corrupt data."
-- **Date and time conversions go directly to int days and long micros via `DateTimeUtil`**, never via `String`, `java.sql` types, or the JVM time zone.
-
-### Surface area and compatibility
-- **Package-private by default.** Every new public class, method, constructor, or builder needs a caller outside the package in this change. Nothing is made public for tests. Prefer a public interface with a package-private implementation.
-- **No new API without a use in this PR.** Speculative constants, overloads, flags, properties, wrappers, factories, and two-mode APIs get removed. Include them in the PR that uses them.
-- **Binary compatibility:** never change released signatures (`Collection`→`List`, adding constructor args, class→interface). Add an overload instead. Deprecate for one release with "will be removed in X.Y.Z" before removing. New interface methods get a `default`, either one that matches prior behavior or one that throws `UnsupportedOperationException`, rather than a revapi exception.
-- **No third-party types in `api/` signatures:** no Guava, Jackson, Avro, Hadoop, `java.time`/`ChronoUnit`, `Stream`, or `Optional`. Use `Iterable`/`CloseableIterable`, `ByteBuffer`, `long` millis/micros, and `null` for absent values (never `-1` or `""`).
-- **Unsupported paths throw `UnsupportedOperationException` with a message**, never return `null` and never silently ignore configuration.
-- **Config belongs in the right layer.** Engine- and Hadoop-specific settings never go in `TableProperties` or core. A per-scan or per-action option beats a table property. Keys use kebab-case, include units (`-ms`), and mirror siblings (`write.*`, `read.*`). Every property needs a consumer, and merge properties where one can express the other (0 disables).
-- **Metadata changes go through `TableMetadata.Builder` and produce `MetadataUpdate`s** so REST catalogs see them. Don't add operation methods to `TableMetadata`. `apply()` returns the final state.
-
-### Diff hygiene
-- **Revert every non-functional change**: whitespace, reformatting, reordered imports or members, renames, drive-by refactors. "We try to avoid changes that are non-functional and can cause commit conflicts between pull requests and while cherry-picking commits." This is the most frequent rdblue comment in every area.
-- One concern per PR. API before implementation. Engines: newest version first, with backports in separate PRs.
-
-### Naming
-- **No `get` prefix.** Use field-style accessors (`location()`, `valueCount()`) or a specific verb: `find` (may be absent), `fetch` (remote), `load`, `create`, `parse`, `wrap`. "`get` rarely gives the context about what is happening."
-- Use full words (`context`, not `ctx`), positive booleans (`...Enabled`), and units in names. Use the established acronym casing (`ID`, `DV`, `FileIO`) and `Base`, not `Abstract`. A method does exactly what its name says.
-
-### Error messages and logging
-- Use the form **`Cannot <action>: <reason>`** or **`Invalid <thing>: <value>`**. Use sentence case, include the offending value via `%s` arguments, and add no trailing punctuation, "please", "!", "we/you", or class or variable names. "We try to be direct."
-  ```java
-  Preconditions.checkArgument(constructor != null, "Cannot load FileIO, missing no-arg constructor: %s", impl);
-  ```
-- Use one `Preconditions` call per condition. Never swallow an exception. Wrap it with context and keep the cause (`UncheckedIOException`), and never return `false` or `null` from a `catch`. Keep the original exception type, and add cleanup failures as suppressed.
-- Log normal flow at INFO. WARN is "reserved for problems that someone should know about that are recoverable". Don't log and rethrow, don't log per call, and never dump property maps.
-
-### Code style (Iceberg conventions rdblue enforces)
-- Put a blank line after every control-flow block (`if`/`for`/`while`/`try`). Keep `} else {` on one line.
-- Use `this.` only when assigning a field. No `final` on locals, wildcard imports, or static imports outside the checkstyle allowlist (AssertJ, `Expressions`, `Types.NestedField`, and a few others).
-- Private helpers go at the bottom of the class. Use 4-space continuation and wrap at the highest semantic level.
-- Prefer lazy `Iterable`/`CloseableIterable` over `List`/`Stream`, and close what you open (try-with-resources or `finally`). Use `ByteBuffer`, never `.array()`; use `ByteBuffers.toByteArray`.
-- Reuse existing utilities before writing new ones: `PropertyUtil`, `TypeUtil`, `SnapshotUtil`, `DateTimeUtil`, `Tasks`, `Dyn*`, `Pair`, `CloseableGroup`, and `StructLikeWrapper` for partition equality. Add no new Guava or commons usage.
-- Hot paths: no per-row allocation, checks, boxing, or streams. Decide configuration before the loop. "I'd rather duplicate a little bit more code than have the object creation in a tight loop."
-- No Jackson annotations. Serialize via `XxxParser.toJson/fromJson`. No `ServiceLoader` ("an anti-pattern"), and no new Immutables usage.
-
-### Javadoc and comments
-- Javadoc states what the caller gets and must know (defaults, null handling, exceptions, ownership) in as few sentences as possible. "This leaks implementation details. The first sentence is all that is needed."
-- No lists that go stale, no "we/I", and no restating the code. Label bare `null`/boolean arguments inline (`null, // sort order id`). "I would rather not have comments than have these that get updated every time an LLM touches the file."
+- **Never silently change a commit.** A successful commit is reported as is, never adjusted afterwards. A conflict-detection filter is an optimization, not a switch that disables a check. "It is not correct to silently modify commits, even if we think we're doing the right thing." (`PR 15006`)
+- **Validations that a retry can invalidate belong in `apply()`**, not in configuration methods or in constructors that run on table load. "Validations that can be violated on retry need to be done here [apply] instead of in the configuration methods." (`PR 695 SnapshotManager.java`)
+- **Never invent data.** Don't infer schema changes by diffing names, infer partitions beyond identity, or default missing metadata to 0 or -1; fail instead. Never write data that a generic implementation can't read. "Guessing which one was intended by the user is not okay because it would corrupt data." (`PR 1393`); "Inferring too much seems like it would lead to bad data to me." (`PR 2210`); "Iceberg tables can allow reading data that is imported, but should _never_ write data that cannot be read by a generic implementation." (`PR 1046`)
+- **Date and time values convert directly to int days and long micros via `DateTimeUtil`**, never through a `String`, `java.sql` types, or the JVM time zone. Values passed into Iceberg come back out unmodified; calendars and time zones belong to the engine. "Date/time values must be converted directly and not via string. Conversions like this will lead to time zone bugs." Example: `PR 1326 HiveIcebergFilterFactory.java` — "This shouldn't convert to a string." (`PR 1197 data GenericOrcWriter` for values coming back out unmodified.)
+- **Methods do exactly what their names say** and return values instead of mutating state or filling out-parameters. Helpers take only what they use (`FileIO`, `Schema`, `properties`), not `TableOperations`, `Table`, or `TableMetadata`. "Assuming how this is going to be called and when it will be used creates undocumented assumptions in the code that can be nasty bugs later on." Examples: `PR 16958 V4ManifestReader.java` — "If this is filtering by partition, then it should do just that."; `PR 1618 CatalogUtil.java` — "we only need `properties` here ... changes to table metadata won't need to affect this class."
+- **Serialization:** `Serializable` classes use default Java serialization and arrays, not lists (Kryo). Don't serialize `FileIO` per task: "I definitely prefer not serializing FileIO per task." (`PR 15461`)
+- **Plugins load by configured class name through `DynConstructors`, never `ServiceLoader`**: "I am very strongly against the use of `ServiceLoader`. It is an anti-pattern." (`PR 12298`) Add no new Immutables usage (contested among PMC members; see `pmc-review` "Don't flag"): "I would prefer to stop using Immutables. This library has caused quite a few annoying issues and affected how code is structured." (`PR 11180`)
+- **Conventions `pmc-review` doesn't cover** (rdblue's additions to its norms):
+  - Diff hygiene: the API lands before its implementation; WAP changes and MERGE vs DELETE changes go in separate PRs.
+  - Compatibility: changing `Collection` to `List`, adding required constructor arguments, or changing a class to an interface all break callers; add an overload instead. Brand-new interfaces need no `default` bodies. "That's not a binary-compatible change." Example: `PR 1946 Avro.java` — "This is going to break existing uses of `createWriterFunc` in projects that build on Iceberg."
+  - Surface: no setters or speculative constants; internal classes (`IsolationLevel`, builders, evaluators) belong in core; no factories or two-mode APIs without a need; no nullability annotations or boolean/`null` parameters in `api/`. Merge properties where one can express the other (0 disables), and mirror sibling key families (`write.*`, `read.*`, `io.*`).
+  - Naming: `Base`, not `Abstract`; acronym casing `DV`, `FileIO`, and only `ID` in camel case; `exists`, not `isExists`; full words (`context`, not `ctx`); positive booleans (`...Enabled`) and boolean accessors named `isX`; short English names (`length`, not `size`; `fromId`; `canCombineWith`; `PR 15953 FileContent.java` — "I'd use `fromId` instead."); field-style accessors (`client()`, `uri()`) or a specific verb such as `generate` or `wrap`. `get` is acceptable only for singletons and bean getters.
+  - Style: private helpers go at the bottom of the class (`PR 1872 ManifestEvaluator.java` — "Could you move this private method to the bottom of the class?"), and a method never starts with a blank line; expression lambdas; `} catch` on the same line; no `@author`; never use the value of `++`; one stream call per line, and a loop where it is clearer than a stream. Label bare `null`/boolean arguments inline (`null, // sort order id`).
+  - Errors and logs: wrap SQL failures in `UncheckedSQLException`; error messages in engines include the table (`PR 14515 Coordinator.java` — "Cannot commit to %s: expected offsets %s changed to %s"). Don't log at DEBUG: "We don't typically use debug." (`PR 15111 HadoopFileIO.java`) Log one INFO line per commit, never log property maps, and don't WARN on expected conditions.
+  - Javadoc: `<p>` between paragraphs and an accurate `@return`; no lists that go stale, no descriptions of another component's internals, and no em-dashes or over-explained generated prose. "Lists like this aren't a good idea because they get stale very easily."; "could get stale really easily" (`PR 2001 parquet ParquetWriter`)
+  - Utilities: also `Objects.hash` and `Conversions`.
+  - Dependencies: no Apache commons library of any kind (not just commons-lang3) and no new Guava usage ("We try to avoid using `StringUtils` and other commons classes because we don't want to leak the dependency."; "The main factor in not using Guava functions is that we don't want to leak Guava in the Iceberg API."); move duplicated Spark and Flink code into shared helpers.
 
 ## Output
 

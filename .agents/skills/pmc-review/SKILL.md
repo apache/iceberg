@@ -44,7 +44,6 @@ Rules are ranked by **how many of those 10 members independently raise them**. A
 | `api/`, `format/*.md`, `open-api/`, `core/.../rest/` | [references/api-spec-rest.md](references/api-spec-rest.md) |
 | `core/src/main/`, `parquet/`, `orc/`, `arrow/`, `data/`, `aws/`, `gcp/`, `azure/`, `bigquery/`, build files, `LICENSE`/`NOTICE` | [references/core-formats-cloud.md](references/core-formats-cloud.md) |
 | `spark/`, `flink/`, `mr/`, `hive*/`, `kafka-connect/`, engine docs | [references/engines.md](references/engines.md) |
-| always (PR hygiene, naming, errors, style, docs) | [references/general.md](references/general.md) |
 
 4. Skip test files (`src/test/`, `src/integration/`, `src/testFixtures/`, `src/jmh/`); they belong entirely to the `test-review` skill. A missing test for risky production logic may still be reported as a single Should-fix finding, without reviewing test code.
 5. Report findings as described under Output. Do not post to GitHub unless explicitly told to; a human must review AI-generated review comments before they are posted.
@@ -53,27 +52,49 @@ Rules are ranked by **how many of those 10 members independently raise them**. A
 
 These hold across every area. Check them on every review.
 
-1. **One concern per PR.** Revert whitespace, import, rename, reorder, and drive-by edits. Split refactors, behavior changes, and API or spec additions into their own PRs. Engine backports go separately, newest version first. (10)
-2. **Never break released API or binary compatibility.** New interface methods get `default` bodies, old overloads delegate to the new ones, and removals are deprecated first, naming the removal release and the replacement. Avoid `.palantir/revapi.yml` exceptions. (10)
-3. **Package-private by default.** Add no public member without a caller outside its package in this change. No `Table`/`Catalog`/`Snapshot` additions, and nothing public for tests. Use `@Internal` or a `*Util` class in the owning module. (9–10)
-4. **Reuse existing utilities and shared bases** instead of copying logic or adding dependencies: `PropertyUtil`, `TypeUtil`, `SnapshotUtil`, `Tasks.foreach`, `Pair`, `ByteBuffers`, `DateTimeUtil`, `LocationUtil`, `Dyn*`, and relocated Guava. (10)
-5. **Add no unused code.** Every new public member, flag, property, overload, or class needs a caller in this change. Delete unused methods and wrappers. (9)
-6. **Validate with `Preconditions` at entry points**, one condition per call, naming the offending value. Never swallow an exception: keep the original type, and wrap IO failures with the cause. (9)
-7. **No `get` prefix.** Use the bare noun or `find`/`fetch`/`load`/`parse`/`create`. Spell words out, put units in names, and make names match behavior. (9)
-8. **Style.** Put a blank line after every control-flow block and keep `} else {` on one line. Use `this.` only when assigning a field. No `final` locals, wildcard imports, inline fully-qualified names, or static imports outside the checkstyle allowlist. (9)
-9. **Javadoc states the caller's contract.** The first sentence is the goal, followed by null handling, defaults, exceptions, and ownership. Don't name fields, caches, or algorithms. Delete comments that restate code, narrate history or the PR, say "we"/"I", or read as AI-generated, and file an issue rather than leave a TODO. (8–9)
+1. **One concern per PR.** Revert whitespace, import, rename, reorder, and drive-by edits. Split refactors, behavior changes, and API or spec additions into their own PRs. Every hunk serves the commit subject: no reflowed tables or reordered methods. (10)
+   Why: "We try to avoid changes that are non-functional and can cause commit conflicts between pull requests and while cherry-picking commits." — rdblue
+2. **Never break released API or binary compatibility.** New interface methods get `default` bodies, old overloads and constructors delegate to the new ones (for example `FileScanTaskParser`), and removals are deprecated first: `@deprecated since X, will be removed in Y; use {@link ...} instead`. Avoid boolean-flag overloads and `.palantir/revapi.yml` exceptions. (10)
+   Why: "All newly added methods should have default implementations throwing an exception." — aokolnychyi
+3. **Package-private by default.** Add no public member without a caller outside its package in this change. No `Table`/`Catalog`/`Snapshot`/`ContentFile` additions, and nothing public for tests: no public `@VisibleForTesting` hooks. Prefer a public interface over a package-private implementation, and use `@Internal` or a `*Util` class in the owning module. Parsers expose only `toJson`/`fromJson`. In engines, every public method is an API unless marked `@Internal`; use `@Internal`/`@Experimental` where Flink or Spark forces public visibility, and keep API classes separate from operator packages. (9–10)
+   Why: "We shouldn't expose internal complexity through the API unless it is really needed." — rdblue; "Every public method should be handled as an API, unless it is marked with `@Internal`" — pvary
+4. **Reuse existing utilities and shared bases** instead of copying logic or adding dependencies: `PropertyUtil`, `TypeUtil`, `SnapshotUtil`, `Pair`, `ByteBuffers`, `DateTimeUtil`, `LocationUtil`, `ContentFileUtil`, `CatalogUtil.deleteFiles`, `DeleteFileSet`, `ParallelIterable`, `Dyn*`/`DynClasses`, and relocated Guava. Parallel work uses `Tasks.foreach(...).executeWith(...)` (or `Tasks.range`) with retry and failure handling, not parallel streams or ad hoc thread pools. No commons-lang3. (10)
+   Why: "We should reuse as much as possible" — amogh-jahagirdar; "Please use `Tasks` for parallelism like the Spark code, not Java parallelism." — rdblue
+5. **Add no unused code.** Every new public member, flag, property, overload, or class needs a caller in this change. Delete unused methods and wrappers, interfaces with one implementation, empty managers, and wrappers that only mirror a client. (9)
+   Why: "We can always expose more, but it's hard to go the other way." — rdblue
+6. **Validate with `Preconditions` at entry points**, one condition per call, naming the offending value: `checkArgument` for inputs, `checkState` for internal state, and an `IllegalArgumentException` rather than an NPE. Never swallow an exception: keep the original type, wrap IO failures with the cause (`UncheckedIOException`), never return `false` or `null` from a `catch`, and don't append `getMessage()` when the cause is already chained. Use `ExceptionUtil.runSafely`, and `closeQuietly` only for cleanup that must not mask the real failure. (9)
+   Why: "In Iceberg, you should never suppress an exception that was caught. You can add context, but always wrap the exception." — rdblue; "it indicates that a wrong argument was passed in a clearer way than a NPE" — nastra
+7. **No `get` prefix.** Use the bare noun (`valueCount()`) or `find`/`fetch`/`load`/`parse`/`create`; `fetch` only for real I/O, `with` only on builders. Spell words out (`Class`, not `Clazz`), put units in names (`-ms`, `Millis`, `Nanos`), and make names match behavior and siblings (`RewriteDeleteFiles` mirrors `RewriteDataFiles`). (9)
+   Why: "The convention used in Iceberg is to drop the `get` from getter method names so that they look normal when called from other languages, like Scala." — rdblue
+8. **Style.** Put a blank line after every control-flow block and keep `} else {` on one line. Use `this.` only when assigning a field, and 4-space continuation. No `final` locals, wildcard imports, inline fully-qualified names, or static imports outside the checkstyle allowlist. Run `./gradlew spotlessApply`. (9)
+   Why: "We usually add a new line after the blocks (the most annoying review comment which I also get all the time)" — pvary
+9. **Javadoc states the caller's contract.** The first sentence is the goal, followed by null handling, defaults, exceptions, and ownership, with `@param`, `@return`, and `@throws` on public and interface methods. Use `{@code}`, not backticks, and no Javadoc on private helpers. Don't name fields, caches, helpers, or algorithms, and don't restate the signature. Delete comments that restate code, narrate history or the PR, say "we"/"I", or read as AI-generated, along with `System.out.println` and commented-out code. (8–9)
+   Why: "Javadoc documents the method contract. this describes the implementation behavior" — stevenzwu; "AI generated comments are a bit confusing IMO, so let's omit this one here as well" — nastra
 
-## Strong cross-area expectations (5–7 members)
+## Strong cross-area expectations
 
-- **Error messages** use the form `Cannot <action>: <reason>` / `Invalid <thing>: <value>`. Use sentence case, `%s` arguments, and no trailing punctuation or class or variable names.
-- **Commit path:** on unknown commit state, throw `CommitStateUnknownException` and delete nothing. Use `CommitFailedException` only when refresh-and-retry is safe, and nothing after `TableOperations.commit` may fail.
-- **Config stays small and in the owning layer.** `TableProperties` is only for options every engine uses. Engine options take an engine prefix and live in `SparkSQLProperties`/`SparkReadConf`/`SparkWriteConf`/`FlinkConfigOptions`. FileIO settings go in `*FileIOProperties`.
-- **Spec and REST text** states requirements once, with no rationale, how-to, or engine behavior. Use RFC 2119 keywords deliberately and one term per concept. Wire changes stay readable by released clients. Normative changes need a dev-list vote and land in their own PR.
-- **REST status codes:** 409 for conflicts and already-exists, 404 only for a missing path resource, and 422 for semantically invalid input. A 5xx on commit means the outcome is unknown.
-- **Hot paths** (per row or per file) have no streams, boxing, copies, or repeated checks. Build evaluators, accessors, and projections once.
-- **Shared state** stays minimal. Publish lazy fields with `volatile` and double-checked locking, and use `ConcurrentMap` for shared maps.
-- **LICENSE/NOTICE** list exactly what the runtime jar bundles, verified against the built jar.
-- **Engines:** land the newest Spark/Flink version first, backport separately, and keep the copies identical.
+- **Error messages** use the form `Cannot <action>: <reason>` / `Invalid <thing>: <value>` (`Preconditions.checkArgument(location != null, "Invalid location: null")`). Use sentence case, `%s` arguments rather than concatenation, and no trailing punctuation, "please", "because", or class or variable names. Name the user-set property, not the Java field. (8)
+  Why: "it should be readable to users (not Iceberg developers). Hence, variable or class name shouldn't be exposed." — stevenzwu
+- **Commit state:** on unknown commit state, including a 5xx on commit, throw `CommitStateUnknownException` and delete nothing. Use `CommitFailedException` only when refresh-and-retry is safe; only it triggers cleanup of data files, manifests, and metadata.json in `SnapshotProducer`. `NotFoundException` is for files; `NoSuchTableException`/`NoSuchNamespaceException` are for catalog objects. Drop operations are idempotent. (5)
+  Why: "I am strongly against deleting files when we are not sure of the state." — RussellSpitzer
+- **Config stays small and in the owning layer.** `TableProperties` is only for options every engine uses. Engine options take an engine prefix and live in `SparkSQLProperties`/`SparkReadConf`/`SparkWriteConf`/`FlinkConfigOptions`. FileIO settings go in `S3FileIOProperties`, `GCPProperties`, `AzureProperties`, and similar, and a `Map<String,String>` is wrapped in `XxxProperties.from(...)`. Keys are kebab-case with units, new features default off, and every property needs a consumer. Reuse an existing property (for example `commit.manifest.min-count-to-merge`) before adding one, and fix the root cause rather than add a workaround flag. (7)
+  Why: "Table properties are used for more generally useful options." — rdblue
+- **Hot paths** (per row or per file) have no streams, boxing, copies, or repeated checks. Build evaluators, accessors, `FieldGetter`s, and projections once, outside the loop, and allocate no `Map`/`List` per row. Cache evaluators per spec (`LoadingCache<Integer, ManifestEvaluator>`). Watch `DeleteFileIndex`, `BaseFile`, `BaseFileScanTask`, `DeleteFilter`, and `TrackedFileStruct`. Back performance claims with JMH. (5)
+  Why: "It is called in a tight loop and our previous profiling showed that all this cost adds up at scale." — aokolnychyi
+- **Shared state** stays minimal. Publish lazy fields with `volatile` and double-checked locking, initialized to null, and use the `client()` accessor rather than the field after deserialization. Use `ConcurrentMap` for shared maps, no `synchronized` where collection is single-threaded, and merge results after the parallel phase. (6)
+  Why: "we should try to keep that state small where we can" — amogh-jahagirdar
+- **Unsupported paths throw `UnsupportedOperationException` with a message**, never return `null` or silently ignore: unhandled visitor types, `else` branches for unknown update types or op codes, and config methods that cannot be honored. (4)
+  Why: "Rather than returning null, shouldn't this throw an `UnsupportedOperationException`?" — rdblue
+- **Absent values are `null`**, never `-1`, `""`, or a new `Optional` return type, including in Spark filter conversion and builders. (4)
+  Why: "Iceberg historically uses null instead of `Optional`" — aokolnychyi
+- **Return `Iterable`/`CloseableIterable` lazily** instead of `Stream`, `List`, or callbacks, and close every iterable you open (try-with-resources or `finally`; `CloseableGroup` for several resources). Use `ByteBuffer`, and `ByteBuffers.toByteArray` rather than `ByteBuffer.array()`. (4)
+  Why: "Iterable provides something that can be iterated over multiple times ... does not need to load anything into memory." — rdblue
+- **Simplify control flow:** flip negations, return early, use switch expressions (`case X ->` on exhaustive enums without `default`) and pattern-matching `instanceof`, avoid nested ternaries, and inline single-use locals and helpers. (7)
+  Why: "Negation is always harder to read." — aokolnychyi
+- **Logging:** INFO for normal flow, WARN only for recoverable problems someone should act on. Log configuration once at `initialize`. No per-call logs, no log-and-rethrow; pass the exception as the cause, not `toString()`. (6)
+  Why: "WARN is reserved for problems that someone should know about that are recoverable." — rdblue
+- **User-visible changes are documented once:** the real default goes in the Default column of the existing option table (for example `docs/docs/spark-configuration.md` or `flink-*.md`), existing tables are linked rather than copied, and docs diffs only add rows or sentences. (5)
+  Why: "Pls. don't reformat the table, just add your new configs. This way it is hard to review" — pvary
 
 ## Output
 
