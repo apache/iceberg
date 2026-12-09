@@ -318,6 +318,7 @@ E must be one of the following vector element types:
 | Element type  | Element values |
 |---------------|----------------|
 | **`int8`**    | 8-bit signed integers |
+| **`int16`**   | 16-bit signed integers |
 | **`int32`**   | 32-bit signed integers |
 | **`int64`**   | 64-bit signed integers |
 | **`float16`** | 16-bit IEEE 754 floating point |
@@ -1918,6 +1919,7 @@ Vector elements must be written to Avro using the following types:
 | Element type  | Avro type |
 |---------------|-----------|
 | **`int8`**    | `int` |
+| **`int16`**   | `int` |
 | **`int32`**   | `int` |
 | **`int64`**   | `long` |
 | **`float16`** | `float` |
@@ -1983,6 +1985,7 @@ Vector elements must be written to Parquet using the following types:
 | Element type  | Parquet physical type     | Logical type |
 |---------------|---------------------------|--------------|
 | **`int8`**    | `int32`                   | `INT(8, true)` |
+| **`int16`**   | `int32`                   | `INT(16, true)` |
 | **`int32`**   | `int32`                   | |
 | **`int64`**   | `int64`                   | |
 | **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16` |
