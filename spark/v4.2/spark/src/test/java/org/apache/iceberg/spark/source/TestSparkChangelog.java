@@ -20,34 +20,27 @@ package org.apache.iceberg.spark.source;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.File;
-import org.apache.iceberg.PartitionSpec;
-import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.types.Types;
+import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.TestTemplate;
 
-class TestSparkChangelog {
-
-  @TempDir private File temp;
+class TestSparkChangelog extends TestBaseWithCatalog {
 
   @AfterEach
-  void after() {
-    TestTables.clearTables();
+  void removeTable() {
+    sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @Test
-  void nativeChangelogScanIsNotImplemented() {
-    Table table =
-        TestTables.create(
-            temp,
-            "cdc_skeleton",
-            new Schema(Types.NestedField.optional(1, "id", Types.IntegerType.get())),
-            PartitionSpec.unpartitioned());
+  @TestTemplate
+  void rejectsNativeChangelogScan() {
+    sql(
+        "CREATE TABLE %s (id bigint, data string) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='2', 'write.update.mode'='copy-on-write')",
+        tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
     SparkChangelog changelog =
         new SparkChangelog(
             table,

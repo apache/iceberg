@@ -19,12 +19,10 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.Arrays;
-import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.TypeUtil;
-import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.connector.catalog.Changelog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.Column;
@@ -34,26 +32,6 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 /** Exposes Iceberg changes through Spark's native CDC API. */
 public class SparkChangelog extends SparkChangelogBase implements Changelog {
 
-  static final int COMMIT_VERSION_ID = Integer.MAX_VALUE - 109;
-  static final int COMMIT_TIMESTAMP_ID = Integer.MAX_VALUE - 110;
-
-  static final String COMMIT_VERSION = "_commit_version";
-  static final String COMMIT_TIMESTAMP = "_commit_timestamp";
-
-  private static final Schema CDC_METADATA_SCHEMA =
-      new Schema(
-          MetadataColumns.CHANGE_TYPE,
-          Types.NestedField.required(
-              COMMIT_VERSION_ID,
-              COMMIT_VERSION,
-              Types.LongType.get(),
-              "Iceberg snapshot sequence number"),
-          Types.NestedField.required(
-              COMMIT_TIMESTAMP_ID,
-              COMMIT_TIMESTAMP,
-              Types.TimestampType.withZone(),
-              "Iceberg snapshot commit timestamp"));
-
   public SparkChangelog(Table table, ChangelogContext context) {
     super(table);
     Preconditions.checkNotNull(context, "Changelog context cannot be null");
@@ -61,7 +39,7 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
 
   @Override
   Schema changelogSchema() {
-    return TypeUtil.join(table().schema(), CDC_METADATA_SCHEMA);
+    return TypeUtil.join(table().schema(), SparkChangelogConstant.CDC_METADATA_SCHEMA);
   }
 
   @Override
@@ -71,16 +49,19 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
         .toArray(Column[]::new);
   }
 
+  /** Raw copy-on-write changes may contain identical insert and delete carry-over pairs. */
   @Override
   public boolean containsCarryoverRows() {
     return true;
   }
 
+  /** Raw changes may include intermediate states across the requested range. */
   @Override
   public boolean containsIntermediateChanges() {
     return true;
   }
 
+  /** Updates are emitted as delete and insert pairs. */
   @Override
   public boolean representsUpdateAsDeleteAndInsert() {
     return true;
