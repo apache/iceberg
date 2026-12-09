@@ -234,7 +234,7 @@ class MapBackedContentStats implements ContentStats {
 
     // Schema is fixed for this instance; wrap() rebinds the metric maps. An id absent
     // from the current maps is left uncached so a later file can still surface it.
-    if (!containsField(fieldId)) {
+    if (!containsFieldInMaps(fieldId)) {
       return null;
     }
 
@@ -283,9 +283,8 @@ class MapBackedContentStats implements ContentStats {
     throw new UnsupportedOperationException("copy is not implemented");
   }
 
-  private boolean containsField(int fieldId) {
-    return partitionPositionsBySourceId.containsKey(fieldId)
-        || containsId(valueCounts, fieldId)
+  private boolean containsFieldInMaps(int fieldId) {
+    return containsId(valueCounts, fieldId)
         || containsId(nullValueCounts, fieldId)
         || containsId(nanValueCounts, fieldId)
         || containsId(lowerBounds, fieldId)
