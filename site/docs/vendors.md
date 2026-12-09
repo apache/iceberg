@@ -80,7 +80,7 @@ Collate is an AI-native data catalog and governance platform built on [OpenMetad
 
 ### [Databend](https://www.databend.com/)
 
-[Databend](https://github.com/databendlabs/databend) is an open-source cloud data warehouse written in Rust that stores data on object storage. Databend connects to Iceberg catalogs, including REST, AWS Glue, Hive Metastore, and Amazon S3 Tables, and queries Iceberg tables with SQL, including time-travel reads by snapshot. It can also create Iceberg tables and append data with `INSERT INTO` and `CREATE TABLE ... AS SELECT`. Databend is available as open source, as a managed service ([Databend Cloud](https://www.databend.com/databend-cloud/)), and as a self-hosted enterprise edition. Learn more in the [Iceberg documentation](https://docs.databend.com/sql/sql-reference/table-engines/iceberg).
+[Databend](https://github.com/databendlabs/databend) is an open-source cloud data warehouse written in Rust that stores data on object storage. Databend connects to Iceberg catalogs, including REST, AWS Glue, Hive Metastore, and Amazon S3 Tables, and queries Iceberg tables with SQL, including time-travel reads by snapshot. It can also create Iceberg tables and append data with `INSERT INTO` and `CREATE TABLE ... AS SELECT`. Databend is available as open source, as a self-hosted enterprise edition, and as a managed service, [Databend Cloud](https://www.databend.com/databend-cloud/), where Iceberg catalogs are supported in all editions. Learn more in the [Iceberg documentation](https://docs.databend.com/sql/sql-reference/table-engines/iceberg).
 
 ### [Databricks](https://www.databricks.com/)
 
