@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg;
 
-import java.nio.ByteBuffer;
 import org.apache.iceberg.types.Types;
 
 /** Tracking information for a manifest entry. */
@@ -109,10 +108,10 @@ public interface Tracking {
   Long firstRowId();
 
   /** Returns the bitmap of positions deleted in this snapshot. */
-  ByteBuffer deletedPositions();
+  ManifestBitmap deletedPositions();
 
   /** Returns the bitmap of positions replaced in this snapshot. */
-  ByteBuffer replacedPositions();
+  ManifestBitmap replacedPositions();
 
   /**
    * Returns the timestamp in microseconds of the snapshot that added or last modified the file's
