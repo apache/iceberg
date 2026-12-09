@@ -41,6 +41,7 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -219,6 +220,45 @@ public class TestResolvingIO {
     assertThat(resolvingFileIO.credentials()).isEqualTo(updated);
   }
 
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  void refreshedDelegateCredentialsSurviveSerialization(
+      TestHelpers.RoundTripSerializer<ResolvingFileIO> roundTripSerializer)
+      throws IOException, ClassNotFoundException {
+    List<StorageCredential> initial =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "initial")));
+    List<StorageCredential> refreshed =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "refreshed")));
+    ResolvingFileIO resolvingFileIO = resolvingFileIOWithCredentialsDelegate();
+    resolvingFileIO.setCredentials(initial);
+    FileIOWithCredentials delegate = (FileIOWithCredentials) resolvingFileIO.io("delegate://file");
+    delegate.refreshCredentials(refreshed);
+
+    // Stubs do not survive serialization, so the copy needs the delegate class again.
+    ResolvingFileIO copy = spy(roundTripSerializer.apply(resolvingFileIO));
+    doReturn(FileIOWithCredentials.class.getName()).when(copy).implFromLocation(any());
+
+    assertThat(copy.credentials()).isEqualTo(initial);
+    assertThat(((FileIOWithCredentials) copy.io("delegate://file")).credentials())
+        .isEqualTo(refreshed);
+  }
+
+  @Test
+  void setCredentialsKeepsDelegatesWithoutStorageCredentials() {
+    List<StorageCredential> updated =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "updated")));
+    ResolvingFileIO resolvingFileIO = new ResolvingFileIO();
+    resolvingFileIO.setConf(new Configuration());
+    resolvingFileIO.initialize(ImmutableMap.of());
+    DelegateFileIO delegate = resolvingFileIO.io(temp.toString());
+    assertThat(delegate).isInstanceOf(HadoopFileIO.class);
+
+    resolvingFileIO.setCredentials(updated);
+
+    assertThat(resolvingFileIO.credentials()).isEqualTo(updated);
+    assertThat(resolvingFileIO.io(temp.toString())).isSameAs(delegate);
+  }
+
   private static ResolvingFileIO resolvingFileIOWithCredentialsDelegate() {
     ResolvingFileIO resolvingFileIO = spy(new ResolvingFileIO());
     resolvingFileIO.setConf(new Configuration());
@@ -228,17 +268,16 @@ public class TestResolvingIO {
   }
 
   public static class FileIOWithCredentials implements DelegateFileIO, SupportsStorageCredentials {
-    private List<StorageCredential> storageCredentials = ImmutableList.of();
-
-    public FileIOWithCredentials() {}
+    // Use a modifiable list for Kryo serde.
+    private List<StorageCredential> storageCredentials = Lists.newArrayList();
 
     void refreshCredentials(List<StorageCredential> credentials) {
-      this.storageCredentials = credentials;
+      this.storageCredentials = Lists.newArrayList(credentials);
     }
 
     @Override
     public void setCredentials(List<StorageCredential> credentials) {
-      this.storageCredentials = credentials;
+      this.storageCredentials = Lists.newArrayList(credentials);
     }
 
     @Override
