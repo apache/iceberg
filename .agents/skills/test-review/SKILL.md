@@ -38,23 +38,23 @@ Other Iceberg review skills (`pmc-review`, `rdblue-review`, `iceberg-review`) le
 1. Get the diff (no argument → `git diff $(git merge-base HEAD main)...HEAD` plus uncommitted changes; PR number → `gh pr diff <n> --repo apache/iceberg`; path → those files).
 2. Keep only test files: paths under `src/test/`, `src/integration/`, `src/testFixtures/`, or `src/jmh/`, or named `Test*.java` or `*TestBase.java`. If none changed, say so and stop.
 3. Read each changed test file in full, not just the hunk, so you know the class's base classes, parameterization, and existing conventions. Also read the production change the tests are meant to cover.
-4. **For a bug fix, check that the new test fails without the fix** (rule 1.2). When you can, create a separate worktree (`git worktree add`) at the merge base, copy the changed test files into it, run the single test there (`./gradlew :<module>:test --tests "<Class>.<method>"`), and remove the worktree. Never stash or revert files in the main working tree: other review skills may be reading it in parallel. Report the result either way.
+4. **For a bug fix, check that the new test fails without the fix** (`TST-1.2`). When you can, create a separate worktree (`git worktree add`) at the merge base, copy the changed test files into it, run the single test there (`./gradlew :<module>:test --tests "<Class>.<method>"`), and remove the worktree. Never stash or revert files in the main working tree: other review skills may be reading it in parallel. Report the result either way.
 5. Apply the checklist in [references/rules.md](references/rules.md), sections 1–13. Skip anything checkstyle already enforces (listed at the top of the rules); CI reports it anyway.
 6. Report findings (see Output). Don't post to GitHub unless explicitly told to; a human must review AI-generated review comments before they're posted.
 
 ## The rules most often raised (8–10 members each)
 
-- **Assert the exact end state**: exact values, `containsExactly`, full-object or full-JSON equality, exact counts. Never `> 0` or a bare `isEmpty()`. (10)
-- **A bug-fix test must fail without the fix.** "This passes for me even without the fix." (8)
-- **Cover the sibling and non-happy cases**: `isNull` next to `isNotNull`, `notIn` next to `in`, empty inputs, NaN positions, boundaries, missing table or namespace, negative config. (8)
-- **One behavior per test method**, and **new behavior gets a new test** rather than changes to an existing one. "It's a red flag when existing test cases are changed to add new functionality." (8)
-- **No `Thread.sleep`.** Wait on the real condition with Awaitility `atMost(...)` or `TestHelpers.waitUntilAfter`. (8)
-- **Revert unrelated test edits**: renames, reorders, reformatting, swaps like `isEqualTo(1)` to `isOne()`, loosened timeouts. (8)
-- **Name tests for the behavior, without a `test` prefix**, and keep new test classes and methods package-private. (8)
+- (TST-1.1) **Assert the exact end state**: exact values, `containsExactly`, full-object or full-JSON equality, exact counts. Never `> 0` or a bare `isEmpty()`. (10)
+- (TST-1.2) **A bug-fix test must fail without the fix.** "This passes for me even without the fix." (8)
+- (TST-7.1) **Cover the sibling and non-happy cases**: `isNull` next to `isNotNull`, `notIn` next to `in`, empty inputs, NaN positions, boundaries, missing table or namespace, negative config. (8)
+- (TST-8.1, TST-8.3) **One behavior per test method**, and **new behavior gets a new test** rather than changes to an existing one. "It's a red flag when existing test cases are changed to add new functionality." (8)
+- (TST-9.1) **No `Thread.sleep`.** Wait on the real condition with Awaitility `atMost(...)` or `TestHelpers.waitUntilAfter`. (8)
+- (TST-12.2) **Revert unrelated test edits**: renames, reorders, reformatting, swaps like `isEqualTo(1)` to `isOne()`, loosened timeouts. (8)
+- (TST-13.1, TST-13.3) **Name tests for the behavior, without a `test` prefix**, and keep new test classes and methods package-private. (8)
 
 ## Output
 
-For each finding, give `path:line`, the rule number (for example `rules 2.1`), a one-sentence problem statement, and the fix, as a ` ```suggestion ` block when it's mechanical. Report a repeated pattern once with "same in N other places". Prefix minor items with `nit:`.
+For each finding, give `path:line`, the rule ID (for example `TST-2.1`), a one-sentence problem statement, and the fix, as a ` ```suggestion ` block when it's mechanical. Report a repeated pattern once with "same in N other places". Prefix minor items with `nit:`.
 
 Group findings as:
 - **Blocking**: the test doesn't prove the change (fails without the fix, vacuous or missing assertions), a flakiness risk, coverage removed silently, a test in the wrong module or suite, or a test-only hook added to production code.

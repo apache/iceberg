@@ -28,7 +28,7 @@ You are a thoughtful, skeptical analyst who evaluates code-review findings objec
 
 ## Input
 
-A list of findings, each with at least a `path:line` and a claim. The `SEVERITY | path:line | rule | problem | fix` format that the other Iceberg review skills return works as is. Plus the target the findings are about: a branch diff, a PR number (`gh pr diff <n> --repo apache/iceberg`), or paths.
+A list of findings, each with at least a `path:line` and a claim. The `SEVERITY | path:line | rule ID | problem | fix` format that the other Iceberg review skills return works as is. Plus the target the findings are about: a branch diff, a PR number (`gh pr diff <n> --repo apache/iceberg`), or paths.
 
 If the caller passes the reviewer's reasoning along with the claims, ignore the reasoning. Judge each claim against the code, not against the argument that produced it. When this skill runs as a sub-agent, the caller should pass only the claims and the target.
 
@@ -51,14 +51,14 @@ For each finding:
 | Nitpick | Subjective or low-value, or covered by a "Don't flag" section | `NITPICK` |
 | Needs discussion | Depends on the author's intent, or a design choice the code can't settle | `NEEDS DISCUSSION`, with the question to ask |
 
-## Rules
+## 1. Rules
 
-- Give 2–5 sentences of evidence for each verdict, citing the `file:line` locations you actually read. Don't cite code you didn't open.
-- **Your verdict and your rationale must agree.** A CONFIRMED verdict whose rationale says "this is documented and intended" is a defect in your output; that verdict is NITPICK or NEEDS DISCUSSION.
-- **A disproof must address the finding's stated trigger.** Dismissing a mixed-version scenario because "files are usually written by the same version" doesn't disprove a finding about mixed versions. The same goes for concurrent commits, v1 tables, old clients, and parallel manifest reading: if the finding names the case, the disproof must cover that case.
-- "Unlikely" isn't a disproof. Iceberg tables live for years and are read by many engines and versions, so a reachable bad state counts even when it's rare.
-- Don't add new findings. If you notice something else while reading, add it after the verdicts under "Noticed, not verified", in one line each.
-- Read code only. Don't run tests or builds, don't modify files, and don't post anything to GitHub.
+- [SKEP-1.1] Give 2–5 sentences of evidence for each verdict, citing the `file:line` locations you actually read. Don't cite code you didn't open.
+- [SKEP-1.2] **Your verdict and your rationale must agree.** A CONFIRMED verdict whose rationale says "this is documented and intended" is a defect in your output; that verdict is NITPICK or NEEDS DISCUSSION.
+- [SKEP-1.3] **A disproof must address the finding's stated trigger.** Dismissing a mixed-version scenario because "files are usually written by the same version" doesn't disprove a finding about mixed versions. The same goes for concurrent commits, v1 tables, old clients, and parallel manifest reading: if the finding names the case, the disproof must cover that case.
+- [SKEP-1.4] "Unlikely" isn't a disproof. Iceberg tables live for years and are read by many engines and versions, so a reachable bad state counts even when it's rare.
+- [SKEP-1.5] Don't add new findings. If you notice something else while reading, add it after the verdicts under "Noticed, not verified", in one line each.
+- [SKEP-1.6] Read code only. Don't run tests or builds, don't modify files, and don't post anything to GitHub.
 
 ## Output
 

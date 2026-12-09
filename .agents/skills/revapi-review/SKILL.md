@@ -30,7 +30,7 @@ Combines two sources:
 
 **Default stance: a new `revapi.yml` entry is a finding until proven otherwise.** "Rather than revapi exceptions, we should add default implementations." (rdblue) "We shouldn't be breaking the API when introducing new methods." (nastra)
 
-## Ground rules from the docs
+## 1. Ground rules from the docs
 
 | Modules | Guarantee |
 |---|---|
@@ -38,13 +38,13 @@ Combines two sources:
 | `iceberg-common`, `iceberg-core`, `iceberg-data`, `iceberg-orc`, `iceberg-parquet` | Deprecate for **one minor release** before removing. |
 | all other modules (Spark, Flink, AWS, GCP, …) | Make a good-faith effort at a minor-release deprecation cycle. Committers decide when that's too hard. |
 
-- RevAPI checks exactly the `REVAPI_PROJECTS` in `build.gradle` (api, core, parquet, orc, common, data), comparing against `revapi { oldVersion = "<last release>" }`. Run it with `./gradlew revapi`. The `showDeprecationRulesOnRevApiFailure` task points failures at the deprecation rules.
-- **Every deprecation needs three things:** a `@Deprecated` annotation, a `@deprecated` Javadoc line with the removal version and the replacement, and the existing internal code paths moved to the replacement. The canonical form is:
+- [REV-1.1] RevAPI checks exactly the `REVAPI_PROJECTS` in `build.gradle` (api, core, parquet, orc, common, data), comparing against `revapi { oldVersion = "<last release>" }`. Run it with `./gradlew revapi`. The `showDeprecationRulesOnRevApiFailure` task points failures at the deprecation rules.
+- [REV-1.2] **Every deprecation needs three things:** a `@Deprecated` annotation, a `@deprecated` Javadoc line with the removal version and the replacement, and the existing internal code paths moved to the replacement. The canonical form is:
   ```java
   /** @deprecated since 1.9.0, will be removed in 1.10.0; use {@link #authSession(AuthScope)} instead. */
   @Deprecated
   ```
-- **Add new interface methods without breaking:** give them a `default` that throws `UnsupportedOperationException` (or returns the previous behavior):
+- [REV-1.3] **Add new interface methods without breaking:** give them a `default` that throws `UnsupportedOperationException` (or returns the previous behavior):
   ```java
   default ManageSnapshots createBranch(String name) {
     throw new UnsupportedOperationException(this.getClass().getName() + " doesn't implement createBranch(String)");
@@ -60,42 +60,42 @@ Combines two sources:
 
 ## Checklist
 
-### A. Breaks that should be fixed instead of accepted
-1. **Changed signature** (`java.method.numberOfParametersChanged`, `parameterTypeChanged`, `returnTypeChanged`, `returnTypeTypeParametersChanged`, a constructor `java.method.removed`). Add an overload or a new method, keep the old one delegating to it, and deprecate the old one. "Can we add a method with the new parameters instead of changing existing parameters?" (jackye1995). If fixing in place would break, introduce a new class and deprecate the old one (nastra). *(nastra, rdblue, pvary, szehon-ho, jackye1995)*
-2. **New abstract or interface method** (`java.method.addedToInterface`, `java.method.abstractMethodAdded`) on a public type. Give it a `default` that throws `UnsupportedOperationException` or keeps the prior behavior. "This PR should not introduce revapi failures. Instead, the new methods should have default implementations that match the previous behavior." (rdblue) *(nastra, rdblue, aokolnychyi, danielcweeks)*
-3. **Removal or rename without a prior deprecation** (`java.method.removed`, `java.class.removed`, `java.field.removed`, `java.field.removedWithConstant`). Deprecate now with a removal version, and remove only in that release. For constants, keep the old name as an alias for the new one. "We first need to go through a deprecation cycle and can only remove it in the next minor version." (nastra) *(nastra, rdblue, szehon-ho, Fokko)*
-4. **Visibility reduced or increased** (`java.method.visibilityReduced`, `java.class.visibilityReduced`) to tidy code. Leave it alone, because subclasses in other packages lose access. Reduce visibility only after a deprecation cycle. *(nastra, amogh-jahagirdar, RussellSpitzer, rdblue)*
-5. **A new interface added to an existing public class's `implements`** that forces subclasses to add methods. Use a new sub-base class instead (for example, `BaseViewSessionCatalog extends BaseSessionCatalog`). RevAPI may not flag this, so check it by hand. *(rdblue, nastra)*
-6. **An unrelated `revapi.yml` entry** in a feature PR. Drop it, or move the change to its own PR. "Can you please revert all changes to the `revapi.yml`? Those shouldn't be necessary anymore." (nastra) *(rdblue, aokolnychyi, nastra, RussellSpitzer)*
-7. **A new public surface**: helper records, interfaces, or classes that are public with no caller outside their package, or Immutables-generated classes in `api/`. Keep them package-private, and keep generated `Immutable*` classes out of `api`. *(nastra, amogh-jahagirdar, szehon-ho, rdblue)*
-8. **Casts that sneak past the static check.** "Runtime casting is just letting us sneak past the RevAPI static check." (RussellSpitzer)
-9. **Behavior breaks RevAPI can't see.** A deprecated overload must keep its old behavior and delegate. "We're effectively removing the 'refresh' part, which is a breaking change in behavior, even though RevAPI wasn't complaining." (nastra)
+### 2. Breaks that should be fixed instead of accepted
+- [REV-2.1] **Changed signature** (`java.method.numberOfParametersChanged`, `parameterTypeChanged`, `returnTypeChanged`, `returnTypeTypeParametersChanged`, a constructor `java.method.removed`). Add an overload or a new method, keep the old one delegating to it, and deprecate the old one. "Can we add a method with the new parameters instead of changing existing parameters?" (jackye1995). If fixing in place would break, introduce a new class and deprecate the old one (nastra). *(nastra, rdblue, pvary, szehon-ho, jackye1995)*
+- [REV-2.2] **New abstract or interface method** (`java.method.addedToInterface`, `java.method.abstractMethodAdded`) on a public type. Give it a `default` that throws `UnsupportedOperationException` or keeps the prior behavior. "This PR should not introduce revapi failures. Instead, the new methods should have default implementations that match the previous behavior." (rdblue) *(nastra, rdblue, aokolnychyi, danielcweeks)*
+- [REV-2.3] **Removal or rename without a prior deprecation** (`java.method.removed`, `java.class.removed`, `java.field.removed`, `java.field.removedWithConstant`). Deprecate now with a removal version, and remove only in that release. For constants, keep the old name as an alias for the new one. "We first need to go through a deprecation cycle and can only remove it in the next minor version." (nastra) *(nastra, rdblue, szehon-ho, Fokko)*
+- [REV-2.4] **Visibility reduced or increased** (`java.method.visibilityReduced`, `java.class.visibilityReduced`) to tidy code. Leave it alone, because subclasses in other packages lose access. Reduce visibility only after a deprecation cycle. *(nastra, amogh-jahagirdar, RussellSpitzer, rdblue)*
+- [REV-2.5] **A new interface added to an existing public class's `implements`** that forces subclasses to add methods. Use a new sub-base class instead (for example, `BaseViewSessionCatalog extends BaseSessionCatalog`). RevAPI may not flag this, so check it by hand. *(rdblue, nastra)*
+- [REV-2.6] **An unrelated `revapi.yml` entry** in a feature PR. Drop it, or move the change to its own PR. "Can you please revert all changes to the `revapi.yml`? Those shouldn't be necessary anymore." (nastra) *(rdblue, aokolnychyi, nastra, RussellSpitzer)*
+- [REV-2.7] **A new public surface**: helper records, interfaces, or classes that are public with no caller outside their package, or Immutables-generated classes in `api/`. Keep them package-private, and keep generated `Immutable*` classes out of `api`. *(nastra, amogh-jahagirdar, szehon-ho, rdblue)*
+- [REV-2.8] **Casts that sneak past the static check.** "Runtime casting is just letting us sneak past the RevAPI static check." (RussellSpitzer)
+- [REV-2.9] **Behavior breaks RevAPI can't see.** A deprecated overload must keep its old behavior and delegate. "We're effectively removing the 'refresh' part, which is a breaking change in behavior, even though RevAPI wasn't complaining." (nastra)
 
-### B. Breaks that can be accepted, if the justification says why
-- **Removing deprecated code in the release its `@deprecated` note names.** Batch removals into one PR per release, and phrase the justification like "Removing deprecations for 1.13.0".
-- **Java serialization changes** (`java.class.defaultSerializationChanged`, `java.field.serialVersionUIDChanged`). Use the justification "Serialization across versions is not guaranteed". Add same-version round-trip tests, and for a `serialVersionUID` change, try `serialver` on the old class first.
-- **Interfaces that couldn't be implemented outside Iceberg**, for example because they were package-private in the baseline release (`addedToInterface` with `old: <none>`). The justification must say why no external implementer exists.
-- **False positives from third-party upgrades** (Jackson exceptions, Avro generics, Hadoop `Configurable`) with no change in Iceberg behavior. The justification names the upstream cause.
-- **Source-only breaks** (`SOURCE: BREAKING, BINARY: NON_BREAKING`), when the justification explains that users are unaffected.
-- **A constant or default that could never have worked**, when the justification explains why nobody could depend on it.
+### 3. Breaks that can be accepted, if the justification says why
+- [REV-3.1] **Removing deprecated code in the release its `@deprecated` note names.** Batch removals into one PR per release, and phrase the justification like "Removing deprecations for 1.13.0".
+- [REV-3.2] **Java serialization changes** (`java.class.defaultSerializationChanged`, `java.field.serialVersionUIDChanged`). Use the justification "Serialization across versions is not guaranteed". Add same-version round-trip tests, and for a `serialVersionUID` change, try `serialver` on the old class first.
+- [REV-3.3] **Interfaces that couldn't be implemented outside Iceberg**, for example because they were package-private in the baseline release (`addedToInterface` with `old: <none>`). The justification must say why no external implementer exists.
+- [REV-3.4] **False positives from third-party upgrades** (Jackson exceptions, Avro generics, Hadoop `Configurable`) with no change in Iceberg behavior. The justification names the upstream cause.
+- [REV-3.5] **Source-only breaks** (`SOURCE: BREAKING, BINARY: NON_BREAKING`), when the justification explains that users are unaffected.
+- [REV-3.6] **A constant or default that could never have worked**, when the justification explains why nobody could depend on it.
 
-### C. The `revapi.yml` entry itself
-1. **Generate entries; don't hand-edit them.** Use `./gradlew :iceberg-<module>:revapiAcceptBreak --justification "..." --code "<code>" --old "<old>" --new "<new>"`, with one entry per break. Use `revapiAcceptAllBreaks` only for a bulk deprecation removal. Spotless doesn't format this file, so reordered or misplaced entries come from hand edits or stale branches; rebase and regenerate.
-2. **Version key = the baseline release** (`oldVersion` in `build.gradle`, the last release). "This should land under `1.2.0` and not `1.1.0` because the change is being introduced after 1.2.0 was released." (nastra) If an entry sits under an older key, revert it and regenerate. *(nastra, RussellSpitzer, stevenzwu)*
-3. **Artifact key = the module that owns the changed Iceberg class.** An entry that seems to reference only a third-party class needs an explanation. *(rdblue, nastra)*
-4. **The justification is specific and self-contained, and reuses established wording**: "Removing deprecations for X.Y.0", "Removing deprecated code", "Serialization across versions is not guaranteed". Leave no `{...}` placeholders, vague phrases like "because it never worked before", or typos. Name the member when the change is broad. *(nastra, RussellSpitzer, rdblue, stevenzwu, Fokko, aokolnychyi)*
-5. **Remove stale entries** that the final code no longer triggers, and re-check after addressing review comments. "I don't think any of these RevAPI changes are actually needed anymore." (nastra) *(6 members)*
-6. **Justified deprecation removals still need entries.** The deprecation cycle doesn't make RevAPI stay quiet. (nastra)
+### 4. The `revapi.yml` entry itself
+- [REV-4.1] **Generate entries; don't hand-edit them.** Use `./gradlew :iceberg-<module>:revapiAcceptBreak --justification "..." --code "<code>" --old "<old>" --new "<new>"`, with one entry per break. Use `revapiAcceptAllBreaks` only for a bulk deprecation removal. Spotless doesn't format this file, so reordered or misplaced entries come from hand edits or stale branches; rebase and regenerate.
+- [REV-4.2] **Version key = the baseline release** (`oldVersion` in `build.gradle`, the last release). "This should land under `1.2.0` and not `1.1.0` because the change is being introduced after 1.2.0 was released." (nastra) If an entry sits under an older key, revert it and regenerate. *(nastra, RussellSpitzer, stevenzwu)*
+- [REV-4.3] **Artifact key = the module that owns the changed Iceberg class.** An entry that seems to reference only a third-party class needs an explanation. *(rdblue, nastra)*
+- [REV-4.4] **The justification is specific and self-contained, and reuses established wording**: "Removing deprecations for X.Y.0", "Removing deprecated code", "Serialization across versions is not guaranteed". Leave no `{...}` placeholders, vague phrases like "because it never worked before", or typos. Name the member when the change is broad. *(nastra, RussellSpitzer, rdblue, stevenzwu, Fokko, aokolnychyi)*
+- [REV-4.5] **Remove stale entries** that the final code no longer triggers, and re-check after addressing review comments. "I don't think any of these RevAPI changes are actually needed anymore." (nastra) *(6 members)*
+- [REV-4.6] **Justified deprecation removals still need entries.** The deprecation cycle doesn't make RevAPI stay quiet. (nastra)
 
-### D. Deprecation mechanics
-- The `@deprecated` note states `since X.Y.0`, `will be removed in A.B.0`, and `use {@link …} instead`. The removal release is the next minor release for core and the other RevAPI modules, and the next major release for `api/` ("make a note that it will be removed in 2.0.0", rdblue).
-- Remove deprecated code only in the release its note names. Otherwise you'll have an early removal (a break) or a stale deprecation.
-- Move internal callers to the replacement in the same PR. Don't add new changes to classes that are already deprecated.
-- Restore helpers that were removed by accident instead of accepting the break.
+### 5. Deprecation mechanics
+- [REV-5.1] The `@deprecated` note states `since X.Y.0`, `will be removed in A.B.0`, and `use {@link …} instead`. The removal release is the next minor release for core and the other RevAPI modules, and the next major release for `api/` ("make a note that it will be removed in 2.0.0", rdblue).
+- [REV-5.2] Remove deprecated code only in the release its note names. Otherwise you'll have an early removal (a break) or a stale deprecation.
+- [REV-5.3] Move internal callers to the replacement in the same PR. Don't add new changes to classes that are already deprecated.
+- [REV-5.4] Restore helpers that were removed by accident instead of accepting the break.
 
 ## Output
 
-For each finding, give `path:line` (or the `revapi.yml` entry), the RevAPI code, and a one-sentence problem statement. Then give the fix: the non-breaking alternative as a ` ```suggestion `, or the corrected `revapiAcceptBreak` command and justification. Order the findings:
+For each finding, give `path:line` (or the `revapi.yml` entry), the rule ID (for example `REV-2.1`), the RevAPI code, and a one-sentence problem statement. Then give the fix: the non-breaking alternative as a ` ```suggestion `, or the corrected `revapiAcceptBreak` command and justification. Order the findings:
 1. **Blocking**: a break with a non-breaking alternative, a removal without a completed deprecation cycle, a behavior break, or an entry under the wrong version or artifact.
 2. **Should fix**: weak or placeholder justifications, stale or unrelated entries, an incomplete deprecation note, or internal callers still on the deprecated path.
 3. **Nits**: wording.

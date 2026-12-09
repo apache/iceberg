@@ -63,7 +63,7 @@ Then look for a simpler solution that satisfies the same requirements. If a clea
 If your agent can run sub-agents or parallel tasks, run one per selected skill concurrently. Otherwise run the skills one after another in this order: `pmc-review`, `rdblue-review`, `spec-review`, `revapi-review`, `test-review`, `ai-slop-review`. Either way, each skill run gets the same brief:
 
 > Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it exactly to review <target: branch diff / PR #n / paths>. Read the changed files in full as that skill instructs. Do not post anything to GitHub and do not modify any files. Return findings only, one per line, in this format:
-> `SEVERITY | path:line | rule or norm | problem (one sentence) | fix (one sentence or a suggestion block)`
+> `SEVERITY | path:line | rule ID | problem (one sentence) | fix (one sentence or a suggestion block)`
 > where SEVERITY is BLOCKING, SHOULD-FIX, NIT, or QUESTION, mapped from that skill's own ordering (QUESTION for questions and follow-ups about code outside the diff). After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them. If there are no findings, return `NONE`.
 
 Wait for every skill run to finish before merging, and don't report partial results as final. If one fails, rerun it once. If it fails again, report that it didn't run.
@@ -83,7 +83,7 @@ Wait for every skill run to finish before merging, and don't report partial resu
 
 ## Step 5: verify with skeptical-review
 
-Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule | problem`) and the target, not the reasoning or the skill outputs behind them. Then apply its verdicts:
+Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule ID | problem`) and the target, not the reasoning or the skill outputs behind them. Then apply its verdicts:
 
 - `CONFIRMED`: keep the finding.
 - `DISPROVED`: drop it, and list it under "Dropped after verification" with the one-line reason.
@@ -108,7 +108,7 @@ Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-
 - …, trade-offs: …
 
 ### Blocking
-- path:line: problem. Fix: … (raised by: rdblue-review, pmc-review)
+- path:line [PMC-1.3, BLUE-2.3]: problem. Fix: … (raised by: rdblue-review, pmc-review)
 
 ### Should fix
 - …
