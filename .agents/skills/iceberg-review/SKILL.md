@@ -1,6 +1,6 @@
 ---
 name: iceberg-review
-description: Full OSS Apache Iceberg review that runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.
+description: Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.
 ---
 
 <!--
@@ -24,7 +24,7 @@ description: Full OSS Apache Iceberg review that runs every Iceberg reviewer ski
 
 # iceberg-review
 
-Runs all the Iceberg reviewer skills on one change, merges the results, and verifies the merged findings with `skeptical-review`:
+Summarizes the change, looks for a simpler approach, then runs all the Iceberg reviewer skills on it, merges the results, and verifies the merged findings with `skeptical-review`:
 
 | Skill | Lens | Runs when |
 |---|---|---|
@@ -45,7 +45,20 @@ The skill files live in `.agents/skills/<name>/SKILL.md` at the repo root. Each 
 
 Save the diff and the list of changed files. If the diff is empty, say so and stop. Use the file list to decide which conditional skills run, and say which ones were skipped and why.
 
-## Step 2: run the skills in parallel
+## Step 2: understand the change
+
+Read the PR description (or the commit messages), the changed files in full, and the callers of any changed signature. Then write:
+
+1. **Problem**: the user-facing issue in one or two sentences, and whether the PR description states it correctly.
+2. **Example**: a small concrete case: the input that misbehaves today, and what the change does with it.
+3. **Solution**: the proposed solution in one or two sentences.
+4. **Execution flow**: the path through the changed code with `path:line` references (and a diagram when it helps), so the reader knows the entry points, callers, and contracts involved.
+5. **Affected use cases**: the end-to-end use cases the change could affect beyond the one it targets.
+6. **Unstated trade-offs**: compatibility, performance, or API growth the PR takes on without saying so. Name them here only; concrete violations are reported as findings by the skills.
+
+Then look for a simpler solution that satisfies the same requirements. If a clearly simpler, viable one exists, explain it and its trade-offs under "Simpler alternative" in the report, then continue with the skills.
+
+## Step 3: run the skills in parallel
 
 If your agent can run sub-agents or parallel tasks, run one per selected skill concurrently. Otherwise run the skills one after another in this order: `pmc-review`, `rdblue-review`, `spec-review`, `revapi-review`, `test-review`, `ai-slop-review`. Either way, each skill run gets the same brief:
 
@@ -55,7 +68,7 @@ If your agent can run sub-agents or parallel tasks, run one per selected skill c
 
 Wait for every skill run to finish before merging, and don't report partial results as final. If one fails, rerun it once. If it fails again, report that it didn't run.
 
-## Step 3: merge
+## Step 4: merge
 
 1. **Deduplicate.** Findings are the same if they point at the same `path:line` (or the same small region) with the same underlying problem. Keep one finding, with the clearest wording and the best fix, and record every skill that raised it.
 2. **Resolve ownership conflicts**, so that one skill decides each topic:
@@ -67,7 +80,7 @@ Wait for every skill run to finish before merging, and don't report partial resu
 3. **Severity.** Use the highest severity any skill assigned. Promote a SHOULD-FIX to BLOCKING only if two or more skills independently mark it blocking-level (correctness, compatibility, data loss).
 4. **Agreement as signal.** When several skills raise the same finding, say so. It shows the finding reflects project norms, not one reviewer's taste.
 
-## Step 4: verify with skeptical-review
+## Step 5: verify with skeptical-review
 
 Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule | problem`) and the target, not the reasoning or the skill outputs behind them. Then apply its verdicts:
 
@@ -81,6 +94,17 @@ Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merge
 ```
 ## OSS Iceberg review: <target>
 Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-review][, spec-review]   Skipped: <skill (reason)>
+
+### Summary
+- Problem: … (description states it correctly: yes / no, because …)
+- Example: …
+- Solution: …
+- Execution flow: path:line → path:line → …
+- Affected use cases: …
+- Unstated trade-offs: …
+
+### Simpler alternative (only when Step 2 found one)
+- …, trade-offs: …
 
 ### Blocking
 - path:line: problem. Fix: … (raised by: rdblue-review, pmc-review)
