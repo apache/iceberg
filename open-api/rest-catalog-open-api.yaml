@@ -806,20 +806,13 @@ paths:
         204:
           description: Success, no content
         400:
-          $ref: '#/components/responses/BadRequestErrorResponse'
+          description: Bad Request
         401:
-          $ref: '#/components/responses/UnauthorizedResponse'
+          description: Unauthorized
         403:
-          $ref: '#/components/responses/ForbiddenResponse'
+          description: Forbidden
         404:
-          description: Not Found - NoSuchFunctionException, function not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IcebergErrorResponse'
-              examples:
-                FunctionNotFound:
-                  $ref: '#/components/examples/NoSuchFunctionError'
+          description: Not Found
         419:
           $ref: '#/components/responses/AuthenticationTimeoutResponse'
         503:
@@ -5107,14 +5100,13 @@ components:
         definitions:
           type: array
           description: >
-            List of function definition entities. Each definition must contain exactly one
-            version. The server derives each `definition-id` from the definition's parameter
-            types as the UDF spec defines, and assigns the version's `version-id` and
-            `timestamp-ms` and the definition's `current-version-id`, replacing any values sent
-            by the client. The server rejects the request with a 400 if two definitions derive
-            the same `definition-id` or have the same `specific-name`.
+            List of function definitions to create. The server derives each `definition-id`
+            from the definition's parameter types as the UDF spec defines, and assigns the
+            version's `version-id` and `timestamp-ms` and the definition's `current-version-id`.
+            The server rejects the request with a 400 if two definitions derive the same
+            `definition-id` or set the same `specific-name`.
           items:
-            $ref: '#/components/schemas/FunctionDefinition'
+            $ref: '#/components/schemas/CreateFunctionDefinition'
         properties:
           type: object
           description: A string-to-string map of properties.
@@ -5127,6 +5119,60 @@ components:
         doc:
           type: string
           description: Documentation string.
+
+    CreateFunctionDefinition:
+      description: A function definition to create, with the single version it starts with.
+      type: object
+      required:
+        - parameters
+        - return-type
+        - version
+        - function-type
+      properties:
+        specific-name:
+          type: string
+          description: A user-assignable name for this definition that must be unique among all definitions within the UDF metadata.
+        parameters:
+          type: array
+          description: Ordered list of function parameters. Invocation order must match this list.
+          items:
+            $ref: '#/components/schemas/FunctionParameter'
+        return-type:
+          $ref: '#/components/schemas/FunctionDataType'
+        return-nullable:
+          type: boolean
+          description: A hint to indicate whether the return value is nullable or not.
+          default: true
+        version:
+          $ref: '#/components/schemas/CreateFunctionDefinitionVersion'
+        function-type:
+          type: string
+          description: Function type. When set to "udtf", "return-type" must be a struct describing the output schema.
+          enum: ["udf", "udtf"]
+        doc:
+          type: string
+          description: Documentation string.
+
+    CreateFunctionDefinitionVersion:
+      description: The implementation of a function definition to create.
+      type: object
+      required:
+        - representations
+      properties:
+        representations:
+          type: array
+          description: UDF implementations.
+          items:
+            $ref: '#/components/schemas/FunctionRepresentation'
+        deterministic:
+          type: boolean
+          description: Whether the function is deterministic.
+          default: false
+        on-null-input:
+          type: string
+          description: Defines how the UDF behaves when any input parameter is NULL.
+          enum: ["return-null", "call"]
+          default: "call"
 
     FunctionMetadata:
       description: |
