@@ -164,29 +164,6 @@ class MapBackedContentStats implements ContentStats {
     return ids;
   }
 
-  private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
-    if (map != null) {
-      ids.addAll(map.keySet());
-    }
-  }
-
-  private static boolean containsId(Map<Integer, ?> map, int id) {
-    return map != null && map.containsKey(id);
-  }
-
-  private static boolean isEmpty(Map<?, ?> map) {
-    return map == null || map.isEmpty();
-  }
-
-  private static Long countOrDefault(Map<Integer, Long> counts, int id, Long defaultCount) {
-    Long count = counts != null ? counts.get(id) : null;
-    return count != null ? count : defaultCount;
-  }
-
-  private static ByteBuffer bound(Map<Integer, ByteBuffer> bounds, int id) {
-    return bounds != null ? bounds.get(id) : null;
-  }
-
   private Map<Integer, List<Integer>> partitionPositionsBySourceId() {
     Map<Integer, List<Integer>> positionsBySourceId = Maps.newHashMap();
     List<PartitionField> fields = wrappedSpec.fields();
@@ -290,6 +267,29 @@ class MapBackedContentStats implements ContentStats {
     return new StatsUtil.PartitionSourceBounds<>(
         Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId)),
         Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId)));
+  }
+
+  private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
+    if (map != null) {
+      ids.addAll(map.keySet());
+    }
+  }
+
+  private static boolean containsId(Map<Integer, ?> map, int id) {
+    return map != null && map.containsKey(id);
+  }
+
+  private static boolean isEmpty(Map<?, ?> map) {
+    return map == null || map.isEmpty();
+  }
+
+  private static Long countOrDefault(Map<Integer, Long> counts, int id, Long defaultCount) {
+    Long count = counts != null ? counts.get(id) : null;
+    return count != null ? count : defaultCount;
+  }
+
+  private static ByteBuffer bound(Map<Integer, ByteBuffer> bounds, int id) {
+    return bounds != null ? bounds.get(id) : null;
   }
 
   private static StatsUtil.PartitionSourceBounds<Object> narrowest(
