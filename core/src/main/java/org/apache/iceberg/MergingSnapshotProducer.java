@@ -27,6 +27,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.iceberg.events.CreateSnapshotEvent;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -596,6 +597,12 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
       Expression dataFilter,
       CharSequenceSet dataFiles,
       Snapshot parent) {
+    Long parentId = parent != null ? parent.snapshotId() : null;
+    Preconditions.checkArgument(
+        base.formatVersion() < 4 || Objects.equals(parentId, startingSnapshotId),
+        "Cannot validate concurrent commit (%s) in v4 table",
+        parentId);
+
     Set<String> locations =
         referencedDeleteFileLocations(
             addedDeleteFilesIndexedPerSnapshot(base, startingSnapshotId, dataFilter, null, parent),
@@ -615,8 +622,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * or null if one of them may apply to more than one data file.
    */
   CharSequenceSet referencedDataFilesOfAddedDeletes() {
-    CharSequenceSet referencedDataFiles = CharSequenceSet.of(dvsByReferencedFile.keySet());
-    for (DeleteFile deleteFile : v2Deletes) {
+    CharSequenceSet referencedDataFiles = CharSequenceSet.empty();
+    for (DeleteFile deleteFile : addedDeleteFiles) {
       CharSequence referencedDataFile = ContentFileUtil.referencedDataFile(deleteFile);
       if (referencedDataFile == null) {
         return null;
@@ -637,7 +644,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     Set<String> locations = Sets.newLinkedHashSet();
     for (DeleteFileIndex deletes : deleteIndexes) {
       for (DeleteFile deleteFile : deletes.referencedDeleteFiles()) {
-        if (conflicts.apply(deleteFile)) {
+        if (conflicts.test(deleteFile)) {
           locations.add(deleteFile.location());
         }
       }
