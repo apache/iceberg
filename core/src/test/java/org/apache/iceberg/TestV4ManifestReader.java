@@ -167,6 +167,14 @@ class TestV4ManifestReader {
           Arguments.of(FileFormat.PARQUET, EntryStatus.DELETED),
           Arguments.of(FileFormat.PARQUET, EntryStatus.REPLACED));
 
+  // each manifest format with no row filter and with a filter a file without stats may match
+  private static final List<Arguments> FORMATS_AND_FILTERS =
+      ImmutableList.of(
+          Arguments.of(FileFormat.AVRO, Expressions.alwaysTrue()),
+          Arguments.of(FileFormat.AVRO, Expressions.equal("id", 1)),
+          Arguments.of(FileFormat.PARQUET, Expressions.alwaysTrue()),
+          Arguments.of(FileFormat.PARQUET, Expressions.equal("id", 1)));
+
   private static final InMemoryFileIO IO = new InMemoryFileIO();
 
   static {
@@ -572,8 +580,8 @@ class TestV4ManifestReader {
   }
 
   @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  public void changesDropsEmptyDataFiles(FileFormat format) throws IOException {
+  @FieldSource("FORMATS_AND_FILTERS")
+  public void changesDropsEmptyDataFiles(FileFormat format, Expression filter) throws IOException {
     TrackedFile emptyData =
         new TrackedFileStruct(
             new TrackingStruct(
@@ -618,7 +626,8 @@ class TestV4ManifestReader {
     when(manifest.firstRowId()).thenReturn(10_000L);
 
     V4ManifestReader.Builder builder =
-        V4ManifestReader.changes(manifest, SNAPSHOT_ID, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
+        V4ManifestReader.changes(manifest, SNAPSHOT_ID, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
+            .filter(filter);
 
     // an empty data file carries no change, but a manifest reference is kept regardless of count
     assertThat(read(builder))
@@ -874,6 +883,9 @@ class TestV4ManifestReader {
     TrackedFile changedReference =
         readOne(V4ManifestReader.changes(root, 99L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS));
     ManifestFile leaf = TrackedFileAdapters.asManifestFile(changedReference);
+    assertThat(leaf.manifestDeletionVector().buffer())
+        .as("the root read keeps the reference's cumulative manifest DV")
+        .isEqualTo(leafInfo.manifestDeletionVector().buffer());
 
     List<TrackedFile> expected =
         List.of(
