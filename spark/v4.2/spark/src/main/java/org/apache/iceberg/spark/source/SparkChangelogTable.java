@@ -32,7 +32,7 @@ import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 public class SparkChangelogTable extends SparkChangelogBase
-    implements SupportsRead, SupportsMetadataColumns {
+    implements org.apache.spark.sql.connector.catalog.Table, SupportsRead, SupportsMetadataColumns {
 
   public static final String TABLE_NAME = NAME;
 
