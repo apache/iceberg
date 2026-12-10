@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.gcp;
 
+import static org.apache.iceberg.gcp.GCPProperties.GCS_CHANNEL_READ_CHUNK_SIZE;
+import static org.apache.iceberg.gcp.GCPProperties.GCS_CHANNEL_WRITE_CHUNK_SIZE;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_ENCRYPTION_KEY;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_KMS_ENDPOINT;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_KMS_KEY_NAME;
@@ -25,10 +27,13 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_NO_AUTH;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENABLED;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
+import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.Test;
 
 public class TestGCPProperties {
@@ -110,5 +115,18 @@ public class TestGCPProperties {
     GCPProperties gcpProperties =
         new GCPProperties(ImmutableMap.of(GCS_NO_AUTH, "true", GCS_KMS_ENDPOINT, "example.com"));
     assertThat(gcpProperties.kmsEndpoint()).hasValue("example.com");
+  }
+
+  @Test
+  void nullValuesAreIgnored() {
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(GCS_CHANNEL_READ_CHUNK_SIZE, null);
+    properties.put(GCS_CHANNEL_WRITE_CHUNK_SIZE, null);
+    properties.put(GCS_OAUTH2_TOKEN_EXPIRES_AT, null);
+
+    GCPProperties gcpProperties = new GCPProperties(properties);
+    assertThat(gcpProperties.channelReadChunkSize()).isEmpty();
+    assertThat(gcpProperties.channelWriteChunkSize()).isEmpty();
+    assertThat(gcpProperties.oauth2TokenExpiresAt()).isEmpty();
   }
 }
