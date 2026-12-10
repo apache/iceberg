@@ -247,6 +247,7 @@ public class TestTypes {
             .build();
 
     StructLike initialDefault = (StructLike) point.initialDefault();
+    assertThat(initialDefault).hasToString("{}");
     assertThat(initialDefault.size()).isEqualTo(2);
     assertThat(initialDefault.get(0, Integer.class)).isEqualTo(withDefault.initialDefault());
     assertThat(initialDefault.get(1, Integer.class)).isNull();
@@ -255,6 +256,40 @@ public class TestTypes {
     assertThat(writeDefault.size()).isEqualTo(2);
     assertThat(writeDefault.get(0, Integer.class)).isEqualTo(withDefault.writeDefault());
     assertThat(writeDefault.get(1, Integer.class)).isNull();
+  }
+
+  @Test
+  void emptyStructRequiresMatchingChildDefaults() {
+    Types.NestedField writeOnly =
+        Types.NestedField.required("x")
+            .withId(2)
+            .ofType(Types.IntegerType.get())
+            .withWriteDefault(Literal.of(1))
+            .build();
+    Types.NestedField initialOnly =
+        Types.NestedField.required("y")
+            .withId(3)
+            .ofType(Types.IntegerType.get())
+            .withInitialDefault(Literal.of(0))
+            .build();
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("point")
+                    .withId(1)
+                    .ofType(Types.StructType.of(writeOnly))
+                    .withInitialDefault(Literal.emptyStruct())
+                    .build())
+        .withMessage("Missing default for required field: x");
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("point")
+                    .withId(1)
+                    .ofType(Types.StructType.of(initialOnly))
+                    .withWriteDefault(Literal.emptyStruct())
+                    .build())
+        .withMessage("Missing default for required field: y");
   }
 
   @Test

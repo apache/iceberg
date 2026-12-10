@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
@@ -114,6 +115,10 @@ public abstract class ReadFormatModelTests<T> {
   protected abstract void assertEquals(Schema schema, List<T> expected, List<T> actual);
 
   protected abstract Object convertConstantToEngine(Type type, Object value);
+
+  protected boolean supportsStructDefaults() {
+    return true;
+  }
 
   protected boolean supportsBatchReads() {
     return false;
@@ -681,6 +686,47 @@ public abstract class ReadFormatModelTests<T> {
 
           return expected;
         });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void missingStructWithEmptyDefault(FileFormat fileFormat) throws IOException {
+    assumeTrue(supportsStructDefaults(), "Engine does not support struct defaults");
+    assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
+    Types.NestedField id = Types.NestedField.required(1, "id", Types.LongType.get());
+    Schema written = new Schema(id);
+    List<Record> rows = RandomGenericData.generate(written, 3, 1L);
+    writeGenericRecords(fileFormat, written, rows);
+
+    Types.StructType point =
+        Types.StructType.of(
+            Types.NestedField.required("x")
+                .withId(3)
+                .ofType(Types.IntegerType.get())
+                .withInitialDefault(Literal.of(0))
+                .build(),
+            Types.NestedField.optional(4, "y", Types.IntegerType.get()));
+    Schema evolved =
+        new Schema(
+            id,
+            Types.NestedField.required("point")
+                .withId(2)
+                .ofType(point)
+                .withInitialDefault(Literal.emptyStruct())
+                .build());
+    for (Schema projection : List.of(evolved, evolved.select("id", "point.x"))) {
+      readAndAssertEngineRecords(
+          fileFormat,
+          projection,
+          rows,
+          row -> {
+            Record expectedPoint =
+                GenericRecord.create(projection.findType("point").asStructType());
+            expectedPoint.setField("x", 0);
+            return GenericRecord.create(projection)
+                .copy("id", row.getField("id"), "point", expectedPoint);
+          });
+    }
   }
 
   @ParameterizedTest

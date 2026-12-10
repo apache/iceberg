@@ -2592,6 +2592,20 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  void rejectEmptyStructWhenRequiredChildHasNoDefault() {
+    Schema schema = new Schema(optional(1, "id", Types.IntegerType.get()));
+    Types.StructType point = Types.StructType.of(required(3, "x", Types.IntegerType.get()));
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(schema, 1)
+                    .addRequiredColumn("point", point, null, Literal.emptyStruct())
+                    .apply())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Missing default for required field: x");
+  }
+
+  @Test
   void updateColumnDefaultToCurrentEmptyStructIsNoop() {
     Schema schema =
         new Schema(

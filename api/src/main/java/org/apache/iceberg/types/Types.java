@@ -890,12 +890,19 @@ public class Types {
       this.name = name;
       this.type = type;
       this.doc = doc;
-      this.initialDefault = castDefault(initialDefault, type);
-      this.writeDefault = castDefault(writeDefault, type);
+      this.initialDefault = castDefault(initialDefault, type, NestedField::initialDefaultLiteral);
+      this.writeDefault = castDefault(writeDefault, type, NestedField::writeDefaultLiteral);
     }
 
-    private static Literal<?> castDefault(Literal<?> defaultValue, Type type) {
+    private static Literal<?> castDefault(
+        Literal<?> defaultValue, Type type, Function<NestedField, Literal<?>> childDefault) {
       if (type.isStructType() && Literal.emptyStruct().equals(defaultValue)) {
+        for (NestedField field : type.asStructType().fields()) {
+          Preconditions.checkArgument(
+              field.isOptional() || childDefault.apply(field) != null,
+              "Missing default for required field: %s",
+              field.name());
+        }
         return defaultValue;
       } else if (type.isStructType() && defaultValue != null) {
         throw new IllegalArgumentException(
@@ -1052,6 +1059,11 @@ public class Types {
 
   private static class DefaultStruct implements StructLike {
     private final Object[] values;
+
+    @Override
+    public String toString() {
+      return "{}";
+    }
 
     private DefaultStruct(Object[] values) {
       this.values = values;
