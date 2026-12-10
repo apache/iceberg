@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.parquet;
 
+import static org.apache.iceberg.expressions.Expressions.and;
 import static org.apache.iceberg.expressions.Expressions.equal;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.types.Types.NestedField.required;
@@ -32,11 +33,15 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.mapping.MappingUtil;
 import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetWriter;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.io.LocalOutputFile;
+import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -93,6 +98,52 @@ class TestParquetTimestampMillisFiltering {
             .filter(lessThan("ts", 1500L))
             .build()) {
       assertThat(records).hasSize(1);
+    }
+  }
+
+  @Test
+  void bloomFilterMatchesTimestampMillisColumn() throws IOException {
+    File file = writeParquet(1577836800123000L, "parquet.bloom.filter.enabled", "true");
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(file)))) {
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      MessageType fileSchema =
+          ParquetSchemaUtil.applyNameMapping(
+              reader.getFileMetaData().getSchema(), MappingUtil.create(SCHEMA));
+
+      ParquetBloomRowGroupFilter filter =
+          new ParquetBloomRowGroupFilter(SCHEMA, equal("ts", 1577836800123000L));
+
+      assertThat(filter.shouldRead(fileSchema, rowGroup, reader.getBloomFilterDataReader(rowGroup)))
+          .as("Bloom filter should match the value stored in milliseconds")
+          .isTrue();
+    }
+  }
+
+  @Test
+  void subMillisecondEqualityMatchesNoRows() throws IOException {
+    File file = writeParquet(1577836800123456L);
+
+    try (CloseableIterable<Record> records =
+        Parquet.read(Files.localInput(file))
+            .project(SCHEMA)
+            .filter(equal("ts", 1577836800123456L))
+            .build()) {
+      assertThat(records).isEmpty();
+    }
+  }
+
+  @Test
+  void subMillisecondEqualityInConjunctionMatchesNoRows() throws IOException {
+    File file = writeParquet(1577836800123456L);
+
+    try (CloseableIterable<Record> records =
+        Parquet.read(Files.localInput(file))
+            .project(SCHEMA)
+            .filter(and(equal("id", 1), equal("ts", 1577836800123456L)))
+            .build()) {
+      assertThat(records).isEmpty();
     }
   }
 

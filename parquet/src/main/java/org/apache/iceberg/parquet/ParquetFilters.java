@@ -205,7 +205,10 @@ class ParquetFilters {
     boolean exact = micros % DateTimeUtil.MICROS_PER_MILLIS == 0;
     switch (op) {
       case EQ:
-        return exact ? FilterApi.eq(col, millis) : AlwaysFalse.INSTANCE;
+        // parquet-mr cannot evaluate AlwaysFalse, so use a predicate that matches nothing
+        return exact
+            ? FilterApi.eq(col, millis)
+            : FilterApi.and(FilterApi.eq(col, millis), FilterApi.notEq(col, millis));
       case NOT_EQ:
         return exact ? FilterApi.notEq(col, millis) : AlwaysTrue.INSTANCE;
       case LT:
