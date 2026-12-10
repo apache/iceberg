@@ -940,10 +940,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
       return;
     }
 
-    Set<String> deletedLocations = Sets.newHashSet();
-    deleteFilterManager
-        .deletedFiles()
-        .forEach(file -> deletedLocations.add(file.location().toString()));
+    DeleteFileSet deletedFiles = DeleteFileSet.of(deleteFilterManager.deletedFiles());
 
     PartitionSet partitions = PartitionSet.create(base.specsById());
     dvsByReferencedFile
@@ -962,7 +959,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .forEach(
             dataFile -> {
               DeleteFile existing = index.dv(dataFile);
-              if (existing != null && !deletedLocations.contains(existing.location().toString())) {
+              if (existing != null && !deletedFiles.contains(existing)) {
                 throw new ValidationException(
                     "Cannot add a deletion vector for %s: table already has %s",
                     dataFile, ContentFileUtil.dvDesc(existing));
