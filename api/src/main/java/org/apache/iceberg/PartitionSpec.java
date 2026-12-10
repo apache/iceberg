@@ -23,6 +23,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -104,6 +105,10 @@ public class PartitionSpec implements Serializable {
   PartitionSpec withDroppedSourceTypes(Map<Integer, Type> sourceTypes) {
     return new PartitionSpec(
         schema, specId, fields, lastAssignedFieldId, Maps.newHashMap(sourceTypes));
+  }
+
+  Map<Integer, Type> droppedSourceTypes() {
+    return Collections.unmodifiableMap(droppedSourceTypes);
   }
 
   /** Returns the {@link Schema} for this spec. */

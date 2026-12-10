@@ -97,6 +97,28 @@ public class TestTableSerialization extends HadoopTableTestBase {
   }
 
   @Test
+  void serializableTableSpecsWithDroppedSourceColumn() throws IOException, ClassNotFoundException {
+    table.updateSchema().addColumn("part", Types.LongType.get()).commit();
+    table.updateSpec().addField("part").commit();
+    Types.StructType expectedType = table.specs().get(1).partitionType();
+
+    // historical spec 1 still references "part" after the column is dropped
+    table.updateSpec().removeField("part").commit();
+    table.updateSchema().deleteColumn("part").commit();
+
+    Table serializableTable = SerializableTable.copyOf(table);
+    assertThat(serializableTable.specs().get(1).partitionType()).isEqualTo(expectedType);
+    assertThat(TestHelpers.roundTripSerialize(serializableTable).specs().get(1).partitionType())
+        .isEqualTo(expectedType);
+    assertThat(
+            TestHelpers.KryoHelpers.roundTripSerialize(serializableTable)
+                .specs()
+                .get(1)
+                .partitionType())
+        .isEqualTo(expectedType);
+  }
+
+  @Test
   public void testSerializableTableWithSnapshot() throws IOException, ClassNotFoundException {
     table.newAppend().appendFile(FILE_A).commit();
     TestHelpers.assertSerializedAndLoadedMetadata(table, TestHelpers.roundTripSerialize(table));
