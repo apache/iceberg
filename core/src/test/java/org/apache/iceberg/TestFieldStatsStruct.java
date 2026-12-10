@@ -219,6 +219,14 @@ public class TestFieldStatsStruct {
               ByteBuffer.wrap(new byte[] {1, 2}),
               ByteBuffer.wrap(new byte[] {3, 4, 5})),
           Arguments.of(Types.DecimalType.of(9, 2), new BigDecimal("1.23"), new BigDecimal("9.99")),
+          Arguments.of(
+              Types.GeometryType.crs84(),
+              GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0),
+              GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0)),
+          Arguments.of(
+              Types.GeographyType.crs84(),
+              GeospatialBound.createXY(-10.0, -20.0),
+              GeospatialBound.createXY(30.0, 40.0)),
           Arguments.of(Types.UnknownType.get(), null, null));
 
   private static final List<Named<RoundTripSerializer<FieldStatsStruct<?>>>> SERIALIZERS =

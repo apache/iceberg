@@ -23,7 +23,7 @@ public interface GeoBound {
   /**
    * Returns the X coordinate (longitude/easting).
    *
-   * @return X coordinate value
+   * @return X coordinate value, defined only when set
    */
   @SuppressWarnings("MethodName")
   double x();
@@ -31,7 +31,7 @@ public interface GeoBound {
   /**
    * Returns the Y coordinate (latitude/northing).
    *
-   * @return Y coordinate value
+   * @return Y coordinate value, defined only when set
    */
   @SuppressWarnings("MethodName")
   double y();

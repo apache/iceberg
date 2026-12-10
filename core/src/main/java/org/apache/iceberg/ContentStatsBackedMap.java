@@ -194,14 +194,11 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
     Double coordZ = bound.get(2, Double.class);
     Double coordM = bound.get(3, Double.class);
 
-    if (coordZ != null && coordM != null) {
-      return GeospatialBound.createXYZM(coordX, coordY, coordZ, coordM).toByteBuffer();
-    } else if (coordZ != null) {
-      return GeospatialBound.createXYZ(coordX, coordY, coordZ).toByteBuffer();
-    } else if (coordM != null) {
-      return GeospatialBound.createXYM(coordX, coordY, coordM).toByteBuffer();
-    } else {
-      return GeospatialBound.createXY(coordX, coordY).toByteBuffer();
-    }
+    return GeospatialBound.createXYZM(
+            coordX,
+            coordY,
+            coordZ != null ? coordZ : Double.NaN,
+            coordM != null ? coordM : Double.NaN)
+        .toByteBuffer();
   }
 }
