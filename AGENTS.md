@@ -210,7 +210,7 @@ CloseableIterable<FileScanTask> planFiles();
 - **Build (no tests):** `./gradlew build -x test -x integrationTest`
 - **Single test class:** `./gradlew :iceberg-core:test --tests org.apache.iceberg.TestTableMetadata`
 - **Single test method:** `./gradlew :iceberg-core:test --tests "org.apache.iceberg.TestTableMetadata.testJsonSerialization"`
-- **Spark-versioned module:** `./gradlew :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
+- **Spark-versioned module:** `./gradlew -DsparkVersions=4.1 :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
 - **Format code:** `./gradlew spotlessApply`
 - **Check formatting:** `./gradlew spotlessCheck`
 - **Checkstyle (core module):** `./gradlew :iceberg-core:checkstyleMain :iceberg-core:checkstyleTest` (replace the module path for other modules).
@@ -267,7 +267,7 @@ Add the following block at the bottom of PR descriptions:
 
 ## Boundaries
 
-- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `versions.props` without explicit discussion.
+- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `gradle/libs.versions.toml` without explicit discussion.
 - **Never** add Jackson annotations to serialization classes — always use custom `XxxParser` classes.
 - **Never** break public API without an approved `revapi.yml` exception.
 - **Never** add Hadoop dependencies where `FileIO` abstractions exist.

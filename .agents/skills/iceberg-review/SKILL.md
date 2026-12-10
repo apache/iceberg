@@ -37,6 +37,8 @@ The skill files live in `.agents/skills/<name>/SKILL.md` at the repo root. Each 
   The checkout path is `../iceberg-pr-<n>`. Remove it with `git worktree remove ../iceberg-pr-<n>` after the review, including when the review stops early.
 - a path → those files; the checkout path is the current checkout.
 
+**Later rounds.** When the target was reviewed before and the earlier report is available, review only what changed since then: the diff from the `Reviewed at` commit of the earlier report to the new head (`git diff <earlier-sha> <new-sha>`), plus the earlier findings. Report each earlier finding as fixed, still open, or no longer applicable, and run the skills only on the new diff. If the earlier commit is no longer an ancestor of the head (after a rebase or force-push), review the whole change again.
+
 Save the diff, the list of changed files, and the checkout path, and pass all three to every later step and sub-run, including `skeptical-review`. If the diff is empty, say so and stop. Use the file list to decide which conditional skills run, and say which ones were skipped and why.
 
 ## Step 2: understand the change
@@ -56,7 +58,9 @@ Then look for a simpler solution that satisfies the same requirements. If a clea
 
 If your agent can run sub-agents or parallel tasks, run one per selected skill concurrently. Otherwise run the skills one after another in this order: `pmc-review`, `rdblue-review`, `spec-review`, `revapi-review`, `test-review`, `ai-slop-review`. Either way, each skill run gets the same brief:
 
-> Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it to review <target: branch diff / PR #n / paths>. The diff is <diff>; read files from <checkout path>. Do not post anything to GitHub, do not modify files, and don't run Gradle or create worktrees: if the skill asks for a build check (test-review `TST-1.2`, revapi-review step 3), list the exact command after your findings under `CHECKS:` instead. Return findings in the format defined in the skill's Output section. After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them.
+> Read `.agents/skills/<skill>/SKILL.md` and its `references/` and follow it to review <target: branch diff / PR #n / paths>. The diff is <diff>; read files from <checkout path>. The change is summarized below, with its execution flow: build on it and read code only to check a specific finding, rather than re-tracing the change. <Step 2 summary and execution flow>. Do not post anything to GitHub, do not modify files, and don't run Gradle or create worktrees: if the skill asks for a build check (test-review `TST-1.2`, revapi-review step 3), list the exact command after your findings under `CHECKS:` instead. Return findings in the format defined in the skill's Output section. After the findings, list any items you deliberately did not flag because the skill's "Don't flag" section covers them.
+
+If your agent lets you pick a model per sub-agent, run `ai-slop-review` on a smaller, cheaper model; it is mostly pattern matching.
 
 Wait for every skill run to finish before merging, and don't report partial results as final. If one fails, rerun it once. If it fails again, report that it didn't run.
 
@@ -65,6 +69,8 @@ Wait for every skill run to finish before merging, and don't report partial resu
 Run the `CHECKS:` commands from Step 3 serially in the checkout path, never in parallel, since Gradle runs compete for the daemon and its locks:
 - revapi-review: `./gradlew revapi` (or the module task), compared with the `revapi.yml` diff as revapi-review step 3 describes.
 - test-review: the fail-without-fix check from test-review step 4 (`TST-1.2`), in its own worktree at the merge base. A test that doesn't compile there is inconclusive, not a failure: report it as such.
+
+Spark modules other than the default 4.2 exist only with `-DsparkVersions=<v>`, and their paths are `:iceberg-spark:iceberg-spark-<v>_2.13` and `:iceberg-spark:iceberg-spark-extensions-<v>_2.13`, for example `./gradlew -DsparkVersions=4.1 :iceberg-spark:iceberg-spark-extensions-4.1_2.13:test --tests "<Class>.<method>"`.
 
 Report each result as a finding in the same line format, with the owning skill's rule ID and severity, and include it in the merge. If a check can't run, say so in the report.
 
@@ -83,7 +89,7 @@ Report each result as a finding in the same line format, with the owning skill's
 
 ## Step 6: verify with skeptical-review
 
-Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged findings. If you can run a sub-agent, give it a fresh one and pass only the finding claims (`SEVERITY | path:line | rule ID | problem`) and the target (the diff and the checkout path), not the reasoning or the skill outputs behind them. Then apply its verdicts:
+Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merged BLOCKING and SHOULD-FIX findings only; NIT and QUESTION findings are reported unverified. Skip this step when nothing is above NIT. If you can run sub-agents, give each finding its own fresh verifier, in parallel, and pass only the finding claims (`SEVERITY | path:line | rule ID | problem`) and the target (the diff and the checkout path), not the reasoning or the skill outputs behind them. Then apply its verdicts:
 
 - `CONFIRMED`: keep the finding.
 - `DISPROVED`: drop it, and list it under "Dropped after verification" with the one-line reason.
@@ -94,6 +100,7 @@ Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merge
 
 ```
 ## OSS Iceberg review: <target>
+Reviewed at: <head commit SHA>
 Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-review][, spec-review]   Skipped: <skill (reason)>
 
 ### Summary
