@@ -118,10 +118,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         null /* changeSnapshotId */);
   }
 
-  /**
-   * Returns a builder for a reader of the entries added, modified, deleted, or replaced in the
-   * snapshot with ID {@code snapshotId}.
-   */
   static Builder changes(
       ManifestFile manifest,
       long snapshotId,
