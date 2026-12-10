@@ -29,6 +29,7 @@ permissions: {}
 jobs:
   check-pr-title:
     runs-on: ubuntu-slim
+    timeout-minutes: 10
     steps:
       - name: Check PR Title
         env:
