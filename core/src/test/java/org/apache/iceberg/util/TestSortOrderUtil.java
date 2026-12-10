@@ -106,6 +106,43 @@ public class TestSortOrderUtil {
   }
 
   @Test
+  public void testSortOrderWiderTruncateDoesNotClusterNarrowerTruncatePartition() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 5).build();
+    SortOrder order =
+        SortOrder.builderFor(SCHEMA).withOrderId(1).asc(Expressions.truncate("id", 10)).build();
+    TestTables.TestTable table = TestTables.create(tableDir, "test", SCHEMA, spec, order, 2);
+
+    SortOrder expected =
+        SortOrder.builderFor(table.schema())
+            .withOrderId(1)
+            .asc(Expressions.truncate("id", 5))
+            .asc(Expressions.truncate("id", 10))
+            .build();
+
+    assertThat(SortOrderUtil.buildSortOrder(table.schema(), table.spec(), table.sortOrder()))
+        .as("Ordering by truncate(10) does not cluster truncate(5) partitions")
+        .isEqualTo(expected);
+  }
+
+  @Test
+  public void testSortOrderNarrowerTruncateClustersWiderTruncatePartition() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
+    SortOrder order =
+        SortOrder.builderFor(SCHEMA).withOrderId(1).asc(Expressions.truncate("id", 5)).build();
+    TestTables.TestTable table = TestTables.create(tableDir, "test", SCHEMA, spec, order, 2);
+
+    SortOrder expected =
+        SortOrder.builderFor(table.schema())
+            .withOrderId(1)
+            .asc(Expressions.truncate("id", 5))
+            .build();
+
+    assertThat(SortOrderUtil.buildSortOrder(table.schema(), table.spec(), table.sortOrder()))
+        .as("Ordering by truncate(5) already clusters truncate(10) partitions")
+        .isEqualTo(expected);
+  }
+
+  @Test
   public void testSortOrderClusteringAllPartitionFields() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").identity("category").build();
     SortOrder order =

@@ -139,6 +139,24 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
     return otherTrunc.width <= width;
   }
 
+  /**
+   * Numeric truncation groups values into ranges of {@code width}, so a wider width is coarser.
+   * Ordering by this transform satisfies the order of another truncation only if its ranges nest in
+   * the other's, that is, if the other width is a multiple of this width.
+   */
+  boolean satisfiesNumericOrderOf(Transform<?, ?> other) {
+    if (this == other) {
+      return true;
+    }
+
+    if (!(other instanceof Truncate)) {
+      return false;
+    }
+
+    Truncate<?> otherTrunc = (Truncate<?>) other;
+    return otherTrunc.width % width == 0;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -166,6 +184,11 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
 
     private TruncateInteger(int width) {
       super(width);
+    }
+
+    @Override
+    public boolean satisfiesOrderOf(Transform<?, ?> other) {
+      return satisfiesNumericOrderOf(other);
     }
 
     @Override
@@ -227,6 +250,11 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
 
     private TruncateLong(int width) {
       super(width);
+    }
+
+    @Override
+    public boolean satisfiesOrderOf(Transform<?, ?> other) {
+      return satisfiesNumericOrderOf(other);
     }
 
     @Override
@@ -461,6 +489,11 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
     private TruncateDecimal(int unscaledWidth) {
       super(unscaledWidth);
       this.unscaledWidth = BigInteger.valueOf(unscaledWidth);
+    }
+
+    @Override
+    public boolean satisfiesOrderOf(Transform<?, ?> other) {
+      return satisfiesNumericOrderOf(other);
     }
 
     @Override

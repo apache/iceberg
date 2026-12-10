@@ -86,6 +86,31 @@ public class TestTruncate {
   }
 
   @Test
+  public void testNumericTruncateSatisfiesOrder() {
+    Transform<Integer, Integer> truncate5 = Transforms.truncate(Types.IntegerType.get(), 5);
+    Transform<Integer, Integer> truncate10 = Transforms.truncate(Types.IntegerType.get(), 10);
+    Transform<Integer, Integer> truncate3 = Transforms.truncate(Types.IntegerType.get(), 3);
+
+    assertThat(truncate5.satisfiesOrderOf(truncate5)).isTrue();
+    assertThat(truncate5.satisfiesOrderOf(truncate10)).isTrue();
+    assertThat(truncate10.satisfiesOrderOf(truncate5)).isFalse();
+    assertThat(truncate5.satisfiesOrderOf(truncate3)).isFalse();
+    assertThat(truncate3.satisfiesOrderOf(truncate5)).isFalse();
+
+    Transform<Long, Long> longTruncate5 = Transforms.truncate(Types.LongType.get(), 5);
+    Transform<Long, Long> longTruncate10 = Transforms.truncate(Types.LongType.get(), 10);
+    assertThat(longTruncate5.satisfiesOrderOf(longTruncate10)).isTrue();
+    assertThat(longTruncate10.satisfiesOrderOf(longTruncate5)).isFalse();
+
+    Transform<BigDecimal, BigDecimal> decimalTruncate5 =
+        Transforms.truncate(Types.DecimalType.of(9, 2), 5);
+    Transform<BigDecimal, BigDecimal> decimalTruncate10 =
+        Transforms.truncate(Types.DecimalType.of(9, 2), 10);
+    assertThat(decimalTruncate5.satisfiesOrderOf(decimalTruncate10)).isTrue();
+    assertThat(decimalTruncate10.satisfiesOrderOf(decimalTruncate5)).isFalse();
+  }
+
+  @Test
   public void testTruncateString() {
     Function<Object, Object> trunc = Truncate.get(5).bind(Types.StringType.get());
     assertThat(trunc.apply("abcdefg"))
