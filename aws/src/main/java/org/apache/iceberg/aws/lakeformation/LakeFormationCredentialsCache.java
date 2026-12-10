@@ -38,7 +38,9 @@ import software.amazon.awssdk.utils.cache.RefreshResult;
 class LakeFormationCredentialsCache {
   static final Duration STALE_BEFORE_EXPIRATION = Duration.ofMinutes(1);
   static final Duration PREFETCH_BEFORE_EXPIRATION = Duration.ofMinutes(5);
-  static final Duration EXPIRE_AFTER_ACCESS = Duration.ofMinutes(5);
+  // Close to a typical credential lifetime, so tables read every few minutes still reuse
+  // credentials. The credential expiration, not this, bounds how long credentials are used.
+  static final Duration EXPIRE_AFTER_ACCESS = Duration.ofHours(1);
   static final long MAX_ENTRIES = 1000;
 
   private static final LakeFormationCredentialsCache INSTANCE =

@@ -201,6 +201,19 @@ class TestLakeFormationCredentialsCache {
   }
 
   @Test
+  void reusesCredentialsForInfrequentReads() {
+    lifetime = Duration.ofHours(1);
+
+    resolve(TABLE_A, ROLE_A);
+    for (int read = 0; read < 5; read++) {
+      clock.advance(Duration.ofMinutes(10));
+      resolve(TABLE_A, ROLE_A);
+    }
+
+    assertThat(fetches).hasValue(1);
+  }
+
+  @Test
   void boundsNumberOfEntries() {
     long entries = LakeFormationCredentialsCache.MAX_ENTRIES + 10;
     for (long i = 0; i < entries; i++) {
@@ -241,12 +254,21 @@ class TestLakeFormationCredentialsCache {
   @Test
   void failedRefreshOfStaleCredentialsFails() {
     resolve(TABLE_A, ROLE_A);
-    clock.advance(LIFETIME.minus(LakeFormationCredentialsCache.STALE_BEFORE_EXPIRATION));
+    clock.advance(Duration.ofMinutes(4));
+    resolve(TABLE_A, ROLE_A);
+    clock.advance(Duration.ofMinutes(4));
 
     failing = true;
+    assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-1");
+    clock.advance(Duration.ofMinutes(1));
     assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Rate exceeded");
+    assertThat(fetches).hasValue(3);
+
+    failing = false;
+    assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-4");
+    assertThat(fetches).hasValue(4);
   }
 
   @Test
