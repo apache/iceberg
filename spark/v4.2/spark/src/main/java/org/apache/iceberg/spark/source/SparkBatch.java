@@ -19,7 +19,6 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
@@ -56,7 +55,7 @@ class SparkBatch implements Batch {
   private final boolean caseSensitive;
   private final boolean localityEnabled;
   private final boolean executorCacheLocalityEnabled;
-  private final int scanHashCode;
+  private final ScanIdentity scanIdentity;
   private final boolean cacheDeleteFilesOnExecutors;
 
   SparkBatch(
@@ -67,7 +66,7 @@ class SparkBatch implements Batch {
       Types.StructType groupingKeyType,
       List<? extends ScanTaskGroup<?>> taskGroups,
       Schema projection,
-      int scanHashCode) {
+      ScanIdentity scanIdentity) {
     this.sparkContext = sparkContext;
     this.table = table;
     this.fileIO = fileIO;
@@ -78,7 +77,7 @@ class SparkBatch implements Batch {
     this.caseSensitive = readConf.caseSensitive();
     this.localityEnabled = readConf.localityEnabled();
     this.executorCacheLocalityEnabled = readConf.executorCacheLocalityEnabled();
-    this.scanHashCode = scanHashCode;
+    this.scanIdentity = scanIdentity;
     this.cacheDeleteFilesOnExecutors = readConf.cacheDeleteFilesOnExecutors();
   }
 
@@ -228,11 +227,11 @@ class SparkBatch implements Batch {
     }
 
     SparkBatch that = (SparkBatch) o;
-    return table.name().equals(that.table.name()) && scanHashCode == that.scanHashCode;
+    return scanIdentity.equals(that.scanIdentity);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(table.name(), scanHashCode);
+    return scanIdentity.hashCode();
   }
 }

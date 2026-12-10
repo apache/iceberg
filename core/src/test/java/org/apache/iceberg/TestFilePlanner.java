@@ -754,9 +754,9 @@ class TestFilePlanner {
         lower,
         upper,
         RECORD_COUNT,
-        0, // nullValueCount
-        0, // nanValueCount
-        0L); // totalBytes
+        0L, // nullValueCount
+        0L, // nanValueCount
+        null); // totalBytes
   }
 
   private static ManifestInfo addedOnly(int addedFiles) {

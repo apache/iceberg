@@ -80,9 +80,24 @@ class IcebergSinkWriter implements CommittingSinkWriter<RowData, WriteResult> {
   }
 
   @Override
-  public void close() throws Exception {
+  public void close() {
     if (writer != null) {
-      writer.close();
+      // Every successful prepareCommit replaces the writer, so a writer that still holds files here
+      // belongs to a task that failed or was cancelled: its files are never committed. An exception
+      // thrown while Flink cleans up a failed task is fatal for the whole TaskManager.
+      try {
+        writer.abort();
+      } catch (Exception e) {
+        LOG.warn(
+            "Failed to abort the writer for table {} subtask {} attempt {}, "
+                + "uncommitted files may be left behind",
+            fullTableName,
+            subTaskId,
+            attemptId,
+            e);
+      } finally {
+        this.writer = null;
+      }
     }
   }
 
