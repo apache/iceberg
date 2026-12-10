@@ -65,6 +65,7 @@ Version 4 of the Iceberg spec restructures metadata for improved performance and
 * Data files and their corresponding deletion vector are stored in a combined entry, removing the need for two-phase planning
 * Support for [relative locations](#file-locations-in-metadata) in metadata fields
 * Writing new [equality deletes](#equality-delete-files) is no longer allowed
+* Writing new [ORC](#orc) files is no longer allowed
 * New data type: `file`
 * Support for table [constraints](#constraints)
 * [Default value expressions](#default-values) for write defaults
@@ -1007,7 +1008,7 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
     |------------|----------|--------------------------|------------------|-------------|
     | _required_ | 160      | **`location`**           | `string`         | Location of the column file. |
     | _required_ | 161      | **`field_ids`**          | `list<162: int>` | Live field IDs stored in this column file. |
-    | _required_ | 163      | **`file_format`**        | `string`         | String file format name: `avro`, `orc`, or `parquet`. |
+    | _required_ | 163      | **`file_format`**        | `string`         | String file format name: `avro` or `parquet`. |
     | _required_ | 164      | **`file_size_in_bytes`** | `long`           | Total column file size in bytes. |
     | _optional_ | 165      | **`key_metadata`**       | `binary`         | Key metadata for encryption; specific to the encryption scheme. |
 
@@ -1991,6 +1992,8 @@ When reading an `unknown` column, any corresponding column must be ignored and r
 
 ### ORC
 
+ORC files must not be written or added to v4 tables. Existing ORC files added in v1-v3 remain valid and readable in upgraded v4 tables, and v1-v3 tables may continue to write ORC files.
+
 **Data Type Mappings**
 
 | Type               | ORC type            | ORC type attributes                                  | Notes                                                                                   |
@@ -2018,7 +2021,6 @@ When reading an `unknown` column, any corresponding column must be ignored and r
 | **`variant`**      | `struct` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs. |  `iceberg.struct-type`=`VARIANT`   | Shredding is not supported in ORC.                                                 |
 | **`geometry`**     | `binary`            | `iceberg.binary-type`=`GEOMETRY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
 | **`geography`**    | `binary`            | `iceberg.binary-type`=`GEOGRAPHY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
-| **`file`**         | `struct` with the `file` sub-fields. Sub-fields must be assigned and accessed by field IDs.| `iceberg.struct-type`=`FILE`| See [File Type](#file-type). |
 
 Notes:
 
@@ -2360,6 +2362,12 @@ Equality deletes are prohibited in v4.
 * Writers must not add equality delete files to v4 tables; equality deletes cannot be added as an entry to a v4 manifest
 * In a table upgraded to v4, existing delete manifests and the delete files they track remain valid and must be applied at read time
 * Readers must continue to apply equality deletes for v2 and v3 tables
+
+Writing new ORC files is prohibited in v4.
+
+* Writers must not write or add new ORC files to v4 tables
+* In a table upgraded to v4, existing ORC files added in v1-v3 remain valid and readable without rewriting
+* Tables using v1-v3 may continue to write ORC files
 
 Constraints are added in v4:
 
