@@ -234,7 +234,6 @@ public class TestResolvingIO {
     FileIOWithCredentials delegate = (FileIOWithCredentials) resolvingFileIO.io("delegate://file");
     delegate.refreshCredentials(refreshed);
 
-    // Stubs do not survive serialization, so the copy needs the delegate class again.
     ResolvingFileIO copy = spy(roundTripSerializer.apply(resolvingFileIO));
     doReturn(FileIOWithCredentials.class.getName()).when(copy).implFromLocation(any());
 
@@ -268,7 +267,6 @@ public class TestResolvingIO {
   }
 
   public static class FileIOWithCredentials implements DelegateFileIO, SupportsStorageCredentials {
-    // Use a modifiable list for Kryo serde.
     private List<StorageCredential> storageCredentials = Lists.newArrayList();
 
     void refreshCredentials(List<StorageCredential> credentials) {
