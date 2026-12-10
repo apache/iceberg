@@ -47,6 +47,7 @@ class TestInsertedRowMap {
   private static final int ROWS_PER_FILE = 1_000;
   // row positions are packed into 40 bits
   private static final long MAX_POSITION = (1L << 40) - 1;
+  private static final int MAX_FILES = 1 << 23;
   private static final Types.StructType LONG_KEY =
       Types.StructType.of(Types.NestedField.required(1, "id", Types.LongType.get()));
 
@@ -186,6 +187,20 @@ class TestInsertedRowMap {
     key.set(0, 2L);
 
     assertThat(map.position(map.remove(Row.of(1L)))).isEqualTo(7);
+  }
+
+  @Test
+  void alternatingBetweenFilesStaysWithinTheFileLimit() {
+    InsertedRowMap map = new InsertedRowMap(LONG_KEY);
+    Row key = Row.of(1L);
+
+    for (int i = 0; i <= MAX_FILES; i += 1) {
+      map.put(key, i % 2 == 0 ? "first" : "second", i);
+    }
+
+    long handle = map.remove(key);
+    assertThat(map.path(handle)).isEqualTo(MAX_FILES % 2 == 0 ? "first" : "second");
+    assertThat(map.position(handle)).isEqualTo(MAX_FILES);
   }
 
   @Test

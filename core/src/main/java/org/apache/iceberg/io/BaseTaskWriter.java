@@ -218,16 +218,20 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
     /**
      * Wrap the data as a {@link StructLike}.
      *
-     * <p>Values of equality fields must use Iceberg's internal representation, such as {@code
-     * Integer} days for dates and {@code Long} microseconds for timestamps.
+     * <p>Values of equality fields must use Iceberg's internal representation: {@code String} or
+     * Avro {@code Utf8} for strings, {@code Integer} days for dates, {@code Long} microseconds or
+     * nanoseconds for times and timestamps, {@code ByteBuffer} for fixed and binary, {@code UUID}
+     * for UUIDs, and {@code BigDecimal} with the column's scale for decimals. Other values, such as
+     * a {@code LocalDate} or a {@code byte[]}, fail the write; generic records can be wrapped with
+     * {@code InternalRecordWrapper}.
      */
     protected abstract StructLike asStructLike(T data);
 
     /**
      * Wrap the passed in key of a row as a {@link StructLike}.
      *
-     * <p>Values must use Iceberg's internal representation, such as {@code Integer} days for dates
-     * and {@code Long} microseconds for timestamps.
+     * <p>Values must use Iceberg's internal representation, as described for {@link
+     * #asStructLike(Object)}.
      */
     protected abstract StructLike asStructLikeKey(T key);
 

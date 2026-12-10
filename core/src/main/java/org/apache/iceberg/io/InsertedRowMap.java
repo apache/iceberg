@@ -26,6 +26,7 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.apache.avro.io.BinaryEncoder;
 import org.apache.avro.io.EncoderFactory;
 import org.apache.iceberg.StructLike;
@@ -33,6 +34,7 @@ import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.avro.InternalWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.hash.HashFunction;
 import org.apache.iceberg.relocated.com.google.common.hash.Hashing;
 import org.apache.iceberg.types.Types;
@@ -56,12 +58,14 @@ class InsertedRowMap {
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
   private final KeyEncoder keyEncoder;
-  private final List<CharSequence> paths = Lists.newArrayList();
+  private final List<String> paths = Lists.newArrayList();
+  private final Map<String, Integer> ordinalsByPath = Maps.newHashMap();
 
   private int[] hashes;
   private byte[][] entries;
   private int size;
   private int resizeThreshold;
+  private int lastOrdinal = -1;
 
   InsertedRowMap(Types.StructType keyType) {
     this.keyEncoder = new KeyEncoder(keyType);
@@ -125,6 +129,8 @@ class InsertedRowMap {
 
   void clear() {
     paths.clear();
+    ordinalsByPath.clear();
+    this.lastOrdinal = -1;
     this.size = 0;
     allocateTable(INITIAL_CAPACITY);
   }
@@ -134,18 +140,22 @@ class InsertedRowMap {
   }
 
   private int fileOrdinal(CharSequence path) {
-    int last = paths.size() - 1;
-    if (last >= 0) {
-      CharSequence lastPath = paths.get(last);
-      if (lastPath == path || CharSequence.compare(lastPath, path) == 0) {
-        return last;
-      }
+    if (lastOrdinal >= 0 && paths.get(lastOrdinal).contentEquals(path)) {
+      return lastOrdinal;
     }
 
-    Preconditions.checkState(
-        paths.size() < MAX_FILES, "Cannot track more than %s data files", MAX_FILES);
-    paths.add(path);
-    return paths.size() - 1;
+    String location = path.toString();
+    Integer ordinal = ordinalsByPath.get(location);
+    if (ordinal == null) {
+      Preconditions.checkState(
+          paths.size() < MAX_FILES, "Cannot track more than %s data files", MAX_FILES);
+      ordinal = paths.size();
+      paths.add(location);
+      ordinalsByPath.put(location, ordinal);
+    }
+
+    this.lastOrdinal = ordinal;
+    return ordinal;
   }
 
   private void allocateTable(int capacity) {
