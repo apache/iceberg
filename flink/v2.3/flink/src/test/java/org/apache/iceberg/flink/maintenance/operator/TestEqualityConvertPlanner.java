@@ -508,6 +508,33 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
   }
 
   @Test
+  void phaseTimestampsStayAboveForwardedWatermark() throws Exception {
+    Table table = createTableWithDelete(3);
+    insert(table, 1, "a");
+
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    DeleteFile eqDelete = writeEqualityDelete(table, 1, "a");
+    table.newRowDelta().addDeletes(eqDelete).toBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.open();
+      // The watermark of another task's trigger, followed by a trigger whose timestamp is lower, as
+      // after a clock adjustment.
+      long forwardedWatermark = 200L;
+      harness.processWatermark(forwardedWatermark);
+      sendTrigger(harness, 100L);
+
+      assertThat(harness.getOutput())
+          .filteredOn(StreamRecord.class::isInstance)
+          .extracting(record -> ((StreamRecord<?>) record).getTimestamp())
+          .isNotEmpty()
+          .allSatisfy(timestamp -> assertThat(timestamp).isGreaterThan(forwardedWatermark));
+    }
+  }
+
+  @Test
   void phaseTimestampsStayMonotonicAcrossRestore() throws Exception {
     createTableWithDelete(3);
 

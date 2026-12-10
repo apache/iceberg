@@ -150,6 +150,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private transient Long pendingStagingSnapshotId;
 
   private transient long nextPhaseTs;
+  private transient long lastInputWatermark;
 
   private transient Counter processedEqDeleteFileNumCounter;
   private transient Counter processedStagingSnapshotNumCounter;
@@ -265,6 +266,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     }
 
     nextPhaseTs = restoredNextPhaseTs != null ? restoredNextPhaseTs : 0L;
+    lastInputWatermark = Long.MIN_VALUE;
 
     stateVersionState =
         context
@@ -318,10 +320,21 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     nextPhaseTsState.add(nextPhaseTs);
   }
 
+  /**
+   * Forwards every input watermark. The {@link LockRemover} releases the maintenance lock and the
+   * recovery lock on the watermarks of other tasks' triggers and of the recovery trigger, so
+   * swallowing them deadlocks the maintenance job.
+   */
+  @Override
+  public void processWatermark(Watermark mark) throws Exception {
+    lastInputWatermark = mark.getTimestamp();
+    super.processWatermark(mark);
+  }
+
   @Override
   public void processElement(StreamRecord<Trigger> element) throws Exception {
     long triggerTs = element.getTimestamp();
-    nextPhaseTs = Math.max(triggerTs, nextPhaseTs + 1);
+    nextPhaseTs = Math.max(triggerTs, Math.max(nextPhaseTs + 1, lastInputWatermark + 1));
 
     // Mark cycle start before the first phase watermark. The committer holds back watermarks from
     // here until the plan arrives; without the marker it cannot tell a phase watermark emitted
