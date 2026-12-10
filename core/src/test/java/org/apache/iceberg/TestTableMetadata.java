@@ -31,11 +31,13 @@ import static org.apache.iceberg.TableMetadataParser.SNAPSHOTS;
 import static org.apache.iceberg.TestHelpers.MAX_FORMAT_VERSION;
 import static org.apache.iceberg.TestHelpers.assertSameSchemaList;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
@@ -53,6 +55,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.apache.iceberg.TableMetadata.MetadataLogEntry;
@@ -2341,5 +2344,131 @@ public class TestTableMetadata {
 
     assertThat(updated.currentSnapshot().timestampMillis()).isEqualTo(snapshotTs);
     assertThat(updated.lastUpdatedMillis()).isLessThan(snapshotTs);
+  }
+
+  private String metadataJson(Consumer<ObjectNode> modifier) throws Exception {
+    ObjectNode root =
+        (ObjectNode)
+            JsonUtil.mapper().readTree(readTableMetadataInputFile("TableMetadataV2Valid.json"));
+    modifier.accept(root);
+    return JsonUtil.mapper().writeValueAsString(root);
+  }
+
+  @Test
+  public void testConfigurableClockSkewTolerance() throws Exception {
+    long allowed = TimeUnit.MINUTES.toMillis(5);
+    long lastUpdated = 1602638573590L;
+    long firstSnapshotTimestamp = 1515100955770L;
+
+    System.setProperty(
+        SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey(), String.valueOf(allowed));
+    SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.reset();
+
+    try {
+      assertThatCode(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("snapshot-log");
+                            log.addObject()
+                                .put("snapshot-id", 3051729675574597004L)
+                                .put("timestamp-ms", firstSnapshotTimestamp);
+                            log.addObject()
+                                .put("snapshot-id", 3055729675574597004L)
+                                .put("timestamp-ms", firstSnapshotTimestamp - allowed);
+                          })))
+          .doesNotThrowAnyException();
+
+      assertThatThrownBy(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("snapshot-log");
+                            log.addObject()
+                                .put("snapshot-id", 3051729675574597004L)
+                                .put("timestamp-ms", firstSnapshotTimestamp);
+                            log.addObject()
+                                .put("snapshot-id", 3055729675574597004L)
+                                .put("timestamp-ms", firstSnapshotTimestamp - allowed - 1);
+                          })))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Expected sorted snapshot log entries");
+
+      assertThatCode(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("metadata-log");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated)
+                                .put("metadata-file", "file:/metadata-1.json");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated - allowed)
+                                .put("metadata-file", "file:/metadata-2.json");
+                            root.put("last-updated-ms", lastUpdated - allowed);
+                          })))
+          .doesNotThrowAnyException();
+
+      assertThatThrownBy(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("metadata-log");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated)
+                                .put("metadata-file", "file:/metadata-1.json");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated - allowed - 1)
+                                .put("metadata-file", "file:/metadata-2.json");
+                            root.put("last-updated-ms", lastUpdated - allowed);
+                          })))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Expected sorted previous metadata log entries");
+
+      assertThatCode(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("metadata-log");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated)
+                                .put("metadata-file", "file:/metadata.json");
+                            root.put("last-updated-ms", lastUpdated - allowed);
+                          })))
+          .doesNotThrowAnyException();
+
+      assertThatThrownBy(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(
+                          root -> {
+                            ArrayNode log = root.putArray("metadata-log");
+                            log.addObject()
+                                .put("timestamp-ms", lastUpdated)
+                                .put("metadata-file", "file:/metadata.json");
+                            root.put("last-updated-ms", lastUpdated - allowed - 1);
+                          })))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Invalid update timestamp");
+
+      System.setProperty(
+          SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey(), String.valueOf(-1));
+      SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.reset();
+
+      assertThatThrownBy(
+              () ->
+                  TableMetadataParser.fromJson(
+                      metadataJson(root -> root.put("last-updated-ms", lastUpdated))))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("must be non-negative");
+    } finally {
+      System.clearProperty(SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.propertyKey());
+      SystemConfigs.COMMIT_ALLOWED_CLOCK_SKEW_MS.reset();
+    }
   }
 }
