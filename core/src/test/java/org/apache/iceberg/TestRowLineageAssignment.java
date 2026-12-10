@@ -31,6 +31,7 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.util.PartitionUtil;
@@ -922,5 +923,46 @@ public class TestRowLineageAssignment {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  @Test
+  public void testAllFilesHasFirstRowIdAfterUpgrade(@TempDir File upgradeLocation)
+      throws IOException {
+    BaseTable upgradeTable =
+        TestTables.create(
+            upgradeLocation, "test_upgrade", SCHEMA, PartitionSpec.unpartitioned(), 2);
+    upgradeTable.newAppend().appendFile(FILE_A).commit();
+
+    TestTables.upgrade(upgradeLocation, "test_upgrade", 3);
+    upgradeTable.refresh();
+
+    // assign first_row_id to the metadata tree
+    upgradeTable.newAppend().appendFile(FILE_B).commit();
+
+    Map<String, Long> expected = firstRowIdsByPath(new FilesTable(upgradeTable));
+    Map<String, Long> actual = firstRowIdsByPath(new AllFilesTable(upgradeTable));
+
+    assertThat(actual).isEqualTo(expected);
+    assertThat(actual.values()).doesNotContainNull();
+  }
+
+  private static Map<String, Long> firstRowIdsByPath(Table metadataTable) throws IOException {
+    TableScan scan = metadataTable.newScan().select("file_path", "first_row_id");
+    Accessor<StructLike> path = scan.schema().accessorForField(DataFile.FILE_PATH.fieldId());
+    Accessor<StructLike> firstRowId =
+        scan.schema().accessorForField(DataFile.FIRST_ROW_ID.fieldId());
+
+    Map<String, Long> firstRowIds = Maps.newHashMap();
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+      for (FileScanTask task : tasks) {
+        try (CloseableIterable<StructLike> rows = task.asDataTask().rows()) {
+          for (StructLike row : rows) {
+            firstRowIds.put((String) path.get(row), (Long) firstRowId.get(row));
+          }
+        }
+      }
+    }
+
+    return firstRowIds;
   }
 }
