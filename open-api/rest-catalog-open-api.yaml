@@ -669,8 +669,8 @@ paths:
         Create a function in the given namespace.
 
 
-        The function is created with all of its definitions. The server assigns `function-uuid`,
-        `format-version`, and `definition-log`, so those must not be sent in the request.
+        The function is created with all of its definitions. The server assigns `function-uuid`
+        and `definition-log`, so those must not be sent in the request.
       operationId: createFunction
       parameters:
         - $ref: '#/components/parameters/idempotency-key'
@@ -5363,33 +5363,20 @@ components:
           $ref: '#/components/schemas/FunctionDataType'
 
     FunctionDefinitionVersion:
-      type: object
-      required:
-        - version-id
-        - representations
-        - timestamp-ms
-      properties:
-        version-id:
-          type: integer
-          description: Monotonically increasing identifier of the definition version.
-        representations:
-          type: array
-          description: UDF implementations.
-          items:
-            $ref: '#/components/schemas/FunctionRepresentation'
-        deterministic:
-          type: boolean
-          description: Whether the function is deterministic.
-          default: false
-        on-null-input:
-          type: string
-          description: Defines how the UDF behaves when any input parameter is NULL.
-          enum: ["return-null", "call"]
-          default: "call"
-        timestamp-ms:
-          type: integer
-          format: int64
-          description: Creation timestamp of this version (unix epoch millis).
+      allOf:
+        - $ref: '#/components/schemas/CreateFunctionDefinitionVersion'
+        - type: object
+          required:
+            - version-id
+            - timestamp-ms
+          properties:
+            version-id:
+              type: integer
+              description: Monotonically increasing identifier of the definition version.
+            timestamp-ms:
+              type: integer
+              format: int64
+              description: Creation timestamp of this version (unix epoch millis).
 
     FunctionRepresentation:
       description: UDF implementation representation.
