@@ -118,17 +118,19 @@ Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-
 - path:line [PMC-1.3, BLUE-2.3]: problem. Fix: … (raised by: rdblue-review, pmc-review)
 
 ### Should fix
-- …
+- path:line [rule ID]: problem. Fix: … (raised by: …)
 
 ### Nits
-- … (report a repeated pattern once: "same in N other places")
+- path:line [rule ID]: problem. Fix: … (report a repeated pattern once: "same in N other places")
 
 ### Questions for the author
-- …
+- path:line [rule ID]: question
 
 ### Dropped after verification
-- path:line: claim (reason it was disproved)
+- path:line [rule ID]: claim (reason it was disproved)
 ```
+
+Every finding keeps its `path:line` and rule IDs in every section, including findings moved between sections by `skeptical-review`. Findings without a code location, such as on the PR description, use `PR description` in place of `path:line`.
 
 If nothing survives the merge and verification, say the change is clean in one line and list the skills that ran.
 
