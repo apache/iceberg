@@ -103,7 +103,11 @@ public class ParquetMetricsRowGroupFilter {
         }
       }
 
-      return ExpressionVisitors.visitEvaluator(expr, this);
+      try {
+        return ExpressionVisitors.visitEvaluator(expr, this);
+      } catch (ArithmeticException ignored) {
+        return ROWS_MIGHT_MATCH;
+      }
     }
 
     @Override

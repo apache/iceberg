@@ -804,26 +804,26 @@ public class TestParquet {
   @ParameterizedTest
   @ValueSource(strings = {"statistics", "dictionary", "bloom"})
   void timestampMillisFilterKeepsMatchingRows(String filter) throws IOException {
-    LocalDateTime timestamp = LocalDateTime.parse("2020-01-01T00:00:00.123");
+    LocalDateTime timestamp = LocalDateTime.parse("1969-12-31T23:59:59.999");
     int rowCount = 32;
-    InputFile input = localInput(writeTimestampMillisFile(timestamp, rowCount, filter));
-    try (CloseableIterable<Record> rows =
-        Parquet.read(input)
-            .project(MILLIS_TIMESTAMP_SCHEMA)
-            .createReaderFunc(GenericParquetReaders::buildReader)
-            .filter(equal("ts", timestamp.toString()))
-            .build()) {
+    long millis = DateTimeUtil.millisFromTimestamp(timestamp);
+    InputFile input = localInput(writeTimestampMillisFile(millis, rowCount, filter));
+    boolean bloom = filter.equals("bloom");
+    Expression matching =
+        bloom
+            ? equal("ts", timestamp.toString())
+            : lessThan("ts", timestamp.plusNanos(1_000).toString());
+    Expression nonMatching =
+        bloom
+            ? equal("ts", timestamp.plusSeconds(1).toString())
+            : greaterThan("ts", timestamp.toString());
+    try (CloseableIterable<Record> rows = readTimestampMillisFile(input, matching)) {
       assertThat(rows)
           .extracting(row -> row.getField("ts"))
           .containsExactlyElementsOf(Collections.nCopies(rowCount, timestamp));
     }
 
-    try (CloseableIterable<Record> rows =
-        Parquet.read(input)
-            .project(MILLIS_TIMESTAMP_SCHEMA)
-            .createReaderFunc(GenericParquetReaders::buildReader)
-            .filter(equal("ts", timestamp.plusYears(1).toString()))
-            .build()) {
+    try (CloseableIterable<Record> rows = readTimestampMillisFile(input, nonMatching)) {
       assertThat(rows).isEmpty();
     }
 
@@ -841,7 +841,8 @@ public class TestParquet {
   @Test
   void timestampMillisPredicatePushdownRespectsFractionalBounds() throws IOException {
     LocalDateTime timestamp = LocalDateTime.parse("1969-12-31T23:59:59.999");
-    File file = writeTimestampMillisFile(timestamp, 1, "statistics");
+    File file =
+        writeTimestampMillisFile(DateTimeUtil.millisFromTimestamp(timestamp), 1, "statistics");
     String justBefore = timestamp.minusNanos(1_000).toString();
     String justAfter = timestamp.plusNanos(1_000).toString();
     assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, equal("ts", timestamp.toString())))
@@ -853,7 +854,33 @@ public class TestParquet {
     assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, equal("ts", justBefore))).isEmpty();
   }
 
-  private File writeTimestampMillisFile(LocalDateTime timestamp, int rowCount, String filter)
+  @ParameterizedTest
+  @ValueSource(strings = {"statistics", "dictionary"})
+  void timestampMillisOverflowFallsBack(String filter) throws IOException {
+    int rowCount = 32;
+    InputFile input = localInput(writeTimestampMillisFile(Long.MAX_VALUE, rowCount, filter));
+    try (CloseableIterable<Record> rows = readTimestampMillisFile(input, greaterThan("ts", 0L))) {
+      assertThat(rows).hasSize(rowCount);
+    }
+
+    if (filter.equals("statistics")) {
+      Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
+      assertThat(metrics.valueCounts()).containsEntry(2, (long) rowCount);
+      assertThat(metrics.nullValueCounts()).containsEntry(2, 0L);
+      assertThat(metrics.lowerBounds()).doesNotContainKey(2);
+      assertThat(metrics.upperBounds()).doesNotContainKey(2);
+    }
+  }
+
+  private CloseableIterable<Record> readTimestampMillisFile(InputFile input, Expression filter) {
+    return Parquet.read(input)
+        .project(MILLIS_TIMESTAMP_SCHEMA)
+        .createReaderFunc(GenericParquetReaders::buildReader)
+        .filter(filter)
+        .build();
+  }
+
+  private File writeTimestampMillisFile(long timestampMillis, int rowCount, String filter)
       throws IOException {
     MessageType fileSchema =
         MessageTypeParser.parseMessageType(
@@ -870,7 +897,7 @@ public class TestParquet {
           new SimpleGroupFactory(fileSchema)
               .newGroup()
               .append("id", 1L)
-              .append("ts", DateTimeUtil.millisFromTimestamp(timestamp));
+              .append("ts", timestampMillis);
       for (int i = 0; i < rowCount; i++) {
         writer.write(row);
       }
