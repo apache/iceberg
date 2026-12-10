@@ -1308,6 +1308,27 @@ public class TestExpressionUtil {
   }
 
   @Test
+  public void testSelectsPartitionsWithBoundExpression() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).hour("ts").build();
+
+    Expression boundOnBoundary =
+        Binder.bind(
+            SCHEMA.asStruct(), Expressions.lessThan("ts", "2021-03-09T10:00:00.000000"), true);
+    assertThat(ExpressionUtil.selectsPartitions(boundOnBoundary, spec, true))
+        .as("Should select partitions, on boundary")
+        .isTrue();
+
+    Expression boundOffBoundary =
+        Binder.bind(
+            SCHEMA.asStruct(),
+            Expressions.lessThanOrEqual("ts", "2021-03-09T10:00:00.000000"),
+            true);
+    assertThat(ExpressionUtil.selectsPartitions(boundOffBoundary, spec, true))
+        .as("Should not select partitions, 1 ms off boundary")
+        .isFalse();
+  }
+
+  @Test
   public void testSelectsPartitionsWithUnpartitionedTable() {
     Table table = mock(Table.class);
     Map<Integer, PartitionSpec> specs =

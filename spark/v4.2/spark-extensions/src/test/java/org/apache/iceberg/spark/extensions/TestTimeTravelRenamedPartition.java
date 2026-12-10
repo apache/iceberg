@@ -32,7 +32,7 @@ public class TestTimeTravelRenamedPartition extends ExtensionsTestBase {
   }
 
   @Test
-  public void testFilterAfterColumnAndPartitionRename() {
+  public void filterAfterColumnAndPartitionRename() {
     sql("CREATE TABLE %s (x INT, p INT) USING iceberg PARTITIONED BY (p)", tableName);
     sql("INSERT INTO %s VALUES (1, 10), (2, 10), (3, 20)", tableName);
     sql("ALTER TABLE %s CREATE TAG t1", tableName);

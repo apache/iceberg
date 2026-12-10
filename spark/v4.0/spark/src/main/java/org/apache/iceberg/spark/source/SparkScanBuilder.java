@@ -176,7 +176,9 @@ public class SparkScanBuilder
           pushableFilters.add(predicate);
         }
 
-        if (expr == null || unpartitioned() || !selectsPartitions(bound)) {
+        if (expr == null
+            || unpartitioned()
+            || !ExpressionUtil.selectsPartitions(bound, table, caseSensitive)) {
           postScanFilters.add(predicate);
         } else {
           LOG.info("Evaluating completely on Iceberg side: {}", predicate);
@@ -194,12 +196,7 @@ public class SparkScanBuilder
     return postScanFilters.toArray(new Predicate[0]);
   }
 
-  private boolean selectsPartitions(Expression bound) {
-    return table.specs().values().stream()
-        .allMatch(spec -> ExpressionUtil.selectsPartitions(bound, spec, caseSensitive));
-  }
-
-  private boolean unpartitioned() {
+    private boolean unpartitioned() {
     return table.specs().values().stream().noneMatch(PartitionSpec::isPartitioned);
   }
 
