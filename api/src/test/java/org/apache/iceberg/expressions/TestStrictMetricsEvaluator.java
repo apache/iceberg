@@ -41,6 +41,7 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers.Row;
@@ -51,6 +52,8 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.StringType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestStrictMetricsEvaluator {
   private static final Schema SCHEMA =
@@ -332,12 +335,8 @@ public class TestStrictMetricsEvaluator {
         .hasMessageContaining("Cannot find field 'missing'");
   }
 
-  @Test
-  public void testMissingStats() {
-    DataFile missingStats = new TestDataFile("file.parquet", Row.of(), 50);
-
-    Expression[] exprs =
-        new Expression[] {
+  private static final List<Expression> MISSING_STATS_EXPRESSIONS =
+      List.of(
           lessThan("no_stats", 5),
           lessThanOrEqual("no_stats", 30),
           equal("no_stats", 70),
@@ -347,23 +346,10 @@ public class TestStrictMetricsEvaluator {
           isNull("no_stats"),
           notNull("no_stats"),
           isNaN("all_nans"),
-          notNaN("all_nans")
-        };
+          notNaN("all_nans"));
 
-    for (Expression expr : exprs) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(missingStats);
-      assertThat(shouldRead)
-          .as("Should never match when stats are missing for expr: " + expr)
-          .isFalse();
-    }
-  }
-
-  @Test
-  public void testZeroRecordFile() {
-    DataFile empty = new TestDataFile("file.parquet", Row.of(), 0);
-
-    Expression[] exprs =
-        new Expression[] {
+  private static final List<Expression> ZERO_RECORD_FILE_EXPRESSIONS =
+      List.of(
           lessThan("id", 5),
           lessThanOrEqual("id", 30),
           equal("id", 70),
@@ -373,13 +359,26 @@ public class TestStrictMetricsEvaluator {
           isNull("some_nulls"),
           notNull("some_nulls"),
           isNaN("all_nans"),
-          notNaN("all_nans")
-        };
+          notNaN("all_nans"));
 
-    for (Expression expr : exprs) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(empty);
-      assertThat(shouldRead).as("Should always match 0-record file: " + expr).isTrue();
-    }
+  @ParameterizedTest
+  @FieldSource("MISSING_STATS_EXPRESSIONS")
+  public void missingStats(Expression expr) {
+    DataFile missingStats = new TestDataFile("file.parquet", Row.of(), 50);
+
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(missingStats);
+    assertThat(shouldRead)
+        .as("Should never match when stats are missing for expr: " + expr)
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @FieldSource("ZERO_RECORD_FILE_EXPRESSIONS")
+  public void zeroRecordFile(Expression expr) {
+    DataFile empty = new TestDataFile("file.parquet", Row.of(), 0);
+
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(empty);
+    assertThat(shouldRead).as("Should always match 0-record file: " + expr).isTrue();
   }
 
   @Test

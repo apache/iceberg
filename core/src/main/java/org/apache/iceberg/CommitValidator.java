@@ -535,6 +535,11 @@ class CommitValidator {
   }
 
   private Set<Long> validationHistory(Set<String> matchingOperations, Consumer<Snapshot> consumer) {
+    Preconditions.checkArgument(
+        base.formatVersion() < 4 || Objects.equals(parent.snapshotId(), startingSnapshotId),
+        "Cannot validate concurrent commit (%s) in v4 table",
+        parent.snapshotId());
+
     Set<Long> newSnapshots = Sets.newHashSet();
 
     Snapshot lastSnapshot = null;

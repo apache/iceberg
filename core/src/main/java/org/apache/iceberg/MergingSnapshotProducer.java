@@ -18,38 +18,23 @@
  */
 package org.apache.iceberg;
 
-import static org.apache.iceberg.TableProperties.MANIFEST_MIN_MERGE_COUNT;
-import static org.apache.iceberg.TableProperties.MANIFEST_MIN_MERGE_COUNT_DEFAULT;
-import static org.apache.iceberg.TableProperties.MANIFEST_TARGET_SIZE_BYTES;
-import static org.apache.iceberg.TableProperties.MANIFEST_TARGET_SIZE_BYTES_DEFAULT;
-
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
-import org.apache.iceberg.encryption.EncryptedOutputFile;
-import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.events.CreateSnapshotEvent;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
-import org.apache.iceberg.io.FileIO;
-import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.base.Predicate;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
-import org.apache.iceberg.util.DataFileSet;
-import org.apache.iceberg.util.DeleteFileSet;
 import org.apache.iceberg.util.PartitionSet;
-import org.apache.iceberg.util.SnapshotUtil;
-import org.apache.iceberg.util.ThreadPools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,52 +43,66 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
 
   private final String tableName;
   private final SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
-  private final ManifestMergeManager<DataFile> mergeManager;
-  private final ManifestFilterManager<DataFile> filterManager;
-  private final ManifestMergeManager<DeleteFile> deleteMergeManager;
-  private final ManifestFilterManager<DeleteFile> deleteFilterManager;
-  private final AtomicInteger dvMergeAttempt = new AtomicInteger(0);
+  private final ProducerActions producer;
+  private final RootManifestProducer rootManifestProducer;
+  private final ManifestListProducer manifestListProducer;
+  private boolean failAnyDelete = false;
+  private boolean failMissingDeletePaths = false;
 
   // update data
-  private final Map<Integer, DataFileSet> newDataFilesBySpec = Maps.newHashMap();
-  private Long newDataFilesDataSequenceNumber;
-  private final List<DeleteFile> v2Deletes = Lists.newArrayList();
-  private final Map<String, List<DeleteFile>> dvsByReferencedFile = Maps.newLinkedHashMap();
-  private final List<ManifestFile> appendManifests = Lists.newArrayList();
-  private final List<ManifestFile> rewrittenAppendManifests = Lists.newArrayList();
-  private final SnapshotSummary.Builder addedDataFilesSummary = SnapshotSummary.builder();
-  private final SnapshotSummary.Builder addedDeleteFilesSummary = SnapshotSummary.builder();
-  private final SnapshotSummary.Builder appendedManifestsSummary = SnapshotSummary.builder();
+  private final List<DataFile> appendedDataFiles = Lists.newArrayList();
   private Expression deleteExpression = Expressions.alwaysFalse();
+  private final List<DeleteFile> addedDeleteFiles = Lists.newArrayList();
+  private boolean deletesDataFiles = false;
+  private boolean deletesDeleteFiles = false;
 
-  // cache new data manifests after writing
-  private final List<ManifestFile> cachedNewDataManifests = Lists.newLinkedList();
-  private boolean hasNewDataFiles = false;
-
-  // cache new manifests for delete files
-  private final List<ManifestFile> cachedNewDeleteManifests = Lists.newLinkedList();
-  private boolean hasNewDeleteFiles = false;
+  private final SnapshotSummary.Builder appendedManifestsSummary = SnapshotSummary.builder();
 
   private boolean caseSensitive = true;
 
   MergingSnapshotProducer(String tableName, TableOperations ops) {
     super(ops);
     this.tableName = tableName;
-    long targetSizeBytes =
-        ops.current()
-            .propertyAsLong(MANIFEST_TARGET_SIZE_BYTES, MANIFEST_TARGET_SIZE_BYTES_DEFAULT);
-    int minCountToMerge =
-        ops.current().propertyAsInt(MANIFEST_MIN_MERGE_COUNT, MANIFEST_MIN_MERGE_COUNT_DEFAULT);
-    boolean mergeEnabled =
-        ops.current()
-            .propertyAsBoolean(
-                TableProperties.MANIFEST_MERGE_ENABLED,
-                TableProperties.MANIFEST_MERGE_ENABLED_DEFAULT);
-    this.mergeManager = new DataFileMergeManager(targetSizeBytes, minCountToMerge, mergeEnabled);
-    this.filterManager = new DataFileFilterManager();
-    this.deleteMergeManager =
-        new DeleteFileMergeManager(targetSizeBytes, minCountToMerge, mergeEnabled);
-    this.deleteFilterManager = new DeleteFileFilterManager();
+    if (ops.current().formatVersion() < 4) {
+      this.manifestListProducer =
+          new ManifestListProducer(tableName, ops, snapshotId(), formatVersion());
+      this.rootManifestProducer = null;
+      this.producer = manifestListProducer;
+    } else {
+      this.manifestListProducer = null;
+      this.rootManifestProducer = new RootManifestProducer(ops, snapshotId());
+      this.producer = rootManifestProducer;
+    }
+  }
+
+  @Override
+  public ThisT scanManifestsWith(ExecutorService pool) {
+    if (manifestListProducer != null) {
+      manifestListProducer.scanWith(pool);
+    }
+
+    super.scanManifestsWith(pool);
+    return self();
+  }
+
+  @Override
+  public ThisT writeManifestsWith(ExecutorService pool, int parallelism) {
+    if (manifestListProducer != null) {
+      manifestListProducer.writeWith(pool, parallelism);
+    }
+
+    return self();
+  }
+
+  @Override
+  public ThisT deleteWith(Consumer<String> deleteCallback) {
+    super.deleteWith(deleteCallback);
+
+    if (manifestListProducer != null) {
+      manifestListProducer.deleteWith(deleteCallback);
+    }
+
+    return self();
   }
 
   @Override
@@ -113,9 +112,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   }
 
   public ThisT caseSensitive(boolean isCaseSensitive) {
+    producer.caseSensitive(isCaseSensitive);
     this.caseSensitive = isCaseSensitive;
-    filterManager.caseSensitive(isCaseSensitive);
-    deleteFilterManager.caseSensitive(isCaseSensitive);
     return self();
   }
 
@@ -124,7 +122,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   }
 
   protected PartitionSpec dataSpec() {
-    Set<Integer> specIds = newDataFilesBySpec.keySet();
+    Set<Integer> specIds =
+        addedDataFiles().stream().map(DataFile::specId).collect(Collectors.toSet());
     Preconditions.checkState(
         !specIds.isEmpty(), "Cannot determine partition specs: no data files have been added");
     Preconditions.checkState(
@@ -138,19 +137,15 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   }
 
   protected List<DataFile> addedDataFiles() {
-    return newDataFilesBySpec.values().stream()
-        .flatMap(Set::stream)
-        .collect(ImmutableList.toImmutableList());
+    return appendedDataFiles;
   }
 
   protected void failAnyDelete() {
-    filterManager.failAnyDelete();
-    deleteFilterManager.failAnyDelete();
+    this.failAnyDelete = true;
   }
 
   protected void failMissingDeletePaths() {
-    filterManager.failMissingDeletePaths();
-    deleteFilterManager.failMissingDeletePaths();
+    this.failMissingDeletePaths = true;
   }
 
   /**
@@ -160,70 +155,63 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param expr an expression to match rows.
    */
   protected void deleteByRowFilter(Expression expr) {
+    producer.deleteByRowFilter(expr);
     this.deleteExpression = expr;
-    filterManager.deleteByRowFilter(expr);
-    // if a delete file matches the row filter, then it can be deleted because the rows will also be
-    // deleted
-    deleteFilterManager.deleteByRowFilter(expr);
+    this.deletesDataFiles = true;
   }
 
   /** Add a partition tuple to drop from the table during the delete phase. */
   protected void dropPartition(int specId, StructLike partition) {
-    // dropping the data in a partition also drops all deletes in the partition
-    filterManager.dropPartition(specId, partition);
-    deleteFilterManager.dropPartition(specId, partition);
+    producer.deletePartition(specId, partition);
+    this.deletesDataFiles = true;
   }
 
   /** Add a specific data file to be deleted in the new snapshot. */
   protected void delete(DataFile file) {
-    filterManager.delete(file);
+    producer.deleteDataFile(file);
+    this.deletesDataFiles = true;
   }
 
   /** Add a specific delete file to be deleted in the new snapshot. */
   protected void delete(DeleteFile file) {
-    deleteFilterManager.delete(file);
+    producer.deleteDeleteFile(file);
+    this.deletesDeleteFiles = true;
   }
 
   /** Add a specific data path to be deleted in the new snapshot. */
   protected void delete(CharSequence path) {
     // this is an old call that never worked for delete files and can only be used to remove data
     // files.
-    filterManager.delete(path);
+    producer.deleteDataFile(path);
   }
 
   protected boolean deletesDataFiles() {
-    return filterManager.containsDeletes();
+    return deletesDataFiles;
   }
 
   protected boolean deletesDeleteFiles() {
-    return deleteFilterManager.containsDeletes();
+    return deletesDeleteFiles;
   }
 
   protected boolean addsDataFiles() {
-    return !newDataFilesBySpec.isEmpty();
+    return !appendedDataFiles.isEmpty();
   }
 
   protected boolean addsDeleteFiles() {
-    return !v2Deletes.isEmpty()
-        || dvsByReferencedFile.values().stream().anyMatch(dvs -> !dvs.isEmpty());
+    return !addedDeleteFiles.isEmpty();
   }
 
   /** Add a data file to the new snapshot. */
   protected void add(DataFile file) {
     Preconditions.checkNotNull(file, "Invalid data file: null");
-    PartitionSpec spec = spec(file.specId());
-    Preconditions.checkArgument(
-        spec != null,
-        "Cannot find partition spec %s for data file: %s",
-        file.specId(),
-        file.location());
+    producer.appendDataFile(file);
+    appendedDataFiles.add(file);
+  }
 
-    DataFileSet dataFiles =
-        newDataFilesBySpec.computeIfAbsent(spec.specId(), ignored -> DataFileSet.create());
-    if (dataFiles.add(Delegates.suppressFirstRowId(file))) {
-      addedDataFilesSummary.addedFile(spec, file);
-      hasNewDataFiles = true;
-    }
+  protected void add(DataFile file, long dataSequenceNumber) {
+    Preconditions.checkNotNull(file, "Invalid data file: null");
+    producer.appendDataFileAtSeq(file, dataSequenceNumber);
+    appendedDataFiles.add(file);
   }
 
   private PartitionSpec spec(int specId) {
@@ -232,59 +220,16 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
 
   /** Add a delete file to the new snapshot. */
   protected void add(DeleteFile file) {
-    addInternal(Delegates.pendingDeleteFile(file, null));
+    Preconditions.checkNotNull(file, "Invalid delete file: null");
+    producer.addDeleteFile(file);
+    addedDeleteFiles.add(file);
   }
 
   /** Add a delete file to the new snapshot. */
   protected void add(DeleteFile file, long dataSequenceNumber) {
-    addInternal(Delegates.pendingDeleteFile(file, dataSequenceNumber));
-  }
-
-  private void addInternal(DeleteFile file) {
-    validateNewDeleteFile(file);
-    PartitionSpec spec = spec(file.specId());
-    Preconditions.checkArgument(
-        spec != null,
-        "Cannot find partition spec %s for delete file: %s",
-        file.specId(),
-        file.location());
-    hasNewDeleteFiles = true;
-    if (ContentFileUtil.isDV(file)) {
-      List<DeleteFile> dvsForReferencedFile =
-          dvsByReferencedFile.computeIfAbsent(
-              file.referencedDataFile(), newFile -> Lists.newArrayList());
-      dvsForReferencedFile.add(file);
-    } else {
-      v2Deletes.add(file);
-    }
-  }
-
-  protected void validateNewDeleteFile(DeleteFile file) {
     Preconditions.checkNotNull(file, "Invalid delete file: null");
-    validateDeleteFileForVersion(file, formatVersion());
-  }
-
-  private static void validateDeleteFileForVersion(DeleteFile file, int formatVersion) {
-    switch (formatVersion) {
-      case 1:
-        throw new IllegalArgumentException("Deletes are supported in V2 and above");
-      case 2:
-        Preconditions.checkArgument(
-            file.content() == FileContent.EQUALITY_DELETES || !ContentFileUtil.isDV(file),
-            "Must not use DVs for position deletes in V2: %s",
-            ContentFileUtil.dvDesc(file));
-        break;
-      case 3:
-      case 4:
-        Preconditions.checkArgument(
-            file.content() == FileContent.EQUALITY_DELETES || ContentFileUtil.isDV(file),
-            "Must use DVs for position deletes in V%s: %s",
-            formatVersion,
-            file.location());
-        break;
-      default:
-        throw new IllegalArgumentException("Unsupported format version: " + formatVersion);
-    }
+    producer.addDeleteFileAtSeq(file, dataSequenceNumber);
+    addedDeleteFiles.add(file);
   }
 
   private int formatVersion() {
@@ -295,36 +240,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
   protected void add(ManifestFile manifest) {
     Preconditions.checkArgument(
         manifest.content() == ManifestContent.DATA, "Cannot append delete manifest: %s", manifest);
-    if (canInheritSnapshotId() && manifest.snapshotId() == null) {
-      Preconditions.checkArgument(
-          manifest.firstRowId() == null,
-          "Cannot append manifest with assigned first_row_id: %s",
-          manifest.firstRowId());
-      appendedManifestsSummary.addedManifest(manifest);
-      appendManifests.add(manifest);
-    } else {
-      // the manifest must be rewritten with this update's snapshot ID and null first_row_ids
-      ManifestFile copiedManifest = copyManifest(manifest);
-      rewrittenAppendManifests.add(copiedManifest);
-    }
-  }
-
-  private ManifestFile copyManifest(ManifestFile manifest) {
-    TableMetadata current = ops().current();
-    InputFile toCopy = ops().io().newInputFile(manifest);
-    EncryptedOutputFile newManifestFile = newManifestOutputFile();
-    return ManifestFiles.copyAppendManifest(
-        current.formatVersion(),
-        manifest.partitionSpecId(),
-        toCopy,
-        current.specsById(),
-        newManifestFile,
-        snapshotId(),
-        appendedManifestsSummary);
-  }
-
-  protected void setNewDataFilesDataSequenceNumber(long sequenceNumber) {
-    this.newDataFilesDataSequenceNumber = sequenceNumber;
+    producer.appendManifest(manifest);
+    appendedManifestsSummary.addedManifest(manifest);
   }
 
   /**
@@ -376,10 +293,15 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param base table metadata to validate
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param dataFiles data files to validate have no new row deletes
+   * @param newDataFilesDataSequenceNumber sequence number used for new data files or null
    * @param parent ending snapshot on the branch being validated
    */
   protected void validateNoNewDeletesForDataFiles(
-      TableMetadata base, Long startingSnapshotId, Iterable<DataFile> dataFiles, Snapshot parent) {
+      TableMetadata base,
+      Long startingSnapshotId,
+      Iterable<DataFile> dataFiles,
+      Long newDataFilesDataSequenceNumber,
+      Snapshot parent) {
     CommitValidator validator =
         CommitValidator.newValidator()
             .io(ops().io())
@@ -520,14 +442,18 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
       Long startingSnapshotId,
       Expression conflictDetectionFilter,
       Snapshot parent) {
+    Set<String> referencedDataFiles =
+        addedDeleteFiles.stream()
+            .filter(ContentFileUtil::isDV)
+            .map(DeleteFile::referencedDataFile)
+            .collect(Collectors.toSet());
+
     // DVs for data files added in this operation can't conflict with concurrent commits
-    Set<String> unmatchedReferencedDataFiles = Sets.newHashSet(dvsByReferencedFile.keySet());
-    for (DataFileSet dataFiles : newDataFilesBySpec.values()) {
-      for (DataFile dataFile : dataFiles) {
-        if (unmatchedReferencedDataFiles.remove(dataFile.location())
-            && unmatchedReferencedDataFiles.isEmpty()) {
-          return;
-        }
+    Set<String> unmatchedReferencedDataFiles = Sets.newHashSet(referencedDataFiles);
+    for (DataFile dataFile : appendedDataFiles) {
+      if (unmatchedReferencedDataFiles.remove(dataFile.location())
+          && unmatchedReferencedDataFiles.isEmpty()) {
+        return;
       }
     }
 
@@ -538,7 +464,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .scanWith(workerPool())
         .conflictDetectionFilter(conflictDetectionFilter)
         .setParent(base, parent)
-        .assertNoNewPositionDeletesFor(dvsByReferencedFile.keySet());
+        .assertNoNewPositionDeletesFor(referencedDataFiles);
   }
 
   @Override
@@ -552,80 +478,94 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     return summaryBuilder.build();
   }
 
-  // guard buffered deletes against concurrent format upgrade
-  private void validateDeleteFilesForVersion(int currentFormatVersion) {
-    for (DeleteFile file : v2Deletes) {
-      validateDeleteFileForVersion(file, currentFormatVersion);
+  @Override
+  protected NewSnapshotMetadata writeRootManifest(
+      TableMetadata base, Snapshot parent, long sequenceNumber) {
+    ValidationException.check(
+        rootManifestProducer != null,
+        "Cannot commit to table concurrently upgraded to v%s",
+        base.formatVersion());
+
+    for (DeleteFile file : addedDeleteFiles) {
+      Preconditions.checkArgument(
+          ContentFileUtil.isDV(file),
+          "Must use DVs for deletes in v%s: %s",
+          formatVersion(),
+          file.location());
     }
+
+    TrackedFile result = rootManifestProducer.apply(base, parent, sequenceNumber);
+
+    summaryBuilder.clear();
+    appendedDataFiles.forEach(file -> summaryBuilder.addedFile(spec(file.specId()), file));
+
+    return new NewSnapshotMetadata(
+        null,
+        result.location(),
+        result.fileSizeInBytes(),
+        rootManifestProducer.assignedRowIds(),
+        rootManifestProducer.manifestLocations());
   }
 
   @Override
-  public List<ManifestFile> apply(TableMetadata base, Snapshot snapshot) {
-    validateDeleteFilesForVersion(base.formatVersion());
-    // filter any existing manifests
-    List<ManifestFile> filtered =
-        filterManager.filterManifests(
-            SnapshotUtil.schemaFor(base, targetBranch()),
-            snapshot != null ? snapshot.dataManifests(ops().io()) : null);
-    long minDataSequenceNumber =
-        filtered.stream()
-            .map(ManifestFile::minSequenceNumber)
-            .filter(
-                seq ->
-                    seq
-                        != ManifestWriter
-                            .UNASSIGNED_SEQ) // filter out unassigned in rewritten manifests
-            .reduce(base.lastSequenceNumber(), Math::min);
-    deleteFilterManager.dropDeleteFilesOlderThan(minDataSequenceNumber);
+  public List<ManifestFile> apply(TableMetadata base, Snapshot parent) {
+    List<ManifestFile> manifests = manifestListProducer.apply(base, parent, targetBranch());
 
-    // retrieve the data files to be deleted from the DataFileFilterManager and pass it to the
-    // DeleteFileFilterManager so that it can potentially remove orphaned DVs
-    Set<DataFile> filesToBeDeleted = filterManager.filesToBeDeleted();
-    deleteFilterManager.removeDanglingDeletesFor(filesToBeDeleted);
+    List<DataFile> deletedDataFiles = manifestListProducer.deletedDataFiles();
+    List<DeleteFile> deletedDeleteFiles = manifestListProducer.deletedDeleteFiles();
+    if (failAnyDelete) {
+      ValidationException.check(
+          deletedDataFiles.isEmpty(),
+          "Operation would delete existing data: %s",
+          Lists.transform(deletedDataFiles, DataFile::location));
+      ValidationException.check(
+          deletedDeleteFiles.isEmpty(),
+          "Operation would delete existing delete files: %s",
+          Lists.transform(deletedDeleteFiles, DeleteFile::location));
+    }
 
-    List<ManifestFile> filteredDeletes =
-        deleteFilterManager.filterManifests(
-            SnapshotUtil.schemaFor(base, targetBranch()),
-            snapshot != null ? snapshot.deleteManifests(ops().io()) : null);
+    if (failMissingDeletePaths) {
+      ValidationException.check(
+          manifestListProducer.missingDeletedDataFiles().isEmpty(),
+          "Missing required files to delete: %s",
+          Lists.transform(manifestListProducer.missingDeletedDataFiles(), DataFile::location));
+      ValidationException.check(
+          manifestListProducer.missingDeletedDataLocations().isEmpty(),
+          "Missing required files to delete: %s",
+          manifestListProducer.missingDeletedDataLocations());
+      ValidationException.check(
+          manifestListProducer.missingDeletedDeleteFiles().isEmpty(),
+          "Missing required files to delete: %s",
+          Lists.transform(manifestListProducer.missingDeletedDeleteFiles(), DeleteFile::location));
+    }
 
-    // only keep manifests that have live data files or that were written by this commit
-    Predicate<ManifestFile> shouldKeep =
-        manifest ->
-            manifest.hasAddedFiles()
-                || manifest.hasExistingFiles()
-                || manifest.snapshotId() == snapshotId();
-    Iterable<ManifestFile> unmergedManifests =
-        Iterables.filter(Iterables.concat(prepareNewDataManifests(), filtered), shouldKeep);
-    Iterable<ManifestFile> unmergedDeleteManifests =
-        Iterables.filter(Iterables.concat(prepareDeleteManifests(), filteredDeletes), shouldKeep);
+    // the producer ignores duplicates, so use its data files to build the summary
+    List<DataFile> addedDataFiles = manifestListProducer.addedDataFiles();
+    if (addedDataFiles.size() < appendedDataFiles.size()) {
+      LOG.warn(
+          "Ignored {} duplicate data files added to table {}",
+          appendedDataFiles.size() - addedDataFiles.size(),
+          tableName);
+    }
 
-    // update the snapshot summary
+    // build the snapshot summary
     summaryBuilder.clear();
-    summaryBuilder.merge(addedDataFilesSummary);
-    summaryBuilder.merge(addedDeleteFilesSummary);
+    addedDataFiles.forEach(file -> summaryBuilder.addedFile(spec(file.specId()), file));
     summaryBuilder.merge(appendedManifestsSummary);
-    summaryBuilder.merge(filterManager.buildSummary(filtered));
-    summaryBuilder.merge(deleteFilterManager.buildSummary(filteredDeletes));
-
-    List<ManifestFile> manifests = Lists.newArrayList();
-    Iterables.addAll(manifests, mergeManager.mergeManifests(unmergedManifests));
-    Iterables.addAll(manifests, deleteMergeManager.mergeManifests(unmergedDeleteManifests));
-
-    // update created/kept/replaced manifest count
-    // replaced manifests come from:
-    // 1. filterManager - manifests rewritten to remove deleted files
-    // 2. deleteFilterManager - delete manifests rewritten to remove deleted files
-    // 3. mergeManager - data manifests merged via bin-packing
-    // 4. deleteMergeManager - delete manifests merged via bin-packing
-    // Note: rewrittenAppendManifests are NEW manifests (copies), not replaced ones
-    int replacedManifestsCount =
-        filterManager.replacedManifestsCount()
-            + deleteFilterManager.replacedManifestsCount()
-            + mergeManager.replacedManifestsCount()
-            + deleteMergeManager.replacedManifestsCount();
-    summaryBuilder.merge(buildManifestCountSummary(manifests, replacedManifestsCount));
+    manifestListProducer
+        .addedDeleteFiles()
+        .forEach(file -> summaryBuilder.addedFile(spec(file.specId()), file));
+    deletedDataFiles.forEach(file -> summaryBuilder.deletedFile(spec(file.specId()), file));
+    deletedDeleteFiles.forEach(file -> summaryBuilder.deletedFile(spec(file.specId()), file));
+    summaryBuilder.incrementDuplicateDeletes(manifestListProducer.duplicateDeleteCount());
+    updateManifestSummary(summaryBuilder, manifests, manifestListProducer.replacedManifestsCount());
 
     return manifests;
+  }
+
+  @Override
+  protected void cleanUncommitted(Set<String> committed) {
+    producer.cleanUncommitted(committed);
   }
 
   @Override
@@ -653,257 +593,20 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     return new CreateSnapshotEvent(tableName, operation(), snapshotId, sequenceNumber, summary);
   }
 
-  @Override
-  protected void cleanUncommitted(Set<ManifestFile> committed) {
-    mergeManager.cleanUncommitted(committed);
-    filterManager.cleanUncommitted(committed);
-    deleteMergeManager.cleanUncommitted(committed);
-    deleteFilterManager.cleanUncommitted(committed);
-    cleanUncommittedAppends(committed);
-  }
-
-  private void cleanUncommittedAppends(Set<ManifestFile> committed) {
-    deleteUncommitted(cachedNewDataManifests, committed, true /* clear manifests */);
-    deleteUncommitted(cachedNewDeleteManifests, committed, true /* clear manifests */);
-    // rewritten manifests are always owned by the table
-    deleteUncommitted(rewrittenAppendManifests, committed, false);
-
-    // manifests that are not rewritten are only owned by the table if the commit succeeded
-    if (!committed.isEmpty()) {
-      // the commit succeeded if at least one manifest was committed
-      // the table now owns appendManifests; clean up any that are not used
-      deleteUncommitted(appendManifests, committed, false);
-    }
-  }
-
-  private Iterable<ManifestFile> prepareNewDataManifests() {
-    Iterable<ManifestFile> newManifests;
-    if (!newDataFilesBySpec.isEmpty()) {
-      List<ManifestFile> dataFileManifests = newDataFilesAsManifests();
-      newManifests = Iterables.concat(dataFileManifests, appendManifests, rewrittenAppendManifests);
-    } else {
-      newManifests = Iterables.concat(appendManifests, rewrittenAppendManifests);
-    }
-
-    return Iterables.transform(
-        newManifests,
-        manifest -> GenericManifestFile.copyOf(manifest).withSnapshotId(snapshotId()).build());
-  }
-
-  private List<ManifestFile> newDataFilesAsManifests() {
-    if (hasNewDataFiles && !cachedNewDataManifests.isEmpty()) {
-      cachedNewDataManifests.forEach(file -> deleteFile(file.path()));
-      cachedNewDataManifests.clear();
-    }
-
-    if (cachedNewDataManifests.isEmpty()) {
-      newDataFilesBySpec.forEach(
-          (specId, dataFiles) -> {
-            List<ManifestFile> newDataManifests =
-                writeDataManifests(dataFiles, newDataFilesDataSequenceNumber, spec(specId));
-            cachedNewDataManifests.addAll(newDataManifests);
-          });
-      this.hasNewDataFiles = false;
-    }
-
-    return cachedNewDataManifests;
-  }
-
-  private Iterable<ManifestFile> prepareDeleteManifests() {
-    if (!addsDeleteFiles()) {
-      return ImmutableList.of();
-    }
-
-    return newDeleteFilesAsManifests();
-  }
-
-  private List<ManifestFile> newDeleteFilesAsManifests() {
-    if (hasNewDeleteFiles && !cachedNewDeleteManifests.isEmpty()) {
-      for (ManifestFile cachedNewDeleteManifest : cachedNewDeleteManifests) {
-        deleteFile(cachedNewDeleteManifest.path());
-      }
-      // this triggers a rewrite of all delete manifests even if there is only one new delete file
-      // if there is a relevant use case in the future, the behavior can be optimized
-      cachedNewDeleteManifests.clear();
-      // On cache invalidation of delete files, clear the summary because any new DV could require a
-      // merge,
-      // and the summary cannot be generated until after merging is complete.
-      addedDeleteFilesSummary.clear();
-    }
-
-    if (cachedNewDeleteManifests.isEmpty()) {
-      List<DeleteFile> mergedDVs = mergeDVs();
-      Map<Integer, List<DeleteFile>> newDeleteFilesBySpec =
-          Streams.stream(Iterables.concat(mergedDVs, DeleteFileSet.of(v2Deletes)))
-              .collect(Collectors.groupingBy(ContentFile::specId));
-
-      newDeleteFilesBySpec.forEach(
-          (specId, deleteFiles) -> {
-            PartitionSpec spec = ops().current().spec(specId);
-            deleteFiles.forEach(file -> addedDeleteFilesSummary.addedFile(spec, file));
-            List<ManifestFile> newDeleteManifests = writeDeleteManifests(deleteFiles, spec);
-            cachedNewDeleteManifests.addAll(newDeleteManifests);
-          });
-
-      this.hasNewDeleteFiles = false;
-    }
-
-    return cachedNewDeleteManifests;
-  }
-
-  private List<DeleteFile> mergeDVs() {
-    for (Map.Entry<String, List<DeleteFile>> entry : dvsByReferencedFile.entrySet()) {
-      if (entry.getValue().size() > 1) {
-        LOG.warn(
-            "Merging {} duplicate DVs for data file {} in table {}.",
-            entry.getValue().size(),
-            entry.getKey(),
-            tableName);
+  private void updateManifestSummary(
+      SnapshotSummary.Builder builder, List<ManifestFile> manifests, int replacedManifestsCount) {
+    int manifestsCreated = 0;
+    int manifestsKept = 0;
+    for (ManifestFile manifest : manifests) {
+      if (snapshotId() == manifest.snapshotId()) {
+        manifestsCreated += 1;
+      } else if (null != manifest.snapshotId()) {
+        manifestsKept += 1;
       }
     }
 
-    FileIO fileIO = EncryptingFileIO.combine(ops().io(), ops().encryption());
-
-    String dvOutputLocation =
-        ops()
-            .locationProvider()
-            .newDataLocation(
-                FileFormat.PUFFIN.addExtension(
-                    String.format(
-                        "merged-dvs-%s-%s", snapshotId(), dvMergeAttempt.incrementAndGet())));
-
-    return DVUtil.mergeAndWriteDVsIfRequired(
-        dvsByReferencedFile,
-        dvOutputLocation,
-        fileIO,
-        ops().current().specsById(),
-        ThreadPools.getDeleteWorkerPool());
-  }
-
-  private class DataFileFilterManager extends ManifestFilterManager<DataFile> {
-    private DataFileFilterManager() {
-      super(ops().current().specsById(), MergingSnapshotProducer.this::workerPool);
-    }
-
-    @Override
-    protected void deleteFile(String location) {
-      MergingSnapshotProducer.this.deleteFile(location);
-    }
-
-    @Override
-    protected ManifestWriter<DataFile> newManifestWriter(PartitionSpec manifestSpec) {
-      return MergingSnapshotProducer.this.newManifestWriter(manifestSpec);
-    }
-
-    @Override
-    protected ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-      return MergingSnapshotProducer.this.newManifestReader(manifest);
-    }
-
-    @Override
-    protected Set<DataFile> newFileSet() {
-      return DataFileSet.create();
-    }
-
-    @Override
-    protected void removeDanglingDeletesFor(Set<DataFile> dataFiles) {
-      throw new UnsupportedOperationException("Cannot remove dangling deletes");
-    }
-  }
-
-  private class DataFileMergeManager extends ManifestMergeManager<DataFile> {
-    DataFileMergeManager(long targetSizeBytes, int minCountToMerge, boolean mergeEnabled) {
-      super(
-          targetSizeBytes, minCountToMerge, mergeEnabled, MergingSnapshotProducer.this::workerPool);
-    }
-
-    @Override
-    protected long snapshotId() {
-      return MergingSnapshotProducer.this.snapshotId();
-    }
-
-    @Override
-    protected PartitionSpec spec(int specId) {
-      return ops().current().spec(specId);
-    }
-
-    @Override
-    protected void deleteFile(String location) {
-      MergingSnapshotProducer.this.deleteFile(location);
-    }
-
-    @Override
-    protected ManifestWriter<DataFile> newManifestWriter(PartitionSpec manifestSpec) {
-      return MergingSnapshotProducer.this.newManifestWriter(manifestSpec);
-    }
-
-    @Override
-    protected ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-      return newManifestReader(manifest, true);
-    }
-
-    @Override
-    protected ManifestReader<DataFile> newManifestReader(
-        ManifestFile manifest, boolean isCommitted) {
-      return ManifestFiles.read(manifest, ops().io(), ops().current().specsById(), isCommitted);
-    }
-  }
-
-  private class DeleteFileFilterManager extends ManifestFilterManager<DeleteFile> {
-    private DeleteFileFilterManager() {
-      super(ops().current().specsById(), MergingSnapshotProducer.this::workerPool);
-    }
-
-    @Override
-    protected void deleteFile(String location) {
-      MergingSnapshotProducer.this.deleteFile(location);
-    }
-
-    @Override
-    protected ManifestWriter<DeleteFile> newManifestWriter(PartitionSpec manifestSpec) {
-      return MergingSnapshotProducer.this.newDeleteManifestWriter(manifestSpec);
-    }
-
-    @Override
-    protected ManifestReader<DeleteFile> newManifestReader(ManifestFile manifest) {
-      return MergingSnapshotProducer.this.newDeleteManifestReader(manifest);
-    }
-
-    @Override
-    protected Set<DeleteFile> newFileSet() {
-      return DeleteFileSet.create();
-    }
-  }
-
-  private class DeleteFileMergeManager extends ManifestMergeManager<DeleteFile> {
-    DeleteFileMergeManager(long targetSizeBytes, int minCountToMerge, boolean mergeEnabled) {
-      super(
-          targetSizeBytes, minCountToMerge, mergeEnabled, MergingSnapshotProducer.this::workerPool);
-    }
-
-    @Override
-    protected long snapshotId() {
-      return MergingSnapshotProducer.this.snapshotId();
-    }
-
-    @Override
-    protected PartitionSpec spec(int specId) {
-      return ops().current().spec(specId);
-    }
-
-    @Override
-    protected void deleteFile(String location) {
-      MergingSnapshotProducer.this.deleteFile(location);
-    }
-
-    @Override
-    protected ManifestWriter<DeleteFile> newManifestWriter(PartitionSpec manifestSpec) {
-      return MergingSnapshotProducer.this.newDeleteManifestWriter(manifestSpec);
-    }
-
-    @Override
-    protected ManifestReader<DeleteFile> newManifestReader(ManifestFile manifest) {
-      return MergingSnapshotProducer.this.newDeleteManifestReader(manifest);
-    }
+    builder.set(SnapshotSummary.CREATED_MANIFESTS_COUNT, String.valueOf(manifestsCreated));
+    builder.set(SnapshotSummary.KEPT_MANIFESTS_COUNT, String.valueOf(manifestsKept));
+    builder.set(SnapshotSummary.REPLACED_MANIFESTS_COUNT, String.valueOf(replacedManifestsCount));
   }
 }

@@ -25,27 +25,26 @@ import java.io.IOException;
 import org.apache.flink.configuration.CoreOptions;
 import org.apache.flink.table.api.TableEnvironment;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.events.Listeners;
 import org.apache.iceberg.events.ScanEvent;
 import org.apache.iceberg.flink.FlinkConfigOptions;
 import org.apache.iceberg.flink.TestBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "useFlip27Source = {0}")
+@MethodSource("parameters")
 public abstract class TableSourceTestBase extends TestBase {
-  @Parameters(name = "useFlip27Source = {0}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {false}, {true},
     };
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected boolean useFlip27Source;
 
   protected static final String CATALOG_NAME = "test_catalog";

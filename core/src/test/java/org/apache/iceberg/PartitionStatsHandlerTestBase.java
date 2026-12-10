@@ -40,20 +40,16 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsTestBase {
 
   public abstract FileFormat format();
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V2_AND_V3;
   }
-
-  @Parameter protected int formatVersion;
 
   private final Map<String, String> fileFormatProperty =
       ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format().name());
@@ -65,36 +61,33 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
   @Test
   public void testPartitionStatsOnEmptyTable() throws Exception {
     Table testTable =
-        TestTables.create(
-            tempDir("empty_table"), "empty_table", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "empty_table", SCHEMA, SPEC, 2, fileFormatProperty);
     assertThat(PartitionStatsHandler.computeAndWriteStatsFile(testTable)).isNull();
   }
 
   @Test
   public void testPartitionStatsOnEmptyBranch() throws Exception {
     Table testTable =
-        TestTables.create(
-            tempDir("empty_branch"), "empty_branch", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "empty_branch", SCHEMA, SPEC, 2, fileFormatProperty);
     testTable.manageSnapshots().createBranch("b1").commit();
     long branchSnapshot = testTable.refs().get("b1").snapshotId();
     assertThat(PartitionStatsHandler.computeAndWriteStatsFile(testTable, branchSnapshot)).isNull();
   }
 
   @Test
-  public void testPartitionStatsOnInvalidSnapshot() throws Exception {
+  public void testPartitionStatsOnInvalidSnapshot() {
     Table testTable =
-        TestTables.create(
-            tempDir("invalid_snapshot"), "invalid_snapshot", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "invalid_snapshot", SCHEMA, SPEC, 2, fileFormatProperty);
     assertThatThrownBy(() -> PartitionStatsHandler.computeAndWriteStatsFile(testTable, 42L))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Snapshot not found: 42");
   }
 
   @Test
-  public void testPartitionStatsOnUnPartitionedTable() throws Exception {
+  public void testPartitionStatsOnUnPartitionedTable() {
     Table testTable =
         TestTables.create(
-            tempDir("unpartitioned_table"),
+            tempDir,
             "unpartitioned_table",
             SCHEMA,
             PartitionSpec.unpartitioned(),
@@ -109,8 +102,9 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
         .hasMessage("Table must be partitioned");
   }
 
-  @TestTemplate
-  public void testAllDatatypePartitionWriting() throws Exception {
+  @ParameterizedTest(name = "formatVersion = {0}")
+  @MethodSource("formatVersions")
+  public void testAllDatatypePartitionWriting(int formatVersion) throws Exception {
     Schema schema =
         new Schema(
             required(100, "id", Types.LongType.get()),
@@ -152,7 +146,7 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
 
     Table testTable =
         TestTables.create(
-            tempDir("test_all_type_" + formatVersion),
+            tempDir,
             "test_all_type_" + formatVersion,
             schema,
             spec,
@@ -217,12 +211,13 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
     }
   }
 
-  @TestTemplate
-  public void testOptionalFieldsWriting() throws Exception {
+  @ParameterizedTest(name = "formatVersion = {0}")
+  @MethodSource("formatVersions")
+  public void testOptionalFieldsWriting(int formatVersion) throws Exception {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").build();
     Table testTable =
         TestTables.create(
-            tempDir("test_partition_stats_optional_" + formatVersion),
+            tempDir,
             "test_partition_stats_optional_" + formatVersion,
             SCHEMA,
             spec,
@@ -297,8 +292,7 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
 
   @Test
   public void testCopyOnWriteDelete() throws Exception {
-    Table testTable =
-        TestTables.create(tempDir("my_test"), "my_test", SCHEMA, SPEC, 2, fileFormatProperty);
+    Table testTable = TestTables.create(tempDir, "my_test", SCHEMA, SPEC, 2, fileFormatProperty);
 
     DataFile dataFile1 =
         DataFiles.builder(SPEC)
@@ -340,8 +334,7 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
 
   @Test
   public void testLatestStatsFile() throws Exception {
-    Table testTable =
-        TestTables.create(tempDir("stats_file"), "stats_file", SCHEMA, SPEC, 2, fileFormatProperty);
+    Table testTable = TestTables.create(tempDir, "stats_file", SCHEMA, SPEC, 2, fileFormatProperty);
 
     DataFile dataFile =
         FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
@@ -376,8 +369,7 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
   @Test
   public void testLatestStatsFileWithBranch() throws Exception {
     Table testTable =
-        TestTables.create(
-            tempDir("stats_file_branch"), "stats_file_branch", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "stats_file_branch", SCHEMA, SPEC, 2, fileFormatProperty);
     DataFile dataFile =
         FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
 
@@ -417,8 +409,7 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
   public void testFullComputeFallbackWithInvalidStats() throws Exception {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").build();
     Table testTable =
-        TestTables.create(
-            tempDir("invalid_schema"), "invalid_schema", SCHEMA, spec, 2, fileFormatProperty);
+        TestTables.create(tempDir, "invalid_schema", SCHEMA, spec, 2, fileFormatProperty);
     DataFile dataFile = FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of(42));
     testTable.newAppend().appendFile(dataFile).commit();
 

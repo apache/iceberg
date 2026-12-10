@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.function.Supplier;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -35,12 +33,9 @@ import org.apache.iceberg.spark.sql.TestSelect;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.assertj.core.api.InstanceOfAssertFactories;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRemoteScanPlanning extends TestSelect {
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, binaryTableName = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -58,7 +53,7 @@ public class TestRemoteScanPlanning extends TestSelect {
     };
   }
 
-  @TestTemplate
+  @Test
   public void fileIOIsPropagated() {
     RESTCatalog catalog = new RESTCatalog();
     catalog.setConf(new Configuration());

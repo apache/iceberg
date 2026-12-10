@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -39,10 +40,8 @@ import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileGenerationUtil;
 import org.apache.iceberg.FileMetadata;
+import org.apache.iceberg.GenericStatisticsFile;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.ReachableFileUtil;
 import org.apache.iceberg.Schema;
@@ -63,13 +62,17 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.data.TestHelpers;
 import org.apache.iceberg.types.Types;
+import org.apache.spark.SparkException;
 import org.apache.spark.sql.Dataset;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestExpireSnapshotsAction extends TestBase {
   private static final HadoopTables TABLES = new HadoopTables(new Configuration());
   private static final Schema SCHEMA =
@@ -129,9 +132,8 @@ public class TestExpireSnapshotsAction extends TestBase {
   @TempDir private Path temp;
   @Parameter private int formatVersion;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> parameters() {
-    return org.apache.iceberg.TestHelpers.V2_AND_ABOVE;
+    return org.apache.iceberg.TestHelpers.V2_AND_V3;
   }
 
   @TempDir private File tableDir;
@@ -195,7 +197,7 @@ public class TestExpireSnapshotsAction extends TestBase {
         .isEqualTo(expectedManifestListsDeleted);
   }
 
-  @TestTemplate
+  @Test
   public void testFilesCleaned() throws Exception {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -213,7 +215,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1L, 0L, 0L, 1L, 2L, results);
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesCleanupWithParallelTasks() throws IOException {
 
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -263,7 +265,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(2L, 0L, 0L, 3L, 3L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testNoFilesDeletedWhenNoSnapshotsExpired() throws Exception {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -271,7 +273,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 0L, results);
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupRepeatedOverwrites() throws Exception {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -287,7 +289,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1L, 0L, 0L, 39L, 20L, results);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithExpireOlderThan() {
     table
         .newAppend()
@@ -318,7 +320,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     assertThat(table.snapshot(firstSnapshotId)).as("First snapshot should not present.").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireTwoSnapshotsById() throws Exception {
     table
         .newAppend()
@@ -353,7 +355,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 2L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithExpireById() {
     table
         .newAppend()
@@ -384,7 +386,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 1L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithTooFewSnapshots() {
     table
         .newAppend()
@@ -411,7 +413,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 0L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastKeepsExpiringSnapshot() {
     table
         .newAppend()
@@ -450,7 +452,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 1L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWithDisabledGarbageCollection() {
     table.updateProperties().set(TableProperties.GC_ENABLED, "false").commit();
 
@@ -462,7 +464,7 @@ public class TestExpireSnapshotsAction extends TestBase {
             "Cannot expire snapshots: GC is disabled (deleting files may corrupt other tables)");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanMultipleCalls() {
     table
         .newAppend()
@@ -498,7 +500,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 2L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastMultipleCalls() {
     table
         .newAppend()
@@ -535,14 +537,14 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 2L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainZeroSnapshots() {
     assertThatThrownBy(() -> SparkActions.get().expireSnapshots(table).retainLast(0).execute())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Number of snapshots to retain must be at least 1, cannot be: 0");
   }
 
-  @TestTemplate
+  @Test
   public void testScanExpiredManifestInValidSnapshotAppend() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -565,7 +567,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1L, 0L, 0L, 1L, 2L, result);
   }
 
-  @TestTemplate
+  @Test
   public void testScanExpiredManifestInValidSnapshotFastAppend() {
     table
         .updateProperties()
@@ -598,7 +600,7 @@ public class TestExpireSnapshotsAction extends TestBase {
    * Test on table below, and expiring the staged commit `B` using `expireOlderThan` API. Table: A -
    * C ` B (staged)
    */
-  @TestTemplate
+  @Test
   public void testWithExpiringDanglingStageCommit() {
     // `A` commit
     table.newAppend().appendFile(FILE_A).commit();
@@ -661,7 +663,7 @@ public class TestExpireSnapshotsAction extends TestBase {
    * Expire cherry-pick the commit as shown below, when `B` is in table's current state Table: A - B
    * - C <--current snapshot `- D (source=B)
    */
-  @TestTemplate
+  @Test
   public void testWithCherryPickTableSnapshot() {
     // `A` commit
     table.newAppend().appendFile(FILE_A).commit();
@@ -719,7 +721,7 @@ public class TestExpireSnapshotsAction extends TestBase {
    * Test on table below, and expiring `B` which is not in current table state. 1) Expire `B` 2) All
    * commit Table: A - C - D (B) ` B (staged)
    */
-  @TestTemplate
+  @Test
   public void testWithExpiringStagedThenCherrypick() {
     // `A` commit
     table.newAppend().appendFile(FILE_A).commit();
@@ -789,7 +791,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0L, 0L, 0L, 0L, 2L, secondResult);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThan() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -825,7 +827,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0, 0, 0, 0, 1, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithDelete() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -885,7 +887,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1, 0, 0, 2, 2, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithDeleteInMergedManifests() {
     // merge every commit
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "0").commit();
@@ -949,7 +951,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1, 0, 0, 1, 2, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithRollback() {
     // merge every commit
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "0").commit();
@@ -1004,7 +1006,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0, 0, 0, 1, 1, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithRollbackAndMergedManifests() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1057,7 +1059,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1, 0, 0, 1, 1, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithDeleteFile() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     table.updateProperties().set(TableProperties.MANIFEST_MERGE_ENABLED, "false").commit();
@@ -1121,7 +1123,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(1, 1, 1, 6, 4, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOnEmptyTable() {
     Set<String> deletedFiles = Sets.newHashSet();
 
@@ -1136,7 +1138,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     checkExpirationResults(0, 0, 0, 0, 0, result);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireAction() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1185,7 +1187,7 @@ public class TestExpireSnapshotsAction extends TestBase {
         .isEqualTo(pendingDeletes.count());
   }
 
-  @TestTemplate
+  @Test
   public void testUseLocalIterator() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -1219,7 +1221,7 @@ public class TestExpireSnapshotsAction extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testExpireAfterExecute() {
     table
         .newAppend()
@@ -1254,12 +1256,12 @@ public class TestExpireSnapshotsAction extends TestBase {
     assertThat(untypedExpiredFiles).as("Expired results must match").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireFileDeletionMostExpired() {
     textExpireAllCheckFilesDeleted(5, 2);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireFileDeletionMostRetained() {
     textExpireAllCheckFilesDeleted(2, 5);
   }
@@ -1321,7 +1323,7 @@ public class TestExpireSnapshotsAction extends TestBase {
         .isEqualTo(expectedDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSomeCheckFilesDeleted() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -1354,7 +1356,7 @@ public class TestExpireSnapshotsAction extends TestBase {
         .doesNotContain(FILE_B.location(), FILE_C.location(), FILE_D.location());
   }
 
-  @TestTemplate
+  @Test
   public void testNoExpiredMetadataCleanupByDefault() {
     table.newAppend().appendFile(FILE_A).commit();
     table.newDelete().deleteFile(FILE_A).commit();
@@ -1377,7 +1379,7 @@ public class TestExpireSnapshotsAction extends TestBase {
     assertThat(deletedFiles).contains(FILE_A.location()).doesNotContain(FILE_B.location());
   }
 
-  @TestTemplate
+  @Test
   public void testCleanExpiredMetadata() {
     table.newAppend().appendFile(FILE_A).commit();
     table.newDelete().deleteFile(FILE_A).commit();
@@ -1415,5 +1417,122 @@ public class TestExpireSnapshotsAction extends TestBase {
         .as("Should remove the file from first snapshot")
         .contains(FILE_A.location())
         .doesNotContain(fileInNewSpec.location());
+  }
+
+  @Test
+  public void expireSkipsMissingManifestList() {
+    Snapshot firstSnapshot = commitSnapshotsForSkipTest();
+    table.io().deleteFile(firstSnapshot.manifestListLocation());
+
+    assertExpireSkipsMissingMetadata();
+  }
+
+  @Test
+  public void expireSkipsMissingManifest() {
+    Snapshot firstSnapshot = commitSnapshotsForSkipTest();
+    table.io().deleteFile(Iterables.getOnlyElement(firstSnapshot.allManifests(table.io())).path());
+
+    assertExpireSkipsMissingMetadata();
+  }
+
+  private Snapshot commitSnapshotsForSkipTest() {
+    table.newAppend().appendFile(FILE_A).commit();
+    Snapshot firstSnapshot = table.currentSnapshot();
+
+    table.newOverwrite().deleteFile(FILE_A).addFile(FILE_B).commit();
+    table.newOverwrite().deleteFile(FILE_B).addFile(FILE_C).commit();
+    table.newAppend().appendFile(FILE_D).commit();
+
+    return firstSnapshot;
+  }
+
+  private ExpireSnapshots.Result expireAll(Set<String> deletedFiles) {
+    return SparkActions.get()
+        .expireSnapshots(table)
+        .expireOlderThan(rightAfterSnapshot())
+        .deleteWith(deletedFiles::add)
+        .execute();
+  }
+
+  private void assertExpireSkipsMissingMetadata() {
+    Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
+    ExpireSnapshots.Result result = expireAll(deletedFiles);
+
+    assertThat(table.snapshots()).as("Expiration should still commit").hasSize(1);
+    assertThat(result.deletedDataFilesCount())
+        .as("Should report the files deleted despite the missing metadata")
+        .isEqualTo(1L);
+    assertThat(deletedFiles)
+        .as("Should delete files resolved from other expired snapshots")
+        .contains(FILE_B.location());
+    assertThat(deletedFiles)
+        .as("Should leave files reachable only through the missing metadata as orphans")
+        .doesNotContain(FILE_A.location());
+    assertThat(deletedFiles)
+        .as("Should not delete files reachable from the retained snapshot")
+        .doesNotContain(FILE_C.location(), FILE_D.location());
+  }
+
+  @Test
+  public void expireDeletesStatisticsFileOfSnapshotWithMissingManifestList() {
+    Snapshot firstSnapshot = commitSnapshotsForSkipTest();
+    String statisticsLocation = tableLocation + "/metadata/stats-" + UUID.randomUUID();
+    table
+        .updateStatistics()
+        .setStatistics(
+            new GenericStatisticsFile(
+                firstSnapshot.snapshotId(), statisticsLocation, 1L, 1L, List.of()))
+        .commit();
+    table.io().deleteFile(firstSnapshot.manifestListLocation());
+
+    Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
+    expireAll(deletedFiles);
+
+    assertThat(deletedFiles)
+        .as("Should delete the statistics file even though the manifest list is missing")
+        .contains(statisticsLocation);
+  }
+
+  @Test
+  public void expireFailsWhenRetainedSnapshotMissingManifest() {
+    assertExpireFailsWhenRetainedSnapshotMissingManifest(false);
+  }
+
+  @Test
+  public void expireFailsWhenRetainedSnapshotMissingManifestWithStreamResults() {
+    assertExpireFailsWhenRetainedSnapshotMissingManifest(true);
+  }
+
+  private void assertExpireFailsWhenRetainedSnapshotMissingManifest(boolean streamResults) {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    long firstSnapshotId = table.currentSnapshot().snapshotId();
+    String sharedManifest =
+        Iterables.getOnlyElement(table.snapshot(firstSnapshotId).allManifests(table.io())).path();
+
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.newFastAppend().appendFile(FILE_C).commit();
+
+    long end = rightAfterSnapshot();
+
+    table.io().deleteFile(sharedManifest);
+
+    Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
+
+    assertThatThrownBy(
+            () ->
+                SparkActions.get()
+                    .expireSnapshots(table)
+                    .expireOlderThan(end)
+                    .retainLast(1)
+                    .deleteWith(deletedFiles::add)
+                    .option(
+                        ExpireSnapshotsSparkAction.STREAM_RESULTS, String.valueOf(streamResults))
+                    .execute())
+        .isInstanceOf(SparkException.class)
+        .hasMessageContaining(sharedManifest);
+
+    assertThat(deletedFiles)
+        .as("Must not delete any file when the delete set cannot be computed safely")
+        .isEmpty();
   }
 }
