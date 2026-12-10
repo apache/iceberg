@@ -94,7 +94,7 @@ public class TestParquetScan extends ScanTestBase {
   }
 
   @Override
-  protected boolean supportsUnknownCollectionElements() {
-    return false;
+  protected FileFormat unknownCollectionElementFormat() {
+    return FileFormat.PARQUET;
   }
 }

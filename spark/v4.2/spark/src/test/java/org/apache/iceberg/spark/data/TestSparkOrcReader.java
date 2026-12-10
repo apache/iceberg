@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -122,8 +123,8 @@ public class TestSparkOrcReader extends AvroDataTestBase {
   }
 
   @Override
-  protected boolean supportsUnknownCollectionElements() {
-    return false;
+  protected FileFormat unknownCollectionElementFormat() {
+    return FileFormat.ORC;
   }
 
   @Test

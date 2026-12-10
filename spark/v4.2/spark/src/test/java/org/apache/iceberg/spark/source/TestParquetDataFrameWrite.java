@@ -37,7 +37,7 @@ public class TestParquetDataFrameWrite extends DataFrameWriteTestBase {
   }
 
   @Override
-  protected boolean supportsUnknownCollectionElements() {
-    return false;
+  protected FileFormat unknownCollectionElementFormat() {
+    return FileFormat.PARQUET;
   }
 }

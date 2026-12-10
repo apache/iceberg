@@ -36,6 +36,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -90,15 +91,9 @@ public abstract class AvroDataTestBase {
     return true;
   }
 
-  /**
-   * Whether the format can write {@code unknown} as a list element or map value.
-   *
-   * <p>Unknown columns are omitted from data files. A struct drops the field, but a list or map
-   * would be left with no element or value type, so only formats with a null type, such as Avro,
-   * can represent it.
-   */
-  protected boolean supportsUnknownCollectionElements() {
-    return true;
+  /** Returns the file format used to test unknown list elements and map values. */
+  protected FileFormat unknownCollectionElementFormat() {
+    return FileFormat.AVRO;
   }
 
   protected boolean supportsRowLineage() {
@@ -722,7 +717,10 @@ public abstract class AvroDataTestBase {
             required(0, "id", LongType.get()),
             optional(1, "data", ListType.ofOptional(2, Types.UnknownType.get())));
 
-    writeAndValidateUnknownCollection(schema);
+    writeAndValidateUnknownCollection(
+        schema,
+        "Cannot create ListType with unknown element type",
+        "Cannot convert element Parquet: unknown");
   }
 
   @Test
@@ -737,14 +735,26 @@ public abstract class AvroDataTestBase {
                 "data",
                 MapType.ofOptional(2, 3, Types.StringType.get(), Types.UnknownType.get())));
 
-    writeAndValidateUnknownCollection(schema);
+    writeAndValidateUnknownCollection(
+        schema,
+        "Cannot create MapType with unknown value type",
+        "Cannot convert value Parquet: unknown");
   }
 
-  private void writeAndValidateUnknownCollection(Schema schema) throws IOException {
-    if (supportsUnknownCollectionElements()) {
+  private void writeAndValidateUnknownCollection(
+      Schema schema, String orcMessagePrefix, String parquetMessagePrefix) throws IOException {
+    FileFormat format = unknownCollectionElementFormat();
+    if (format == FileFormat.AVRO) {
       writeAndValidate(schema);
       return;
     }
+
+    String messagePrefix =
+        switch (format) {
+          case ORC -> orcMessagePrefix;
+          case PARQUET -> parquetMessagePrefix;
+          default -> throw new AssertionError("Unexpected file format: " + format);
+        };
 
     // Writers that cannot represent the element or value type reject the schema. Engines may wrap
     // that failure, so the root cause is checked instead of the thrown exception.
@@ -752,6 +762,6 @@ public abstract class AvroDataTestBase {
     assertThat(thrown).isNotNull();
     assertThat(Throwables.getRootCause(thrown))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("unknown");
+        .hasMessageStartingWith(messagePrefix);
   }
 }
