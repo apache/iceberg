@@ -298,8 +298,11 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     RewriteResult<Snapshot> rewriteVersionResult = rewriteVersionFiles(endMetadata);
     long startSequenceNumber = startMetadata != null ? startMetadata.lastSequenceNumber() : 0;
     Set<Snapshot> startSnapshots = snapshotSet(startMetadata);
-    Set<Long> startSnapshotIds =
-        startSnapshots.stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
+    Set<Long> startSnapshotIds = Sets.newHashSet();
+    startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
+    if (startMetadata != null && startSequenceNumber == 0) {
+      startSnapshotIds.addAll(snapshotIdsInStartVersion(startSnapshots, endMetadata));
+    }
 
     Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
@@ -387,6 +390,61 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     } catch (IOException e) {
       throw new RuntimeIOException(e);
     }
+  }
+
+  /**
+   * Return the IDs of the snapshots that added the manifests and live files of the start version.
+   *
+   * <p>Without sequence numbers, the start version's own snapshot IDs miss manifests and files
+   * added by snapshots that expired before it. Rewriting or merging a manifest keeps each entry's
+   * snapshot ID, so the start snapshots still list them. Every ID comes from a manifest written at
+   * or before the start version, so none can skip a manifest or file committed after it.
+   *
+   * <p>Only start snapshots that are still in the end version are read, because the manifests of
+   * expired snapshots may be deleted. A start snapshot that is not read only leaves manifests and
+   * files in the copy plan. A start version without a sequence number has no delete files, so only
+   * data manifests are read.
+   */
+  private Set<Long> snapshotIdsInStartVersion(
+      Set<Snapshot> startSnapshots, TableMetadata endMetadata) {
+    Map<String, ManifestFile> startManifestsByPath = Maps.newHashMap();
+    for (Snapshot snapshot : startSnapshots) {
+      if (endMetadata.snapshot(snapshot.snapshotId()) != null) {
+        for (ManifestFile manifest : snapshot.dataManifests(table.io())) {
+          startManifestsByPath.putIfAbsent(manifest.path(), manifest);
+        }
+      }
+    }
+
+    Set<Long> snapshotIds = Sets.newHashSet();
+    if (startManifestsByPath.isEmpty()) {
+      return snapshotIds;
+    }
+
+    for (ManifestFile manifest : startManifestsByPath.values()) {
+      if (manifest.snapshotId() != null) {
+        snapshotIds.add(manifest.snapshotId());
+      }
+    }
+
+    Encoder<ManifestFile> manifestFileEncoder = Encoders.javaSerialization(ManifestFile.class);
+    snapshotIds.addAll(
+        spark()
+            .createDataset(Lists.newArrayList(startManifestsByPath.values()), manifestFileEncoder)
+            .repartition(startManifestsByPath.size())
+            .flatMap(liveEntrySnapshotIds(tableBroadcast()), Encoders.LONG())
+            .distinct()
+            .collectAsList());
+    return snapshotIds;
+  }
+
+  private static FlatMapFunction<ManifestFile, Long> liveEntrySnapshotIds(
+      Broadcast<Table> tableArg) {
+    return manifestFile -> {
+      Table table = tableArg.getValue();
+      return RewriteTablePathUtil.liveEntrySnapshotIds(manifestFile, table.io(), table.specs())
+          .iterator();
+    };
   }
 
   @VisibleForTesting

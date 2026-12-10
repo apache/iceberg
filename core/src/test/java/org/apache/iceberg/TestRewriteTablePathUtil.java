@@ -622,6 +622,20 @@ public class TestRewriteTablePathUtil extends TestBase {
   }
 
   @Test
+  void liveEntrySnapshotIdsSkipsDeletedEntries() throws IOException {
+    // snapshot 3 deleted FILE_C and kept the entries that snapshots 1 and 2 added
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 2L, FILE_B),
+            manifestEntry(ManifestEntry.Status.DELETED, 3L, FILE_C));
+
+    assertThat(RewriteTablePathUtil.liveEntrySnapshotIds(manifest, table.io(), table.specs()))
+        .containsExactlyInAnyOrder(1L, 2L);
+  }
+
+  @Test
   public void testRewritingMultiplePositionDeleteEntriesWithinManifestFile() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2")

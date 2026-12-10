@@ -607,6 +607,34 @@ public class RewriteTablePathUtil {
     return result;
   }
 
+  /**
+   * Return the IDs of the snapshots that added the live entries of a data manifest.
+   *
+   * <p>Rewriting or merging a manifest keeps each entry's snapshot ID, so the result can include
+   * snapshots that have expired.
+   *
+   * @param manifestFile data manifest to read
+   * @param io file io
+   * @param specsById map of partition specs by id
+   * @return IDs of the snapshots that added the manifest's live entries
+   */
+  public static Set<Long> liveEntrySnapshotIds(
+      ManifestFile manifestFile, FileIO io, Map<Integer, PartitionSpec> specsById) {
+    Set<Long> snapshotIds = Sets.newHashSet();
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifestFile, io, specsById).select(ImmutableList.of("file_path"))) {
+      for (ManifestEntry<DataFile> entry : reader.liveEntries()) {
+        if (entry.snapshotId() != null) {
+          snapshotIds.add(entry.snapshotId());
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read manifest " + manifestFile.path(), e);
+    }
+
+    return snapshotIds;
+  }
+
   private static Predicate<ManifestEntry<?>> committedAfter(
       long startSequenceNumber, Set<Long> startSnapshotIds) {
     return entry -> {
