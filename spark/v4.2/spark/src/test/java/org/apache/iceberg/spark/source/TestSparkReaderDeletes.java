@@ -164,6 +164,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
   }
 
   private static final String EQ_CACHE_TABLE = "test_eq_cache_ordering";
+  private static final String NESTED_TABLE = "test_nested_eq_deletes";
 
   @AfterEach
   @Override
@@ -171,6 +172,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     super.cleanup();
     dropTable("test3");
     dropTable(EQ_CACHE_TABLE);
+    dropTable(NESTED_TABLE);
   }
 
   @Override
@@ -869,6 +871,152 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(wideCount)
         .as("Wide projection should return %d rows after equality deletes", expectedRows)
         .isEqualTo(expectedRows);
+  }
+
+  /**
+   * Equality deletes on fields of a struct with several children and a second nesting level, read
+   * with projections that select the struct in full, in part, or not at all.
+   */
+  @Test
+  public void testEqualityDeletesOnNestedFieldsWithPartialProjections() throws IOException {
+    Schema nestedSchema =
+        new Schema(
+            Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(
+                2,
+                "st",
+                Types.StructType.of(
+                    Types.NestedField.optional(3, "k", Types.IntegerType.get()),
+                    Types.NestedField.optional(4, "s", Types.StringType.get()),
+                    Types.NestedField.optional(
+                        5,
+                        "inner",
+                        Types.StructType.of(
+                            Types.NestedField.optional(6, "a", Types.IntegerType.get()),
+                            Types.NestedField.optional(7, "b", Types.StringType.get()))))));
+    Table nestedTable = createTable(NESTED_TABLE, nestedSchema, PartitionSpec.unpartitioned());
+    Schema schema = nestedTable.schema();
+    Types.StructType stType = schema.findType("st").asStructType();
+    Types.StructType innerType = schema.findType("st.inner").asStructType();
+
+    // st is null for ids 0 and 6, st.inner is null for ids 4 and 8
+    List<Record> data = Lists.newArrayList();
+    for (int i = 0; i < 12; i++) {
+      Record row = GenericRecord.create(schema);
+      row.setField("id", i);
+      if (i % 6 != 0) {
+        Record st = GenericRecord.create(stType);
+        st.setField("k", i % 3);
+        st.setField("s", "s" + i);
+        if (i % 4 != 0) {
+          Record inner = GenericRecord.create(innerType);
+          inner.setField("a", i % 5);
+          inner.setField("b", "b" + i);
+          st.setField("inner", inner);
+        }
+        row.setField("st", st);
+      }
+      data.add(row);
+    }
+
+    DataFile dataFile =
+        FileHelpers.writeDataFile(
+            nestedTable,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            data);
+    nestedTable.newAppend().appendFile(dataFile).commit();
+
+    // delete st.k = 1 (ids 1, 4, 7 and 10) and st.inner.a = 2 (ids 2 and 7)
+    Schema kSchema = schema.select("st.k");
+    Record kStruct = GenericRecord.create(kSchema.findType("st").asStructType());
+    kStruct.setField("k", 1);
+    Record kDelete = GenericRecord.create(kSchema);
+    kDelete.setField("st", kStruct);
+
+    Schema aSchema = schema.select("st.inner.a");
+    Types.StructType aStType = aSchema.findType("st").asStructType();
+    Record aInner = GenericRecord.create(aSchema.findType("st.inner").asStructType());
+    aInner.setField("a", 2);
+    Record aStruct = GenericRecord.create(aStType);
+    aStruct.setField("inner", aInner);
+    Record aDelete = GenericRecord.create(aSchema);
+    aDelete.setField("st", aStruct);
+
+    nestedTable
+        .newRowDelta()
+        .addDeletes(
+            FileHelpers.writeDeleteFile(
+                nestedTable,
+                Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+                null,
+                Lists.newArrayList(kDelete),
+                kSchema,
+                kSchema.findField("st.k").fieldId()))
+        .addDeletes(
+            FileHelpers.writeDeleteFile(
+                nestedTable,
+                Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+                null,
+                Lists.newArrayList(aDelete),
+                aSchema,
+                aSchema.findField("st.inner.a").fieldId()))
+        .commit();
+
+    Set<Integer> deletedIds = Sets.newHashSet(1, 2, 4, 7, 10);
+    List<Record> remaining = Lists.newArrayList();
+    for (Record row : data) {
+      if (!deletedIds.contains((Integer) row.getField("id"))) {
+        remaining.add(row);
+      }
+    }
+
+    String tableRef = TableIdentifier.of("default", NESTED_TABLE).toString();
+    List<String[]> projections =
+        Lists.newArrayList(
+            new String[] {"id"},
+            new String[] {"st.s"},
+            new String[] {"id", "st.s"},
+            new String[] {"id", "st.k"},
+            new String[] {"id", "st.inner.a"},
+            new String[] {"id", "st.inner.b"},
+            new String[] {"st.s", "st.inner.b"},
+            new String[] {"id", "st.k", "st.s", "st.inner.a", "st.inner.b"});
+
+    for (String[] columns : projections) {
+      List<List<Object>> expected = Lists.newArrayList();
+      for (Record row : remaining) {
+        List<Object> values = Lists.newArrayList();
+        for (String column : columns) {
+          values.add(valueAt(row, column));
+        }
+        expected.add(values);
+      }
+
+      List<List<Object>> actual = Lists.newArrayList();
+      for (Row row :
+          spark.read().format("iceberg").load(tableRef).selectExpr(columns).collectAsList()) {
+        List<Object> values = Lists.newArrayList();
+        for (int i = 0; i < row.size(); i++) {
+          values.add(row.get(i));
+        }
+        actual.add(values);
+      }
+
+      assertThat(actual)
+          .as("Rows for projection %s", String.join(", ", columns))
+          .containsExactlyInAnyOrderElementsOf(expected);
+    }
+  }
+
+  private static Object valueAt(Record row, String path) {
+    Object value = row;
+    for (String name : path.split("\\.")) {
+      if (value == null) {
+        return null;
+      }
+      value = ((Record) value).getField(name);
+    }
+    return value;
   }
 
   private static final Schema PROJECTION_SCHEMA =
