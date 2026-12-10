@@ -21,7 +21,6 @@ package org.apache.iceberg.flink.sink;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-import java.io.IOException;
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
@@ -105,7 +104,7 @@ class TestIcebergSinkWriter {
 
     // As BaseTaskWriter: abort closes the writer before it deletes the completed files.
     @Override
-    public void abort() throws IOException {
+    public void abort() {
       aborted++;
       close();
     }
@@ -116,9 +115,9 @@ class TestIcebergSinkWriter {
     }
 
     @Override
-    public void close() throws IOException {
+    public void close() {
       if (failOnClose) {
-        throw new IOException("Storage is not reachable");
+        throw new RuntimeException("Storage is not reachable");
       }
     }
   }
