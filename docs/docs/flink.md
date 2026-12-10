@@ -85,7 +85,7 @@ export HADOOP_CLASSPATH=`$HADOOP_HOME/bin/hadoop classpath`
 ./bin/sql-client.sh embedded shell
 ```
 
-By default, Iceberg ships with Hadoop jars for Hadoop catalog. To use Hive catalog, load the Hive jars when opening the Flink SQL client. Fortunately, Flink has provided a [bundled hive jar](https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-hive-2.3.9_2.12/{{ flinkVersion }}/flink-sql-connector-hive-2.3.9_2.12-{{ flinkVersion }}.jar) for the SQL client. An example on how to download the dependencies and get started:
+By default, Iceberg ships with Hadoop jars for Hadoop catalog. To use Hive catalog, load the Hive jars when opening the Flink SQL client. An example on how to download the dependencies and get started:
 
 ```bash
 # HADOOP_HOME is your hadoop root directory after unpack the binary package.
@@ -98,15 +98,22 @@ ICEBERG_PACKAGE=iceberg-flink-runtime
 FLINK_VERSION_MAJOR={{ flinkVersionMajor }}
 wget ${ICEBERG_MAVEN_URL}/${ICEBERG_PACKAGE}-${FLINK_VERSION_MAJOR}/${ICEBERG_VERSION}/${ICEBERG_PACKAGE}-${FLINK_VERSION_MAJOR}-${ICEBERG_VERSION}.jar -P lib/
 
-HIVE_VERSION=2.3.9
-SCALA_VERSION=2.12
-FLINK_VERSION={{ flinkVersion }}
-FLINK_CONNECTOR_URL=${MAVEN_URL}/org/apache/flink
-FLINK_CONNECTOR_PACKAGE=flink-sql-connector-hive
-wget ${FLINK_CONNECTOR_URL}/${FLINK_CONNECTOR_PACKAGE}-${HIVE_VERSION}_${SCALA_VERSION}/${FLINK_VERSION}/${FLINK_CONNECTOR_PACKAGE}-${HIVE_VERSION}_${SCALA_VERSION}-${FLINK_VERSION}.jar
-
+# Add the Hive jars to lib/ as described below, then start the SQL client
 ./bin/sql-client.sh embedded shell
 ```
+
+For Flink 1.x, Flink provides a [bundled Hive connector jar](https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-hive-2.3.10_2.12/) for the SQL client. Download the one that matches your Flink version, for example for Flink 1.20.1:
+
+```bash
+HIVE_VERSION=2.3.10
+SCALA_VERSION=2.12
+FLINK_VERSION=1.20.1
+FLINK_CONNECTOR_URL=https://repo1.maven.org/maven2/org/apache/flink
+FLINK_CONNECTOR_PACKAGE=flink-sql-connector-hive
+wget ${FLINK_CONNECTOR_URL}/${FLINK_CONNECTOR_PACKAGE}-${HIVE_VERSION}_${SCALA_VERSION}/${FLINK_VERSION}/${FLINK_CONNECTOR_PACKAGE}-${HIVE_VERSION}_${SCALA_VERSION}-${FLINK_VERSION}.jar -P lib/
+```
+
+Flink does not publish a Hive connector for Flink 2.x. To use Hive catalog with Flink 2.x, add the Hive Metastore client jars to `lib/` yourself, in addition to the Hadoop classpath. Add only the jars the metastore client needs instead of `hive-metastore` with all of its transitive dependencies, because some of them conflict with libraries that Flink ships. For example, `commons-cli` 1.2 in `lib/` makes the Flink CLI and SQL client fail at startup with `NoSuchMethodError`. If you don't need Hive Metastore, the [REST catalog](#rest-catalog) does not require these jars.
 
 ## Flink's Python API
 
