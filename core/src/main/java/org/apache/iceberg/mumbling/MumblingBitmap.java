@@ -22,6 +22,8 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.NoSuchElementException;
+import java.util.PrimitiveIterator;
 import org.apache.iceberg.ManifestBitmap;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -44,7 +46,8 @@ import org.apache.iceberg.util.ByteBuffers;
  *   <li>Containers: concatenated sparse (0–31 bytes) or dense (32 bytes) containers
  * </ul>
  */
-class MumblingBitmap implements ManifestBitmap {
+class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
+  private static final ByteBuffer EMPTY_CONTAINER = ByteBuffer.allocate(0);
   private static final ByteBuffer EMPTY_BITMAP =
       ByteBuffer.wrap(new byte[] {0x01, 0x00, 0x00, 0x00, 0x00, 0x00});
   private static final int VERSION = 1;
@@ -135,6 +138,11 @@ class MumblingBitmap implements ManifestBitmap {
 
       return false;
     }
+  }
+
+  @Override
+  public PrimitiveIterator.OfInt iterator() {
+    return new BitmapIterator(this);
   }
 
   @VisibleForTesting
@@ -585,6 +593,183 @@ class MumblingBitmap implements ManifestBitmap {
         throw new IllegalStateException(
             "Invalid descriptor, not sparse or dense: " + descriptors[i]);
       }
+    }
+  }
+
+  @VisibleForTesting
+  static class SparseContainerIterator implements PrimitiveIterator.OfInt {
+    private ByteBuffer sparse = EMPTY_CONTAINER;
+    private int cardinality = 0;
+    private int byteIndex = 0;
+
+    @VisibleForTesting
+    SparseContainerIterator() {}
+
+    @VisibleForTesting
+    SparseContainerIterator(byte[] container, int cardinality) {
+      wrap(container, cardinality);
+    }
+
+    @VisibleForTesting
+    void wrap(ByteBuffer buffer) {
+      this.sparse = buffer;
+      this.cardinality = buffer.remaining();
+      this.byteIndex = 0;
+    }
+
+    @VisibleForTesting
+    void wrap(byte[] container, int length) {
+      Preconditions.checkArgument(
+          length >= 0 && length <= MAX_SPARSE_CARDINALITY,
+          "Invalid cardinality for sparse container: %s",
+          length);
+      wrap(ByteBuffer.wrap(container, 0, length));
+    }
+
+    @Override
+    public boolean hasNext() {
+      return byteIndex < cardinality;
+    }
+
+    @Override
+    public int nextInt() {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+
+      int posInContainer = ByteBuffers.readByte(sparse, byteIndex);
+      byteIndex += 1;
+
+      return posInContainer;
+    }
+  }
+
+  @VisibleForTesting
+  static class DenseContainerIterator implements PrimitiveIterator.OfInt {
+    private static byte[] UNSET_BIT_MASKS =
+        new byte[] {
+          0b0111_1111,
+          (byte) 0b1011_1111,
+          (byte) 0b1101_1111,
+          (byte) 0b1110_1111,
+          (byte) 0b1111_0111,
+          (byte) 0b1111_1011,
+          (byte) 0b1111_1101,
+          (byte) 0b1111_1110
+        };
+    private ByteBuffer dense = EMPTY_CONTAINER;
+    private int byteIndex = 0;
+    private byte nextByte = 0;
+    private int nextBitPos = -1;
+
+    @VisibleForTesting
+    DenseContainerIterator() {}
+
+    @VisibleForTesting
+    DenseContainerIterator(byte[] container) {
+      wrap(container);
+    }
+
+    @VisibleForTesting
+    void wrap(ByteBuffer buffer) {
+      this.dense = buffer;
+      this.byteIndex = 0;
+      this.nextByte = (byte) ByteBuffers.readByte(dense, byteIndex);
+      this.nextBitPos = -1;
+    }
+
+    @VisibleForTesting
+    void wrap(byte[] container) {
+      wrap(ByteBuffer.wrap(container));
+    }
+
+    @Override
+    public boolean hasNext() {
+      if (nextBitPos > -1) {
+        return true;
+      }
+
+      while (byteIndex < dense.remaining()) {
+        if (nextByte != 0) {
+          // subtract 24 to get the bit position in the last byte
+          // 0x80 = 00000000 00000000 00000000 10000000 = 24 leading zeros
+          this.nextBitPos = Integer.numberOfLeadingZeros(nextByte & 0xFF) - 24;
+          // clear nextBitPos in the byte
+          this.nextByte &= UNSET_BIT_MASKS[nextBitPos];
+          return true;
+        } else {
+          // this byte contains no more set positions. go to the next byte
+          this.byteIndex += 1;
+          if (byteIndex < dense.remaining()) {
+            this.nextByte = (byte) ByteBuffers.readByte(dense, byteIndex);
+          }
+        }
+      }
+
+      return false;
+    }
+
+    @Override
+    public int nextInt() {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+
+      int posInContainer = (byteIndex << 3) + nextBitPos;
+      this.nextBitPos = -1;
+
+      return posInContainer;
+    }
+  }
+
+  static class BitmapIterator implements PrimitiveIterator.OfInt {
+    private final MumblingBitmap bitmap;
+    private final SparseContainerIterator sparseIter = new SparseContainerIterator();
+    private final DenseContainerIterator denseIter = new DenseContainerIterator();
+    private int containerIndex = -1;
+    private PrimitiveIterator.OfInt currentContainerIter = sparseIter;
+
+    BitmapIterator(MumblingBitmap bitmap) {
+      this.bitmap = bitmap;
+    }
+
+    @Override
+    public boolean hasNext() {
+      if (currentContainerIter.hasNext()) {
+        return true;
+      }
+
+      // advance to the next container
+      containerIndex += 1;
+      while (containerIndex < bitmap.containerCount) {
+        int containerStart = bitmap.offset(containerIndex);
+        int descriptor = bitmap.descriptor(containerIndex);
+        if (isDense(descriptor)) {
+          ByteBuffer buffer = bitmap.buffer();
+          denseIter.wrap(buffer.slice(buffer.position() + containerStart, DENSE_CONTAINER_SIZE));
+          this.currentContainerIter = denseIter;
+          return true;
+        } else if (descriptor > 0) {
+          ByteBuffer buffer = bitmap.buffer();
+          sparseIter.wrap(buffer.slice(buffer.position() + containerStart, descriptor));
+          this.currentContainerIter = sparseIter;
+          return true;
+        } else {
+          // empty; check the next container
+          containerIndex += 1;
+        }
+      }
+
+      return false;
+    }
+
+    @Override
+    public int nextInt() {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+
+      return (containerIndex << 8) + currentContainerIter.nextInt();
     }
   }
 }
