@@ -21,6 +21,9 @@ package org.apache.iceberg.io;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.avro.io.BinaryEncoder;
@@ -49,13 +52,14 @@ class InsertedRowMap {
   private static final int MAX_CAPACITY = 1 << 30;
   private static final double LOAD_FACTOR = 0.75;
   private static final HashFunction MURMUR3 = Hashing.murmur3_32_fixed();
+  private static final VarHandle LONG_VIEW =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
   private final KeyEncoder keyEncoder;
   private final List<CharSequence> paths = Lists.newArrayList();
 
   private int[] hashes;
-  private byte[][] keys;
-  private long[] values;
+  private byte[][] entries;
   private int size;
   private int resizeThreshold;
 
@@ -77,8 +81,8 @@ class InsertedRowMap {
     int hash = hash(encodedKey);
     int slot = find(hash, encodedKey);
     if (slot >= 0) {
-      long previous = values[slot];
-      values[slot] = value;
+      long previous = Entry.value(entries[slot]);
+      Entry.setValue(entries[slot], value);
       return previous;
     }
 
@@ -89,8 +93,7 @@ class InsertedRowMap {
 
     int insertAt = ~slot;
     hashes[insertAt] = hash;
-    keys[insertAt] = encodedKey;
-    values[insertAt] = value;
+    entries[insertAt] = Entry.create(encodedKey, value);
     this.size += 1;
     return ABSENT;
   }
@@ -102,7 +105,7 @@ class InsertedRowMap {
       return ABSENT;
     }
 
-    long previous = values[slot];
+    long previous = Entry.value(entries[slot]);
     deleteSlot(slot);
     this.size -= 1;
     return previous;
@@ -147,22 +150,21 @@ class InsertedRowMap {
 
   private void allocateTable(int capacity) {
     this.hashes = new int[capacity];
-    this.keys = new byte[capacity][];
-    this.values = new long[capacity];
+    this.entries = new byte[capacity][];
     this.resizeThreshold = (int) (capacity * LOAD_FACTOR);
   }
 
   // returns the slot holding the key, or ~(the empty slot where it belongs) if absent
   private int find(int hash, byte[] key) {
-    int mask = keys.length - 1;
+    int mask = entries.length - 1;
     int slot = hash & mask;
     while (true) {
-      byte[] slotKey = keys[slot];
-      if (slotKey == null) {
+      byte[] entry = entries[slot];
+      if (entry == null) {
         return ~slot;
       }
 
-      if (hashes[slot] == hash && Arrays.equals(slotKey, key)) {
+      if (hashes[slot] == hash && Entry.hasKey(entry, key)) {
         return slot;
       }
 
@@ -171,49 +173,68 @@ class InsertedRowMap {
   }
 
   private void deleteSlot(int slot) {
-    int mask = keys.length - 1;
+    int mask = entries.length - 1;
     int gap = slot;
     int next = (gap + 1) & mask;
-    while (keys[next] != null) {
+    while (entries[next] != null) {
       int home = hashes[next] & mask;
       if (((next - home) & mask) >= ((next - gap) & mask)) {
         hashes[gap] = hashes[next];
-        keys[gap] = keys[next];
-        values[gap] = values[next];
+        entries[gap] = entries[next];
         gap = next;
       }
 
       next = (next + 1) & mask;
     }
 
-    keys[gap] = null;
+    entries[gap] = null;
   }
 
   private void resize() {
-    Preconditions.checkState(keys.length < MAX_CAPACITY, "Cannot track more than %s keys", size);
+    Preconditions.checkState(entries.length < MAX_CAPACITY, "Cannot track more than %s keys", size);
     int[] oldHashes = hashes;
-    byte[][] oldKeys = keys;
-    long[] oldValues = values;
-    allocateTable(oldKeys.length * 2);
+    byte[][] oldEntries = entries;
+    allocateTable(oldEntries.length * 2);
 
-    int mask = keys.length - 1;
-    for (int i = 0; i < oldKeys.length; i += 1) {
-      byte[] key = oldKeys[i];
-      if (key != null) {
+    int mask = entries.length - 1;
+    for (int i = 0; i < oldEntries.length; i += 1) {
+      byte[] entry = oldEntries[i];
+      if (entry != null) {
         int slot = oldHashes[i] & mask;
-        while (keys[slot] != null) {
+        while (entries[slot] != null) {
           slot = (slot + 1) & mask;
         }
 
         hashes[slot] = oldHashes[i];
-        keys[slot] = key;
-        values[slot] = oldValues[i];
+        entries[slot] = entry;
       }
     }
   }
 
   private static int hash(byte[] encodedKey) {
     return MURMUR3.hashBytes(encodedKey).asInt();
+  }
+
+  // Each entry is the key's encoding followed by its packed file ordinal and row position.
+  private static class Entry {
+    private static byte[] create(byte[] key, long value) {
+      byte[] entry = Arrays.copyOf(key, key.length + Long.BYTES);
+      LONG_VIEW.set(entry, key.length, value);
+      return entry;
+    }
+
+    private static boolean hasKey(byte[] entry, byte[] key) {
+      return entry.length - Long.BYTES == key.length
+          && Arrays.equals(entry, 0, key.length, key, 0, key.length);
+    }
+
+    private static long value(byte[] entry) {
+      return (long) LONG_VIEW.get(entry, entry.length - Long.BYTES);
+    }
+
+    private static void setValue(byte[] entry, long value) {
+      LONG_VIEW.set(entry, entry.length - Long.BYTES, value);
+    }
   }
 
   private static class KeyEncoder {
