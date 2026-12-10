@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.iceberg.CatalogProperties;
@@ -30,6 +31,7 @@ import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTest
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.util.PropertyUtil;
 
@@ -160,7 +162,7 @@ public class GCPProperties implements Serializable {
 
   @SuppressWarnings("JavaUtilDate") // GCP API uses java.util.Date
   public GCPProperties(Map<String, String> properties) {
-    this.allProperties = ImmutableMap.copyOf(properties);
+    this.allProperties = ImmutableMap.copyOf(Maps.filterValues(properties, Objects::nonNull));
     projectId = properties.get(GCS_PROJECT_ID);
     clientLibToken = properties.get(GCS_CLIENT_LIB_TOKEN);
     serviceHost = properties.get(GCS_SERVICE_HOST);
@@ -177,18 +179,16 @@ public class GCPProperties implements Serializable {
         GCS_ENCRYPTION_KEY,
         GCS_KMS_KEY_NAME);
 
-    if (properties.containsKey(GCS_CHANNEL_READ_CHUNK_SIZE)) {
-      gcsChannelReadChunkSize = Integer.parseInt(properties.get(GCS_CHANNEL_READ_CHUNK_SIZE));
-    }
-
-    if (properties.containsKey(GCS_CHANNEL_WRITE_CHUNK_SIZE)) {
-      gcsChannelWriteChunkSize = Integer.parseInt(properties.get(GCS_CHANNEL_WRITE_CHUNK_SIZE));
-    }
+    gcsChannelReadChunkSize =
+        PropertyUtil.propertyAsNullableInt(properties, GCS_CHANNEL_READ_CHUNK_SIZE);
+    gcsChannelWriteChunkSize =
+        PropertyUtil.propertyAsNullableInt(properties, GCS_CHANNEL_WRITE_CHUNK_SIZE);
 
     gcsOAuth2Token = properties.get(GCS_OAUTH2_TOKEN);
-    if (properties.containsKey(GCS_OAUTH2_TOKEN_EXPIRES_AT)) {
-      gcsOAuth2TokenExpiresAt =
-          new Date(Long.parseLong(properties.get(GCS_OAUTH2_TOKEN_EXPIRES_AT)));
+    Long tokenExpiresAt =
+        PropertyUtil.propertyAsNullableLong(properties, GCS_OAUTH2_TOKEN_EXPIRES_AT);
+    if (tokenExpiresAt != null) {
+      gcsOAuth2TokenExpiresAt = new Date(tokenExpiresAt);
     }
 
     gcsOauth2RefreshCredentialsEndpoint =
