@@ -2122,12 +2122,15 @@ class CreateFunctionRequest(BaseModel):
     Request to create a function with all of its definitions.
 
 
-    The server assigns `function-uuid`, `format-version`, and `definition-log`, so those fields
-    are not part of this request.
+    The server assigns `function-uuid` and `definition-log`, so those fields are not part of
+    this request.
 
     """
 
     name: str
+    format_version: int | None = Field(
+        None, alias='format-version', description='UDF specification format version.'
+    )
     location: str | None = Field(
         None,
         description="The function's base location. This is used to store function metadata files.",
