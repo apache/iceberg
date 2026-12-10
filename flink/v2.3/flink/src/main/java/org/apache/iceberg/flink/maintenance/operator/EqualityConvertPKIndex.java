@@ -273,10 +273,6 @@ public class EqualityConvertPKIndex
     ctx.timerService().registerEventTimeTimer(ts);
   }
 
-  /**
-   * Drops the key's rows of generations other than the command's from the index and returns the
-   * remaining rows.
-   */
   private List<IndexedRow> dropRowsOfOtherGenerations(IndexCommand cmd) throws Exception {
     long generation = cmd.indexGeneration();
     List<IndexedRow> rows = Lists.newArrayList();
