@@ -170,11 +170,12 @@ class TestFilePlanner {
 
   @ParameterizedTest
   @FieldSource("MANIFEST_FORMATS")
-  void rootWithExistingLeafManifest(FileFormat format) throws IOException {
+  void rootExistingEntriesKeepStoredTimestamp(FileFormat format) throws IOException {
     ManifestFile leaf =
         writeManifest(format, EMPTY_PARTITION, ImmutableList.of(unpartitionedDataFile(FILE_A)));
-    long storedTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
-    Tracking existing =
+    long leafManifestTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
+    long directFileTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 2_000L;
+    Tracking existingLeafManifest =
         new TrackingStruct(
             EntryStatus.EXISTING,
             SNAPSHOT_ID,
@@ -184,19 +185,34 @@ class TestFilePlanner {
             null, // firstRowId
             null, // deletedPositions
             null, // replacedPositions
-            storedTimestampMicros);
+            leafManifestTimestampMicros);
+    Tracking existingDirectFile =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            directFileTimestampMicros);
     ManifestFile root =
         writeManifest(
             format,
             EMPTY_PARTITION,
             ImmutableList.of(
-                manifestRefWithTracking(existing, FileContent.DATA_MANIFEST, leaf.path())));
+                manifestRefWithTracking(
+                    existingLeafManifest, FileContent.DATA_MANIFEST, leaf.path()),
+                dataFile(existingDirectFile, FILE_B)));
 
     List<FileScanTask> tasks = plan(root, UNPARTITIONED_SPECS);
 
-    DataFile file = Iterables.getOnlyElement(tasks).file();
-    assertThat(file.location()).isEqualTo(FILE_A);
-    assertThat(file.lastUpdatedTimestampMicros()).isEqualTo(storedTimestampMicros);
+    assertThat(tasks)
+        .extracting(
+            task -> task.file().location(), task -> task.file().lastUpdatedTimestampMicros())
+        .containsExactlyInAnyOrder(
+            tuple(FILE_A, leafManifestTimestampMicros), tuple(FILE_B, directFileTimestampMicros));
   }
 
   @ParameterizedTest
