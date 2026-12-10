@@ -24,12 +24,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.function.ObjIntConsumer;
-import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -53,6 +51,7 @@ import org.apache.iceberg.types.Types.LongType;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.types.Types.VariantType;
+import org.apache.iceberg.util.RandomUtil;
 import org.apache.iceberg.variants.Variant;
 import org.apache.iceberg.variants.Variants;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
@@ -61,6 +60,7 @@ import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetOutputFormat;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Types;
@@ -101,7 +101,9 @@ class TestVectorizedStructReader {
   @Test
   void geometryPresenceLeaf() throws IOException {
     assertStructNullsFromUnprojectedLeaf(
-        GeometryType.crs84(), TestVectorizedStructReader::point, WriterVersion.PARQUET_1_0);
+        GeometryType.crs84(),
+        row -> ByteBuffer.wrap(RandomUtil.wkbPoint(row, row * 2.0)),
+        WriterVersion.PARQUET_1_0);
   }
 
   @Test
@@ -182,7 +184,9 @@ class TestVectorizedStructReader {
             .named("table");
     File dataFile = new File(tempDir, "no-ids.parquet");
     try (ParquetWriter<Group> writer =
-        ExampleParquetWriter.builder(new Path(dataFile.toURI())).withType(fileSchema).build()) {
+        ExampleParquetWriter.builder(new LocalOutputFile(dataFile.toPath()))
+            .withType(fileSchema)
+            .build()) {
       SimpleGroupFactory factory = new SimpleGroupFactory(fileSchema);
       for (int row = 0; row < NUM_ROWS; row++) {
         Group record = factory.newGroup();
@@ -215,6 +219,26 @@ class TestVectorizedStructReader {
             new StructReaderBuilder(schema, fileSchema, ImmutableMap.of()));
 
     assertThat(reader).isSameAs(VectorizedArrowReader.nulls());
+  }
+
+  @Test
+  void structWithProjectedListIsNotSupported() {
+    StructType struct =
+        StructType.of(
+            NestedField.optional(2, "items", ListType.ofOptional(3, LongType.get())),
+            NestedField.optional(4, "id", LongType.get()));
+    MessageType fileSchema = ParquetSchemaUtil.convert(structSchema(struct), "table");
+    Schema readSchema = structSchema(StructType.of(struct.field("items")));
+
+    assertThatThrownBy(
+            () ->
+                TypeWithSchemaVisitor.visit(
+                    readSchema.asStruct(),
+                    fileSchema,
+                    new StructReaderBuilder(readSchema, fileSchema, ImmutableMap.of())))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage(
+            "Vectorized reads are not supported yet for list or map field items in struct [s]");
   }
 
   private void assertStructNullsMatchRowReader(
@@ -315,25 +339,17 @@ class TestVectorizedStructReader {
                         new StructReaderBuilder(readSchema, fileSchema, constants)))
             .build()) {
       for (VectorHolder batch : batches) {
-        // a struct read as nulls() is null on every row; one with no presence leaf is present
         boolean allNull =
             batch instanceof VectorHolder.ConstantVectorHolder
                 && ((VectorHolder.ConstantVectorHolder<?>) batch).getConstant() == null;
         NullabilityHolder nulls = batch.nullabilityHolder();
         for (int idx = 0; idx < batch.numValues(); idx++) {
-          structNulls.add(allNull || (nulls != null && nulls.isNullAt(idx) == 1));
+          structNulls.add(allNull || nulls.isNullAt(idx) == 1);
         }
       }
     }
 
     return structNulls;
-  }
-
-  private static ByteBuffer point(int row) {
-    ByteBuffer wkb = ByteBuffer.allocate(21).order(ByteOrder.LITTLE_ENDIAN);
-    wkb.put((byte) 1).putInt(1).putDouble(row).putDouble(row * 2.0);
-    wkb.flip();
-    return wkb;
   }
 
   private static class StructReaderBuilder extends VectorizedReaderBuilder {

@@ -402,11 +402,6 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
             !ParquetUtil.hasNonDictionaryPages(chunkMetaData));
   }
 
-  boolean isColumnInRowGroup(Map<ColumnPath, ColumnChunkMetaData> metadata) {
-    return columnDescriptor != null
-        && metadata.containsKey(ColumnPath.get(columnDescriptor.getPath()));
-  }
-
   @Override
   public void close() {
     if (vec != null) {
@@ -1232,12 +1227,10 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     }
   }
 
-  /** Reads only the levels of a leaf to derive per-row presence of enclosing structs. */
   static class PresenceReader extends VectorizedArrowReader {
     private final ColumnDescriptor presenceColumn;
     private final ColumnIterator<?> levels;
-    private final List<NullabilityHolder> structNulls = Lists.newArrayList();
-    private final List<Integer> structDefinitionLevels = Lists.newArrayList();
+    private final List<StructPresence> structPresences = Lists.newArrayList();
 
     PresenceReader(ColumnDescriptor presenceColumn) {
       this.presenceColumn = presenceColumn;
@@ -1246,24 +1239,17 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     @Override
     public void setBatchSize(int batchSize) {
-      structNulls.clear();
-      structDefinitionLevels.clear();
+      structPresences.clear();
     }
 
     @Override
     void registerStructPresence(NullabilityHolder nulls, int structDefinitionLevel) {
-      structNulls.add(nulls);
-      structDefinitionLevels.add(structDefinitionLevel);
+      structPresences.add(new StructPresence(nulls, structDefinitionLevel));
     }
 
     @Override
     VectorizedArrowReader fileBackedLeaf() {
       return this;
-    }
-
-    @Override
-    boolean isColumnInRowGroup(Map<ColumnPath, ColumnChunkMetaData> metadata) {
-      return metadata.containsKey(ColumnPath.get(presenceColumn.getPath()));
     }
 
     @Override
@@ -1277,11 +1263,11 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
       for (int row = 0; row < numValsToRead; row++) {
         // a row starts at repetition level 0; its first entry's definition level gives presence
         int definitionLevel = levels.currentDefinitionLevel();
-        for (int idx = 0; idx < structNulls.size(); idx++) {
-          if (definitionLevel >= structDefinitionLevels.get(idx)) {
-            structNulls.get(idx).setNotNull(row);
+        for (StructPresence presence : structPresences) {
+          if (definitionLevel >= presence.structDefinitionLevel) {
+            presence.structNulls.setNotNull(row);
           } else {
-            structNulls.get(idx).setNull(row);
+            presence.structNulls.setNull(row);
           }
         }
 
@@ -1300,20 +1286,29 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     public String toString() {
       return "PresenceReader";
     }
+
+    private static class StructPresence {
+      private final NullabilityHolder structNulls;
+      private final int structDefinitionLevel;
+
+      private StructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
+        this.structNulls = structNulls;
+        this.structDefinitionLevel = structDefinitionLevel;
+      }
+    }
   }
 
   static class VectorizedStructReader extends VectorizedArrowReader {
-    private final List<VectorizedReader<?>> childReaders;
+    private final List<VectorizedArrowReader> childReaders;
     private final int structDefinitionLevel;
-    private final VectorizedArrowReader presenceReader;
+    private final PresenceReader presenceReader;
     private NullabilityHolder structNulls;
-    private boolean presenceColumnInRowGroup;
 
     VectorizedStructReader(
         Types.NestedField icebergField,
-        List<VectorizedReader<?>> childReaders,
+        List<VectorizedArrowReader> childReaders,
         int structDefinitionLevel,
-        VectorizedArrowReader presenceReader) {
+        PresenceReader presenceReader) {
       super(icebergField);
       this.childReaders = childReaders;
       this.structDefinitionLevel = structDefinitionLevel;
@@ -1322,12 +1317,10 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     @Override
     VectorizedArrowReader fileBackedLeaf() {
-      for (VectorizedReader<?> child : childReaders) {
-        if (child instanceof VectorizedArrowReader) {
-          VectorizedArrowReader leaf = ((VectorizedArrowReader) child).fileBackedLeaf();
-          if (leaf != null) {
-            return leaf;
-          }
+      for (VectorizedArrowReader child : childReaders) {
+        VectorizedArrowReader leaf = child.fileBackedLeaf();
+        if (leaf != null) {
+          return leaf;
         }
       }
 
@@ -1337,14 +1330,10 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     @Override
     public VectorHolder read(VectorHolder reuse, int numValsToRead) {
-      if (structNulls != null) {
-        structNulls.reset();
-      }
-
-      // when presenceColumnInRowGroup is false the struct is always present (structNulls left all
-      // not-null)
-      if (presenceReader != null && presenceColumnInRowGroup) {
-        // populates structNulls from the presence leaf levels; it returns no values
+      // without a presence leaf the struct is present on every row
+      structNulls.reset();
+      if (presenceReader != null) {
+        // fills structNulls and returns no values
         presenceReader.read(null, numValsToRead);
       }
 
@@ -1356,8 +1345,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
       List<VectorHolder> childHolders = Lists.newArrayListWithExpectedSize(childReaders.size());
       for (int idx = 0; idx < childReaders.size(); idx++) {
         VectorHolder reuseChild = reuseChildren == null ? null : reuseChildren.get(idx);
-        VectorizedArrowReader child = (VectorizedArrowReader) childReaders.get(idx);
-        childHolders.add(child.read(reuseChild, numValsToRead));
+        childHolders.add(childReaders.get(idx).read(reuseChild, numValsToRead));
       }
 
       return new VectorHolder.StructVectorHolder(
@@ -1367,14 +1355,11 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public void setRowGroupInfo(
         PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
-      for (VectorizedReader<?> child : childReaders) {
+      for (VectorizedArrowReader child : childReaders) {
         child.setRowGroupInfo(source, metadata);
       }
 
-      // read the presence leaf only if it is in the projected columns
-      this.presenceColumnInRowGroup =
-          presenceReader != null && presenceReader.isColumnInRowGroup(metadata);
-      if (presenceColumnInRowGroup) {
+      if (presenceReader != null) {
         presenceReader.setRowGroupInfo(source, metadata);
       }
     }
@@ -1382,7 +1367,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public void setBatchSize(int batchSize) {
       int resolvedBatchSize = (batchSize == 0) ? DEFAULT_BATCH_SIZE : batchSize;
-      for (VectorizedReader<?> child : childReaders) {
+      for (VectorizedArrowReader child : childReaders) {
         child.setBatchSize(resolvedBatchSize);
       }
 
@@ -1390,11 +1375,10 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         presenceReader.setBatchSize(resolvedBatchSize);
       }
 
+      this.structNulls = new NullabilityHolder(resolvedBatchSize);
       if (structDefinitionLevel > 0) {
-        // per-row presence from a file leaf under the struct (child or shared presence leaf)
         VectorizedArrowReader presenceLeaf = fileBackedLeaf();
         if (presenceLeaf != null) {
-          this.structNulls = new NullabilityHolder(resolvedBatchSize);
           presenceLeaf.registerStructPresence(structNulls, structDefinitionLevel);
         }
       }
@@ -1402,7 +1386,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
 
     @Override
     public void close() {
-      for (VectorizedReader<?> child : childReaders) {
+      for (VectorizedArrowReader child : childReaders) {
         child.close();
       }
 

@@ -25,7 +25,6 @@ import org.apache.spark.sql.vectorized.ColumnarArray;
 import org.apache.spark.sql.vectorized.ColumnarMap;
 import org.apache.spark.unsafe.types.UTF8String;
 
-/** A column vector whose values are only read through its child vectors. */
 abstract class ChildrenOnlyColumnVector extends ColumnVector {
   private final String unsupportedMessage;
 

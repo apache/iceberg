@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.parquet;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.mapping.NameMapping;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
@@ -193,9 +195,31 @@ public class ParquetSchemaUtil {
     }
   }
 
-  /** Shallowest leaf under path; its definition level shows whether the struct is present. */
-  public static ColumnDescriptor selectPresenceColumn(MessageType fileSchema, String[] path) {
-    return selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+  /**
+   * Returns the column whose definition level shows whether the struct at the path is present on
+   * each row, or null if one of the struct's projected fields reads a file column or the struct is
+   * required.
+   *
+   * @throws IllegalStateException if a field has an initial default and no column can show whether
+   *     the struct is present
+   */
+  public static ColumnDescriptor presenceColumn(
+      MessageType fileSchema,
+      String[] path,
+      List<Types.NestedField> expectedFields,
+      boolean readsFileField) {
+    if (readsFileField || fileSchema.getMaxDefinitionLevel(path) <= 0) {
+      return null;
+    }
+
+    ColumnDescriptor presence =
+        selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+    Preconditions.checkState(
+        presence != null
+            || expectedFields.stream().noneMatch(field -> field.initialDefault() != null),
+        "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
+        Arrays.toString(path));
+    return presence;
   }
 
   private static ColumnDescriptor selectPresenceColumn(

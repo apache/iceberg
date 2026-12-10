@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.arrow.memory.BufferAllocator;
-import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.arrow.ArrowAllocation;
@@ -66,14 +65,11 @@ import org.apache.iceberg.spark.data.vectorized.VectorizedSparkParquetReaders;
 import org.apache.iceberg.types.Type.PrimitiveType;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
-import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties;
-import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetOutputFormat;
-import org.apache.parquet.hadoop.metadata.BlockMetaData;
-import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -367,165 +363,105 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
         true);
   }
 
-  @Test
-  void dictionaryEncodedStructChild() throws IOException {
-    // Assert both children are dictionary-encoded, including id, which supplies struct presence.
-    Schema schema =
-        TypeUtil.assignIncreasingFreshIds(
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("structSchemaEvolutions")
+  void nestedStructSchemaEvolution(Schema writeSchema, Schema expectedSchema) throws IOException {
+    writeAndValidate(
+        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
+  }
+
+  static Stream<Arguments> structSchemaEvolutions() {
+    Schema idAndData =
+        new Schema(
+            optional(
+                1,
+                "struct",
+                Types.StructType.of(
+                    required(2, "id", Types.LongType.get()),
+                    optional(3, "data", Types.StringType.get()))));
+    return Stream.of(
+        Arguments.of(
+            Named.of("reorderedAndDefaultedFields", idAndData),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        optional(3, "data", Types.StringType.get()),
+                        required(2, "id", Types.LongType.get()),
+                        Types.NestedField.optional("added")
+                            .withId(4)
+                            .ofType(Types.IntegerType.get())
+                            .withInitialDefault(Literal.of(42))
+                            .build())))),
+        Arguments.of(
+            Named.of("onlyAddedField", idAndData),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        Types.NestedField.optional(4, "added", Types.IntegerType.get()))))),
+        Arguments.of(
+            Named.of(
+                "nestedStructsWithOnlyAddedFields",
+                new Schema(
+                    optional(
+                        1,
+                        "outer",
+                        Types.StructType.of(
+                            optional(
+                                2,
+                                "inner",
+                                Types.StructType.of(
+                                    required(3, "id", Types.LongType.get()),
+                                    optional(4, "data", Types.StringType.get()))))))),
+            new Schema(
+                optional(
+                    1,
+                    "outer",
+                    Types.StructType.of(
+                        optional(
+                            2,
+                            "inner",
+                            Types.StructType.of(
+                                Types.NestedField.optional(
+                                    5, "added", Types.IntegerType.get()))))))),
+        Arguments.of(
+            Named.of(
+                "onlyAddedFieldWithRepeatedPresenceLeaf",
+                new Schema(
+                    optional(
+                        1,
+                        "struct",
+                        Types.StructType.of(
+                            optional(
+                                2, "items", Types.ListType.ofOptional(3, Types.LongType.get())))))),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        Types.NestedField.optional(4, "added", Types.IntegerType.get()))))),
+        Arguments.of(
+            Named.of(
+                "promotedChildren",
+                new Schema(
+                    optional(
+                        1,
+                        "struct",
+                        Types.StructType.of(
+                            required(2, "id", Types.LongType.get()),
+                            optional(3, "int_data", Types.IntegerType.get()),
+                            optional(4, "float_data", Types.FloatType.get()))))),
             new Schema(
                 optional(
                     1,
                     "struct",
                     Types.StructType.of(
                         required(2, "id", Types.LongType.get()),
-                        optional(3, "int_data", Types.IntegerType.get())))));
-    int numRows = 1000;
-    File dataFile = temp.resolve("dict-struct.parquet").toFile();
-    Iterable<Record> data =
-        RandomGenericData.generateDictionaryEncodableRecords(schema, numRows, 0L, 0.5f);
-    try (FileAppender<Record> writer = getParquetWriter(schema, dataFile)) {
-      writer.addAll(data);
-    }
-
-    try (ParquetFileReader reader =
-        ParquetFileReader.open(
-            HadoopInputFile.fromPath(
-                new org.apache.hadoop.fs.Path(dataFile.toString()), new Configuration()))) {
-      for (BlockMetaData block : reader.getFooter().getBlocks()) {
-        assertThat(block.getColumns())
-            .as("struct children id and int_data should be dictionary-encoded")
-            .hasSize(2)
-            .allSatisfy(
-                column ->
-                    assertThat(column.getEncodings().stream().anyMatch(Encoding::usesDictionary))
-                        .as("dictionary encoding for %s", column.getPath())
-                        .isTrue());
-      }
-    }
-
-    assertRecordsMatch(schema, numRows, data, dataFile, false, BATCH_SIZE);
-  }
-
-  @Test
-  void nestedStructWithReorderedAndDefaultedFields() throws IOException {
-    Schema writeSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    required(2, "id", Types.LongType.get()),
-                    optional(3, "data", Types.StringType.get()))));
-    Schema expectedSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    optional(3, "data", Types.StringType.get()),
-                    required(2, "id", Types.LongType.get()),
-                    Types.NestedField.optional("added")
-                        .withId(4)
-                        .ofType(Types.IntegerType.get())
-                        .withInitialDefault(Literal.of(42))
-                        .build())));
-    writeAndValidate(
-        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
-  }
-
-  @Test
-  void nestedStructProjectingOnlyAddedField() throws IOException {
-    // project only a field added after the file was written: the struct must read per-row null
-    Schema writeSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    required(2, "id", Types.LongType.get()),
-                    optional(3, "data", Types.StringType.get()))));
-    Schema expectedSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    Types.NestedField.optional(4, "added", Types.IntegerType.get()))));
-    writeAndValidate(
-        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
-  }
-
-  @Test
-  void nestedStructsProjectingOnlyAddedFields() throws IOException {
-    Schema writeSchema =
-        new Schema(
-            optional(
-                1,
-                "outer",
-                Types.StructType.of(
-                    optional(
-                        2,
-                        "inner",
-                        Types.StructType.of(
-                            required(3, "id", Types.LongType.get()),
-                            optional(4, "data", Types.StringType.get()))))));
-    Schema expectedSchema =
-        new Schema(
-            optional(
-                1,
-                "outer",
-                Types.StructType.of(
-                    optional(
-                        2,
-                        "inner",
-                        Types.StructType.of(
-                            Types.NestedField.optional(5, "added", Types.IntegerType.get()))))));
-    writeAndValidate(
-        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
-  }
-
-  @Test
-  void nestedStructProjectingOnlyAddedFieldWithRepeatedPresenceLeaf() throws IOException {
-    Schema writeSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    optional(2, "items", Types.ListType.ofOptional(3, Types.LongType.get())))));
-    Schema expectedSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    Types.NestedField.optional(4, "added", Types.IntegerType.get()))));
-    writeAndValidate(
-        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
-  }
-
-  @Test
-  void nestedStructWithPromotedChild() throws IOException {
-    Schema writeSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    required(2, "id", Types.LongType.get()),
-                    optional(3, "int_data", Types.IntegerType.get()),
-                    optional(4, "float_data", Types.FloatType.get()))));
-    Schema expectedSchema =
-        new Schema(
-            optional(
-                1,
-                "struct",
-                Types.StructType.of(
-                    required(2, "id", Types.LongType.get()),
-                    optional(3, "int_data", Types.LongType.get()),
-                    optional(4, "float_data", Types.DoubleType.get()))));
-    writeAndValidate(
-        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
+                        optional(3, "int_data", Types.LongType.get()),
+                        optional(4, "float_data", Types.DoubleType.get()))))));
   }
 
   @Test

@@ -50,17 +50,17 @@ public class StructColumnVector extends ChildrenOnlyColumnVector {
 
   @Override
   public boolean hasNull() {
-    return nullabilityHolder != null && nullabilityHolder.hasNulls();
+    return nullabilityHolder.hasNulls();
   }
 
   @Override
   public int numNulls() {
-    return nullabilityHolder == null ? 0 : nullabilityHolder.numNulls();
+    return nullabilityHolder.numNulls();
   }
 
   @Override
   public boolean isNullAt(int rowId) {
-    return nullabilityHolder != null && nullabilityHolder.isNullAt(rowId) == 1;
+    return nullabilityHolder.isNullAt(rowId) == 1;
   }
 
   @Override

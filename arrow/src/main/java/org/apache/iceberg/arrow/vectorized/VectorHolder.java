@@ -220,17 +220,15 @@ public class VectorHolder {
   public static class StructVectorHolder extends VectorHolder {
     private final int numRows;
     private final List<VectorHolder> childHolders;
-    private final NullabilityHolder structNulls;
 
     public StructVectorHolder(
         Types.NestedField icebergField,
         int numRows,
         List<VectorHolder> childHolders,
         NullabilityHolder structNulls) {
-      super(icebergField);
+      super(null, icebergField, structNulls);
       this.numRows = numRows;
       this.childHolders = childHolders;
-      this.structNulls = structNulls;
     }
 
     @Override
@@ -240,11 +238,6 @@ public class VectorHolder {
 
     public List<VectorHolder> childHolders() {
       return childHolders;
-    }
-
-    @Override
-    public NullabilityHolder nullabilityHolder() {
-      return structNulls;
     }
   }
 }

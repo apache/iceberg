@@ -189,7 +189,7 @@ class SparkBatch implements Batch {
     return type.isPrimitiveType() || type.isVariantType();
   }
 
-  // variants nested in structs are read by the row reader
+  // a variant child cannot supply struct nulls yet, so structs holding one use the row reader
   private boolean supportsParquetBatchReads(Types.StructType struct) {
     return struct.fields().stream()
         .allMatch(child -> !child.type().isVariantType() && supportsParquetBatchReads(child));

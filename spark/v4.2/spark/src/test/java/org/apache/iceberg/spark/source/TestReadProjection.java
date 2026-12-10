@@ -232,7 +232,6 @@ public abstract class TestReadProjection {
     outer.setField("inner", inner);
     record.setField("outer", outer);
 
-    // project outer's stored field plus only a field added to the required inner after the write
     Schema readSchema =
         new Schema(
             Types.NestedField.optional(
