@@ -22,8 +22,6 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 import java.util.Map;
 import java.util.Set;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.SparkCatalogConfig;
@@ -45,20 +43,17 @@ import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Verifies that the row lineage rules leave tables from other v2 catalogs alone. The rules run on
  * every resolved row-level command, not only on Iceberg tables.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRowLineageWithSparkDSv2Catalog extends ExtensionsTestBase {
 
   private static final String DSV2_CATALOG = "dsv2_catalog";
   private static final String DSV2_TABLE = DSV2_CATALOG + ".ns.dsv2_table";
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -74,7 +69,7 @@ public class TestRowLineageWithSparkDSv2Catalog extends ExtensionsTestBase {
     spark.conf().unset("spark.sql.catalog." + DSV2_CATALOG);
   }
 
-  @TestTemplate
+  @Test
   public void deleteFromTableInAnotherCatalog() {
     spark.conf().set("spark.sql.catalog." + DSV2_CATALOG, SparkDSv2Catalog.class.getName());
     sql("CREATE TABLE %s (id bigint, data string) USING dsv2", DSV2_TABLE);
