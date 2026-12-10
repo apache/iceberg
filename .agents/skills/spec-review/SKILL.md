@@ -1,6 +1,7 @@
 ---
 name: spec-review
-description: Review changes to Iceberg specification documents the way Ryan Blue (rdblue) reviews them: requirements and valid states instead of procedures, precise RFC 2119 wording, one source of truth per rule, forward/backward compatibility, version gating, consistent terminology, minimal REST schemas, and minimal spec diffs. Use for any change to format/*.md (table, view, UDF, expressions, puffin, index specs), open-api/rest-catalog-open-api.yaml, or spec pages under site/docs/. Java code that implements the spec is out of scope (use rdblue-review / pmc-review).
+description: 'Review changes to Iceberg specification documents the way Ryan Blue (rdblue) reviews them: requirements and valid states instead of procedures, precise RFC 2119 wording, one source of truth per rule, forward/backward compatibility, version gating, consistent terminology, minimal REST schemas, and minimal spec diffs. Use for any change to format/*.md (table, view, UDF, expressions, puffin, index specs), open-api/rest-catalog-open-api.yaml, or spec pages under site/docs/. Java code that implements the spec is out of scope (use rdblue-review / pmc-review).'
+license: Apache-2.0
 ---
 
 # spec-review

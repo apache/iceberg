@@ -28,7 +28,7 @@ Scope: rules tagged core, formats, cloud, or build. Cross-cutting rules are in S
 - [PMC-5.8] **Walk nested Parquet and ORC schemas with `ParquetTypeVisitor`, `TypeWithSchemaVisitor`, or `OrcSchemaWithTypeVisitor`; never assign field IDs to columns that lack them** — members: rdblue, pvary, danielcweeks — Columns without IDs are ignored; apply name mapping once; use `Type.isVariantType()` for variant checks.
   Why: "we need to use an implementation of `TypeWithSchemaVisitor`, since we can have a array<struct<...>>" — pvary
 
-- [PMC-5.9] **Treat locations as opaque strings: no `java.net.URI` parsing, and prefix matches must respect the `/` boundary** — members: danielcweeks, rdblue, stevenzwu — Check `LocationUtil`, `RelativePathUtil`, `S3URI`, `ADLSLocation`; relativize only when the prefix is followed by `/`; listings and deletes rebuild full `s3://bucket/key` locations.
+- [PMC-5.9] **Treat locations as opaque strings: no `java.net.URI` parsing, and prefix matches must respect the `/` boundary** — members: danielcweeks, rdblue, stevenzwu — Check `LocationUtil`, `S3URI`, `ADLSLocation`; relativize only when the prefix is followed by `/`; listings and deletes rebuild full `s3://bucket/key` locations.
   Why: "we strictly avoid URI because there are issues with how it parses paths." — danielcweeks
 
 - [PMC-5.10] **Retry only known transient failures, with low counts; make bulk deletes best-effort and leave batching to FileIO** — members: danielcweeks, rdblue, amogh (older), aokolnychyi (older) — `SupportsBulkOperations`; `Tasks.foreach(...).retry(...)`; report failures at the end; retry on throttling or 503, not on NotFound; default retry flags to false.

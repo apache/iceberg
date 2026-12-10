@@ -1,6 +1,7 @@
 ---
 name: ai-slop-review
-description: Find and remove AI slop in an Iceberg change: comments and Javadoc that add nothing, AI-sounding prose, unrelated or churny diff hunks, speculative or unused code, defensive noise, and over-engineering. Distilled from what the active Java PMC reviewers ask contributors to delete. Use before opening a PR, after AI-assisted coding, or when asked to "deslop" or trim a diff. Not for correctness, API design, or test assertion style.
+description: 'Find and remove AI slop in an Iceberg change: comments and Javadoc that add nothing, AI-sounding prose, unrelated or churny diff hunks, speculative or unused code, defensive noise, and over-engineering. Distilled from what the active Java PMC reviewers ask contributors to delete. Use before opening a PR, after AI-assisted coding, or when asked to "deslop" or trim a diff. Not for correctness, API design, or test assertion style.'
+license: Apache-2.0
 ---
 
 # ai-slop-review
@@ -29,7 +30,7 @@ Why it matters: "Including unnecessary changes increases what needs to be review
 - [SLOP-1.7] **Wording carried over from rejected earlier revisions** of a spec or doc. "This is also probably AI picking up prior revisions of the spec." (danielcweeks)
 
 ### 2. Comments: delete unless they say something the code can't *(all 10 members)*
-- [SLOP-2.1] **They restate the code, name, condition, or next line.** Examples: `// Check if table exists` before `tableExists()`, `/** Returns X. */` on `x()`, `// partition` after an argument, a comment describing the `synchronized` keyword. "This just restates the method name, can we drop it?" (amogh-jahagirdar) "No need for comments on self-explanatory code." (nastra)
+- [SLOP-2.1] **They restate the code, name, condition, or next line.** Examples: `// Check if table exists` before `tableExists()`, `/** Returns X. */` on `x()`, `// partition` after an argument already named `partition` (labels on bare `null` or boolean arguments are required, `BLUE-2.5`), a comment describing the `synchronized` keyword. "This just restates the method name, can we drop it?" (amogh-jahagirdar) "No need for comments on self-explanatory code." (nastra)
 - [SLOP-2.2] **They narrate the change, history, or the PR.** Examples: "this was failing before the fix from PR #N", "regression test for …", "THIS ASSERTION SHOULD FAIL WITH CURRENT BUGGY CODE", "previously we …". "We'd like to avoid any 'discussion' comments unless they really clarify something." (RussellSpitzer)
 - [SLOP-2.3] **They're section banners or test narration**, such as `// ---- helper methods ----`, `// create a separate table for this test`, or `// We expect a Runtime exception`.
 - [SLOP-2.4] **They describe internals** that will change on the next refactor, such as lists of everything an adapter produces or step-by-step mechanics. "I would rather not have comments than have these that get updated every time an LLM touches the file." (rdblue)
@@ -40,7 +41,7 @@ Why it matters: "Including unnecessary changes increases what needs to be review
 ### 3. Javadoc: purpose and caller contract only *(rdblue, RussellSpitzer, pvary, stevenzwu, szehon-ho, amogh-jahagirdar, danielcweeks, nastra)*
 - [SLOP-3.1] **No Javadoc on private methods** or on methods where nothing is surprising. "Let's remove unnecessary Javadoc. Nothing here is surprising." (rdblue) "This method is private, and it is fairly straightforward to read the code." (pvary)
 - [SLOP-3.2] **No implementation details or internal state changes.** "Javadoc comments should describe the function or purpose of a class or method, not restate its implementation. Only describe what is needed to understand how to use the component." (rdblue)
-- [SLOP-3.3] **No tags that repeat the signature**: an `@param x` that says "the x", an `@return` that repeats the summary, `@return this for method chaining` on a method that doesn't chain. "Redundant javadoc, for these we usually just do a one liner, no annotation." (RussellSpitzer)
+- [SLOP-3.3] **No tags that repeat the signature** on private or package-private methods: an `@param x` that says "the x", an `@return` that repeats the summary. On public and interface methods, and always in `api/`, keep `@param`, `@return`, and `@throws` even when brief (`PMC-1.9`, AGENTS.md); flag only `@return this for method chaining` on a method that doesn't chain. "Redundant javadoc, for these we usually just do a one liner, no annotation." (RussellSpitzer)
 - [SLOP-3.4] **No cross-references to sibling methods, lists of enum values, or credit lines.** "No need to cross-reference. Just define what this one does." (danielcweeks)
 - [SLOP-3.5] **No unrelated Javadoc rewrites** in files the PR otherwise doesn't touch. "Please remove unrelated Javadoc changes." (rdblue)
 
@@ -62,11 +63,11 @@ Why it matters: "Including unnecessary changes increases what needs to be review
 
 ### 6. Defensive noise: remove checks that can't fail *(rdblue, danielcweeks, stevenzwu, nastra, aokolnychyi, szehon-ho, amogh-jahagirdar, singhpk234)*
 - [SLOP-6.1] **Null checks, `Preconditions`, or `instanceof` checks that upstream code or the type already guarantees.** Examples: `key != null && key instanceof …`, a check the callee repeats, validation of internal-only values. "There's no need to check using `instanceof` … we can assume that here." (rdblue)
-- [SLOP-6.2] **Unreachable branches or `default` cases**, and duplicate conditions. "This branch is unreachable." (szehon-ho)
+- [SLOP-6.2] **Unreachable branches, `default` cases on exhaustive enum switches, and duplicate conditions.** A `default` that throws for unknown values on a non-exhaustive switch is required (`PMC-2.7`). "This branch is unreachable." (szehon-ho)
 - [SLOP-6.3] **Catching an exception just to re-wrap it in the same type.** "There is no need to wrap an `IllegalArgumentException` in a different `IllegalArgumentException`." (rdblue)
 - [SLOP-6.4] **Retries, backoff, caches, or thread-safety for a single operation or a single-threaded path.** "Unregister is a single operation, so why do we have retry with exponential backoff? … Overall, seems unnecessary and over complicated." (danielcweeks)
 - [SLOP-6.5] **Redundant calls**: `table.refresh()` after the same instance committed, reloading a table just returned by `create`, manual temp cleanup that `@TempDir` already handles.
-- [SLOP-6.6] **Log lines that announce a call, echo config, or duplicate the caller's logging.** "All this is doing is logging that this method was called." (rdblue)
+- [SLOP-6.6] **Log lines that announce a call, echo config outside of `initialize`, or duplicate the caller's logging.** "All this is doing is logging that this method was called." (rdblue)
 
 ### 7. Over-engineering: use the simplest thing that works *(rdblue, danielcweeks, nastra, aokolnychyi, amogh-jahagirdar, pvary, szehon-ho, RussellSpitzer, stevenzwu)*
 - [SLOP-7.1] **Wrapper classes, layers, factories, or builders where existing code works.** "It feels like unnecessary wrapping of the Dyn classes we already support." (danielcweeks) "I feel like we're overcomplicating this." (danielcweeks, amogh-jahagirdar)

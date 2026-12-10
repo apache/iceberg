@@ -1,6 +1,7 @@
 ---
 name: revapi-review
-description: Review an Iceberg change for API/ABI compatibility and for the quality of `.palantir/revapi.yml` accepted-break entries, following the project's semantic-versioning and deprecation rules and what PMC members have enforced in RevAPI reviews. Use when a diff touches public classes in iceberg-api, -core, -common, -data, -orc, or -parquet, adds or edits `revapi.yml` entries, deprecates or removes public members, or when `./gradlew revapi` fails.
+description: 'Review an Iceberg change for API/ABI compatibility and for the quality of `.palantir/revapi.yml` accepted-break entries, following the project''s semantic-versioning and deprecation rules and what PMC members have enforced in RevAPI reviews. Use when a diff touches public classes in iceberg-api, -core, -common, -data, -orc, or -parquet, adds or edits `revapi.yml` entries, deprecates or removes public members, or when `./gradlew revapi` fails.'
+license: Apache-2.0
 ---
 
 # revapi-review

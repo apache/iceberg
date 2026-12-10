@@ -24,7 +24,7 @@
 
 ### Strong opinions / one-offs worth keeping
 
-- [BLUE-6.20] `PR 1587 nessie`: catalogs never delete data on user action: "We garbage collect it later."
+- [BLUE-6.20] `PR 1587 nessie`: a catalog doesn't delete a file that anything else might still reference, such as another snapshot, branch, tag, or table; leave it to reachability-based cleanup (`PMC-5.12`): "We garbage collect it later."
 - [BLUE-6.21] `PR 16793 DynClasses.java`: do not swallow `NoClassDefFoundError` into "class not found".
 - [BLUE-6.22] `PR 7992 revapi.yml`: generated `Immutable*` classes must not live in `api`.
 - [BLUE-6.23] `PR 3813 S3OutputStream.java`: wrap `NoSuchAlgorithmException` in a `RuntimeException` with context, not an `IOException` "because it was convenient."

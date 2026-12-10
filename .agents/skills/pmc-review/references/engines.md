@@ -37,7 +37,7 @@
 
 ### Specialist rules (1–2 members, correctness-critical or emphatic)
 
-- [PMC-6.12] **Spark filter conversion returns `null` for unsupported predicates and never throws or pushes an `IN` with null.** — aokolnychyi, rdblue — check: `SparkFilters`-style converters return `null`, not `Optional` or an exception; `Expressions` built only for convertible predicates.
+- [PMC-6.12] **Spark filter conversion returns `null` for unsupported predicates and never throws or pushes an `IN` with null.** — aokolnychyi, rdblue — check: `SparkV2Filters`-style converters return `null`, not `Optional` or an exception; `Expressions` built only for convertible predicates.
   Why: "Conversion failure should prevent pushdown and should never cause the query to fail with an exception." — rdblue.
 
 - [PMC-6.13] **Check coupled Spark confs before relying on stats or AQE behavior.** — singhpk234, aokolnychyi — check: NDV stats used only when `spark.sql.cbo.enabled` is set; AQE skew flag checked before disabling a distribution requirement; compaction clones the session with AQE off; tests cover with and without AQE.

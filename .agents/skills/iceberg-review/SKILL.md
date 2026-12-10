@@ -1,6 +1,7 @@
 ---
 name: iceberg-review
-description: Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.
+description: 'Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.'
+license: Apache-2.0
 ---
 
 # iceberg-review
@@ -10,7 +11,7 @@ Summarizes the change, looks for a simpler approach, then runs all the Iceberg r
 | Skill | Lens | Runs when |
 |---|---|---|
 | `pmc-review` | Consensus of the 10 most active Java PMC reviewers, plus the PR title, description, commit messages, and AI Disclosure | always |
-| `rdblue-review` | Rules only rdblue raises on Java production code (commit and retry correctness, expression semantics, area specifics); complements `pmc-review` without repeating it | the diff touches Java/Scala main sources |
+| `rdblue-review` | Rules only rdblue raises on Java production code (commit and retry correctness, expression semantics, area specifics); complements `pmc-review` without repeating it | the diff touches Java/Scala main sources, build files, or `LICENSE`/`NOTICE` |
 | `spec-review` | rdblue on spec documents: requirements, RFC 2119, compatibility, REST schema design | the diff touches `format/*.md`, `open-api/*.yaml`, or spec pages under `site/docs/` |
 | `ai-slop-review` | What to delete: AI artifacts, useless comments/Javadoc, unrelated hunks, unused or speculative code, defensive noise | always |
 | `test-review` | All test code: whether tests prove the change, assertions, placement, flakiness, conventions | the diff touches `src/test/`, `src/integration/`, `src/testFixtures/`, `src/jmh/`, or `Test*.java` / `*TestBase.java` |
@@ -77,7 +78,7 @@ Report each result as a finding in the same line format, with the owning skill's
    - **Deletions and reverts** (useless comments, churn, unused code): when `ai-slop-review` and another skill raise the same item, keep one finding and credit both.
    - **Contested topics**: if any skill's "Don't flag" section covers a finding, drop it, even if another skill raised it.
    - **Opposite edits**: when two findings suggest opposite edits on the same region and the rules above don't decide it, keep one or ask the author: move it to "Questions for the author" with both options.
-3. **Severity.** Use the highest severity any skill assigned. Promote a SHOULD-FIX to BLOCKING only if two or more skills independently mark it blocking-level (correctness, compatibility, data loss). QUESTION findings go under "Questions for the author" and are never promoted.
+3. **Severity.** Use the highest severity any skill assigned, but keep BLOCKING only when two or more skills raised the finding or `skeptical-review` returns `CONFIRMED` for it in Step 6; otherwise make it SHOULD-FIX. QUESTION findings go under "Questions for the author".
 4. **Agreement as signal.** When several skills raise the same finding, say so. It shows the finding reflects project norms, not one reviewer's taste.
 
 ## Step 6: verify with skeptical-review
@@ -123,7 +124,5 @@ Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-
 ```
 
 If nothing survives the merge and verification, say the change is clean in one line and list the skills that ran.
-
-End the report with the line for the PR's AI Disclosure block, for example `- Iceberg Review: run: 0 blocking, 2 should-fix, 3 nits`. The author updates it with what was addressed.
 
 Do not post to GitHub unless explicitly told to. A human must review AI-generated review comments before they're posted, and replies to review comments must never be auto-generated.

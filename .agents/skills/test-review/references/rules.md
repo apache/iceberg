@@ -82,7 +82,7 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 
 [TST-6.3] Catalog-generic behavior goes in `CatalogTests` or `ViewCatalogTests`, guarded by `assumeThat` on the capability, not repeated in `TestRESTCatalog` or `TestJdbcCatalog`. In `CatalogTests`, assert supplied properties are a subset (`containsAllEntriesOf`), not equal. (members: rdblue, nastra, amogh-jahagirdar, pvary) "Catalogs are free to add default properties and still pass these tests." — rdblue
 
-[TST-6.4] Add no test-only production surface: no public constructor, no `@VisibleForTesting`, no widened visibility for a test. (members: nastra, rdblue, RussellSpitzer, danielcweeks) "it's easier to open up in the future... but it's hard to close this door." — danielcweeks
+[TST-6.4] Add no test-only production surface: no public constructor and no widened public visibility for a test. Prefer testing through existing API; a package-private `@VisibleForTesting` member is acceptable only when no such path exists. (members: nastra, rdblue, RussellSpitzer, danielcweeks) "it's easier to open up in the future... but it's hard to close this door." — danielcweeks
 
 [TST-6.5] Don't extend a base class when the test exercises one class; test `SchemaUpdate` or the spec builder directly. (members: rdblue, nastra)
 
@@ -122,7 +122,7 @@ Before/after patterns (members: nastra, amogh-jahagirdar, RussellSpitzer):
 
 ## 10. Fixtures and expected values
 
-[TST-10.1] Expected values come from outside the code under test: no production formulas, no copies of the implementation. Assert concrete values. Helpers must not loosen expected values. (members: rdblue, pvary, RussellSpitzer, stevenzwu) "Assert concrete values, not output of the code under test." — stevenzwu
+[TST-10.1] Expected values come from outside the code under test: no production formulas, no copies of the implementation. Compute them from the test's inputs, independently of the code under test. Helpers must not loosen expected values. (members: rdblue, pvary, RussellSpitzer, stevenzwu) "... not output of the code under test." — stevenzwu
 
 [TST-10.2] Round-trip tests (Java serialization and Kryo via `TestHelpers.KryoHelpers.roundTripSerialize`) assert every field, including optional ones, so a dropped field fails. (members: rdblue, aokolnychyi, singhpk234, nastra) "This would still pass if the underlying `Configuration` were just set to null and not serialized at all." — rdblue
 

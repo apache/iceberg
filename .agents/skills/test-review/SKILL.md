@@ -1,6 +1,7 @@
 ---
 name: test-review
-description: Review test code in an Iceberg change against the combined test-review feedback of the 10 PMC members who most heavily review the Java codebase: whether tests prove the change, exception and AssertJ usage, parameterization and format versions, test placement, edge cases, one behavior per test, flakiness and resources, fixtures and expected values, and diff hygiene in src/test, src/integration, src/testFixtures, and src/jmh. It has the final say on test conventions for the other Iceberg review skills.
+description: 'Review test code in an Iceberg change against the combined test-review feedback of the 10 PMC members who most heavily review the Java codebase: whether tests prove the change, exception and AssertJ usage, parameterization and format versions, test placement, edge cases, one behavior per test, flakiness and resources, fixtures and expected values, and diff hygiene in src/test, src/integration, src/testFixtures, and src/jmh. It has the final say on test conventions for the other Iceberg review skills.'
+license: Apache-2.0
 ---
 
 # test-review

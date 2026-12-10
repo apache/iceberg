@@ -1,6 +1,7 @@
 ---
 name: skeptical-review
-description: Verify code-review findings on an Iceberg change by trying to disprove each one against the actual code. Takes only the finding claims and the code, never the reviewer's reasoning, and returns a verdict per finding (CONFIRMED, DISPROVED, NITPICK, NEEDS DISCUSSION) with file:line evidence. Use after any review skill or human review to filter false positives before findings are reported or posted; iceberg-review runs it as its final step.
+description: 'Verify code-review findings on an Iceberg change by trying to disprove each one against the actual code. Takes only the finding claims and the code, never the reviewer''s reasoning, and returns a verdict per finding (CONFIRMED, DISPROVED, NITPICK, NEEDS DISCUSSION) with file:line evidence. Use after any review skill or human review to filter false positives before findings are reported or posted; iceberg-review runs it as its final step.'
+license: Apache-2.0
 ---
 
 # skeptical-review

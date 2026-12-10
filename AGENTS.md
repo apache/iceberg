@@ -218,7 +218,7 @@ CloseableIterable<FileScanTask> planFiles();
 
 ## Review Skills
 
-Review skills distilled from PMC review history live in `.agents/skills/<name>/SKILL.md`. If your tool does not load skills automatically, read the `SKILL.md` and follow it. `iceberg-review` runs all of them and merges the findings. The others are `pmc-review`, `rdblue-review` (Java code), `spec-review` (`format/`, `open-api/`), `test-review`, `revapi-review`, and `ai-slop-review`. `skeptical-review` verifies findings from any review by trying to disprove them against the code.
+Review skills distilled from PMC review history live in `.agents/skills/<name>/SKILL.md`. If your tool does not load skills automatically, read the `SKILL.md` and follow it. `iceberg-review` runs the applicable ones and merges the findings. The others are `pmc-review`, `rdblue-review` (Java code), `spec-review` (`format/`, `open-api/`), `test-review`, `revapi-review`, and `ai-slop-review`. `skeptical-review` verifies findings from any review by trying to disprove them against the code.
 
 ## PR & Commit Conventions
 
@@ -251,7 +251,6 @@ See the [ASF generative tooling guidelines](https://www.apache.org/legal/generat
 - **Platform/Tool**: Set this to the tool or platform that orchestrated the generation (e.g., `GitHub Copilot`, `Cursor`, `Aider`, `Claude Code`, `custom script`).
 - **Human Oversight**: Set this to `fully reviewed`, `partially reviewed`, or `unreviewed`. If unknown, use `[unknown - human to fill in]`.
 - **Prompt Summary**: A brief description of the prompt or task given to the agent.
-- **Iceberg Review**: Whether the `iceberg-review` skill was run on the change, and its result: the number of blocking, should-fix, and nit findings and whether they were addressed (e.g., `run: 0 blocking, 2 should-fix (fixed), 3 nits (1 fixed)`), or `not run`.
 
 ### PR Description Template
 
@@ -264,7 +263,6 @@ Add the following block at the bottom of PR descriptions:
 - Platform/Tool: [tool or platform name]
 - Human Oversight: [fully reviewed | partially reviewed | unreviewed]
 - Prompt Summary: [brief description of the task]
-- Iceberg Review: [run: N blocking, N should-fix, N nits (what was addressed) | not run]
 ```
 
 ## Boundaries
