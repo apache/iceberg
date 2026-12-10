@@ -201,11 +201,9 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
 
     // PresenceColumnSelector keeps this column in the projection
     ColumnDescriptor presence =
-        ParquetSchemaUtil.presenceColumn(
-            parquetSchema,
-            currentPath(),
-            expected.fields(),
-            readsFileField(expected, groupType, fieldReaders));
+        readsFileField(expected, groupType, fieldReaders)
+            ? null
+            : ParquetSchemaUtil.presenceColumn(parquetSchema, currentPath(), expected.fields());
     VectorizedArrowReader.PresenceReader presenceReader = null;
     if (presence != null) {
       presenceReader = new VectorizedArrowReader.PresenceReader(presence);

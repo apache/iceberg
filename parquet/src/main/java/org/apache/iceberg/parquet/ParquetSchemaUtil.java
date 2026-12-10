@@ -196,19 +196,24 @@ public class ParquetSchemaUtil {
   }
 
   /**
-   * Returns the column whose definition level shows whether the struct at the path is present on
-   * each row, or null if one of the struct's projected fields reads a file column or the struct is
-   * required.
+   * Returns the leaf column whose definition level shows whether the struct at a path is present.
+   * Call it only when none of the struct's projected fields is read from the file.
    *
-   * @throws IllegalStateException if a field has an initial default and no column can show whether
-   *     the struct is present
+   * <p>The column can be under a nested struct, list, or map. Under a list or map it can hold
+   * several values for one struct value, and the first value's definition level gives the struct's
+   * presence.
+   *
+   * @param fileSchema a Parquet file schema
+   * @param path the path of the struct in the file schema
+   * @param expectedFields the struct's projected fields
+   * @return the presence column, or null if the struct and every group above it are required, or if
+   *     no leaf column under it has a field ID
+   * @throws IllegalStateException if the struct can be null, there is no presence column, and a
+   *     field has an initial default
    */
   public static ColumnDescriptor presenceColumn(
-      MessageType fileSchema,
-      String[] path,
-      List<Types.NestedField> expectedFields,
-      boolean readsFileField) {
-    if (readsFileField || fileSchema.getMaxDefinitionLevel(path) <= 0) {
+      MessageType fileSchema, String[] path, List<Types.NestedField> expectedFields) {
+    if (fileSchema.getMaxDefinitionLevel(path) <= 0) {
       return null;
     }
 

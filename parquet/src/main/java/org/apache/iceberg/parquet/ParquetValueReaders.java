@@ -259,12 +259,12 @@ public class ParquetValueReaders {
     }
 
     ParquetValueReader<T> reader = newStructReader.apply(readers);
-    boolean hasRealFieldReader =
-        expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()));
-    ColumnDescriptor presence =
-        ParquetSchemaUtil.presenceColumn(
-            fileSchema, structPath, expectedFields, hasRealFieldReader);
+    if (expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()))) {
+      return reader;
+    }
 
+    ColumnDescriptor presence =
+        ParquetSchemaUtil.presenceColumn(fileSchema, structPath, expectedFields);
     return presence == null
         ? reader
         : new PresenceReader<>(reader, presence, fileSchema.getMaxRepetitionLevel(structPath));
