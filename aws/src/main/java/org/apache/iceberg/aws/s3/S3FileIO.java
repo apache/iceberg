@@ -583,7 +583,9 @@ public class S3FileIO
     // Recover to the last modified version, not isLatest,
     // since isLatest is true for deletion markers.
     Optional<ObjectVersion> recoverVersion =
-        response.versions().stream().max(Comparator.comparing(ObjectVersion::lastModified));
+        response.versions().stream()
+            .filter(version -> location.key().equals(version.key()))
+            .max(Comparator.comparing(ObjectVersion::lastModified));
 
     return recoverVersion
         .map(version -> recoverObject(client, version, location.bucket()))
