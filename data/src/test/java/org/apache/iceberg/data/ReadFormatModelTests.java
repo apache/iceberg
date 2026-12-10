@@ -1209,7 +1209,14 @@ public abstract class ReadFormatModelTests<T> {
     nullNested.setField("id", 2L);
     nullNested.setField("nested", null);
 
-    List<Record> genericRecords = List.of(present, nullNested);
+    // a present struct whose only field is null must still read as present
+    Record nullInner = GenericRecord.create(writeStruct);
+    nullInner.setField("inner", null);
+    Record presentWithNullInner = GenericRecord.create(writeSchema);
+    presentWithNullInner.setField("id", 3L);
+    presentWithNullInner.setField("nested", nullInner);
+
+    List<Record> genericRecords = List.of(present, nullNested, presentWithNullInner);
     writeGenericRecords(fileFormat, writeSchema, genericRecords);
 
     // the only field of "nested" was dropped, so the struct projects no fields
@@ -1254,9 +1261,12 @@ public abstract class ReadFormatModelTests<T> {
 
     Record element = GenericRecord.create(writeElement);
     element.setField("inner", 10);
+    // a present element whose only field is null must still read as present
+    Record elementWithNullInner = GenericRecord.create(writeElement);
+    elementWithNullInner.setField("inner", null);
     Record withElements = GenericRecord.create(writeSchema);
     withElements.setField("id", 1L);
-    withElements.setField("arr", Lists.newArrayList(element, null));
+    withElements.setField("arr", Lists.newArrayList(element, null, elementWithNullInner));
 
     Record nullArr = GenericRecord.create(writeSchema);
     nullArr.setField("id", 2L);
@@ -1322,9 +1332,13 @@ public abstract class ReadFormatModelTests<T> {
 
     Record present = GenericRecord.create(writeValue);
     present.setField("inner", 10);
+    // a present value whose only field is null must still read as present
+    Record presentWithNullInner = GenericRecord.create(writeValue);
+    presentWithNullInner.setField("inner", null);
     Map<String, Record> writtenMap = Maps.newLinkedHashMap();
     writtenMap.put("k1", present);
     writtenMap.put("k2", null);
+    writtenMap.put("k3", presentWithNullInner);
     Record row = GenericRecord.create(writeSchema);
     row.setField("id", 1L);
     row.setField("map", writtenMap);
@@ -1350,9 +1364,143 @@ public abstract class ReadFormatModelTests<T> {
           // a present value reads as an empty struct, a null value stays null
           expectedMap.put("k1", GenericRecord.create(readValue));
           expectedMap.put("k2", null);
+          expectedMap.put("k3", GenericRecord.create(readValue));
           Record expected = GenericRecord.create(expectedSchema);
           expected.setField("id", record.getField("id"));
           expected.setField("map", expectedMap);
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testNestedStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeInner =
+        Types.StructType.of(Types.NestedField.optional(5, "a", Types.IntegerType.get()));
+    Types.StructType writeOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", writeInner));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeOuter));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record innerWithValue = GenericRecord.create(writeInner);
+    innerWithValue.setField("a", 100);
+    Record innerWithNull = GenericRecord.create(writeInner);
+    innerWithNull.setField("a", null);
+
+    Record withInner = GenericRecord.create(writeOuter);
+    withInner.setField("b", 10);
+    withInner.setField("inner", innerWithValue);
+    Record withNullFieldInner = GenericRecord.create(writeOuter);
+    withNullFieldInner.setField("b", 20);
+    withNullFieldInner.setField("inner", innerWithNull);
+    Record withNullInner = GenericRecord.create(writeOuter);
+    withNullInner.setField("b", 30);
+    withNullInner.setField("inner", null);
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (Record struct : Lists.newArrayList(withInner, withNullFieldInner, withNullInner, null)) {
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of "s.inner" was dropped, so the nested struct projects no fields
+    Types.StructType readInner = Types.StructType.of();
+    Types.StructType readOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", readInner));
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readOuter));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          Record struct = (Record) record.getField("s");
+          if (struct != null) {
+            Record expectedStruct = GenericRecord.create(readOuter);
+            expectedStruct.setField("b", struct.getField("b"));
+            if (struct.getField("inner") != null) {
+              expectedStruct.setField("inner", GenericRecord.create(readInner));
+            }
+
+            expected.setField("s", expectedStruct);
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testStructWithOnlyRepeatedLeafWithoutProjectedFields(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeStruct =
+        Types.StructType.of(
+            Types.NestedField.optional(
+                3, "a", Types.ListType.ofOptional(4, Types.IntegerType.get())));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeStruct));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    // the struct's only leaf is repeated, so reading its presence must consume every element
+    List<List<Integer>> lists = Lists.newArrayList();
+    lists.add(Lists.newArrayList(1, 2, 3));
+    lists.add(Lists.newArrayList());
+    lists.add(null);
+    lists.add(Lists.newArrayList(4, null));
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (List<Integer> values : lists) {
+      Record struct = GenericRecord.create(writeStruct);
+      struct.setField("a", values);
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    Record nullStruct = GenericRecord.create(writeSchema);
+    nullStruct.setField("id", genericRecords.size() + 1L);
+    nullStruct.setField("s", null);
+    genericRecords.add(nullStruct);
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the list was dropped, so the struct projects no fields
+    Types.StructType readStruct = Types.StructType.of();
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readStruct));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          if (record.getField("s") != null) {
+            expected.setField("s", GenericRecord.create(readStruct));
+          }
+
           return expected;
         });
   }
