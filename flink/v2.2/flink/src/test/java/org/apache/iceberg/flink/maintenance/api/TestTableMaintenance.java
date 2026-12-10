@@ -70,6 +70,7 @@ class TestTableMaintenance extends OperatorTestBase {
   private static final String[] TASKS =
       new String[] {MAINTENANCE_TASK_NAME + " [0]", MAINTENANCE_TASK_NAME + " [1]"};
   private static final TableChange DUMMY_CHANGE = TableChange.builder().commitCount(1).build();
+  private static final String BRANCH = "test-branch";
   private static final List<Trigger> PROCESSED =
       Collections.synchronizedList(Lists.newArrayListWithCapacity(1));
 
@@ -131,6 +132,41 @@ class TestTableMaintenance extends OperatorTestBase {
         new ManualSource<>(env, InternalTypeInfo.of(FlinkSchemaUtil.convert(table.schema())));
     FlinkSink.forRowData(insertSource.dataStream())
         .tableLoader(tableLoader)
+        .uidPrefix(UID_SUFFIX + "-iceberg-sink")
+        .append();
+
+    JobClient jobClient = null;
+    try {
+      jobClient = env.executeAsync();
+
+      insertSource.sendRecord(createRowData(2, "b"));
+
+      Awaitility.await().until(() -> PROCESSED.size() == 1);
+    } finally {
+      closeJobClient(jobClient);
+    }
+  }
+
+  @Test
+  void forTableOnBranch() throws Exception {
+    TableLoader tableLoader = tableLoader();
+    table.manageSnapshots().createBranch(BRANCH).commit();
+
+    env.enableCheckpointing(10);
+
+    // Only the branch gets a second commit, so monitoring main would not trigger the task
+    TableMaintenance.forTable(env, tableLoader, LOCK_FACTORY)
+        .rateLimit(Duration.ofMillis(2))
+        .maxReadBack(2)
+        .branch(BRANCH)
+        .add(new MaintenanceTaskBuilderForTest(true).scheduleOnCommitCount(2))
+        .append();
+
+    ManualSource<RowData> insertSource =
+        new ManualSource<>(env, InternalTypeInfo.of(FlinkSchemaUtil.convert(table.schema())));
+    FlinkSink.forRowData(insertSource.dataStream())
+        .tableLoader(tableLoader)
+        .toBranch(BRANCH)
         .uidPrefix(UID_SUFFIX + "-iceberg-sink")
         .append();
 

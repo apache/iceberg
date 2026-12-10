@@ -175,6 +175,8 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
   protected abstract List<? extends ScanTaskGroup<?>> taskGroups();
 
+  protected abstract ScanIdentity identity();
+
   @Override
   public Batch toBatch() {
     return new SparkBatch(
@@ -185,7 +187,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
         groupingKeyType(),
         taskGroups(),
         projection,
-        hashCode());
+        identity());
   }
 
   @Override
@@ -295,6 +297,24 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   private long totalRecords(Snapshot snapshot) {
     Map<String, String> summary = snapshot.summary();
     return PropertyUtil.propertyAsLong(summary, SnapshotSummary.TOTAL_RECORDS_PROP, Long.MAX_VALUE);
+  }
+
+  @Override
+  public boolean equals(Object other) {
+    if (this == other) {
+      return true;
+    }
+
+    if (other == null || getClass() != other.getClass()) {
+      return false;
+    }
+
+    return identity().equals(((SparkScan) other).identity());
+  }
+
+  @Override
+  public int hashCode() {
+    return identity().hashCode();
   }
 
   @Override

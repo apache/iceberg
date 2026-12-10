@@ -19,6 +19,8 @@
 package org.apache.iceberg.flink.maintenance.operator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Queue;
@@ -28,10 +30,12 @@ import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.flink.maintenance.api.TaskResult;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -118,5 +122,17 @@ class TestExpireSnapshotsProcessor extends OperatorTestBase {
     } else {
       assertThat(table.schemas()).hasSize(2);
     }
+  }
+
+  @Test
+  void testCloseAfterFailedOpen() {
+    // The table does not exist, so open() fails before the planner pool is created
+    ExpireSnapshotsProcessor processor =
+        new ExpireSnapshotsProcessor(tableLoader(), 0L, 1, 10, false);
+    assertThatThrownBy(() -> processor.open(null))
+        .isInstanceOf(NoSuchTableException.class)
+        .hasMessage("Table does not exist: default.t");
+
+    assertThatCode(processor::close).doesNotThrowAnyException();
   }
 }
