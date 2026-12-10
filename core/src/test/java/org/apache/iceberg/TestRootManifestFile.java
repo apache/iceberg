@@ -206,7 +206,7 @@ class TestRootManifestFile {
   @Test
   void fromRejectsEncryptedRoot() {
     Snapshot snapshot = Mockito.mock(Snapshot.class);
-    Mockito.when(snapshot.keyId()).thenReturn("key-123");
+    Mockito.when(snapshot.encryptedKeyMetadata()).thenReturn(ByteBuffer.wrap(new byte[] {1, 2}));
 
     assertThatThrownBy(
             () ->

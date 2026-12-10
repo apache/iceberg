@@ -119,7 +119,9 @@ class TestV4ScanPlanning {
             rootLocation,
             0L,
             addedRows,
-            null);
+            null,
+            /* encryptedKeyMetadata= */ null,
+            /* encryptedById= */ null);
 
     TableMetadata updated =
         TableMetadata.buildFrom(table.ops().current())
