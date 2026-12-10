@@ -702,6 +702,53 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
   }
 
   @Test
+  public void partitionsTableSpecIdAfterSnapshotExpiry() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+
+    DataFile firstNewSpecFile =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-id-1.parquet")
+            .withPartitionPath("data_bucket=0/id=1")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newFastAppend().appendFile(firstNewSpecFile).commit();
+
+    DataFile secondNewSpecFile =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-id-2.parquet")
+            .withPartitionPath("data_bucket=0/id=2")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newFastAppend().appendFile(secondNewSpecFile).commit();
+
+    table
+        .expireSnapshots()
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .retainLast(1)
+        .commit();
+
+    Table partitionsTable = new PartitionsTable(table);
+    StaticTableScan scan = (StaticTableScan) partitionsTable.newScan();
+
+    List<Integer> specIds = Lists.newArrayList();
+    for (PartitionsTable.Partition partition : PartitionsTable.partitions(table, scan)) {
+      specIds.add(partition.specId());
+      if (partition.partitionData().get(1, Object.class) != null) {
+        assertThat(partition.specId())
+            .as("Spec id for a partition written with the new spec")
+            .isEqualTo(newSpec.specId());
+      }
+    }
+
+    assertThat(specIds).contains(0, newSpec.specId());
+  }
+
+  @Test
   public void partitionsTableScanNoStats() {
     table.newFastAppend().appendFile(FILE_WITH_STATS).commit();
 
