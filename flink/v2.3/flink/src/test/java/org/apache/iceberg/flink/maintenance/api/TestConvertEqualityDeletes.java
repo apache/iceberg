@@ -583,7 +583,9 @@ class TestConvertEqualityDeletes extends MaintenanceTaskTestBase {
       assertThat(result3.success()).isTrue();
 
       table.refresh();
-      assertThat(dvReferencedDataFiles(table)).contains(compacted.location());
+      assertThat(dvReferencedDataFiles(table))
+          .contains(compacted.location())
+          .doesNotContain(secondUpsert.location());
       assertRecords(table, rows);
     } finally {
       closeJobClient(jobClient);

@@ -269,8 +269,8 @@ class TestConvertEqualityDeletesE2E extends OperatorTestBase {
   }
 
   /**
-   * The rows a cycle copies to the target stay in the converter's index across a restore, so a
-   * later delete of their key resolves them.
+   * After a restore from a savepoint, a delete resolves the rows an earlier cycle copied to the
+   * target.
    */
   @Test
   void convertsUpsertAfterRestoreFromSavepoint(

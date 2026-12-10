@@ -629,8 +629,8 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
    * rebuild or delta that failed part way can leave such entries.
    *
    * <p>The worker detects stale state by comparing the generation stamped on the commands it
-   * receives with the one it stored, so every rebuild hands out a higher generation, including a
-   * rebuild while the target branch stands still.
+   * receives with the generation of each indexed row, so every rebuild hands out a higher
+   * generation, including a rebuild while the target branch stands still.
    *
    * <p>Clears {@link #indexSnapshotId} before emitting anything, and the caller records the head
    * only after this returns. Neither the next trigger nor a restore from a checkpoint taken after a

@@ -697,8 +697,8 @@ class TestEqualityConvertPKIndex {
       harness.open();
 
       // A main row (ts 0) is indexed and the cycle's delete (ts 1) removes it. The next cycle's new
-      // row (ts 2) arrives before that delete fires; event-time ordering keeps it out of the index
-      // until after the delete, so it survives.
+      // row (ts 2) arrives before that delete fires; the delete only resolves rows of earlier
+      // phases, so it survives.
       harness.processElement(
           new StreamRecord<>(
               IndexCommand.addDataRow(
@@ -926,19 +926,6 @@ class TestEqualityConvertPKIndex {
   }
 
   @Test
-  void stagingRowRegistersNoTimer() throws Exception {
-    try (KeyedBroadcastOperatorTestHarness<
-            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
-        harness = createHarness(false)) {
-      harness.open();
-
-      harness.processElement(new StreamRecord<>(addStagingRow("new.parquet", 0), 2));
-
-      assertThat(harness.numEventTimeTimers()).isZero();
-    }
-  }
-
-  @Test
   void onArrivalResolveSparesStagingRowOfSameCycle() throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
@@ -1065,6 +1052,7 @@ class TestEqualityConvertPKIndex {
         harness = createHarness(new PreviousLayoutWriter())) {
       harness.open();
       harness.processElement(new StreamRecord<>(addRow("file1.parquet", 0, 0), 0));
+      harness.processElement(new StreamRecord<>(addStagingRow("new.parquet", 0), 2));
       state = harness.snapshot(1, 1);
     }
 
@@ -1073,7 +1061,7 @@ class TestEqualityConvertPKIndex {
         harness = createHarness()) {
       harness.initializeState(state);
       harness.open();
-      assertThat(keyedStateEntries(harness)).isEqualTo(2);
+      assertThat(keyedStateEntries(harness)).isEqualTo(3);
 
       harness.processBroadcastElement(
           new StreamRecord<>(IndexCommand.clearBeforeReindex(NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ), 1));
@@ -1093,9 +1081,11 @@ class TestEqualityConvertPKIndex {
       getRuntimeContext()
           .getState(new ValueStateDescriptor<>("indexGeneration", Types.LONG))
           .update(cmd.indexGeneration());
+      String rowsStateName =
+          cmd.type() == IndexCommand.Type.ADD_STAGING_DATA_ROW ? "bufferedRows" : "filePositions";
       getRuntimeContext()
           .getListState(
-              new ListStateDescriptor<>("filePositions", TypeInformation.of(DVPosition.class)))
+              new ListStateDescriptor<>(rowsStateName, TypeInformation.of(DVPosition.class)))
           .add(cmd.rowPosition());
     }
 

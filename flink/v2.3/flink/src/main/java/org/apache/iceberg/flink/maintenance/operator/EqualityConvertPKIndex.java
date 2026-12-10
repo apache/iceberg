@@ -113,6 +113,8 @@ public class EqualityConvertPKIndex
       new ValueStateDescriptor<>("indexGeneration", Types.LONG);
   private static final ListStateDescriptor<DVPosition> LEGACY_FILE_POSITIONS_DESCRIPTOR =
       new ListStateDescriptor<>("filePositions", TypeInformation.of(DVPosition.class));
+  private static final ListStateDescriptor<DVPosition> LEGACY_BUFFERED_ROWS_DESCRIPTOR =
+      new ListStateDescriptor<>("bufferedRows", TypeInformation.of(DVPosition.class));
 
   // Rows of this key. Also holds rows of phases after a pending resolve, which the resolve skips.
   private transient ListState<IndexedRow> indexedRows;
@@ -125,6 +127,7 @@ public class EqualityConvertPKIndex
   // from multiple specs, and each scope must apply.
   private transient ListState<Integer> resolveSpecIds;
   private transient ListState<DVPosition> legacyFilePositions;
+  private transient ListState<DVPosition> legacyBufferedRows;
 
   private transient Counter resolvedDeleteNumCounter;
   private transient Counter deferredResolveNumCounter;
@@ -145,6 +148,7 @@ public class EqualityConvertPKIndex
     resolveSequenceNumber = getRuntimeContext().getState(RESOLVE_SEQUENCE_NUMBER_DESCRIPTOR);
     resolveSpecIds = getRuntimeContext().getListState(RESOLVE_SPEC_IDS_DESCRIPTOR);
     legacyFilePositions = getRuntimeContext().getListState(LEGACY_FILE_POSITIONS_DESCRIPTOR);
+    legacyBufferedRows = getRuntimeContext().getListState(LEGACY_BUFFERED_ROWS_DESCRIPTOR);
     resolvedDeleteNumCounter =
         getRuntimeContext().getMetricGroup().counter(RESOLVED_DELETE_NUM_METRIC);
     deferredResolveNumCounter =
@@ -170,7 +174,7 @@ public class EqualityConvertPKIndex
       } else if (cmd.type() == IndexCommand.Type.RESOLVE_DELETE) {
         if (ctx.currentWatermark() >= ts - 1) {
           resolveDeletes(
-              rowsOfGeneration(cmd),
+              dropRowsOfOtherGenerations(cmd),
               ts,
               cmd.deleteSequenceNumber(),
               ImmutableSet.of(cmd.deleteSpecId()),
@@ -205,6 +209,7 @@ public class EqualityConvertPKIndex
             // Every key with legacy rows has a legacy generation.
             legacyGeneration.clear();
             legacyFilePositions.clear();
+            legacyBufferedRows.clear();
           });
     } catch (Exception e) {
       LOG.error("PKIndex failed to apply CLEAR_INDEX for snapshot {}", cmd.mainSnapshotId(), e);
@@ -261,7 +266,7 @@ public class EqualityConvertPKIndex
 
     // The cycle's later commands only add rows of its generation, so onTimer resolves without a
     // generation check.
-    rowsOfGeneration(cmd);
+    dropRowsOfOtherGenerations(cmd);
     resolveTimestamp.update(ts);
     resolveSequenceNumber.update(cmd.deleteSequenceNumber());
     resolveSpecIds.update(ImmutableList.of(cmd.deleteSpecId()));
@@ -269,10 +274,10 @@ public class EqualityConvertPKIndex
   }
 
   /**
-   * Returns the key's rows of the command's generation and drops the rows of other generations from
-   * the index.
+   * Drops the key's rows of generations other than the command's from the index and returns the
+   * remaining rows.
    */
-  private List<IndexedRow> rowsOfGeneration(IndexCommand cmd) throws Exception {
+  private List<IndexedRow> dropRowsOfOtherGenerations(IndexCommand cmd) throws Exception {
     long generation = cmd.indexGeneration();
     List<IndexedRow> rows = Lists.newArrayList();
     boolean stale = false;
@@ -297,7 +302,7 @@ public class EqualityConvertPKIndex
 
   private void removeFromIndex(IndexCommand cmd) throws Exception {
     DVPosition removed = cmd.rowPosition();
-    List<IndexedRow> rows = rowsOfGeneration(cmd);
+    List<IndexedRow> rows = dropRowsOfOtherGenerations(cmd);
     boolean found =
         rows.removeIf(
             row ->
