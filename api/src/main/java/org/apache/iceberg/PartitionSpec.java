@@ -31,7 +31,6 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ListMultimap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -75,7 +74,8 @@ public class PartitionSpec implements Serializable {
   private transient volatile StructType lazyRawPartitionType = null;
   private transient volatile List<PartitionField> fieldList = null;
   private final int lastAssignedFieldId;
-  // types of source fields that are no longer in the schema, from older schemas of the table
+  // types of source fields that are no longer in the schema, from older schemas of the table;
+  // a modifiable map for Kryo serde
   private final Map<Integer, Type> droppedSourceTypes;
 
   private PartitionSpec(
@@ -85,7 +85,7 @@ public class PartitionSpec implements Serializable {
         specId,
         fields.toArray(new PartitionField[0]),
         lastAssignedFieldId,
-        ImmutableMap.of());
+        Maps.newHashMap());
   }
 
   private PartitionSpec(
@@ -103,7 +103,7 @@ public class PartitionSpec implements Serializable {
 
   PartitionSpec withDroppedSourceTypes(Map<Integer, Type> sourceTypes) {
     return new PartitionSpec(
-        schema, specId, fields, lastAssignedFieldId, ImmutableMap.copyOf(sourceTypes));
+        schema, specId, fields, lastAssignedFieldId, Maps.newHashMap(sourceTypes));
   }
 
   /** Returns the {@link Schema} for this spec. */
