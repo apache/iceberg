@@ -278,12 +278,53 @@ public class RewriteTablePathUtil {
    * @param outputPath location to write the manifest list
    * @return a copy plan for manifest files whose metadata were contained in the rewritten manifest
    *     list
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #rewriteManifestList(Snapshot,
+   *     FileIO, TableMetadata, Map, Map, String, String, String, String)} instead.
+   */
+  @Deprecated
+  public static RewriteResult<ManifestFile> rewriteManifestList(
+      Snapshot snapshot,
+      FileIO io,
+      TableMetadata tableMetadata,
+      Map<String, Long> rewrittenManifestLengths,
+      String sourcePrefix,
+      String targetPrefix,
+      String stagingDir,
+      String outputPath) {
+    return rewriteManifestList(
+        snapshot,
+        io,
+        tableMetadata,
+        rewrittenManifestLengths,
+        Collections.emptyMap(),
+        sourcePrefix,
+        targetPrefix,
+        stagingDir,
+        outputPath);
+  }
+
+  /**
+   * Rewrite a manifest list representing a snapshot, replacing path references.
+   *
+   * @param snapshot snapshot represented by the manifest list
+   * @param io file io
+   * @param tableMetadata metadata of table
+   * @param rewrittenManifestLengths byte length of each manifest to rewrite, keyed by source
+   *     manifest path
+   * @param targetManifestLengths byte length at the target of manifests that are not rewritten,
+   *     keyed by source manifest path; any other manifest keeps its source length
+   * @param sourcePrefix source prefix that will be replaced
+   * @param targetPrefix target prefix that will replace it
+   * @param stagingDir staging directory
+   * @param outputPath location to write the manifest list
+   * @return a copy plan for the rewritten manifests
    */
   public static RewriteResult<ManifestFile> rewriteManifestList(
       Snapshot snapshot,
       FileIO io,
       TableMetadata tableMetadata,
       Map<String, Long> rewrittenManifestLengths,
+      Map<String, Long> targetManifestLengths,
       String sourcePrefix,
       String targetPrefix,
       String stagingDir,
@@ -302,7 +343,10 @@ public class RewriteTablePathUtil {
 
     long carriedOver =
         manifestFiles.stream()
-            .filter(mf -> !rewrittenManifestLengths.containsKey(mf.path()))
+            .filter(
+                mf ->
+                    !rewrittenManifestLengths.containsKey(mf.path())
+                        && !targetManifestLengths.containsKey(mf.path()))
             .count();
     if (carriedOver > 0) {
       LOG.info(
@@ -331,7 +375,10 @@ public class RewriteTablePathUtil {
         ManifestFile newFile = file.copy();
         ((StructLike) newFile).set(0, newPath(newFile.path(), sourcePrefix, targetPrefix));
         ((StructLike) newFile)
-            .set(1, rewrittenManifestLengths.getOrDefault(file.path(), file.length()));
+            .set(
+                1,
+                rewrittenManifestLengths.getOrDefault(
+                    file.path(), targetManifestLengths.getOrDefault(file.path(), file.length())));
         writer.add(newFile);
 
         if (rewrittenManifestLengths.containsKey(file.path())) {

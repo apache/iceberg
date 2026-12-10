@@ -772,6 +772,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             table.ops().current(),
             ImmutableMap.of(measured.path(), rewrittenLength),
+            ImmutableMap.of(),
             sourcePrefix,
             targetPrefix,
             stagingDir,
@@ -803,6 +804,34 @@ public class TestRewriteTablePathUtil extends TestBase {
             Pair.of(
                 RewriteTablePathUtil.stagingPath(measured.path(), sourcePrefix, stagingDir),
                 measuredTargetPath));
+  }
+
+  @Test
+  void rewriteManifestListStampsTargetLengthsOfManifestsItDoesNotCopy() {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    Snapshot snapshot = table.currentSnapshot();
+    ManifestFile manifest = Iterables.getOnlyElement(snapshot.allManifests(table.io()));
+    String sourcePrefix = manifest.path().substring(0, manifest.path().lastIndexOf("/metadata/"));
+    String outputPath = temp.resolve("rewritten-list-" + System.nanoTime() + ".avro").toString();
+    long targetLength = manifest.length() + 4242L;
+
+    RewriteTablePathUtil.RewriteResult<ManifestFile> result =
+        RewriteTablePathUtil.rewriteManifestList(
+            snapshot,
+            table.io(),
+            table.ops().current(),
+            ImmutableMap.of(),
+            ImmutableMap.of(manifest.path(), targetLength),
+            sourcePrefix,
+            sourcePrefix + "/relocated",
+            temp.resolve("staging").toString(),
+            outputPath);
+
+    assertThat(ManifestLists.read(table.io().newInputFile(outputPath)))
+        .extracting(ManifestFile::length)
+        .as("the manifest should take its length at the target")
+        .containsExactly(targetLength);
+    assertThat(result.copyPlan()).as("the manifest should not be copied").isEmpty();
   }
 
   @Test
