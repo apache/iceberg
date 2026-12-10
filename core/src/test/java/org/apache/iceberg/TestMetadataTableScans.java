@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -2047,6 +2048,42 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
 
     assertThat(firstRowIds(new AllFilesTable(table))).isEqualTo(expected);
     assertThat(firstRowIds(new AllDataFilesTable(table))).isEqualTo(expected);
+  }
+
+  @Test
+  public void allFilesFirstRowIdIsDeterministicAcrossBranches() throws IOException {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    // a branch created before the upgrade reaches the manifest written before it, and each
+    // manifest list written after the upgrade assigns that manifest its own first row ID
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.manageSnapshots().createBranch("branch", table.currentSnapshot().snapshotId()).commit();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.newFastAppend().appendFile(FILE_C).toBranch("branch").commit();
+
+    Map<String, Set<Long>> firstRowIdsByManifest = Maps.newHashMap();
+    for (Snapshot snapshot : table.snapshots()) {
+      for (ManifestFile manifest : snapshot.allManifests(table.io())) {
+        if (manifest.firstRowId() != null) {
+          firstRowIdsByManifest
+              .computeIfAbsent(manifest.path(), path -> Sets.newHashSet())
+              .add(manifest.firstRowId());
+        }
+      }
+    }
+
+    Set<Long> oldManifestFirstRowIds =
+        firstRowIdsByManifest.values().stream().filter(ids -> ids.size() > 1).findFirst().get();
+    assertThat(oldManifestFirstRowIds).as("main and the branch disagree").hasSize(2);
+    long expected = Collections.min(oldManifestFirstRowIds);
+
+    // the reported value must not depend on the order in which manifest lists are read
+    for (int i = 0; i < 50; i++) {
+      Map<String, Long> firstRowIds = firstRowIds(new AllFilesTable(table));
+      assertThat(firstRowIds).hasSize(3).doesNotContainValue(null);
+      assertThat(firstRowIds).containsEntry(FILE_A.location().toString(), expected);
+    }
   }
 
   private Map<String, Long> firstRowIds(Table metadataTable) throws IOException {

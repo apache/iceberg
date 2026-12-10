@@ -80,19 +80,35 @@ abstract class BaseAllMetadataTableScan extends BaseMetadataTableScan {
 
     try (CloseableIterable<ManifestFile> iterable =
         new ParallelIterable<>(manifestIterables, planExecutor())) {
-      // a manifest is listed by every snapshot that reaches it, but its first row ID is only set in
-      // lists written after an upgrade to v3, so keep the copy that has one
+      // a manifest is listed by every snapshot that reaches it, so keep one copy per path
       Map<String, ManifestFile> manifests = Maps.newHashMap();
       for (ManifestFile manifest : iterable) {
-        manifests.merge(
-            manifest.path(),
-            manifest,
-            (existing, other) -> existing.firstRowId() != null ? existing : other);
+        manifests.merge(manifest.path(), manifest, BaseAllMetadataTableScan::selectByFirstRowId);
       }
 
       return CloseableIterable.withNoopClose(manifests.values());
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to close parallel iterable", e);
     }
+  }
+
+  /**
+   * Selects which copy of a manifest to report when several manifest lists contain it.
+   *
+   * <p>Lists written before an upgrade to v3 have no first row ID for the manifest, and each list
+   * written after the upgrade assigns its own, which can differ between branches. There is no
+   * single correct value, so prefer a copy that has one and, among those, the smallest, so that the
+   * result does not depend on the order in which manifests are read.
+   */
+  static ManifestFile selectByFirstRowId(ManifestFile existing, ManifestFile other) {
+    if (existing.firstRowId() == null) {
+      return other;
+    }
+
+    if (other.firstRowId() == null) {
+      return existing;
+    }
+
+    return existing.firstRowId() <= other.firstRowId() ? existing : other;
   }
 }
