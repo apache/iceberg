@@ -340,8 +340,9 @@ public class ParquetValueReaders {
   }
 
   /**
-   * Wraps a struct reader whose fields all read constants, so the struct still has a real column to
-   * report its definition level from. Values come from the wrapped reader.
+   * Wraps a struct reader whose fields all read constants or that has no fields, so the struct
+   * still has a real column to report its definition level from. Values come from the wrapped
+   * reader.
    */
   private static class PresenceReader<T> implements ParquetValueReader<T> {
     private final ParquetValueReader<T> reader;
