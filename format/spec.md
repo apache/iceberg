@@ -2549,9 +2549,9 @@ Snapshot summary can include metrics fields to track numeric stats of the snapsh
 | **`added-records`**                 | Number of records added in the snapshot                                                                                             |
 | **`deleted-records`**               | Number of records deleted in the snapshot                                                                                           |
 | **`total-records`**                 | Total number of records in live data files in the snapshot, before applying position deletes, equality deletes, or deletion vectors |
-| **`added-files-size`**              | The size of files added in the snapshot                                                                                             |
-| **`removed-files-size`**            | The size of files removed in the snapshot                                                                                           |
-| **`total-files-size`**              | Total size of live files in the snapshot                                                                                            |
+| **`added-files-size`**              | The size of files added in the snapshot. For a deletion vector, this is its `content_size_in_bytes`                                 |
+| **`removed-files-size`**            | The size of files removed in the snapshot. For a deletion vector, this is its `content_size_in_bytes`                               |
+| **`total-files-size`**              | Total size of live files in the snapshot. For a deletion vector, this is its `content_size_in_bytes`                                |
 | **`added-position-deletes`**        | Number of position delete records added in the snapshot                                                                             |
 | **`removed-position-deletes`**      | Number of position delete records removed in the snapshot                                                                           |
 | **`total-position-deletes`**        | Total number of position delete records in the snapshot                                                                             |
