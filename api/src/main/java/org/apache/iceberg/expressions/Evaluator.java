@@ -103,14 +103,14 @@ public class Evaluator implements Serializable {
 
     @Override
     public <T> Boolean lt(Bound<T> valueExpr, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return cmp.compare(valueExpr.eval(struct), lit.value()) < 0;
+      T value = valueExpr.eval(struct);
+      return value != null && lit.comparator().compare(value, lit.value()) < 0;
     }
 
     @Override
     public <T> Boolean ltEq(Bound<T> valueExpr, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return cmp.compare(valueExpr.eval(struct), lit.value()) <= 0;
+      T value = valueExpr.eval(struct);
+      return value != null && lit.comparator().compare(value, lit.value()) <= 0;
     }
 
     @Override
