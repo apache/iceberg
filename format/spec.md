@@ -1270,7 +1270,7 @@ When writing a manifest, writers must set `snapshot_timestamp` as follows:
 * MODIFIED entries must preserve the original non-null value if data in live rows is not changed (e.g. updating the file's DV).
 * Any other entry written to a new manifest must have a non-null `snapshot_timestamp` (inherited or previously persisted).
 
-When reading, `snapshot_timestamp` is inherited by replacing `null` with the value from the entry's parent: entries in the root manifest inherit the snapshot's `timestamp-ms` converted to microseconds, and entries in a leaf manifest inherit the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. This ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
+When reading, `snapshot_timestamp` is inherited by replacing `null` with the value from the entry's parent: entries in the root manifest inherit the snapshot's `timestamp-ms` converted to microseconds, and entries in a leaf manifest inherit the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. Existing files can only have a null value in manifests written before v4, so this ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
 
 Inheriting `snapshot_timestamp` from the snapshot allows a catalog to change the snapshot's `timestamp-ms` at commit without rewriting the root manifest.
 
