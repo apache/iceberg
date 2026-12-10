@@ -18,10 +18,12 @@
  */
 package org.apache.iceberg;
 
+import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Supplier;
@@ -29,8 +31,11 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.metrics.MetricsReporter;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
@@ -301,7 +306,51 @@ abstract class BaseScan<ThisT, T extends ScanTask, G extends ScanTaskGroup<T>>
 
   @Override
   public ThisT minRowsRequested(long numRows) {
+    Preconditions.checkArgument(
+        numRows >= 0, "Invalid minimum number of rows requested: %s (must be >= 0)", numRows);
     return newRefinedScan(table, schema, context.minRowsRequested(numRows));
+  }
+
+  CloseableIterable<T> stopAfterMinRowsRequested(CloseableIterable<T> tasks) {
+    Long minRowsRequested = context.minRowsRequested();
+    if (minRowsRequested == null || shouldIgnoreResiduals()) {
+      return tasks;
+    }
+
+    return CloseableIterable.combine(
+        () ->
+            new CloseableIterator<>() {
+              private final CloseableIterator<T> inner = tasks.iterator();
+              private long remainingRows = minRowsRequested;
+
+              @Override
+              public boolean hasNext() {
+                return remainingRows > 0 && inner.hasNext();
+              }
+
+              @Override
+              public T next() {
+                if (!hasNext()) {
+                  throw new NoSuchElementException();
+                }
+
+                T task = inner.next();
+                // the record count is exact only when no rows are deleted or filtered out
+                if (task instanceof FileScanTask fileTask
+                    && fileTask.deletes().isEmpty()
+                    && fileTask.residual() == Expressions.alwaysTrue()) {
+                  remainingRows -= fileTask.file().recordCount();
+                }
+
+                return task;
+              }
+
+              @Override
+              public void close() throws IOException {
+                inner.close();
+              }
+            },
+        tasks);
   }
 
   /**

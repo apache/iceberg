@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -426,5 +427,93 @@ public abstract class DataTableScanTestBase<
         .hasMessageContaining("Mismatched partition specs (1, 0)")
         .hasMessageContaining(FILE_A.location())
         .hasMessageContaining("metadata is corrupted");
+  }
+
+  @Test
+  public void minRowsRequestedSpanningTwoFiles() throws IOException {
+    DataFile first = newDataFile("data_bucket=0");
+    table
+        .newFastAppend()
+        .appendFile(first)
+        .appendFile(newDataFile("data_bucket=1"))
+        .appendFile(newDataFile("data_bucket=2"))
+        .commit();
+
+    assertThat(plannedFiles(newScan().minRowsRequested(first.recordCount() + 1))).hasSize(2);
+  }
+
+  @Test
+  public void minRowsRequestedWithManifestPerFile() throws IOException {
+    DataFile first = newDataFile("data_bucket=0");
+    table.newFastAppend().appendFile(first).commit();
+    table.newFastAppend().appendFile(newDataFile("data_bucket=1")).commit();
+    table.newFastAppend().appendFile(newDataFile("data_bucket=2")).commit();
+
+    assertThat(plannedFiles(newScan().minRowsRequested(first.recordCount()))).hasSize(1);
+  }
+
+  @Test
+  public void minRowsRequestedWithFilterOnPartitionValues() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_A2).appendFile(FILE_B).commit();
+
+    ScanT scan =
+        newScan()
+            .filter(Expressions.equal(Expressions.bucket("data", BUCKETS_NUMBER), 0))
+            .minRowsRequested(FILE_A.recordCount());
+
+    assertThat(plannedFiles(scan)).containsExactly(FILE_A.location());
+  }
+
+  @Test
+  public void filesWithDeletesDoNotCountTowardMinRowsRequested() throws IOException {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(fileBDeletes()).commit();
+
+    assertThat(plannedFiles(newScan().minRowsRequested(FILE_C.recordCount())))
+        .containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location(), FILE_C.location());
+  }
+
+  @Test
+  public void residualFilterDisablesMinRowsRequested() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
+
+    ScanT scan =
+        newScan().filter(Expressions.greaterThan("id", 5)).minRowsRequested(FILE_A.recordCount());
+
+    assertThat(plannedFiles(scan))
+        .containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location(), FILE_C.location());
+  }
+
+  @Test
+  public void ignoredResidualsDisableMinRowsRequested() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).appendFile(FILE_C).commit();
+
+    ScanT scan =
+        newScan()
+            .filter(Expressions.greaterThan("id", 5))
+            .ignoreResiduals()
+            .minRowsRequested(FILE_A.recordCount());
+
+    assertThat(plannedFiles(scan))
+        .containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location(), FILE_C.location());
+  }
+
+  @Test
+  public void negativeMinRowsRequested() {
+    assertThatThrownBy(() -> newScan().minRowsRequested(-1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid minimum number of rows requested: -1 (must be >= 0)");
+  }
+
+  private List<String> plannedFiles(ScanT scan) throws IOException {
+    List<String> files = Lists.newArrayList();
+    try (CloseableIterable<T> tasks = scan.planFiles()) {
+      for (T task : tasks) {
+        files.add(task.asFileScanTask().file().location());
+      }
+    }
+
+    return files;
   }
 }

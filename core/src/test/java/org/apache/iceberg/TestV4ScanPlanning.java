@@ -72,6 +72,23 @@ class TestV4ScanPlanning {
   }
 
   @Test
+  void minRowsRequestedStopsRootManifestPlanning() throws IOException {
+    TestTables.TestTable table =
+        TestTables.create(tableDir, "v4_min_rows", SCHEMA, PartitionSpec.unpartitioned(), 4);
+
+    // files of an unpartitioned table have no spec ID and no partition
+    commitRootManifestSnapshot(
+        table,
+        dataFile(V4TestHelpers.ADDED_TRACKING, FILE_A),
+        dataFile(V4TestHelpers.ADDED_TRACKING, FILE_B));
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().minRowsRequested(V4TestHelpers.RECORD_COUNT).planFiles()) {
+      assertThat(tasks).hasSize(1);
+    }
+  }
+
+  @Test
   void readsManifestListSnapshotAfterUpgradeToV4() throws IOException {
     TestTables.TestTable table =
         TestTables.create(tableDir, "v4_upgraded", SCHEMA, PartitionSpec.unpartitioned(), 3);
