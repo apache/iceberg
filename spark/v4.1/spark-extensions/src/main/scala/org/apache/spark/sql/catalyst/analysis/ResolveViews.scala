@@ -109,9 +109,9 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
 
     check.expectedNames.zipWithIndex.foreach { case (expectedName, pos) =>
       val nameAtPosition = outputNames.lift(pos)
-      val trustPosition = !check.queryColumnNamesMatchSchema && columnCountUnchanged &&
+      val allowOrdinalFallback = !check.queryColumnCountMatchesSchema && columnCountUnchanged &&
         !outputNames.exists(conf.resolver(_, expectedName))
-      if (!trustPosition && !nameAtPosition.exists(conf.resolver(_, expectedName))) {
+      if (!allowOrdinalFallback && !nameAtPosition.exists(conf.resolver(_, expectedName))) {
         throw staleViewError(
           check.viewName,
           s"expected query column `$expectedName` at position $pos " +
@@ -242,11 +242,12 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
       Alias(cast, expected.name)(explicitMetadata = Some(expected.metadata))
     }.toIndexedSeq
 
-    val queryColumnNamesMatchSchema = view.queryColumnNames.length == view.schema.length
+    val queryColumnNames = view.queryColumnNames
+    val queryColumnCountMatchesSchema = queryColumnNames.length == view.schema.length
     val expectedNames =
-      if (queryColumnNamesMatchSchema) view.queryColumnNames.toSeq else view.schema.fieldNames.toSeq
+      if (queryColumnCountMatchesSchema) queryColumnNames.toSeq else view.schema.fieldNames.toSeq
     val checked =
-      StaleViewCheck(nameParts.quoted, expectedNames, queryColumnNamesMatchSchema, rewritten)
+      StaleViewCheck(nameParts.quoted, expectedNames, queryColumnCountMatchesSchema, rewritten)
 
     SubqueryAlias(nameParts, Project(aliases, checked))
   }
@@ -357,7 +358,7 @@ object ResolveViews {
   private case class StaleViewCheck(
       viewName: String,
       expectedNames: Seq[String],
-      queryColumnNamesMatchSchema: Boolean,
+      queryColumnCountMatchesSchema: Boolean,
       child: LogicalPlan)
       extends UnaryNode {
     override def output: Seq[Attribute] = child.output
