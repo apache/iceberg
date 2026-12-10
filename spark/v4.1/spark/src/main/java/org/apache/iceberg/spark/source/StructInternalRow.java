@@ -43,6 +43,7 @@ import org.apache.spark.sql.catalyst.util.ArrayBasedMapData;
 import org.apache.spark.sql.catalyst.util.ArrayData;
 import org.apache.spark.sql.catalyst.util.GenericArrayData;
 import org.apache.spark.sql.catalyst.util.MapData;
+import org.apache.spark.sql.catalyst.util.STUtils;
 import org.apache.spark.sql.types.ArrayType;
 import org.apache.spark.sql.types.BinaryType;
 import org.apache.spark.sql.types.BooleanType;
@@ -53,6 +54,7 @@ import org.apache.spark.sql.types.Decimal;
 import org.apache.spark.sql.types.DecimalType;
 import org.apache.spark.sql.types.DoubleType;
 import org.apache.spark.sql.types.FloatType;
+import org.apache.spark.sql.types.GeometryType$;
 import org.apache.spark.sql.types.IntegerType;
 import org.apache.spark.sql.types.LongType;
 import org.apache.spark.sql.types.MapType;
@@ -251,12 +253,17 @@ class StructInternalRow extends InternalRow {
 
   @Override
   public GeographyVal getGeography(int ordinal) {
-    return isNullAt(ordinal) ? null : GeographyVal.fromBytes(getBinaryInternal(ordinal));
+    return isNullAt(ordinal) ? null : STUtils.stGeogFromWKB(getBinaryInternal(ordinal));
   }
 
   @Override
   public GeometryVal getGeometry(int ordinal) {
-    return isNullAt(ordinal) ? null : GeometryVal.fromBytes(getBinaryInternal(ordinal));
+    if (isNullAt(ordinal)) {
+      return null;
+    }
+
+    Types.GeometryType geometryType = (Types.GeometryType) type.fields().get(ordinal).type();
+    return STUtils.stGeomFromWKB(getBinaryInternal(ordinal), srid(geometryType));
   }
 
   @Override
@@ -340,13 +347,16 @@ class StructInternalRow extends InternalRow {
             array ->
                 (BiConsumer<Integer, BigDecimal>) (pos, dec) -> array[pos] = Decimal.apply(dec));
       case GEOMETRY:
+        int geometrySrid = srid((Types.GeometryType) elementType);
         return fillArray(
             values,
             array ->
                 (BiConsumer<Integer, Object>)
                     (pos, value) ->
                         array[pos] =
-                            value == null ? null : GeometryVal.fromBytes(toByteArray(value)));
+                            value == null
+                                ? null
+                                : STUtils.stGeomFromWKB(toByteArray(value), geometrySrid));
       case GEOGRAPHY:
         return fillArray(
             values,
@@ -354,7 +364,7 @@ class StructInternalRow extends InternalRow {
                 (BiConsumer<Integer, Object>)
                     (pos, value) ->
                         array[pos] =
-                            value == null ? null : GeographyVal.fromBytes(toByteArray(value)));
+                            value == null ? null : STUtils.stGeogFromWKB(toByteArray(value)));
       case STRUCT:
         return fillArray(
             values,
@@ -383,6 +393,10 @@ class StructInternalRow extends InternalRow {
       default:
         throw new UnsupportedOperationException("Unsupported array element type: " + elementType);
     }
+  }
+
+  private static int srid(Types.GeometryType geometryType) {
+    return GeometryType$.MODULE$.apply(geometryType.crs()).srid();
   }
 
   private static byte[] toByteArray(Object value) {

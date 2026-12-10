@@ -31,6 +31,7 @@ import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.catalyst.util.ArrayData;
 import org.apache.spark.sql.catalyst.util.MapData;
+import org.apache.spark.sql.catalyst.util.STUtils;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.unsafe.types.GeographyVal;
 import org.apache.spark.unsafe.types.GeometryVal;
@@ -64,8 +65,12 @@ class TestStructInternalRowGeospatial {
     DataType sparkType = SparkSchemaUtil.convert(GEOMETRY);
 
     assertThat(array.numElements()).isEqualTo(3);
-    assertThat(array.get(0, sparkType)).isInstanceOf(GeometryVal.class);
-    assertThat(array.get(1, sparkType)).isInstanceOf(GeometryVal.class);
+    GeometryVal point = (GeometryVal) array.get(0, sparkType);
+    assertThat(STUtils.stAsBinary(point)).isEqualTo(POINT_WKB);
+    assertThat(STUtils.stSrid(point)).isEqualTo(4326);
+    GeometryVal lineString = (GeometryVal) array.get(1, sparkType);
+    assertThat(STUtils.stAsBinary(lineString)).isEqualTo(LINESTRING_WKB);
+    assertThat(STUtils.stSrid(lineString)).isEqualTo(4326);
     assertThat(array.get(2, sparkType)).isNull();
   }
 
@@ -82,8 +87,12 @@ class TestStructInternalRowGeospatial {
     DataType sparkType = SparkSchemaUtil.convert(GEOGRAPHY);
 
     assertThat(array.numElements()).isEqualTo(2);
-    assertThat(array.get(0, sparkType)).isInstanceOf(GeographyVal.class);
-    assertThat(array.get(1, sparkType)).isInstanceOf(GeographyVal.class);
+    GeographyVal point = (GeographyVal) array.get(0, sparkType);
+    assertThat(STUtils.stAsBinary(point)).isEqualTo(POINT_WKB);
+    assertThat(STUtils.stSrid(point)).isEqualTo(4326);
+    GeographyVal lineString = (GeographyVal) array.get(1, sparkType);
+    assertThat(STUtils.stAsBinary(lineString)).isEqualTo(LINESTRING_WKB);
+    assertThat(STUtils.stSrid(lineString)).isEqualTo(4326);
   }
 
   @Test
@@ -102,10 +111,43 @@ class TestStructInternalRowGeospatial {
     MapData mapData = row.getMap(0);
 
     assertThat(mapData.numElements()).isEqualTo(1);
-    assertThat(mapData.keyArray().get(0, SparkSchemaUtil.convert(GEOMETRY)))
-        .isInstanceOf(GeometryVal.class);
-    assertThat(mapData.valueArray().get(0, SparkSchemaUtil.convert(GEOGRAPHY)))
-        .isInstanceOf(GeographyVal.class);
+    GeometryVal key = (GeometryVal) mapData.keyArray().get(0, SparkSchemaUtil.convert(GEOMETRY));
+    assertThat(STUtils.stAsBinary(key)).isEqualTo(POINT_WKB);
+    assertThat(STUtils.stSrid(key)).isEqualTo(4326);
+    GeographyVal value =
+        (GeographyVal) mapData.valueArray().get(0, SparkSchemaUtil.convert(GEOGRAPHY));
+    assertThat(STUtils.stAsBinary(value)).isEqualTo(LINESTRING_WKB);
+    assertThat(STUtils.stSrid(value)).isEqualTo(4326);
+  }
+
+  @Test
+  void topLevelGeometryUsesTheTypeSrid() {
+    Types.StructType structType =
+        Types.StructType.of(
+            Types.NestedField.optional(1, "geom", Types.GeometryType.of("OGC:CRS84")));
+    GenericRecord record = GenericRecord.create(structType);
+    record.set(0, ByteBuffer.wrap(POINT_WKB));
+
+    InternalRow row = new StructInternalRow(structType).setStruct(record);
+    GeometryVal geom = row.getGeometry(0);
+
+    assertThat(STUtils.stAsBinary(geom)).isEqualTo(POINT_WKB);
+    assertThat(STUtils.stSrid(geom)).isEqualTo(4326);
+  }
+
+  @Test
+  void topLevelGeographyUsesTheTypeSrid() {
+    Types.StructType structType =
+        Types.StructType.of(
+            Types.NestedField.optional(1, "geog", Types.GeographyType.of("OGC:CRS84")));
+    GenericRecord record = GenericRecord.create(structType);
+    record.set(0, ByteBuffer.wrap(POINT_WKB));
+
+    InternalRow row = new StructInternalRow(structType).setStruct(record);
+    GeographyVal geog = row.getGeography(0);
+
+    assertThat(STUtils.stAsBinary(geog)).isEqualTo(POINT_WKB);
+    assertThat(STUtils.stSrid(geog)).isEqualTo(4326);
   }
 
   @Test
