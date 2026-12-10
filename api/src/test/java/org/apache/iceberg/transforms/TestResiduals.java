@@ -29,6 +29,7 @@ import static org.apache.iceberg.expressions.Expressions.greaterThan;
 import static org.apache.iceberg.expressions.Expressions.in;
 import static org.apache.iceberg.expressions.Expressions.isNaN;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
+import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
 import static org.apache.iceberg.expressions.Expressions.or;
@@ -288,6 +289,25 @@ public class TestResiduals {
 
     residual = resEval.residualFor(Row.of((Object) null));
     assertThat(residual).as("null not in [a, b, c] => true").isEqualTo(alwaysTrue());
+  }
+
+  @Test
+  public void lessThanWithNullPartition() {
+    Schema schema =
+        new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
+
+    ResidualEvaluator ltEval = ResidualEvaluator.of(spec, lessThan("dateint", 20170815), true);
+    assertThat(ltEval.residualFor(Row.of((Object) null)))
+        .as("null < 20170815 => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator ltEqEval =
+        ResidualEvaluator.of(spec, lessThanOrEqual("dateint", 20170815), true);
+    assertThat(ltEqEval.residualFor(Row.of((Object) null)))
+        .as("null <= 20170815 => false")
+        .isEqualTo(alwaysFalse());
   }
 
   @Test
