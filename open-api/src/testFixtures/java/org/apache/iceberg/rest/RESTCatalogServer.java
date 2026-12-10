@@ -137,12 +137,14 @@ public class RESTCatalogServer {
   }
 
   public void stop() throws Exception {
-    if (httpServer != null) {
-      httpServer.stop();
-    }
-
-    if (catalogContext != null && catalogContext.catalog() instanceof Closeable) {
-      ((Closeable) catalogContext.catalog()).close();
+    try {
+      if (httpServer != null) {
+        httpServer.stop();
+      }
+    } finally {
+      if (catalogContext != null && catalogContext.catalog() instanceof Closeable closeable) {
+        closeable.close();
+      }
     }
   }
 
