@@ -472,11 +472,19 @@ class V4Metadata {
 
     protected void validateSnapshotTimestamp(Tracking tracking) {
       EntryStatus status = tracking.status();
-      if (status != EntryStatus.ADDED && status != EntryStatus.MODIFIED) {
-        Preconditions.checkArgument(
-            tracking.snapshotTimestampMicros() != null,
-            "Invalid snapshot timestamp (null) for %s file",
-            status);
+
+      switch (status) {
+        case ADDED ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() == null,
+                "Invalid snapshot timestamp for ADDED file: %s",
+                tracking.snapshotTimestampMicros());
+        case MODIFIED -> {} // null if live rows were updated, otherwise the original value
+        default ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() != null,
+                "Invalid snapshot timestamp (null) for %s file",
+                status);
       }
     }
 

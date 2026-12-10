@@ -47,6 +47,7 @@ class TestV4TrackedFileWrappers {
   private static final long PREVIOUS_MODIFIED_SNAPSHOT_ID = 8L;
   private static final long PREVIOUS_DATA_SEQ = 6L;
   private static final long PREVIOUS_FILE_SEQ = 5L;
+  private static final long PREVIOUS_SNAPSHOT_TIMESTAMP = 1_000_000L;
   private static final long PREVIOUS_FIRST_ROW_ID = 500L;
   private static final long FIRST_ROW_ID = 1_000L;
   private static final String DATA_LOCATION = "s3://bucket/table/file.parquet";
@@ -812,6 +813,50 @@ class TestV4TrackedFileWrappers {
             PREVIOUS_MODIFIED_SNAPSHOT_ID, COMMIT_SNAPSHOT_ID);
   }
 
+  @Test
+  void leafRejectsSnapshotTimestampForAddedFile() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(EntryStatus.ADDED);
+    when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
+    when(tracking.fileSequenceNumber()).thenReturn(null);
+    when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+
+    LeafTrackedFileWrapper wrapper =
+        new LeafTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp for ADDED file: %s", PREVIOUS_SNAPSHOT_TIMESTAMP);
+  }
+
+  @Test
+  void rootRejectsSnapshotTimestampForAddedFile() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(EntryStatus.ADDED);
+    when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
+    when(tracking.fileSequenceNumber()).thenReturn(null);
+    when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking, FIRST_ROW_ID))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp for ADDED file: %s", PREVIOUS_SNAPSHOT_TIMESTAMP);
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = EntryStatus.class,
@@ -872,6 +917,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.dataSequenceNumber()).thenReturn(null);
     when(tracking.fileSequenceNumber()).thenReturn(null);
     when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(null);
 
     LeafTrackedFileWrapper wrapper =
         new LeafTrackedFileWrapper(
