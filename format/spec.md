@@ -568,7 +568,7 @@ When an existing row is moved to a different data file for any reason, writers s
 
 Engines may model operations as deleting/inserting rows or as modifications to rows that preserve row ids.
 
-When column files update the rows of a data file, `_last_updated_sequence_number` must also be updated: it must be `null` for each row the column files modify, and the existing non-null value must be copied for every other live row.
+When column files update the rows of a data file, `_last_updated_sequence_number` and `_last_updated_timestamp` must also be updated: they must be `null` for each row the column files modify, and the existing non-null values must be copied for every other live row.
 
 ##### Row lineage example
 
@@ -1269,6 +1269,8 @@ When writing a manifest, writers must set `snapshot_timestamp` as follows:
 * MODIFIED entries must set the value to `null` when data in live rows is updated (e.g. adding a column file).
 * MODIFIED entries must preserve the original non-null value if data in live rows is not changed (e.g. updating the file's DV).
 * Any other entry written to a new manifest must have a non-null `snapshot_timestamp` (inherited or previously persisted).
+
+When a leaf manifest's column file replaces the `column_files` of tracked data files, the same column file must also store `tracking.snapshot_timestamp` for the leaf manifest's entries: it must be `null` for each entry whose rows are modified, and the existing non-null value must be copied for every other live entry.
 
 When reading, `snapshot_timestamp` is inherited by replacing `null` with the value from the entry's parent: entries in the root manifest inherit the snapshot's `timestamp-ms` converted to microseconds, and entries in a leaf manifest inherit the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. Existing files can only have a null value in manifests written before v4, so this ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
 
