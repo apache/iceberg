@@ -48,7 +48,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 @Timeout(60)
@@ -150,7 +150,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnPartitionedTable() throws Exception {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR)", TABLE);
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE));
@@ -170,7 +170,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR) PARTITIONED BY (dt)", TABLE);
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE));
@@ -197,7 +197,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeFromBeginning() throws Exception {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR)", TABLE);
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE));
@@ -222,7 +222,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   /**
    * Insert records on the main branch. Then, insert in a named branch. Reads from the main branch
    * and assert that the only records from main are returned
@@ -265,7 +265,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   /**
    * Insert records on the main branch. Creates a named branch. Insert record on named branch. Then
    * select from the named branch and assert all the records are returned.
@@ -298,7 +298,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   /**
    * Insert records on branch b1. Then insert record on b2. Then select from each branch and assert
    * the correct records are returned
@@ -349,7 +349,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     resultBranch2.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeFromStartSnapshotId() throws Exception {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR)", TABLE);
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE));
@@ -387,7 +387,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     result.getJobClient().ifPresent(JobClient::cancel);
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeFromStartTag() throws Exception {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR)", TABLE);
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE));
@@ -436,7 +436,7 @@ public class TestStreamScanSql extends CatalogTestBase {
         .hasMessage("START_SNAPSHOT_ID and START_TAG cannot both be set.");
   }
 
-  @TestTemplate
+  @Test
   void testWithParallelismWithProps() {
     int customScanParallelism = defaultJobParallelism + 1;
     sql(
@@ -451,7 +451,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     assertThat(explain).contains(expectedPhysicalExecutionPlanFragment);
   }
 
-  @TestTemplate
+  @Test
   void testWithParallelismWithHints() {
     sql("CREATE TABLE %s (id INT, data VARCHAR, dt VARCHAR)", TABLE);
     int customScanParallelism = defaultJobParallelism + 1;
@@ -468,7 +468,7 @@ public class TestStreamScanSql extends CatalogTestBase {
     assertThat(explain).contains(expectedPhysicalExecutionPlanFragment);
   }
 
-  @TestTemplate
+  @Test
   void testWithParallelismHintsOverride() {
     int scanParallelismInCreateTable = defaultJobParallelism + 1;
     sql(

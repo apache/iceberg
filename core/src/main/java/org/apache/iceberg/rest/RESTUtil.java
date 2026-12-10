@@ -48,6 +48,9 @@ public class RESTUtil {
   static final String NAMESPACE_SEPARATOR_URLENCODED_UTF_8 = "%1F";
 
   public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+  private static final String ACCESS_DELEGATION_HEADER = "X-Iceberg-Access-Delegation";
+  private static final String NO_ACCESS_DELEGATION = "none";
+  private static final Splitter COMMA_SPLITTER = Splitter.on(',').trimResults().omitEmptyStrings();
 
   private RESTUtil() {}
 
@@ -445,6 +448,22 @@ public class RESTUtil {
 
   public static Map<String, String> configHeaders(Map<String, String> properties) {
     return RESTUtil.extractPrefixMap(properties, "header.");
+  }
+
+  static void checkNoAccessDelegation(Map<String, String> headers) {
+    for (Map.Entry<String, String> header : headers.entrySet()) {
+      if (ACCESS_DELEGATION_HEADER.equalsIgnoreCase(header.getKey())) {
+        for (String mechanism : COMMA_SPLITTER.split(header.getValue())) {
+          Preconditions.checkArgument(
+              NO_ACCESS_DELEGATION.equalsIgnoreCase(mechanism),
+              "Cannot request access delegation with a client-side KMS: "
+                  + "header.%s=%s (must be none or unset, or set %s=true)",
+              header.getKey(),
+              header.getValue(),
+              RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED);
+        }
+      }
+    }
   }
 
   /**

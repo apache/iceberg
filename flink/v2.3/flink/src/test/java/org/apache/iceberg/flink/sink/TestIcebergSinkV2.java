@@ -33,7 +33,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
@@ -47,15 +46,14 @@ import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.source.BoundedTestSource;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-@ExtendWith(ParameterizedTestExtension.class)
 @Timeout(value = 60)
 public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
   @RegisterExtension
@@ -99,7 +97,7 @@ public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
     tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckAndGetEqualityFieldIds() {
     table
         .updateSchema()
@@ -121,12 +119,12 @@ public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
         .containsExactlyInAnyOrder(table.schema().findField("id").fieldId());
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdKey() throws Exception {
     testChangeLogOnIdKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnlyDeletesOnDataKey() throws Exception {
     List<List<Row>> elementsPerCheckpoint =
         ImmutableList.of(
@@ -145,22 +143,22 @@ public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
         SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnDataKey() throws Exception {
     testChangeLogOnDataKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdDataKey() throws Exception {
     testChangeLogOnIdDataKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnSameKey() throws Exception {
     testChangeLogOnSameKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertModeCheck() {
     DataStream<Row> dataStream =
         env.addSource(new BoundedTestSource<>(ImmutableList.of()), ROW_TYPE_INFO);
@@ -194,22 +192,22 @@ public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
             "Equality field columns shouldn't be empty when configuring to use UPSERT data stream.");
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdKey() throws Exception {
     testUpsertOnIdKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnDataKey() throws Exception {
     testUpsertOnDataKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertOnIdDataKey() throws Exception {
     testUpsertOnIdDataKey(SnapshotRef.MAIN_BRANCH);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteStats() throws Exception {
     assumeThat(format).isNotEqualTo(FileFormat.AVRO);
 
@@ -228,13 +226,15 @@ public class TestIcebergSinkV2 extends TestFlinkIcebergSinkV2Base {
         expectedRecords,
         SnapshotRef.MAIN_BRANCH);
 
-    SnapshotChanges changes = SnapshotChanges.builderFor(table).build();
+    // The committer may append an empty snapshot after the change log commit
+    Snapshot snapshot = Iterables.getOnlyElement(findValidSnapshots());
+    SnapshotChanges changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build();
     DeleteFile deleteFile = changes.addedDeleteFiles().iterator().next();
     String fromStat =
         new String(
             deleteFile.lowerBounds().get(MetadataColumns.DELETE_FILE_PATH.fieldId()).array());
     DataFile dataFile = changes.addedDataFiles().iterator().next();
-    assumeThat(fromStat).isEqualTo(dataFile.location());
+    assertThat(fromStat).isEqualTo(dataFile.location());
   }
 
   protected void testChangeLogs(

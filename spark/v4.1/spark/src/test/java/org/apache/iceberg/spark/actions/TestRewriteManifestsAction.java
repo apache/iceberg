@@ -52,9 +52,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestWriter;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
@@ -77,6 +74,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkTableUtil;
 import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.spark.TestBase;
@@ -89,11 +87,16 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.TableIdentifier;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name =
+        "snapshotIdInheritanceEnabled = {0}, useCaching = {1}, shouldStageManifests = {2}, formatVersion = {3}")
+@MethodSource("parameters")
 public class TestRewriteManifestsAction extends TestBase {
 
   private static final HadoopTables TABLES = new HadoopTables(new Configuration());
@@ -103,9 +106,6 @@ public class TestRewriteManifestsAction extends TestBase {
           optional(2, "c2", Types.StringType.get()),
           optional(3, "c3", Types.StringType.get()));
 
-  @Parameters(
-      name =
-          "snapshotIdInheritanceEnabled = {0}, useCaching = {1}, shouldStageManifests = {2}, formatVersion = {3}")
   public static Object[] parameters() {
     return new Object[][] {
       new Object[] {"true", "true", false, 1},
@@ -117,15 +117,16 @@ public class TestRewriteManifestsAction extends TestBase {
     };
   }
 
-  @Parameter private String snapshotIdInheritanceEnabled;
+  @Parameter(0)
+  private String snapshotIdInheritanceEnabled;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String useCaching;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean shouldStageManifests;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   private String tableLocation = null;
@@ -138,7 +139,7 @@ public class TestRewriteManifestsAction extends TestBase {
     this.tableLocation = tableDir.toURI().toString();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsPreservesOptionalFields() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
@@ -197,7 +198,7 @@ public class TestRewriteManifestsAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteV3ManifestsPreservesFirstRowId() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -233,7 +234,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(rowsAfter).containsExactlyElementsOf(rowsBefore);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteV3PartitionedManifestsPreservesFirstRowId() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -269,7 +270,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(rowsAfter).containsExactlyElementsOf(rowsBefore);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsAfterV2ToV3Upgrade() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -310,7 +311,7 @@ public class TestRewriteManifestsAction extends TestBase {
         .containsExactlyInAnyOrder(record1, record2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsEmptyTable() throws IOException {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     Map<String, String> options = Maps.newHashMap();
@@ -332,7 +333,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(table.currentSnapshot()).as("Table must stay empty").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsNonPartitionedTable() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     Map<String, String> options = Maps.newHashMap();
@@ -389,7 +390,32 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
+  void snapshotPropertyFromSessionConf() {
+    Table table =
+        TABLES.create(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
+            tableLocation);
+    writeRecords(Lists.newArrayList(new ThreeColumnRecord(1, null, "AAAA")));
+    writeRecords(Lists.newArrayList(new ThreeColumnRecord(2, "CCCC", "CCCC")));
+    table.refresh();
+
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.SNAPSHOT_PROPERTY_PREFIX + "key", "session-value"),
+        () -> {
+          SparkActions.get()
+              .rewriteManifests(table)
+              .rewriteIf(manifest -> true)
+              .option(RewriteManifestsSparkAction.USE_CACHING, useCaching)
+              .execute();
+          table.refresh();
+          assertThat(table.currentSnapshot().summary()).containsEntry("key", "session-value");
+        });
+  }
+
+  @Test
   public void testRewriteManifestsWithCommitStateUnknownException() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     Map<String, String> options = Maps.newHashMap();
@@ -456,7 +482,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsPartitionedTable() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").truncate("c2", 2).build();
     Map<String, String> options = Maps.newHashMap();
@@ -540,7 +566,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteImportedManifests() throws IOException {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c3").build();
     Map<String, String> options = Maps.newHashMap();
@@ -599,7 +625,7 @@ public class TestRewriteManifestsAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifestsPartitionedTable() throws IOException {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c3").build();
     Map<String, String> options = Maps.newHashMap();
@@ -647,7 +673,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(newManifests).hasSizeGreaterThanOrEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsPartitionedTableWithInvalidSortingColumns() throws IOException {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").bucket("c3", 10).build();
     Map<String, String> options = Maps.newHashMap();
@@ -692,7 +718,7 @@ public class TestRewriteManifestsAction extends TestBase {
                 + "]. Spec ID 0");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsPartitionedTableWithCustomSorting() throws IOException {
     Random random = new Random(4141912);
 
@@ -756,7 +782,43 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(manifestsDf.count()).as("There should be at least 2 manifests").isGreaterThan(1L);
   }
 
-  @TestTemplate
+  @Test
+  public void
+      testRewriteManifestsPartitionedTableWithCustomSortingOnFieldNameContainingDotAndBacktick()
+          throws IOException {
+    Schema schema =
+        new Schema(
+            optional(1, "a", Types.StructType.of(optional(2, "b`c", Types.StringType.get()))),
+            optional(3, "ds", Types.StringType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("a.b`c").build();
+    Map<String, String> options = Maps.newHashMap();
+    options.put(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    options.put(TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED, snapshotIdInheritanceEnabled);
+    Table table = TABLES.create(schema, spec, options, tableLocation);
+
+    // write two manifests so the rewrite doesn't short-circuit via the "already optimal" early
+    // return, and sortColumn() actually gets exercised
+    ManifestFile manifest1 =
+        writeManifest(table, ImmutableList.of(newDataFile(table, TestHelpers.Row.of("val1"))));
+    table.newFastAppend().appendManifest(manifest1).commit();
+
+    ManifestFile manifest2 =
+        writeManifest(table, ImmutableList.of(newDataFile(table, TestHelpers.Row.of("val2"))));
+    table.newFastAppend().appendManifest(manifest2).commit();
+
+    RewriteManifests.Result result =
+        SparkActions.get()
+            .rewriteManifests(table)
+            .rewriteIf(manifest -> true)
+            .sortBy(ImmutableList.of("a.b`c"))
+            .option(RewriteManifestsSparkAction.USE_CACHING, useCaching)
+            .execute();
+
+    assertThat(result.rewrittenManifests()).hasSize(2);
+    assertThat(result.addedManifests()).hasSizeGreaterThanOrEqualTo(1);
+  }
+
+  @Test
   public void testRewriteManifestsWithPredicate() throws IOException {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").truncate("c2", 2).build();
     Map<String, String> options = Maps.newHashMap();
@@ -829,7 +891,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsNonPartitionedV2Table() {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -899,7 +961,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifestsEvolvedUnpartitionedV1Table() throws IOException {
     assumeThat(formatVersion).isEqualTo(1);
 
@@ -948,7 +1010,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(manifests).hasSizeGreaterThanOrEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallDeleteManifestsNonPartitionedTable() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -1021,7 +1083,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords()).isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallDeleteManifestsPartitionedTable() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -1124,7 +1186,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(actualRecords()).isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeDeleteManifestsPartitionedTable() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -1187,7 +1249,7 @@ public class TestRewriteManifestsAction extends TestBase {
     assertThat(deleteManifests).hasSizeGreaterThanOrEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsAfterUpgradeToV3() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 

@@ -28,11 +28,12 @@ import java.nio.ByteOrder;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
+import java.util.Locale;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkCatalogConfig;
@@ -43,15 +44,19 @@ import org.apache.iceberg.variants.ShreddedObject;
 import org.apache.iceberg.variants.VariantMetadata;
 import org.apache.iceberg.variants.Variants;
 import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
+import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.unsafe.types.VariantVal;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import scala.collection.JavaConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
 public class TestFilterPushDown extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {0}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -69,7 +74,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
   @AfterEach
@@ -78,7 +83,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS tmp_view");
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDecimalValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DECIMAL(10, 2), dep STRING)"
@@ -97,7 +102,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(2, new BigDecimal("100.05"), "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithIdentityTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -209,7 +214,179 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(5, 500, "d5")));
   }
 
-  @TestTemplate
+  @Test
+  public void partitionPredicatePushdownWithUDF() {
+    sql("CREATE TABLE %s (id INT, dep STRING) USING iceberg PARTITIONED BY (dep)", tableName);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    sql("INSERT INTO %s VALUES (1, 'd1')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'd2')", tableName);
+    sql("INSERT INTO %s VALUES (3, 'd3')", tableName);
+
+    spark
+        .udf()
+        .register(
+            "is_d2", (String value) -> value != null && value.equals("d2"), DataTypes.BooleanType);
+
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertEquals(
+                    "Rows must match",
+                    ImmutableList.of(row(2, "d2")),
+                    sql("SELECT * FROM %s WHERE is_d2(dep)", tableName)));
+
+    assertInputPartitions(plan, 1);
+  }
+
+  @Test
+  public void partitionPredicatePushdownWithUnsupportedV2Filter() {
+    sql("CREATE TABLE %s (id INT, dep STRING) USING iceberg PARTITIONED BY (dep)", tableName);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    sql("INSERT INTO %s VALUES (1, 'd1')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'd2')", tableName);
+    sql("INSERT INTO %s VALUES (3, 'd3')", tableName);
+
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertEquals(
+                    "Rows must match",
+                    ImmutableList.of(row(2, "d2")),
+                    sql("SELECT * FROM %s WHERE dep LIKE '%%2'", tableName)));
+
+    assertInputPartitions(plan, 1);
+  }
+
+  @Test
+  void partitionPredicatePushdownForUUIDField() {
+    Schema schema = new Schema(Types.NestedField.optional(1, "uuid", Types.UUIDType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("uuid").build();
+    validationCatalog.createTable(tableIdent, schema, spec);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    String matchingUuid = "00000000-0000-0000-0000-000000000001";
+    String otherUuid = "00000000-0000-0000-0000-000000000002";
+    sql("INSERT INTO %s VALUES ('%s')", tableName, matchingUuid);
+    sql("INSERT INTO %s VALUES ('%s')", tableName, otherUuid);
+
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertThat(sql("SELECT uuid FROM %s WHERE uuid LIKE '%%1'", tableName))
+                    .containsExactly(row(matchingUuid)));
+
+    assertInputPartitions(plan, 1);
+  }
+
+  @Test
+  public void partitionPredicatePushdownForNonFirstFields() {
+    sql(
+        "CREATE TABLE %s (p0 STRING, p1 STRING, p2 STRING, data STRING) "
+            + "USING iceberg PARTITIONED BY (p0, p1, p2)",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    sql("INSERT INTO %s VALUES ('a', 'x', '1', 'd1')", tableName);
+    sql("INSERT INTO %s VALUES ('a', 'y', '1', 'd2')", tableName);
+    sql("INSERT INTO %s VALUES ('a', 'x', '2', 'd3')", tableName);
+    sql("INSERT INTO %s VALUES ('b', 'x', '1', 'd4')", tableName);
+
+    SparkPlan nonFirstFieldPlan =
+        executeAndKeepPlan(
+            () ->
+                assertThat(sql("SELECT * FROM %s WHERE p1 LIKE '%%x'", tableName))
+                    .as("Rows must match")
+                    .containsExactlyInAnyOrder(
+                        row("a", "x", "1", "d1"),
+                        row("a", "x", "2", "d3"),
+                        row("b", "x", "1", "d4")));
+    assertInputPartitions(nonFirstFieldPlan, 3);
+
+    spark
+        .udf()
+        .register(
+            "concat_partition_fields",
+            (String left, String right) -> left == null || right == null ? null : left + right,
+            DataTypes.StringType);
+
+    SparkPlan multipleFieldsPlan =
+        executeAndKeepPlan(
+            () ->
+                assertThat(
+                        sql(
+                            "SELECT * FROM %s WHERE concat_partition_fields(p1, p2) = 'x1'",
+                            tableName))
+                    .as("Rows must match")
+                    .containsExactlyInAnyOrder(row("a", "x", "1", "d1"), row("b", "x", "1", "d4")));
+    assertInputPartitions(multipleFieldsPlan, 2);
+  }
+
+  @Test
+  public void partitionPredicatePushdownAfterDroppingMiddlePartitionField() {
+    sql(
+        "CREATE TABLE %s (p0 STRING, p1 STRING, p2 STRING, data STRING) "
+            + "USING iceberg PARTITIONED BY (p0, p1, p2)",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    sql("INSERT INTO %s VALUES ('a', 'x', 'keep', 'old-match')", tableName);
+    sql("INSERT INTO %s VALUES ('a', 'y', 'drop', 'old-non-match')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateSpec().removeField("p1").commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    sql("INSERT INTO %s VALUES ('b', 'z', 'keep', 'new-match')", tableName);
+    sql("INSERT INTO %s VALUES ('b', 'z', 'drop', 'new-non-match')", tableName);
+
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertThat(sql("SELECT * FROM %s WHERE p2 LIKE '%%keep'", tableName))
+                    .as("Rows must match")
+                    .containsExactlyInAnyOrder(
+                        row("a", "x", "keep", "old-match"), row("b", "z", "keep", "new-match")));
+    assertInputPartitions(plan, 2);
+  }
+
+  @Test
+  public void partitionPredicatePushdownForNestedField() {
+    sql(
+        "CREATE TABLE %s (s STRUCT<tz: STRING, x: INT>, data STRING) "
+            + "USING iceberg PARTITIONED BY (s.tz)",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    setSmallSplitSize();
+    sql("INSERT INTO %s VALUES (named_struct('tz', 'LA', 'x', 1), 'a')", tableName);
+    sql("INSERT INTO %s VALUES (named_struct('tz', 'NY', 'x', 2), 'b')", tableName);
+
+    spark
+        .udf()
+        .register(
+            "uppercase_tz",
+            (String value) -> value != null ? value.toUpperCase(Locale.ROOT) : null,
+            DataTypes.StringType);
+
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertEquals(
+                    "Rows must match",
+                    ImmutableList.of(row(row("LA", 1), "a")),
+                    sql("SELECT * FROM %s WHERE uppercase_tz(s.tz) = 'LA'", tableName)));
+
+    assertInputPartitions(plan, 1);
+  }
+
+  @Test
   public void testFilterPushdownWithHoursTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -255,7 +432,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDaysTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -298,7 +475,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithMonthsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -341,7 +518,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithYearsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -384,7 +561,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithBucketTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -403,7 +580,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -428,7 +605,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndIdentityTransforms() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING, sub_dep STRING)"
@@ -469,7 +646,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1", "sd1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -510,7 +687,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTimeTransforms() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -547,7 +724,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecialFloatingPointPartitionValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DOUBLE)" + "USING iceberg " + "PARTITIONED BY (salary)",
@@ -586,7 +763,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(4, Double.NEGATIVE_INFINITY)));
   }
 
-  @TestTemplate
+  @Test
   public void testVariantExtractFiltering() {
     sql(
         "CREATE TABLE %s (id BIGINT, data VARIANT) USING iceberg TBLPROPERTIES"
@@ -648,7 +825,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownOnInitialDefaultColumnAbsentFromFile() {
     sql(
         "CREATE TABLE %s (id BIGINT, name STRING) USING iceberg "
@@ -689,7 +866,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     assertThat(sql("SELECT * FROM %s WHERE c IS NULL", tableName)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownOnNestedInitialDefaultColumnAbsentFromFile() {
     sql(
         "CREATE TABLE %s (id BIGINT, loc STRUCT<city: STRING>) USING iceberg "
@@ -729,6 +906,18 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
       String predicate, String icebergFilters, List<Object[]> expectedRows) {
 
     checkFilters(predicate, null, icebergFilters, expectedRows);
+  }
+
+  private void setSmallSplitSize() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateProperties().set(TableProperties.SPLIT_SIZE, "2048").commit();
+  }
+
+  private void assertInputPartitions(SparkPlan plan, int expectedNumPartitions) {
+    List<SparkPlan> leaves = JavaConverters.seqAsJavaListConverter(plan.collectLeaves()).asJava();
+    assertThat(leaves).singleElement().isInstanceOf(BatchScanExec.class);
+    BatchScanExec scan = (BatchScanExec) leaves.get(0);
+    assertThat(scan.inputPartitions().size()).isEqualTo(expectedNumPartitions);
   }
 
   private void checkFilters(

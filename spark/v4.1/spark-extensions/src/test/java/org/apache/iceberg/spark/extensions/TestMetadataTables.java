@@ -39,9 +39,6 @@ import org.apache.iceberg.FileContent;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.HistoryEntry;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -69,15 +66,16 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.util.DateTimeUtils;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestMetadataTables extends ExtensionsTestBase {
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -130,7 +128,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -207,7 +205,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllManifestsTableWithNegatedContentFilters() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -279,7 +277,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         explicitNotResults);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -339,7 +337,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         .containsExactlyElementsOf(expectedRows);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) "
@@ -437,7 +435,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesUnpartitioned() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -514,7 +512,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualFilesDs), expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesPartitioned() throws Exception {
     // Create table and insert data
     sql(
@@ -607,7 +605,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         TestHelpers.nonDerivedSchema(actualDataFilesDs), expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataLogEntries() throws Exception {
     // Create table and insert data
     sql(
@@ -644,19 +642,22 @@ public class TestMetadataTables extends ExtensionsTestBase {
                 metadataLogEntries.get(0).file(),
                 null,
                 null,
-                null),
+                null,
+                tableMetadata.properties()),
             row(
                 DateTimeUtils.toJavaTimestamp(metadataLogEntries.get(1).timestampMillis() * 1000),
                 metadataLogEntries.get(1).file(),
                 parentSnapshot.snapshotId(),
                 parentSnapshot.schemaId(),
-                parentSnapshot.sequenceNumber()),
+                parentSnapshot.sequenceNumber(),
+                tableMetadata.properties()),
             row(
                 DateTimeUtils.toJavaTimestamp(tableMetadata.lastUpdatedMillis() * 1000),
                 tableMetadata.metadataFileLocation(),
                 currentSnapshot.snapshotId(),
                 currentSnapshot.schemaId(),
-                currentSnapshot.sequenceNumber())),
+                currentSnapshot.sequenceNumber(),
+                tableMetadata.properties())),
         metadataLogs);
 
     // test filtering
@@ -675,7 +676,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
                 tableMetadata.metadataFileLocation(),
                 tableMetadata.currentSnapshot().snapshotId(),
                 tableMetadata.currentSnapshot().schemaId(),
-                tableMetadata.currentSnapshot().sequenceNumber())),
+                tableMetadata.currentSnapshot().sequenceNumber(),
+                tableMetadata.properties())),
         metadataLogWithFilters);
 
     // test projection
@@ -695,7 +697,23 @@ public class TestMetadataTables extends ExtensionsTestBase {
         metadataLogWithProjection);
   }
 
-  @TestTemplate
+  @Test
+  public void testMetadataLogEntriesPropertyHistory() {
+    sql(
+        "CREATE TABLE %s (id bigint, data string) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='%s', 'key'='v0')",
+        tableName, formatVersion);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('key'='v1')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
+
+    assertEquals(
+        "Metadata log entries should contain historical properties",
+        ImmutableList.of(row("v0"), row("v0"), row("v1"), row("v1")),
+        sql("SELECT properties['key'] FROM %s.metadata_log_entries", tableName));
+  }
+
+  @Test
   public void testFilesTableTimeTravelWithSchemaEvolution() throws Exception {
     // Create table and insert data
     sql(
@@ -761,7 +779,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
         .hasSameSizeAs(expectedFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotReferencesMetatable() throws Exception {
     // Create table and insert data
     sql(
@@ -951,7 +969,7 @@ public class TestMetadataTables extends ExtensionsTestBase {
     return partValue.equals(partition.get(0).toString());
   }
 
-  @TestTemplate
+  @Test
   public void metadataLogEntriesAfterReplacingTable() throws Exception {
     assumeThat(catalogConfig.get(ICEBERG_CATALOG_TYPE))
         .as(
@@ -978,7 +996,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
             tableMetadata.metadataFileLocation(),
             null,
             null,
-            null);
+            null,
+            tableMetadata.properties());
 
     assertThat(sql("SELECT * FROM %s.metadata_log_entries", tableName)).containsExactly(firstEntry);
 
@@ -995,7 +1014,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
             tableMetadata.metadataFileLocation(),
             currentSnapshot.snapshotId(),
             currentSnapshot.schemaId(),
-            currentSnapshot.sequenceNumber());
+            currentSnapshot.sequenceNumber(),
+            tableMetadata.properties());
 
     assertThat(sql("SELECT * FROM %s.metadata_log_entries", tableName))
         .containsExactly(firstEntry, secondEntry);
@@ -1013,7 +1033,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
             tableMetadata.metadataFileLocation(),
             currentSnapshot.snapshotId(),
             currentSnapshot.schemaId(),
-            currentSnapshot.sequenceNumber());
+            currentSnapshot.sequenceNumber(),
+            tableMetadata.properties());
 
     assertThat(sql("SELECT * FROM %s.metadata_log_entries", tableName))
         .containsExactly(firstEntry, secondEntry, thirdEntry);
@@ -1042,7 +1063,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
             tableMetadata.metadataFileLocation(),
             lastSnapshot.snapshotId(),
             lastSnapshot.schemaId(),
-            lastSnapshot.sequenceNumber());
+            lastSnapshot.sequenceNumber(),
+            tableMetadata.properties());
 
     assertThat(sql("SELECT * FROM %s.metadata_log_entries", tableName))
         .containsExactly(firstEntry, secondEntry, thirdEntry, fourthEntry);
@@ -1060,7 +1082,8 @@ public class TestMetadataTables extends ExtensionsTestBase {
             tableMetadata.metadataFileLocation(),
             currentSnapshot.snapshotId(),
             currentSnapshot.schemaId(),
-            currentSnapshot.sequenceNumber());
+            currentSnapshot.sequenceNumber(),
+            tableMetadata.properties());
 
     assertThat(sql("SELECT * FROM %s.metadata_log_entries", tableName))
         .containsExactly(firstEntry, secondEntry, thirdEntry, fourthEntry, fifthEntry);

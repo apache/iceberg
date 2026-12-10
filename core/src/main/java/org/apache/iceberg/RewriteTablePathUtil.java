@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.apache.iceberg.data.Record;
@@ -49,7 +50,6 @@ import org.apache.iceberg.puffin.PuffinReader;
 import org.apache.iceberg.puffin.PuffinWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -242,8 +242,8 @@ public class RewriteTablePathUtil {
       TableMetadata metadata, String sourcePrefix, String targetPrefix) {
     List<Snapshot> newSnapshots = Lists.newArrayListWithCapacity(metadata.snapshots().size());
     for (Snapshot snapshot : metadata.snapshots()) {
-      String newManifestListLocation =
-          newPath(snapshot.manifestListLocation(), sourcePrefix, targetPrefix);
+      String manifestList = snapshot.manifestListLocation();
+      String rootManifest = snapshot.rootManifestLocation();
       Snapshot newSnapshot =
           new BaseSnapshot(
               snapshot.sequenceNumber(),
@@ -253,7 +253,8 @@ public class RewriteTablePathUtil {
               snapshot.operation(),
               snapshot.summary(),
               snapshot.schemaId(),
-              newManifestListLocation,
+              manifestList == null ? null : newPath(manifestList, sourcePrefix, targetPrefix),
+              rootManifest == null ? null : newPath(rootManifest, sourcePrefix, targetPrefix),
               snapshot.firstRowId(),
               snapshot.addedRows(),
               snapshot.keyId());
@@ -369,10 +370,75 @@ public class RewriteTablePathUtil {
    * @param targetPrefix target prefix that will replace it
    * @return a copy plan of content files in the manifest that was rewritten, recording the
    *     rewritten manifest's byte length
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link
+   *     #rewriteDataManifest(ManifestFile, long, Set, OutputFile, FileIO, int, Map, String,
+   *     String)} instead.
    */
+  @Deprecated
   public static RewriteResult<DataFile> rewriteDataManifest(
       ManifestFile manifestFile,
       Set<Long> snapshotIds,
+      OutputFile outputFile,
+      FileIO io,
+      int format,
+      Map<Integer, PartitionSpec> specsById,
+      String sourcePrefix,
+      String targetPrefix)
+      throws IOException {
+    return writeDataManifest(
+        manifestFile,
+        entry -> snapshotIds.contains(entry.snapshotId()),
+        outputFile,
+        io,
+        format,
+        specsById,
+        sourcePrefix,
+        targetPrefix);
+  }
+
+  /**
+   * Rewrite a data manifest, replacing path references.
+   *
+   * <p>The copy plan holds the live entries committed after the start version and can also hold
+   * entries already in the target. Pass 0 and an empty set to include every live entry.
+   *
+   * @param manifestFile source manifest file to rewrite
+   * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
+   * @param startSnapshotIds ids of the snapshots in the start version, not the snapshots to copy
+   * @param outputFile output file to rewrite manifest file to
+   * @param io file io
+   * @param format format of the manifest file
+   * @param specsById map of partition specs by id
+   * @param sourcePrefix source prefix that will be replaced
+   * @param targetPrefix target prefix that will replace it
+   * @return a copy plan of content files in the manifest that was rewritten, recording the
+   *     rewritten manifest's byte length
+   */
+  public static RewriteResult<DataFile> rewriteDataManifest(
+      ManifestFile manifestFile,
+      long startSequenceNumber,
+      Set<Long> startSnapshotIds,
+      OutputFile outputFile,
+      FileIO io,
+      int format,
+      Map<Integer, PartitionSpec> specsById,
+      String sourcePrefix,
+      String targetPrefix)
+      throws IOException {
+    return writeDataManifest(
+        manifestFile,
+        committedAfter(startSequenceNumber, startSnapshotIds),
+        outputFile,
+        io,
+        format,
+        specsById,
+        sourcePrefix,
+        targetPrefix);
+  }
+
+  private static RewriteResult<DataFile> writeDataManifest(
+      ManifestFile manifestFile,
+      Predicate<ManifestEntry<?>> inCopyPlan,
       OutputFile outputFile,
       FileIO io,
       int format,
@@ -392,56 +458,12 @@ public class RewriteTablePathUtil {
               .map(
                   entry ->
                       writeDataFileEntry(
-                          entry, snapshotIds, spec, sourcePrefix, targetPrefix, writer))
+                          entry, inCopyPlan, spec, sourcePrefix, targetPrefix, writer))
               .reduce(new RewriteResult<>(), RewriteResult::append);
     }
 
     result.addRewrittenManifestLength(manifestFile.path(), writer.length());
     return result;
-  }
-
-  /**
-   * Rewrite a delete manifest, replacing path references.
-   *
-   * @param manifestFile source delete manifest to rewrite
-   * @param snapshotIds snapshot ids for filtering returned delete manifest entries
-   * @param outputFile output file to rewrite manifest file to
-   * @param io file io
-   * @param format format of the manifest file
-   * @param specsById map of partition specs by id
-   * @param sourcePrefix source prefix that will be replaced
-   * @param targetPrefix target prefix that will replace it
-   * @param stagingLocation staging location for rewritten files (referred delete file will be
-   *     rewritten here)
-   * @return a copy plan of content files in the manifest that was rewritten
-   * @deprecated since 1.12.0, will be removed in 1.13.0; use the overload that accepts the map of
-   *     rewritten position delete file sizes. This overload records the original {@code
-   *     file_size_in_bytes}, which can be inconsistent with the rewritten file size on disk once
-   *     embedded data file paths change length.
-   */
-  @Deprecated
-  public static RewriteResult<DeleteFile> rewriteDeleteManifest(
-      ManifestFile manifestFile,
-      Set<Long> snapshotIds,
-      OutputFile outputFile,
-      FileIO io,
-      int format,
-      Map<Integer, PartitionSpec> specsById,
-      String sourcePrefix,
-      String targetPrefix,
-      String stagingLocation)
-      throws IOException {
-    return rewriteDeleteManifest(
-        manifestFile,
-        snapshotIds,
-        outputFile,
-        io,
-        format,
-        specsById,
-        sourcePrefix,
-        targetPrefix,
-        stagingLocation,
-        ImmutableMap.of());
   }
 
   /**
@@ -465,10 +487,89 @@ public class RewriteTablePathUtil {
    *     the rewritten file; entries absent from the map keep their original size
    * @return a copy plan of content files in the manifest that was rewritten, recording the
    *     rewritten manifest's byte length
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link
+   *     #rewriteDeleteManifest(ManifestFile, long, Set, OutputFile, FileIO, int, Map, String,
+   *     String, String, Map)} instead.
    */
+  @Deprecated
   public static RewriteResult<DeleteFile> rewriteDeleteManifest(
       ManifestFile manifestFile,
       Set<Long> snapshotIds,
+      OutputFile outputFile,
+      FileIO io,
+      int format,
+      Map<Integer, PartitionSpec> specsById,
+      String sourcePrefix,
+      String targetPrefix,
+      String stagingLocation,
+      Map<String, Long> rewrittenDeleteFileSizes)
+      throws IOException {
+    return writeDeleteManifest(
+        manifestFile,
+        entry -> snapshotIds.contains(entry.snapshotId()),
+        outputFile,
+        io,
+        format,
+        specsById,
+        sourcePrefix,
+        targetPrefix,
+        stagingLocation,
+        rewrittenDeleteFileSizes);
+  }
+
+  /**
+   * Rewrite a delete manifest, replacing path references.
+   *
+   * <p>Position delete file contents are rewritten separately, and {@code rewrittenDeleteFileSizes}
+   * supplies their new sizes.
+   *
+   * <p>The copy plan holds the live entries committed after the start version and can also hold
+   * entries already in the target. Pass 0 and an empty set to include every live entry.
+   *
+   * @param manifestFile source delete manifest to rewrite
+   * @param startSequenceNumber last sequence number of the start version, or 0 if it has none
+   * @param startSnapshotIds ids of the snapshots in the start version, not the snapshots to copy
+   * @param outputFile output file to rewrite manifest file to
+   * @param io file io
+   * @param format format of the manifest file
+   * @param specsById map of partition specs by id
+   * @param sourcePrefix source prefix that will be replaced
+   * @param targetPrefix target prefix that will replace it
+   * @param stagingLocation staging location for rewritten position delete files
+   * @param rewrittenDeleteFileSizes map from source position delete file path to the actual size of
+   *     the rewritten file; entries absent from the map keep their original size
+   * @return a copy plan of content files in the manifest that was rewritten, recording the
+   *     rewritten manifest's byte length
+   */
+  public static RewriteResult<DeleteFile> rewriteDeleteManifest(
+      ManifestFile manifestFile,
+      long startSequenceNumber,
+      Set<Long> startSnapshotIds,
+      OutputFile outputFile,
+      FileIO io,
+      int format,
+      Map<Integer, PartitionSpec> specsById,
+      String sourcePrefix,
+      String targetPrefix,
+      String stagingLocation,
+      Map<String, Long> rewrittenDeleteFileSizes)
+      throws IOException {
+    return writeDeleteManifest(
+        manifestFile,
+        committedAfter(startSequenceNumber, startSnapshotIds),
+        outputFile,
+        io,
+        format,
+        specsById,
+        sourcePrefix,
+        targetPrefix,
+        stagingLocation,
+        rewrittenDeleteFileSizes);
+  }
+
+  private static RewriteResult<DeleteFile> writeDeleteManifest(
+      ManifestFile manifestFile,
+      Predicate<ManifestEntry<?>> inCopyPlan,
       OutputFile outputFile,
       FileIO io,
       int format,
@@ -492,7 +593,7 @@ public class RewriteTablePathUtil {
                   entry ->
                       writeDeleteFileEntry(
                           entry,
-                          snapshotIds,
+                          inCopyPlan,
                           spec,
                           sourcePrefix,
                           targetPrefix,
@@ -506,9 +607,24 @@ public class RewriteTablePathUtil {
     return result;
   }
 
+  private static Predicate<ManifestEntry<?>> committedAfter(
+      long startSequenceNumber, Set<Long> startSnapshotIds) {
+    return entry -> {
+      Long fileSequenceNumber = entry.fileSequenceNumber();
+      // an equal sequence number can come from a retried replace, so the snapshot decides
+      if (startSequenceNumber > 0
+          && fileSequenceNumber != null
+          && fileSequenceNumber != startSequenceNumber) {
+        return fileSequenceNumber > startSequenceNumber;
+      }
+
+      return !startSnapshotIds.contains(entry.snapshotId());
+    };
+  }
+
   private static RewriteResult<DataFile> writeDataFileEntry(
       ManifestEntry<DataFile> entry,
-      Set<Long> snapshotIds,
+      Predicate<ManifestEntry<?>> inCopyPlan,
       PartitionSpec spec,
       String sourcePrefix,
       String targetPrefix,
@@ -525,10 +641,8 @@ public class RewriteTablePathUtil {
     DataFile newDataFile =
         DataFiles.builder(spec).copy(entry.file()).withPath(targetDataFilePath).build();
     appendEntryWithFile(entry, writer, newDataFile);
-    // keep the following entries in metadata but exclude them from copyPlan
-    // 1) deleted data files
-    // 2) entries not changed by snapshotIds
-    if (entry.isLive() && snapshotIds.contains(entry.snapshotId())) {
+    // deleted entries and entries already in the target stay in metadata only
+    if (entry.isLive() && inCopyPlan.test(entry)) {
       result.copyPlan().add(Pair.of(sourceDataFilePath, newDataFile.location()));
     }
     return result;
@@ -536,7 +650,7 @@ public class RewriteTablePathUtil {
 
   private static RewriteResult<DeleteFile> writeDeleteFileEntry(
       ManifestEntry<DeleteFile> entry,
-      Set<Long> snapshotIds,
+      Predicate<ManifestEntry<?>> inCopyPlan,
       PartitionSpec spec,
       String sourcePrefix,
       String targetPrefix,
@@ -556,10 +670,8 @@ public class RewriteTablePathUtil {
         DeleteFile posDeleteFile =
             newPositionDeleteEntry(file, spec, sourcePrefix, targetPrefix, fileSizeInBytes);
         appendEntryWithFile(entry, writer, posDeleteFile);
-        // keep the following entries in metadata but exclude them from copyPlan
-        // 1) deleted position delete files
-        // 2) entries not changed by snapshotIds
-        if (entry.isLive() && snapshotIds.contains(entry.snapshotId())) {
+        // deleted entries and entries already in the target stay in metadata only
+        if (entry.isLive() && inCopyPlan.test(entry)) {
           result
               .copyPlan()
               .add(
@@ -572,10 +684,7 @@ public class RewriteTablePathUtil {
       case EQUALITY_DELETES:
         DeleteFile eqDeleteFile = newEqualityDeleteEntry(file, spec, sourcePrefix, targetPrefix);
         appendEntryWithFile(entry, writer, eqDeleteFile);
-        // keep the following entries in metadata but exclude them from copyPlan
-        // 1) deleted equality delete files
-        // 2) entries not changed by snapshotIds
-        if (entry.isLive() && snapshotIds.contains(entry.snapshotId())) {
+        if (entry.isLive() && inCopyPlan.test(entry)) {
           // No need to rewrite equality delete files as they do not contain absolute file paths.
           result.copyPlan().add(Pair.of(file.location(), eqDeleteFile.location()));
         }
@@ -614,14 +723,8 @@ public class RewriteTablePathUtil {
               + " but was "
               + path);
     }
-    int[] equalityFieldIds = file.equalityFieldIds().stream().mapToInt(Integer::intValue).toArray();
     String newPath = newPath(path, sourcePrefix, targetPrefix);
-    return FileMetadata.deleteFileBuilder(spec)
-        .ofEqualityDeletes(equalityFieldIds)
-        .copy(file)
-        .withPath(newPath)
-        .withSplitOffsets(file.splitOffsets())
-        .build();
+    return FileMetadata.deleteFileBuilder(spec).copy(file).withPath(newPath).build();
   }
 
   private static DeleteFile newPositionDeleteEntry(
@@ -686,34 +789,6 @@ public class RewriteTablePathUtil {
     PositionDeleteWriter<Record> writer(
         OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition)
         throws IOException;
-  }
-
-  /**
-   * Rewrite a position delete file, replacing path references.
-   *
-   * @param deleteFile source delete file to be rewritten
-   * @param outputFile output file to rewrite delete file to
-   * @param io file io
-   * @param spec spec of delete file
-   * @param sourcePrefix source prefix that will be replaced
-   * @param targetPrefix target prefix to replace it
-   * @param posDeleteReaderWriter class to read and write position delete files
-   * @deprecated since 1.12.0, will be removed in 1.13.0; use {@link #rewritePositionDelete} which
-   *     returns the size of the rewritten file so callers can record an accurate {@code
-   *     file_size_in_bytes}.
-   */
-  @Deprecated
-  public static void rewritePositionDeleteFile(
-      DeleteFile deleteFile,
-      OutputFile outputFile,
-      FileIO io,
-      PartitionSpec spec,
-      String sourcePrefix,
-      String targetPrefix,
-      PositionDeleteReaderWriter posDeleteReaderWriter)
-      throws IOException {
-    rewritePositionDelete(
-        deleteFile, outputFile, io, spec, sourcePrefix, targetPrefix, posDeleteReaderWriter);
   }
 
   /**
@@ -847,7 +922,7 @@ public class RewriteTablePathUtil {
 
   private static void checkNoRowData(Record record, String deleteFilePath) {
     Preconditions.checkArgument(
-        record.get(2) == null,
+        record.size() == 2 || record.get(2) == null,
         "Cannot rewrite position delete file with row data for %s",
         deleteFilePath);
   }

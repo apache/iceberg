@@ -31,9 +31,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
@@ -61,10 +58,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, FileFormat = {1}")
 public class TestTaskEqualityDeltaWriter extends TestBase {
   private static final int FORMAT_V2 = 2;
   private static final long TARGET_FILE_SIZE = 128L;
@@ -75,15 +73,14 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
   private int idFieldId;
   private int dataFieldId;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected FileFormat format;
 
-  @Parameters(name = "formatVersion = {0}, FileFormat = {1}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
         new FileFormat[] {FileFormat.AVRO, FileFormat.ORC, FileFormat.PARQUET}) {
-      for (int version : TestHelpers.V2_AND_ABOVE) {
+      for (int version : TestHelpers.V2_AND_V3) {
         parameters.add(new Object[] {version, format});
       }
     }
@@ -109,7 +106,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     return gRecord.copy("id", id, "data", data);
   }
 
-  @TestTemplate
+  @Test
   public void testPureInsert() throws IOException {
     List<Integer> eqDeleteFieldIds = Lists.newArrayList(idFieldId, dataFieldId);
     Schema eqDeleteRowSchema = table.schema();
@@ -149,7 +146,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         .isEqualTo(expectedRowSet(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertDuplicatedKey() throws IOException {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema eqDeleteRowSchema = table.schema();
@@ -220,7 +217,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertSameRow() throws IOException {
     List<Integer> eqDeleteFieldIds = Lists.newArrayList(idFieldId, dataFieldId);
     Schema eqDeleteRowSchema = table.schema();
@@ -272,7 +269,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         .isEqualTo(expectedRowSet(ImmutableList.of()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertData() throws IOException {
     List<Integer> eqDeleteFieldIds = Lists.newArrayList(dataFieldId);
     Schema eqDeleteRowSchema = table.schema().select("data");
@@ -366,7 +363,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUpsertDataWithFullRowSchema() throws IOException {
     List<Integer> eqDeleteFieldIds = Lists.newArrayList(dataFieldId);
     Schema eqDeleteRowSchema = table.schema();
@@ -459,12 +456,12 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileGranularity() throws IOException {
     withGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testDeletePartitionGranularity() throws IOException {
     withGranularity(DeleteGranularity.PARTITION);
   }

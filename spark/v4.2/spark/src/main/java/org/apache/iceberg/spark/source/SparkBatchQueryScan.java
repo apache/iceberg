@@ -19,7 +19,6 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.iceberg.Scan;
 import org.apache.iceberg.ScanTask;
@@ -31,6 +30,7 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.expressions.filter.PartitionPredicate;
 import org.apache.spark.sql.connector.read.Statistics;
 
 class SparkBatchQueryScan extends SparkRuntimeFilterableScan {
@@ -48,8 +48,18 @@ class SparkBatchQueryScan extends SparkRuntimeFilterableScan {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters,
+      List<PartitionPredicate> partitionPredicates,
       Supplier<ScanReport> scanReportSupplier) {
-    super(spark, table, schema, scan, readConf, projection, filters, scanReportSupplier);
+    super(
+        spark,
+        table,
+        schema,
+        scan,
+        readConf,
+        projection,
+        filters,
+        partitionPredicates,
+        scanReportSupplier);
     this.snapshot = snapshot;
     this.branch = branch;
   }
@@ -64,34 +74,15 @@ class SparkBatchQueryScan extends SparkRuntimeFilterableScan {
   }
 
   @Override
-  public boolean equals(Object o) {
-    if (this == o) {
-      return true;
-    }
-
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-
-    SparkBatchQueryScan that = (SparkBatchQueryScan) o;
-    return table().name().equals(that.table().name())
-        && Objects.equals(table().uuid(), that.table().uuid())
-        && Objects.equals(snapshot, that.snapshot)
-        && Objects.equals(branch, that.branch)
-        && readSchema().equals(that.readSchema()) // compare Spark schemas to ignore field ids
-        && filtersDesc().equals(that.filtersDesc())
-        && runtimeFiltersDesc().equals(that.runtimeFiltersDesc());
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.BatchQuery(
         table().name(),
         table().uuid(),
         snapshot,
         branch,
         readSchema(),
         filtersDesc(),
+        partitionPredicates(),
         runtimeFiltersDesc());
   }
 

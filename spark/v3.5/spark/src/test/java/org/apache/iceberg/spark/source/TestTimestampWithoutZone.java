@@ -33,9 +33,6 @@ import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -56,11 +53,14 @@ import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}")
+@MethodSource("parameters")
 public class TestTimestampWithoutZone extends TestBase {
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
@@ -87,13 +87,12 @@ public class TestTimestampWithoutZone extends TestBase {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat fileFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameters(name = "format = {0}, vectorized = {1}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, false},
@@ -135,12 +134,12 @@ public class TestTimestampWithoutZone extends TestBase {
     table.newAppend().appendFile(file).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTimestampWithoutZone() {
     assertEqualsSafe(SCHEMA.asStruct(), records, read(unpartitioned.toString(), vectorized));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTimestampWithoutZoneProjection() {
     Schema projection = SCHEMA.select("id", "ts");
     assertEqualsSafe(
@@ -149,7 +148,7 @@ public class TestTimestampWithoutZone extends TestBase {
         read(unpartitioned.toString(), vectorized, "id", "ts"));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTimestampWithoutZoneAppend() {
     spark
         .read()

@@ -19,7 +19,6 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.iceberg.IncrementalAppendScan;
 import org.apache.iceberg.Schema;
@@ -28,6 +27,7 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.expressions.filter.PartitionPredicate;
 
 class SparkIncrementalAppendScan extends SparkRuntimeFilterableScan {
 
@@ -43,41 +43,32 @@ class SparkIncrementalAppendScan extends SparkRuntimeFilterableScan {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters,
+      List<PartitionPredicate> partitionPredicates,
       Supplier<ScanReport> scanReportSupplier) {
-    super(spark, table, table.schema(), scan, readConf, projection, filters, scanReportSupplier);
+    super(
+        spark,
+        table,
+        table.schema(),
+        scan,
+        readConf,
+        projection,
+        filters,
+        partitionPredicates,
+        scanReportSupplier);
     this.startSnapshotId = startSnapshotId;
     this.endSnapshotId = endSnapshotId;
   }
 
   @Override
-  public boolean equals(Object other) {
-    if (this == other) {
-      return true;
-    }
-
-    if (other == null || getClass() != other.getClass()) {
-      return false;
-    }
-
-    SparkIncrementalAppendScan that = (SparkIncrementalAppendScan) other;
-    return table().name().equals(that.table().name())
-        && Objects.equals(table().uuid(), that.table().uuid())
-        && startSnapshotId == that.startSnapshotId
-        && Objects.equals(endSnapshotId, that.endSnapshotId)
-        && readSchema().equals(that.readSchema()) // compare Spark schemas to ignore field ids
-        && filtersDesc().equals(that.filtersDesc())
-        && runtimeFiltersDesc().equals(that.runtimeFiltersDesc());
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(
+  protected ScanIdentity identity() {
+    return new ScanIdentity.IncrementalAppend(
         table().name(),
         table().uuid(),
         startSnapshotId,
         endSnapshotId,
         readSchema(),
         filtersDesc(),
+        partitionPredicates(),
         runtimeFiltersDesc());
   }
 

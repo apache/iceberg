@@ -52,9 +52,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.SizeBasedFileRewritePlanner;
@@ -79,11 +76,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}, properties = {4}")
 public class TestCompressionSettings extends CatalogTestBase {
 
   private static final Configuration CONF = new Configuration();
@@ -91,17 +90,14 @@ public class TestCompressionSettings extends CatalogTestBase {
 
   private static SparkSession spark = null;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private FileFormat format;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private Map<String, String> properties;
 
   @TempDir private java.nio.file.Path temp;
 
-  @Parameters(
-      name =
-          "catalogName = {0}, implementation = {1}, config = {2}, format = {3}, properties = {4}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -166,7 +162,7 @@ public class TestCompressionSettings extends CatalogTestBase {
     currentSpark.stop();
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDataWithDifferentSetting() throws Exception {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", TABLE_NAME);
     Map<String, String> tableProperties = Maps.newHashMap();
