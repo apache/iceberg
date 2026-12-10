@@ -703,19 +703,25 @@ public class FlinkSink {
             shuffleStream = shuffleStream.uid(uidPrefix + "-shuffle");
           }
 
-          return shuffleStream
-              .partitionCustom(new RangePartitioner(iSchema, sortOrder), r -> r)
-              .flatMap(
-                  (FlatMapFunction<StatisticsOrRecord, RowData>)
-                      (statisticsOrRecord, out) -> {
-                        if (statisticsOrRecord.hasRecord()) {
-                          out.collect(statisticsOrRecord.record());
-                        }
-                      })
-              // Set the parallelism same as writerParallelism to
-              // promote operator chaining with the downstream writer operator
-              .setParallelism(writerParallelism)
-              .returns(RowData.class);
+          SingleOutputStreamOperator<RowData> rangeRecordsStream =
+              shuffleStream
+                  .partitionCustom(new RangePartitioner(iSchema, sortOrder), r -> r)
+                  .flatMap(
+                      (FlatMapFunction<StatisticsOrRecord, RowData>)
+                          (statisticsOrRecord, out) -> {
+                            if (statisticsOrRecord.hasRecord()) {
+                              out.collect(statisticsOrRecord.record());
+                            }
+                          })
+                  // Set the parallelism same as writerParallelism to
+                  // promote operator chaining with the downstream writer operator
+                  .setParallelism(writerParallelism)
+                  .returns(RowData.class);
+          if (uidPrefix != null) {
+            rangeRecordsStream = rangeRecordsStream.uid(uidPrefix + "-range-records");
+          }
+
+          return rangeRecordsStream;
 
         default:
           throw new RuntimeException("Unrecognized " + WRITE_DISTRIBUTION_MODE + ": " + writeMode);
