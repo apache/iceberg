@@ -25,7 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -373,6 +375,78 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
             + "ORDER BY id, int_col, dep",
         tableName,
         tableName(OTHER_TABLE_NAME));
+  }
+
+  @Test
+  public void testJoinsWithPartitionFieldsReorderedBySpecEvolution() {
+    createTable(tableName, "bucket(8, id), int_col, dep");
+    sql("INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr')", tableName);
+    swapLastTwoPartitionFields("int_col", "dep");
+
+    // create another table partitioned like the current spec of the first table
+    createTable(tableName(OTHER_TABLE_NAME), "bucket(8, id), dep, int_col");
+    sql(
+        "INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr'), (3L, 300, 'sales')",
+        tableName(OTHER_TABLE_NAME));
+
+    // SPJ should apply even if the scan only reads files written with the initial spec
+    assertJoinOnPartitionFields(1, tableName, tableName(OTHER_TABLE_NAME));
+
+    // SPJ should apply if the scan reads files of both specs
+    sql("INSERT INTO %s VALUES (3L, 300, 'sales')", tableName);
+    assertJoinOnPartitionFields(1, tableName, tableName(OTHER_TABLE_NAME));
+  }
+
+  @Test
+  public void testJoinsBetweenSnapshotsWithReorderedPartitionFields() {
+    createTable(tableName, "bucket(8, id), int_col, dep");
+    sql("INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr')", tableName);
+    long initialSnapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+
+    swapLastTwoPartitionFields("int_col", "dep");
+    sql("INSERT INTO %s VALUES (3L, 300, 'sales')", tableName);
+
+    // SPJ should apply as both scans report the key in the order of the current spec
+    String initialSnapshot =
+        String.format("(SELECT * FROM %s VERSION AS OF %d)", tableName, initialSnapshotId);
+    assertJoinOnPartitionFields(1, initialSnapshot, tableName);
+  }
+
+  @Test
+  public void testJoinsWithPartitionFieldOrderRestoredBySpecEvolution() {
+    createTable(tableName, "bucket(8, id), int_col, dep");
+    sql("INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr')", tableName);
+
+    swapLastTwoPartitionFields("int_col", "dep");
+    sql("INSERT INTO %s VALUES (3L, 300, 'sales')", tableName);
+
+    // the table goes back to the initial spec that has a lower ID than the reordered spec
+    swapLastTwoPartitionFields("dep", "int_col");
+    assertThat(validationCatalog.loadTable(tableIdent).spec().specId()).isEqualTo(0);
+
+    createTable(tableName(OTHER_TABLE_NAME), "bucket(8, id), int_col, dep");
+    sql(
+        "INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr'), (3L, 300, 'sales')",
+        tableName(OTHER_TABLE_NAME));
+
+    // SPJ should apply as both tables are partitioned by `bucket(8, id)`, `int_col`, `dep`
+    assertJoinOnPartitionFields(1, tableName, tableName(OTHER_TABLE_NAME));
+  }
+
+  @Test
+  public void testJoinsWithDifferentPartitionFieldOrder() {
+    createTable(tableName, "bucket(8, id), int_col, dep");
+    sql("INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr')", tableName);
+    swapLastTwoPartitionFields("int_col", "dep");
+
+    // create another table partitioned like the initial spec of the first table
+    createTable(tableName(OTHER_TABLE_NAME), "bucket(8, id), int_col, dep");
+    sql(
+        "INSERT INTO %s VALUES (1L, 100, 'software'), (2L, 200, 'hr')",
+        tableName(OTHER_TABLE_NAME));
+
+    // SPJ should not apply as the current specs list the partition fields in different orders
+    assertJoinOnPartitionFields(3, tableName, tableName(OTHER_TABLE_NAME));
   }
 
   @Test
@@ -821,6 +895,53 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
         sourceColumnName,
         sourceColumnName,
         sourceColumnName);
+  }
+
+  private void createTable(String table, String partitioning) {
+    sql(
+        "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING) "
+            + "USING iceberg "
+            + "PARTITIONED BY (%s) "
+            + "TBLPROPERTIES (%s)",
+        table, partitioning, tablePropsAsString(TABLE_PROPERTIES));
+  }
+
+  private void swapLastTwoPartitionFields(String first, String second) {
+    Table table = validationCatalog.loadTable(tableIdent);
+    Map<String, Integer> initialFieldIds = partitionFieldIds(table);
+
+    table.updateSpec().removeField(first).commit();
+    table.updateSpec().removeField(second).commit();
+    table.updateSpec().addField(second).commit();
+    table.updateSpec().addField(first).commit();
+
+    // re-added fields must reuse their IDs, so only the order of the fields changes
+    table.refresh();
+    assertThat(table.spec().fields())
+        .extracting(PartitionField::name)
+        .containsExactly("id_bucket", second, first);
+    assertThat(partitionFieldIds(table)).isEqualTo(initialFieldIds);
+
+    sql("REFRESH TABLE %s", tableName);
+  }
+
+  private static Map<String, Integer> partitionFieldIds(Table table) {
+    return table.spec().fields().stream()
+        .collect(Collectors.toMap(PartitionField::name, PartitionField::fieldId));
+  }
+
+  private void assertJoinOnPartitionFields(
+      int expectedNumShufflesWithSPJ, String left, String right) {
+    assertPartitioningAwarePlan(
+        expectedNumShufflesWithSPJ,
+        3, /* expected num of shuffles without SPJ */
+        "SELECT t1.id, t1.int_col, t1.dep, t2.id "
+            + "FROM %s t1 "
+            + "INNER JOIN %s t2 "
+            + "ON t1.id = t2.id AND t1.int_col = t2.int_col AND t1.dep = t2.dep "
+            + "ORDER BY t1.id",
+        left,
+        right);
   }
 
   private void assertPartitioningAwarePlan(
