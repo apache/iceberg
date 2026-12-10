@@ -36,6 +36,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Types;
@@ -43,6 +44,7 @@ import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.variants.ShreddedObject;
 import org.apache.iceberg.variants.VariantMetadata;
 import org.apache.iceberg.variants.Variants;
+import org.apache.spark.sql.connector.read.SupportsReportStatistics;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.types.DataTypes;
@@ -98,7 +100,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     checkFilters(
         "dep = 'd1' AND salary > 100.03" /* query predicate */,
         "isnotnull(salary) AND (salary > 100.03)" /* Spark post scan filter */,
-        "dep IS NOT NULL, salary IS NOT NULL, dep = 'd1', (salary IS NOT NULL AND salary > 100.03)" /* Iceberg scan filters */,
+        "dep IS NOT NULL, salary IS NOT NULL, dep = 'd1', salary > 100.03" /* Iceberg scan filters */,
         ImmutableList.of(row(2, new BigDecimal("100.05"), "d1")));
   }
 
@@ -140,22 +142,22 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
 
     checkOnlyIcebergFilters(
         "dep > 'd3'" /* query predicate */,
-        "dep IS NOT NULL, (dep IS NOT NULL AND dep > 'd3')" /* Iceberg scan filters */,
+        "dep IS NOT NULL, dep > 'd3'" /* Iceberg scan filters */,
         ImmutableList.of(row(4, 400, "d4"), row(5, 500, "d5")));
 
     checkOnlyIcebergFilters(
         "dep >= 'd5'" /* query predicate */,
-        "dep IS NOT NULL, (dep IS NOT NULL AND dep >= 'd5')" /* Iceberg scan filters */,
+        "dep IS NOT NULL, dep >= 'd5'" /* Iceberg scan filters */,
         ImmutableList.of(row(5, 500, "d5")));
 
     checkOnlyIcebergFilters(
         "dep < 'd2'" /* query predicate */,
-        "dep IS NOT NULL, (dep IS NOT NULL AND dep < 'd2')" /* Iceberg scan filters */,
+        "dep IS NOT NULL, dep < 'd2'" /* Iceberg scan filters */,
         ImmutableList.of(row(1, 100, "d1")));
 
     checkOnlyIcebergFilters(
         "dep <= 'd2'" /* query predicate */,
-        "dep IS NOT NULL, (dep IS NOT NULL AND dep <= 'd2')" /* Iceberg scan filters */,
+        "dep IS NOT NULL, dep <= 'd2'" /* Iceberg scan filters */,
         ImmutableList.of(row(1, 100, "d1"), row(2, 200, "d2")));
 
     checkOnlyIcebergFilters(
@@ -204,7 +206,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     checkFilters(
         "dep NOT LIKE 'd5%' AND (id = 1 OR id = 5)" /* query predicate */,
         "(id = 1) OR (id = 5)" /* Spark post scan filter */,
-        "dep IS NOT NULL, (dep IS NOT NULL AND NOT (dep LIKE 'd5%')), (id = 1 OR id = 5)" /* Iceberg scan filters */,
+        "dep IS NOT NULL, NOT (dep LIKE 'd5%'), (id = 1 OR id = 5)" /* Iceberg scan filters */,
         ImmutableList.of(row(1, 100, "d1")));
 
     checkFilters(
@@ -445,7 +447,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // so this filter selects entire partitions and can be pushed down completely
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2021-06-30T02:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625018400000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625018400000000" /* Iceberg scan filters */,
               ImmutableList.of(row(1, 100, timestamp("2021-06-30T01:00:00.0Z"))));
 
           // strict/inclusive projections for t < TIMESTAMP '2021-06-30T01:00:00.001Z' differ,
@@ -453,7 +455,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           checkFilters(
               "t < TIMESTAMP '2021-06-30T01:00:00.001Z'" /* query predicate */,
               "t < 2021-06-30 01:00:00.001" /* Spark post scan filter */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625014800001000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625014800001000" /* Iceberg scan filters */,
               ImmutableList.of(row(1, 100, timestamp("2021-06-30T01:00:00.0Z"))));
 
           // strict/inclusive projections for t <= TIMESTAMP '2021-06-30T01:00:00.000Z' differ,
@@ -461,7 +463,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           checkFilters(
               "t <= TIMESTAMP '2021-06-30T01:00:00.000Z'" /* query predicate */,
               "t <= 2021-06-30 01:00:00" /* Spark post scan filter */,
-              "t IS NOT NULL, (t IS NOT NULL AND t <= 1625014800000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t <= 1625014800000000" /* Iceberg scan filters */,
               ImmutableList.of(row(1, 100, timestamp("2021-06-30T01:00:00.0Z"))));
         });
   }
@@ -492,7 +494,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // so this filter selects entire partitions and can be pushed down completely
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2021-07-05T00:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625443200000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625443200000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-15T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -502,7 +504,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           checkFilters(
               "t < TIMESTAMP '2021-06-30T03:00:00.000Z'" /* query predicate */,
               "t < 2021-06-30 03:00:00" /* Spark post scan filter */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625022000000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625022000000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-15T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -535,7 +537,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // so this filter selects entire partitions and can be pushed down completely
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2021-07-01T00:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625097600000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625097600000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-30T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -545,7 +547,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           checkFilters(
               "t < TIMESTAMP '2021-06-30T03:00:00.000Z'" /* query predicate */,
               "t < 2021-06-30 03:00:00" /* Spark post scan filter */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625022000000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625022000000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-30T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -578,7 +580,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // so this filter selects entire partitions and can be pushed down completely
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2022-01-01T00:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1640995200000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1640995200000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-30T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -588,7 +590,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           checkFilters(
               "t < TIMESTAMP '2021-06-30T03:00:00.000Z'" /* query predicate */,
               "t < 2021-06-30 03:00:00" /* Spark post scan filter */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625022000000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625022000000000" /* Iceberg scan filters */,
               ImmutableList.of(
                   row(1, 100, timestamp("2021-06-30T01:00:00.000Z")),
                   row(2, 200, timestamp("2021-06-30T02:00:00.000Z"))));
@@ -738,7 +740,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // the filter can be pushed completely because the current spec supports it
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2021-07-01T00:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1625097600000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1625097600000000" /* Iceberg scan filters */,
               ImmutableList.of(row(1, 100, timestamp("2021-06-30T01:00:00.000Z"))));
 
           Table table = validationCatalog.loadTable(tableIdent);
@@ -753,7 +755,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
           // the filter can be pushed completely because both specs support it
           checkOnlyIcebergFilters(
               "t < TIMESTAMP '2021-06-01T00:00:00.000Z'" /* query predicate */,
-              "t IS NOT NULL, (t IS NOT NULL AND t < 1622505600000000)" /* Iceberg scan filters */,
+              "t IS NOT NULL, t < 1622505600000000" /* Iceberg scan filters */,
               ImmutableList.of(row(2, 200, timestamp("2021-05-30T01:00:00.000Z"))));
         });
   }
@@ -782,7 +784,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
 
     checkOnlyIcebergFilters(
         "salary != double('NaN')" /* query predicate */,
-        "salary IS NOT NULL, (salary IS NOT NULL AND NOT (is_nan(salary)))" /* Iceberg scan filters */,
+        "salary IS NOT NULL, NOT (is_nan(salary))" /* Iceberg scan filters */,
         ImmutableList.of(
             row(1, 100.5), row(3, Double.POSITIVE_INFINITY), row(4, Double.NEGATIVE_INFINITY)));
 
@@ -798,6 +800,56 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
 
     checkNoPostScanFilter(
         "salary > 100.5", ImmutableList.of(row(2, Double.NaN), row(3, Double.POSITIVE_INFINITY)));
+  }
+
+  @Test
+  public void testFloatingPointZeroPruning() {
+    sql("CREATE TABLE %s (id INT, d DOUBLE, f FLOAT) USING iceberg", tableName);
+    configurePlanningMode(planningMode);
+
+    // Separate files make an incorrectly pruned signed zero or NaN observable.
+    sql("INSERT INTO %s VALUES (1, double('-0.0'), float('-0.0'))", tableName);
+    sql("INSERT INTO %s VALUES (2, double('0.0'), float('0.0'))", tableName);
+    sql("INSERT INTO %s VALUES (3, -1.0, -1.0)", tableName);
+    sql("INSERT INTO %s VALUES (4, 1.0, 1.0)", tableName);
+    sql("INSERT INTO %s VALUES (5, double('NaN'), float('NaN'))", tableName);
+    sql("INSERT INTO %s VALUES (6, null, null)", tableName);
+
+    withSQLConf(
+        ImmutableMap.of("spark.sql.adaptive.enabled", "false"),
+        () -> {
+          for (String column : List.of("d", "f")) {
+            for (String comparison :
+                List.of("= 0", ">= 0", "<= 0", "> 0", "< 0", "<> 0", "IN (0, 1)")) {
+              String predicate = column + " " + comparison;
+              List<Object[]> expected =
+                  sql(
+                      "SELECT id FROM VALUES (1, double('-0.0'), float('-0.0')), "
+                          + "(2, double('0.0'), float('0.0')), (3, -1.0D, -1.0F), "
+                          + "(4, 1.0D, 1.0F), (5, double('NaN'), float('NaN')), (6, null, null)"
+                          + " AS source(id, d, f) WHERE %s ORDER BY id",
+                      predicate);
+              SparkPlan plan =
+                  executeAndKeepPlan(
+                      () ->
+                          assertEquals(
+                              predicate,
+                              expected,
+                              sql("SELECT id FROM %s WHERE %s ORDER BY id", tableName, predicate)));
+              List<SparkPlan> leaves =
+                  JavaConverters.seqAsJavaListConverter(plan.collectLeaves()).asJava();
+              assertThat(leaves).singleElement().isInstanceOf(BatchScanExec.class);
+              BatchScanExec scan = (BatchScanExec) leaves.get(0);
+              assertThat(
+                      ((SupportsReportStatistics) scan.scan())
+                          .estimateStatistics()
+                          .numRows()
+                          .getAsLong())
+                  .as("Metrics should prune non-null files for %s", predicate)
+                  .isLessThan(5L);
+            }
+          }
+        });
   }
 
   @Test
