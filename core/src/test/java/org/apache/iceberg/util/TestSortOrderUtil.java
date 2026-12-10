@@ -125,6 +125,36 @@ public class TestSortOrderUtil {
   }
 
   @Test
+  public void testUnboundSortOrderWiderTruncateDoesNotClusterNarrowerTruncatePartition() {
+    // a spec and a sort order built from terms, not loaded from a table, use unbound transforms
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 5).build();
+    SortOrder order =
+        SortOrder.builderFor(SCHEMA).withOrderId(1).asc(Expressions.truncate("id", 10)).build();
+
+    SortOrder expected =
+        SortOrder.builderFor(SCHEMA)
+            .withOrderId(1)
+            .asc(Expressions.truncate("id", 5))
+            .asc(Expressions.truncate("id", 10))
+            .build();
+
+    assertThat(SortOrderUtil.buildSortOrder(SCHEMA, spec, order))
+        .as("Ordering by truncate(10) does not cluster truncate(5) partitions")
+        .isEqualTo(expected);
+  }
+
+  @Test
+  public void testUnboundSortOrderSameWidthTruncateClustersPartition() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 5).build();
+    SortOrder order =
+        SortOrder.builderFor(SCHEMA).withOrderId(1).asc(Expressions.truncate("id", 5)).build();
+
+    assertThat(SortOrderUtil.buildSortOrder(SCHEMA, spec, order))
+        .as("Ordering by truncate(5) already clusters truncate(5) partitions")
+        .isEqualTo(order);
+  }
+
+  @Test
   public void testSortOrderNarrowerTruncateClustersWiderTruncatePartition() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
     SortOrder order =

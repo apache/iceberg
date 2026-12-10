@@ -135,8 +135,13 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
       return false;
     }
 
+    // This transform is not bound to a type, so it cannot tell how truncation groups values:
+    // strings
+    // and binary values are cut to a prefix, so a wider width is finer, while numbers are grouped
+    // into ranges, so a wider width is coarser. Only transforms of the same width are known to
+    // satisfy each other's order for any type.
     Truncate<?> otherTrunc = (Truncate<?>) other;
-    return otherTrunc.width <= width;
+    return otherTrunc.width == width;
   }
 
   /**
@@ -436,6 +441,18 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
           "Cannot bind truncate to a different type: %s",
           type);
       return this;
+    }
+
+    @Override
+    public boolean satisfiesOrderOf(Transform<?, ?> other) {
+      if (this == other) {
+        return true;
+      } else if (other instanceof TruncateByteBuffer) {
+        TruncateByteBuffer otherTransform = (TruncateByteBuffer) other;
+        return width() >= otherTransform.width();
+      }
+
+      return false;
     }
 
     @Override
