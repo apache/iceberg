@@ -139,7 +139,7 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     this.projection = SparkSchemaUtil.prune(projection, requestedDataType, filter(), caseSensitive);
   }
 
-    // logic necessary for SupportsPushDownV2Filters
+  // logic necessary for SupportsPushDownV2Filters
   public Predicate[] pushPredicates(Predicate[] predicates) {
     // there are 3 kinds of filters:
     // (1) filters that can be pushed down completely and don't have to evaluated by Spark

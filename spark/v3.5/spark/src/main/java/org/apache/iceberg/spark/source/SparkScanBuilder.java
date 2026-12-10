@@ -196,7 +196,7 @@ public class SparkScanBuilder
     return postScanFilters.toArray(new Predicate[0]);
   }
 
-    private boolean unpartitioned() {
+  private boolean unpartitioned() {
     return table.specs().values().stream().noneMatch(PartitionSpec::isPartitioned);
   }
 
