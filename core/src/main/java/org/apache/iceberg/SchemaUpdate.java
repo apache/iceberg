@@ -122,6 +122,8 @@ class SchemaUpdate implements UpdateSchema {
     if (parent != null) {
       Types.NestedField parentField = findField(parent);
       Preconditions.checkArgument(parentField != null, "Cannot find parent struct: %s", parent);
+      // deletes hold the id of the named column, not the id of a list element or map value
+      int namedParentId = parentField.fieldId();
       Type parentType = parentField.type();
       if (parentType.isNestedType()) {
         Type.NestedType nested = parentType.asNestedType();
@@ -141,7 +143,9 @@ class SchemaUpdate implements UpdateSchema {
       parentId = parentField.fieldId();
       Types.NestedField currentField = findField(parent + "." + name);
       Preconditions.checkArgument(
-          !deletes.contains(parentId), "Cannot add to a column that will be deleted: %s", parent);
+          !deletes.contains(namedParentId) && !deletes.contains(parentId),
+          "Cannot add to a column that will be deleted: %s",
+          parent);
       Preconditions.checkArgument(
           currentField == null || deletes.contains(currentField.fieldId()),
           "Cannot add column, name already exists: %s.%s",

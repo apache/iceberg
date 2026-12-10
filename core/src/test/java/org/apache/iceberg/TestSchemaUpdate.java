@@ -1101,6 +1101,39 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  public void addToDeletedStruct() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("preferences")
+                    .addColumn("preferences", "feature3", Types.IntegerType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: preferences");
+  }
+
+  @Test
+  public void addToDeletedListOfStructs() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("points")
+                    .addColumn("points", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: points");
+  }
+
+  @Test
+  public void addToDeletedMapWithStructValues() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("locations")
+                    .addColumn("locations", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: locations");
+  }
+
+  @Test
   public void testRenameMissingColumn() {
     assertThatThrownBy(
             () -> {
