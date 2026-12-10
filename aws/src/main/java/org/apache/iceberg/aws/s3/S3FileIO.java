@@ -114,6 +114,8 @@ public class S3FileIO
   private volatile List<StorageCredential> storageCredentials = Lists.newArrayList();
   private transient volatile Map<String, PrefixedS3Client> clientByPrefix;
   private transient volatile ScheduledFuture<?> refreshFuture;
+  // don't schedule refresh on deserialized copies
+  private transient boolean refreshCredentialsInBackground;
 
   /**
    * No-arg constructor to load the FileIO dynamically.
@@ -440,6 +442,10 @@ public class S3FileIO
   }
 
   private void scheduleCredentialRefresh() {
+    if (!refreshCredentialsInBackground) {
+      return;
+    }
+
     if (!PropertyUtil.propertyAsBoolean(
         properties, AwsClientProperties.REFRESH_CREDENTIALS_ENABLED, true)) {
       return;
@@ -507,6 +513,7 @@ public class S3FileIO
   @Override
   public void initialize(Map<String, String> props) {
     this.properties = SerializableMap.copyOf(props);
+    this.refreshCredentialsInBackground = true;
 
     this.createStack =
         PropertyUtil.propertyAsBoolean(properties, "init-creation-stacktrace", true)
