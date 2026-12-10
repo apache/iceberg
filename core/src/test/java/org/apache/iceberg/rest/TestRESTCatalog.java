@@ -2574,7 +2574,6 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     catalog().createTable(identifier2, SCHEMA);
 
     int rounds = 10;
-    int bothCommittedCount = 0;
 
     for (int i = 0; i < rounds; i++) {
       Table table1 = catalog().loadTable(identifier1);
@@ -2617,6 +2616,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
       CyclicBarrier barrier = new CyclicBarrier(2);
       AtomicBoolean t1Success = new AtomicBoolean(false);
       AtomicBoolean t2Success = new AtomicBoolean(false);
+      AtomicReference<Throwable> t1Failure = new AtomicReference<>();
+      AtomicReference<Throwable> t2Failure = new AtomicReference<>();
 
       Thread thread1 =
           new Thread(
@@ -2625,8 +2626,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
                   barrier.await();
                   restCatalog.commitTransaction(t1Update, t2ReadOnly);
                   t1Success.set(true);
-                } catch (Exception ignored) {
-                  // expected on conflict
+                } catch (Throwable t) {
+                  t1Failure.set(t);
                 }
               });
 
@@ -2637,8 +2638,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
                   barrier.await();
                   restCatalog.commitTransaction(t2Update, t1ReadOnly);
                   t2Success.set(true);
-                } catch (Exception ignored) {
-                  // expected on conflict
+                } catch (Throwable t) {
+                  t2Failure.set(t);
                 }
               });
 
@@ -2647,14 +2648,14 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
       thread1.join();
       thread2.join();
 
-      if (t1Success.get() && t2Success.get()) {
-        bothCommittedCount++;
-      }
+      assertThat(t1Success.get() ^ t2Success.get())
+          .as("Exactly one concurrent conflicting transaction should succeed in round %s", i)
+          .isTrue();
+      Throwable failure = t1Success.get() ? t2Failure.get() : t1Failure.get();
+      assertThat(failure)
+          .as("Conflicting transaction should fail with CommitFailedException in round %s", i)
+          .isInstanceOf(CommitFailedException.class);
     }
-
-    assertThat(bothCommittedCount)
-        .as("Concurrent conflicting transactions should not both commit")
-        .isEqualTo(0);
   }
 
   @Test

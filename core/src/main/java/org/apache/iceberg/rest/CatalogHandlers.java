@@ -585,10 +585,17 @@ public class CatalogHandlers {
     catalog.renameTable(request.source(), request.destination());
   }
 
+  /**
+   * Commits a multi-table transaction against the given {@link Catalog}.
+   *
+   * <p>Synchronizes on {@code catalog} to serialize concurrent {@code commitTransaction} calls on
+   * the same catalog instance (for example, in-memory or test catalogs). This does not synchronize
+   * with single-table {@link #updateTable} calls, and true cross-table atomicity is left to the
+   * REST server implementation.
+   */
   public static void commitTransaction(Catalog catalog, CommitTransactionRequest request) {
     synchronized (catalog) {
       List<Transaction> transactions = Lists.newArrayList();
-      List<UpdateTableRequest> readOnlyChanges = Lists.newArrayList();
 
       for (UpdateTableRequest tableChange : request.tableChanges()) {
         Table table = catalog.loadTable(tableChange.identifier());
@@ -603,19 +610,9 @@ public class CatalogHandlers {
 
           // this performs validations and makes temporary commits that are in-memory
           commit(txTable.operations(), tableChange);
-          if (tableChange.updates().isEmpty() && !tableChange.requirements().isEmpty()) {
-            readOnlyChanges.add(tableChange);
-          }
         } else {
           throw new IllegalStateException("Cannot wrap catalog that does not produce BaseTable");
         }
-      }
-
-      // Re-validate requirements for tables without updates against refreshed metadata in catalog
-      for (UpdateTableRequest readOnlyChange : readOnlyChanges) {
-        Table currentTable = catalog.loadTable(readOnlyChange.identifier());
-        TableMetadata currentMetadata = ((BaseTable) currentTable).operations().refresh();
-        readOnlyChange.requirements().forEach(requirement -> requirement.validate(currentMetadata));
       }
 
       // only commit if validations passed previously
