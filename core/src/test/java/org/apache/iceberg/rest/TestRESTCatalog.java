@@ -63,6 +63,7 @@ import org.apache.iceberg.BaseTransaction;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.HistoryEntry;
 import org.apache.iceberg.MetadataUpdate;
@@ -94,6 +95,7 @@ import org.apache.iceberg.exceptions.ServiceFailureException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.FileIOTrackerTestUtil;
 import org.apache.iceberg.io.StorageCredential;
@@ -3914,30 +3916,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
             .putConfig("s3.secret-access-key", "test-secret-key")
             .build();
 
-    // Adapter that injects storage credentials into LoadTableResponse
-    RESTCatalogAdapter adapter =
-        new RESTCatalogAdapter(backendCatalog) {
-          @SuppressWarnings("unchecked")
-          @Override
-          public <T extends RESTResponse> T handleRequest(
-              Route route,
-              Map<String, String> vars,
-              HTTPRequest httpRequest,
-              Class<T> responseType,
-              Consumer<Map<String, String>> responseHeaders) {
-            T response =
-                super.handleRequest(route, vars, httpRequest, responseType, responseHeaders);
-            if (route == Route.LOAD_TABLE && response instanceof LoadTableResponse loadResponse) {
-              return (T)
-                  LoadTableResponse.builder()
-                      .withTableMetadata(loadResponse.tableMetadata())
-                      .addAllConfig(loadResponse.config())
-                      .addCredential(credential)
-                      .build();
-            }
-            return response;
-          }
-        };
+    RESTCatalogAdapter adapter = credentialInjectingAdapter(credential);
 
     AtomicReference<FileIO> createdFileIO = new AtomicReference<>();
 
@@ -4142,8 +4121,8 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot request access delegation with a client-side KMS: header.%s=%s "
-                + "(must be none or unset)",
-            header, accessDelegation);
+                + "(must be none or unset, or set %s=true)",
+            header, accessDelegation, RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED);
   }
 
   @Test
@@ -4159,7 +4138,9 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot request access delegation with a client-side KMS: "
-                + "header.X-Iceberg-Access-Delegation=vended-credentials (must be none or unset)");
+                + "header.X-Iceberg-Access-Delegation=vended-credentials "
+                + "(must be none or unset, or set %s=true)",
+            RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED);
   }
 
   @Test
@@ -4177,7 +4158,9 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot request access delegation with a client-side KMS: "
-                + "header.X-Iceberg-Access-Delegation=vended-credentials (must be none or unset)");
+                + "header.X-Iceberg-Access-Delegation=vended-credentials "
+                + "(must be none or unset, or set %s=true)",
+            RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED);
   }
 
   @Test
@@ -4193,6 +4176,111 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
                             "none"))
                     .close())
         .doesNotThrowAnyException();
+  }
+
+  @Test
+  void clientKmsAllowsAccessDelegationWhenEnabled() {
+    assertThatCode(
+            () ->
+                catalogWithConfig(
+                        ConfigResponse.builder().build(),
+                        ImmutableMap.of(
+                            CatalogProperties.ENCRYPTION_KMS_IMPL,
+                            UnitestKMS.class.getName(),
+                            "header.X-Iceberg-Access-Delegation",
+                            "vended-credentials",
+                            RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
+                            "true"))
+                    .close())
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void clientKmsAllowsAccessDelegationEnabledFromServerConfig() {
+    assertThatCode(
+            () ->
+                catalogWithConfig(
+                        ConfigResponse.builder()
+                            .withOverride(
+                                RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED, "true")
+                            .build(),
+                        ImmutableMap.of(
+                            CatalogProperties.ENCRYPTION_KMS_IMPL,
+                            UnitestKMS.class.getName(),
+                            "header.X-Iceberg-Access-Delegation",
+                            "vended-credentials"))
+                    .close())
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void encryptedTableUsesVendedCredentialsWithClientKms() throws IOException {
+    Credential credential =
+        ImmutableCredential.builder()
+            .prefix("s3://test-bucket/")
+            .putConfig("s3.access-key-id", "test-access-key")
+            .putConfig("s3.secret-access-key", "test-secret-key")
+            .build();
+
+    RESTCatalogAdapter adapter = credentialInjectingAdapter(credential);
+
+    try (RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), config -> adapter) {
+          @Override
+          protected RESTSessionCatalog newSessionCatalog(
+              Function<Map<String, String>, RESTClient> clientBuilder) {
+            return new RESTSessionCatalog(
+                clientBuilder,
+                (context, properties) -> {
+                  FileIO fileIO = new InMemoryFileIOWithCredentials();
+                  fileIO.initialize(properties);
+                  return fileIO;
+                });
+          }
+        }) {
+      catalog.initialize(
+          "test",
+          ImmutableMap.of(
+              CatalogProperties.ENCRYPTION_KMS_IMPL,
+              UnitestKMS.class.getName(),
+              "header.X-Iceberg-Access-Delegation",
+              "vended-credentials",
+              RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
+              "true"));
+      catalog.createNamespace(TBL.namespace());
+      Table created =
+          catalog
+              .buildTable(TBL, SCHEMA)
+              .withPartitionSpec(SPEC)
+              .withProperty(TableProperties.FORMAT_VERSION, "3")
+              .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+              .create();
+      FileIO createdIO =
+          ((RESTTableOperations) ((HasTableOperations) created).operations()).underlyingIO();
+      assertThat(((SupportsStorageCredentials) createdIO).credentials())
+          .singleElement()
+          .satisfies(
+              storageCredential ->
+                  assertThat(storageCredential.prefix()).isEqualTo(credential.prefix()));
+      created.newFastAppend().appendFile(FILE_A).commit();
+
+      Table loaded = catalog.loadTable(TBL);
+      assertThat(loaded.currentSnapshot().keyId()).isNotNull();
+      assertThat(loaded.io()).isInstanceOf(EncryptingFileIO.class);
+      FileIO underlyingIO =
+          ((RESTTableOperations) ((HasTableOperations) loaded).operations()).underlyingIO();
+      assertThat(((SupportsStorageCredentials) underlyingIO).credentials())
+          .singleElement()
+          .satisfies(
+              storageCredential ->
+                  assertThat(storageCredential.prefix()).isEqualTo(credential.prefix()));
+
+      try (CloseableIterable<FileScanTask> tasks = loaded.newScan().planFiles()) {
+        assertThat(tasks)
+            .singleElement()
+            .satisfies(task -> assertThat(task.file().location()).isEqualTo(FILE_A.location()));
+      }
+    }
   }
 
   @Test
@@ -4410,9 +4498,50 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     return catalog;
   }
 
+  private RESTCatalogAdapter credentialInjectingAdapter(Credential credential) {
+    return new RESTCatalogAdapter(backendCatalog) {
+      @SuppressWarnings("unchecked")
+      @Override
+      public <T extends RESTResponse> T handleRequest(
+          Route route,
+          Map<String, String> vars,
+          HTTPRequest httpRequest,
+          Class<T> responseType,
+          Consumer<Map<String, String>> responseHeaders) {
+        T response = super.handleRequest(route, vars, httpRequest, responseType, responseHeaders);
+        if ((route == Route.LOAD_TABLE || route == Route.CREATE_TABLE)
+            && response instanceof LoadTableResponse loadResponse) {
+          return (T)
+              LoadTableResponse.builder()
+                  .withTableMetadata(loadResponse.tableMetadata())
+                  .addAllConfig(loadResponse.config())
+                  .addCredential(credential)
+                  .build();
+        }
+
+        return response;
+      }
+    };
+  }
+
   private static List<HTTPRequest> allRequests(RESTCatalogAdapter adapter) {
     ArgumentCaptor<HTTPRequest> captor = ArgumentCaptor.forClass(HTTPRequest.class);
     verify(adapter, atLeastOnce()).execute(captor.capture(), any(), any(), any());
     return captor.getAllValues();
+  }
+
+  private static class InMemoryFileIOWithCredentials extends InMemoryFileIO
+      implements SupportsStorageCredentials {
+    private List<StorageCredential> credentials = List.of();
+
+    @Override
+    public void setCredentials(List<StorageCredential> newCredentials) {
+      this.credentials = newCredentials;
+    }
+
+    @Override
+    public List<StorageCredential> credentials() {
+      return credentials;
+    }
   }
 }
