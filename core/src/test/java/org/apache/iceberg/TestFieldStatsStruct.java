@@ -61,7 +61,7 @@ public class TestFieldStatsStruct {
 
   @Test
   public void fieldAccess() {
-    FieldStats<String> stats = new FieldStatsStruct<>(STRING_STATS, "a", "z", 28, 2, 0, 1L);
+    FieldStats<String> stats = new FieldStatsStruct<>(STRING_STATS, "a", "z", 28L, 2L, 0L, 1L);
 
     assertThat(stats.fieldId()).isEqualTo(100);
     assertThat(stats.lowerBound()).isEqualTo("a");
@@ -74,7 +74,8 @@ public class TestFieldStatsStruct {
 
   @Test
   public void stringGetByPosition() {
-    FieldStatsStruct<String> stats = new FieldStatsStruct<>(STRING_STATS, "a", "z", 28, 2, 0, 1L);
+    FieldStatsStruct<String> stats =
+        new FieldStatsStruct<>(STRING_STATS, "a", "z", 28L, 2L, 0L, 1L);
 
     assertThat(stats.get(pos(STRING_STATS, "lower_bound"), String.class)).isEqualTo("a");
     assertThat(stats.get(pos(STRING_STATS, "upper_bound"), String.class)).isEqualTo("z");
@@ -103,7 +104,7 @@ public class TestFieldStatsStruct {
   @Test
   public void doubleGetByPosition() {
     FieldStatsStruct<Double> stats =
-        new FieldStatsStruct<>(DOUBLE_STATS, 0.0d, 25.0d, 34, 2, 6, 0L);
+        new FieldStatsStruct<>(DOUBLE_STATS, 0.0d, 25.0d, 34L, 2L, 6L, null);
 
     assertThat(stats.get(pos(DOUBLE_STATS, "lower_bound"), Double.class)).isEqualTo(0.0d);
     assertThat(stats.get(pos(DOUBLE_STATS, "upper_bound"), Double.class)).isEqualTo(25.0d);
