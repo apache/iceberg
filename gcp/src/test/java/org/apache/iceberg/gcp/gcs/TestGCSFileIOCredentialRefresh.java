@@ -361,8 +361,6 @@ class TestGCSFileIOCredentialRefresh {
 
       try (GCSFileIO copy = roundTripSerializer.apply(fileIO)) {
         assertThat(copy.credentials()).containsExactly(initialCredential);
-        // Near-expiry credentials schedule an immediate refresh in an instance that
-        // initialize() sets up.
         copy.client();
 
         Awaitility.await()

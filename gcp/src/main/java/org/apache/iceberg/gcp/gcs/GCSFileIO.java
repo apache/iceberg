@@ -85,8 +85,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   private volatile List<StorageCredential> storageCredentials = Lists.newArrayList();
   private transient volatile Map<String, PrefixedStorage> storageByPrefix;
   private transient volatile ScheduledFuture<?> refreshFuture;
-  // Set only in initialize(). The field is transient, so deserialized copies do not schedule a
-  // refresh of storageCredentials. The storage clients of a copy refresh their own credentials.
+  // don't schedule refresh on deserialized copies
   private transient boolean refreshCredentialsInBackground;
 
   /**
