@@ -48,7 +48,7 @@ The Iceberg community prefers to receive contributions as [Github pull requests]
 
 With coding agents, the number of open PRs now far exceeds our review capacity. To help reviewers focus on fewer PRs, users without write access are limited to **5 open, non-draft PRs** per Iceberg repository at a time. If you've reached the limit, wait for existing PRs to be merged, close some of them, or convert some to drafts until you have fewer than five open PRs before opening another.
 
-Contributors who have shown sustained and valuable engagement with the project can be exempted from the limit. This is tracked by adding GitHub usernames under `bypass_users` in the `.asf.yaml` file of each repository, for example [the one in apache/iceberg](https://github.com/apache/iceberg/blob/main/.asf.yaml). If you run into the limit, feel free to open up a PR to be added to the list.
+Contributors who have shown to respect the [AI guidelines](https://iceberg.apache.org/contribute/#guidelines-for-ai-assisted-contributions) can be exempted from the limit. This is tracked by adding GitHub usernames under `bypass_users` in the `.asf.yaml` file of each repository, for example [the one in apache/iceberg](https://github.com/apache/iceberg/blob/main/.asf.yaml). If you run into the limit, feel free to open up a PR to be added to the list.
 
 ### Merging Pull Requests
 
