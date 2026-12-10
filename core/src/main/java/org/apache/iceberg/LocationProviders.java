@@ -21,6 +21,7 @@ package org.apache.iceberg;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.io.LocationProvider;
@@ -85,10 +86,14 @@ public class LocationProviders {
       ImmutableSet.of(
           TableProperties.OBJECT_STORE_PATH, TableProperties.WRITE_FOLDER_STORAGE_LOCATION);
 
+  // location providers are built on every call to Table#locationProvider, so warn only once per
+  // deprecated property to avoid flooding the logs of jobs that write to such tables
+  private static final Set<String> WARNED_PROPERTIES = ConcurrentHashMap.newKeySet();
+
   private static String getAndWarnLegacyLocation(Map<String, String> properties, String key) {
     String value = properties.get(key);
 
-    if (value != null && DEPRECATED_PROPERTIES.contains(key)) {
+    if (value != null && DEPRECATED_PROPERTIES.contains(key) && WARNED_PROPERTIES.add(key)) {
       LOG.warn(
           "Property '{}' has been deprecated and will be removed in 2.0.0, use '{}' instead.",
           key,
