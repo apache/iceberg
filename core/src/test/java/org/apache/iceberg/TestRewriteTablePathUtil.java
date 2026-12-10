@@ -42,6 +42,7 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
@@ -474,6 +475,150 @@ public class TestRewriteTablePathUtil extends TestBase {
 
     // No separator (just filename)
     assertThat(RewriteTablePathUtil.fileName("file.parquet")).isEqualTo("file.parquet");
+  }
+
+  @Test
+  void rewriteDataManifestCopiesEntriesAfterStartSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    // FILE_A predates the start; FILE_B is a later compaction with an old data sequence number
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, 1L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 1L, 3L, FILE_B),
+            manifestEntry(ManifestEntry.Status.DELETED, 3L, 3L, 3L, FILE_C));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            2L,
+            Set.of(2L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestFallsBackToSnapshotIdsWithoutFileSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    ManifestFile manifest =
+        writeManifest(
+            2L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, null, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 2L, 1L, null, FILE_B));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            5L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestDecidesTiedSequenceNumbersBySnapshot() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    // FILE_B was committed outside the start version at the start's sequence number
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 2L, 2L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 2L, 2L, FILE_B));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            2L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDeleteManifestCopiesEntriesAfterStartSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    ManifestFile manifest =
+        writeManifest(
+            2L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, 1L, FILE_A_DELETES),
+            manifestEntry(ManifestEntry.Status.EXISTING, 2L, 2L, 2L, FILE_A_EQUALITY_DELETES));
+
+    RewriteTablePathUtil.RewriteResult<DeleteFile> result =
+        RewriteTablePathUtil.rewriteDeleteManifest(
+            manifest,
+            1L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/",
+            "/staging/",
+            ImmutableMap.of());
+
+    assertThat(result.copyPlan())
+        .containsExactly(
+            Pair.of(
+                FILE_A_EQUALITY_DELETES.location(), "/path/new/data-a-equality-deletes.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestWithoutStartSequenceNumberSkipsStartSnapshots() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.rewriteManifests().clusterBy(file -> "all").commit();
+    ManifestFile manifest =
+        Iterables.getOnlyElement(table.currentSnapshot().dataManifests(table.io()));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            0L,
+            Set.of(startSnapshotId),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
   }
 
   @Test
