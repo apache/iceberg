@@ -269,13 +269,15 @@ class RemoveSnapshots implements ExpireSnapshots {
               Snapshot snapshot = base.snapshot(snapshotId);
               boolean hasUnreachableSpecs =
                   mayHaveExpiredSpecs && reachableSpecs.size() < base.specs().size();
-              if (hasUnreachableSpecs || mayHaveExpiredSchemas) {
+              boolean hasUnreachableSchemas =
+                  mayHaveExpiredSchemas && reachableSchemas.size() < base.schemas().size();
+              if (hasUnreachableSpecs || hasUnreachableSchemas) {
                 for (ManifestFile manifest : snapshot.allManifests(ops.io())) {
                   if (hasUnreachableSpecs) {
                     reachableSpecs.add(manifest.partitionSpecId());
                   }
 
-                  if (mayHaveExpiredSchemas
+                  if (hasUnreachableSchemas
                       && manifest.content() == ManifestContent.DELETES
                       && scannedDeleteManifests.add(manifest.path())) {
                     collectEqualityDeleteFieldIds(manifest, equalityDeleteFieldIds);
@@ -313,7 +315,8 @@ class RemoveSnapshots implements ExpireSnapshots {
   private void collectEqualityDeleteFieldIds(
       ManifestFile manifest, Set<Integer> equalityDeleteFieldIds) {
     try (ManifestReader<DeleteFile> reader =
-        ManifestFiles.readDeleteManifest(manifest, ops.io(), base.specsById())) {
+        ManifestFiles.readDeleteManifest(manifest, ops.io(), base.specsById())
+            .select(List.of("content", "equality_ids"))) {
       for (DeleteFile deleteFile : reader) {
         if (deleteFile.content() == FileContent.EQUALITY_DELETES) {
           equalityDeleteFieldIds.addAll(deleteFile.equalityFieldIds());
