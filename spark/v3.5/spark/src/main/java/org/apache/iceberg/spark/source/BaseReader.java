@@ -26,9 +26,9 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.ContentScanTask;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.ScanTask;
@@ -150,7 +150,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
       if (currentTask != null && !currentTask.isDataTask()) {
         String filePaths =
             TableScanUtil.referencedFiles(currentTask).stream()
-                .map(ContentFile::location)
+                .map(EncryptedFile::location)
                 .collect(Collectors.joining(", "));
         LOG.error("Error reading file(s): {}", filePaths, e);
       }

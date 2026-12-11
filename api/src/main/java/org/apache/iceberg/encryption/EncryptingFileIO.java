@@ -25,6 +25,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
+import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.ManifestListFile;
 import org.apache.iceberg.io.BulkDeletionFailureException;
@@ -65,7 +66,16 @@ public class EncryptingFileIO implements FileIO, Serializable {
     this.em = em;
   }
 
-  public Map<String, InputFile> bulkDecrypt(Iterable<? extends EncryptedFile> files) {
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #bulkInputFiles(Iterable)}
+   *     instead.
+   */
+  @Deprecated
+  public Map<String, InputFile> bulkDecrypt(Iterable<? extends ContentFile<?>> files) {
+    return bulkInputFiles(files);
+  }
+
+  public Map<String, InputFile> bulkInputFiles(Iterable<? extends EncryptedFile> files) {
     ImmutableMap.Builder<String, InputFile> builder = ImmutableMap.builder();
 
     List<EncryptedInputFile> encryptedFiles = Lists.newArrayList();
@@ -101,21 +111,21 @@ public class EncryptingFileIO implements FileIO, Serializable {
   }
 
   @Override
+  public InputFile newInputFile(EncryptedFile file) {
+    if (file.keyMetadata() != null) {
+      return newDecryptingInputFile(file.location(), file.fileSizeInBytes(), file.keyMetadata());
+    } else {
+      return newInputFile(file.location(), file.fileSizeInBytes());
+    }
+  }
+
+  @Override
   public InputFile newInputFile(ManifestListFile manifestList) {
     if (manifestList.encryptionKeyID() != null) {
       ByteBuffer keyMetadata = manifestList.decryptKeyMetadata(em);
       return newDecryptingInputFile(manifestList.location(), keyMetadata);
     } else {
       return newInputFile(manifestList.location());
-    }
-  }
-
-  @Override
-  public InputFile newInputFile(EncryptedFile file) {
-    if (file.keyMetadata() != null) {
-      return newDecryptingInputFile(file.location(), file.fileSizeInBytes(), file.keyMetadata());
-    } else {
-      return newInputFile(file.location(), file.fileSizeInBytes());
     }
   }
 

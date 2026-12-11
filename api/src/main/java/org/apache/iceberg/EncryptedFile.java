@@ -23,7 +23,7 @@ import java.nio.ByteBuffer;
 /** A file that may be encrypted. */
 public interface EncryptedFile {
 
-  /** Returns the location of the file. */
+  /** Returns the fully qualified location of the file. */
   String location();
 
   /** Returns the size of the file in bytes. */
