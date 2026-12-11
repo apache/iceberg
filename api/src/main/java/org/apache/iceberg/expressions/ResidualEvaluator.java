@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.expressions;
 
+import static org.apache.iceberg.expressions.Expressions.rewriteNot;
+
 import java.io.Serializable;
 import java.util.Comparator;
 import java.util.List;
@@ -95,7 +97,10 @@ public class ResidualEvaluator implements Serializable {
 
   private ResidualEvaluator(PartitionSpec spec, Expression expr, boolean caseSensitive) {
     this.spec = spec;
-    this.expr = expr;
+    // Rewrite NOTs the same way ManifestEvaluator and the metrics evaluators do, so that
+    // not(lt) and not(ltEq) do not match NULL partition values. The unpartitioned evaluator
+    // keeps the original expression and returns it as-is.
+    this.expr = rewriteNot(expr);
     this.caseSensitive = caseSensitive;
   }
 

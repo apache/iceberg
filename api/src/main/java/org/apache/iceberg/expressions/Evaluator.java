@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.expressions;
 
+import static org.apache.iceberg.expressions.Expressions.rewriteNot;
+
 import java.io.Serializable;
 import java.util.Comparator;
 import java.util.Set;
@@ -37,11 +39,11 @@ public class Evaluator implements Serializable {
   private final Expression expr;
 
   public Evaluator(StructType struct, Expression unbound) {
-    this.expr = Binder.bind(struct, unbound, true);
+    this.expr = Binder.bind(struct, rewriteNot(unbound), true);
   }
 
   public Evaluator(StructType struct, Expression unbound, boolean caseSensitive) {
-    this.expr = Binder.bind(struct, unbound, caseSensitive);
+    this.expr = Binder.bind(struct, rewriteNot(unbound), caseSensitive);
   }
 
   public boolean eval(StructLike data) {

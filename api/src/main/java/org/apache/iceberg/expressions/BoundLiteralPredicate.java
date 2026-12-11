@@ -73,9 +73,9 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
     Comparator<T> cmp = literal.comparator();
     switch (op()) {
       case LT:
-        return cmp.compare(value, literal.value()) < 0;
+        return value != null && cmp.compare(value, literal.value()) < 0;
       case LT_EQ:
-        return cmp.compare(value, literal.value()) <= 0;
+        return value != null && cmp.compare(value, literal.value()) <= 0;
       case GT:
         return cmp.compare(value, literal.value()) > 0;
       case GT_EQ:
