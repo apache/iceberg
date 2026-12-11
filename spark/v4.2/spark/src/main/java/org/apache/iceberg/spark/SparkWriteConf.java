@@ -164,10 +164,6 @@ public class SparkWriteConf {
     return outputSpecId;
   }
 
-  private PartitionSpec outputSpec() {
-    return table.specs().get(outputSpecId());
-  }
-
   public int outputSortOrderId(SparkWriteRequirements writeRequirements) {
     Integer explicitId =
         confParser.intConf().option(SparkWriteOptions.OUTPUT_SORT_ORDER_ID).parseOptional();
@@ -731,6 +727,10 @@ public class SparkWriteConf {
 
   private double shuffleCompressionRatio(FileFormat outputFileFormat, String outputCodec) {
     return SparkCompressionUtil.shuffleCompressionRatio(spark, outputFileFormat, outputCodec);
+  }
+
+  private PartitionSpec outputSpec() {
+    return table.specs().get(outputSpecId());
   }
 
   public DeleteGranularity deleteGranularity() {
