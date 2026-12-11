@@ -377,6 +377,42 @@ List all the files that are candidates for removal using prefix listing.
 CALL catalog_name.system.remove_orphan_files(table => 'db.sample', prefix_listing => true);
 ```
 
+### `repair_table`
+
+Repair the stats of manifest entries that disagree with the files they describe, such as a wrong record count or file size written by a faulty writer. The data and delete files are not changed. Only the manifests that contain an incorrect entry are rewritten, and the repaired entries keep their snapshot IDs and sequence numbers.
+
+This procedure runs in parallel using a Spark job that checks every live data and delete file in the current snapshot. Deletion vectors are not checked, and files that can't be read are skipped with a warning in the log. Their entries keep the stats they have.
+
+!!! info
+    This procedure invalidates all cached Spark plans that reference the affected table.
+
+#### Usage
+
+| Argument Name | Required? | Type | Description |
+|---------------|-----------|------|-------------|
+| `table`       | ✔️  | string | Name of the table to repair |
+| `dry_run`     |    | boolean | When true, report what would be repaired without changing the table (defaults to false) |
+| `repair_column_metrics` |    | boolean | When true, also repair column sizes, value and null counts, and lower and upper bounds (defaults to false). If the table's metrics config changed after a data or equality delete file was written, that file's correct column metrics are replaced with ones that follow the current config. NaN counts, the bounds of float, double, geometry and geography columns, and the column metrics of Avro files are preserved. |
+
+#### Output
+
+| Output Name | Type | Description |
+| ------------|------|-------------|
+| `repaired_manifests_count` | int | Number of manifests replaced by repaired copies, or that would be in a dry run |
+| `repaired_entries_count` | long | Number of manifest entries repaired, or that would be in a dry run |
+
+#### Examples
+
+Repair the record counts and file sizes in table `db.sample`.
+```sql
+CALL catalog_name.system.repair_table('db.sample');
+```
+
+Report what a repair that includes column metrics would change in table `db.sample`, without committing it.
+```sql
+CALL catalog_name.system.repair_table(table => 'db.sample', dry_run => true, repair_column_metrics => true);
+```
+
 ### `rewrite_data_files`
 
 Iceberg tracks each data file in a table. More data files leads to more metadata stored in manifest files, and small data files causes an unnecessary amount of metadata and less efficient queries from file open costs.
