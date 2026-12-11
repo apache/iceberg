@@ -34,6 +34,7 @@ import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.rest.HttpMethod;
+import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -74,8 +76,13 @@ class TestGCSFileIOCredentialRefresh {
     mockServer.reset();
   }
 
-  @Test
-  void credentialRefreshSchedulesNextRefresh() {
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        RESTCatalogProperties.CREDENTIALS_ENDPOINT,
+        GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT
+      })
+  void credentialRefreshSchedulesNextRefresh(String endpointProperty) {
     String nearExpiryMs = Long.toString(Instant.now().plus(3, ChronoUnit.MINUTES).toEpochMilli());
 
     StorageCredential initialCredential =
@@ -134,11 +141,7 @@ class TestGCSFileIOCredentialRefresh {
                 .withStatusCode(200));
 
     Map<String, String> properties =
-        ImmutableMap.of(
-            GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT,
-            credentialsUri,
-            CatalogProperties.URI,
-            catalogUri);
+        ImmutableMap.of(endpointProperty, credentialsUri, CatalogProperties.URI, catalogUri);
 
     try (GCSFileIO fileIO = new GCSFileIO()) {
       fileIO.initialize(properties);
