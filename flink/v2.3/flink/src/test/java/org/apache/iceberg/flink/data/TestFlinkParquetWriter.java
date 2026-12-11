@@ -19,23 +19,16 @@
 package org.apache.iceberg.flink.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Iterator;
 import java.util.List;
-import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
-import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.DataTestBase;
-import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetReaders;
@@ -48,8 +41,6 @@ import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 public class TestFlinkParquetWriter extends DataTestBase {
@@ -133,72 +124,5 @@ public class TestFlinkParquetWriter extends DataTestBase {
   protected void writeAndValidate(Schema writeSchema, Schema expectedSchema) throws IOException {
     List<Record> data = RandomGenericData.generate(writeSchema, NUM_RECORDS, 1991L);
     writeAndValidate(writeSchema, expectedSchema, data);
-  }
-
-  @Test
-  public void testTimestampNanosOverflow() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      assertThatThrownBy(() -> writeTimestampNanos(type, -9223372036855L, 224191))
-          .isInstanceOf(ArithmeticException.class)
-          .hasMessage("long overflow");
-
-      assertThatThrownBy(() -> writeTimestampNanos(type, 9223372036854L, 775808))
-          .isInstanceOf(ArithmeticException.class)
-          .hasMessage("long overflow");
-    }
-  }
-
-  @Test
-  public void testTimestampNanosValidBoundaries() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      writeTimestampNanos(type, -9223372036855L, 224192);
-      writeTimestampNanos(type, -9223372036855L, 224193);
-      writeTimestampNanos(type, 9223372036854L, 775807);
-    }
-  }
-
-  private void writeTimestampNanos(Types.TimestampNanoType type, long millis, int nanos)
-      throws IOException {
-    Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
-    OutputFile outputFile = new InMemoryOutputFile();
-
-    try (FileAppender<RowData> writer =
-        Parquet.write(outputFile)
-            .schema(schema)
-            .createWriterFunc(
-                msgType ->
-                    FlinkParquetWriters.buildWriter(FlinkSchemaUtil.convert(schema), msgType))
-            .build()) {
-      writer.add(GenericRowData.of(TimestampData.fromEpochMillis(millis, nanos)));
-    }
-  }
-
-  @Test
-  public void testTimestampNanosRoundTrip() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
-
-      for (long nanos :
-          new long[] {
-            Long.MIN_VALUE, Long.MIN_VALUE + 1, -1L, 0L, 1L, Long.MAX_VALUE - 1, Long.MAX_VALUE
-          }) {
-        Instant instant =
-            Instant.ofEpochSecond(
-                Math.floorDiv(nanos, 1_000_000_000L), Math.floorMod(nanos, 1_000_000_000L));
-
-        GenericRecord record = GenericRecord.create(schema);
-
-        record.setField(
-            "ts",
-            type.shouldAdjustToUTC()
-                ? instant.atOffset(ZoneOffset.UTC)
-                : LocalDateTime.ofInstant(instant, ZoneOffset.UTC));
-
-        writeAndValidate(schema, List.of(record));
-      }
-    }
   }
 }

@@ -57,7 +57,6 @@ import org.apache.iceberg.parquet.VariantWriterBuilder;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.TypeUtil;
-import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.DecimalUtil;
 import org.apache.iceberg.variants.VariantMetadata;
 import org.apache.iceberg.variants.VariantValue;
@@ -497,8 +496,7 @@ public class FlinkParquetWriters {
     @Override
     public void write(int repetitionLevel, TimestampData value) {
       column.writeLong(
-          repetitionLevel,
-          DateTimeUtil.nanosFromMillis(value.getMillisecond(), value.getNanoOfMillisecond()));
+          repetitionLevel, value.getMillisecond() * 1_000_000L + value.getNanoOfMillisecond());
     }
   }
 

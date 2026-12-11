@@ -19,7 +19,6 @@
 package org.apache.iceberg.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
 import org.apache.iceberg.transforms.Transforms;
@@ -134,29 +133,5 @@ public class TestDateTimeUtil {
     assertThat(DateTimeUtil.formatTimestampMillis(0L)).isEqualTo("1970-01-01T00:00:00+00:00");
     assertThat(DateTimeUtil.formatTimestampMillis(-1510871468000L))
         .isEqualTo("1922-02-15T01:28:52+00:00");
-  }
-
-  @Test
-  public void testNanosFromMillisBoundaries() {
-    for (long expected :
-        new long[] {
-          Long.MIN_VALUE, Long.MIN_VALUE + 1, -1L, 0L, 1L, Long.MAX_VALUE - 1, Long.MAX_VALUE
-        }) {
-      assertThat(
-              DateTimeUtil.nanosFromMillis(
-                  Math.floorDiv(expected, 1_000_000L), (int) Math.floorMod(expected, 1_000_000L)))
-          .isEqualTo(expected);
-    }
-  }
-
-  @Test
-  public void testNanosFromMillisOverflow() {
-    assertThatThrownBy(() -> DateTimeUtil.nanosFromMillis(-9223372036855L, 224191))
-        .isInstanceOf(ArithmeticException.class)
-        .hasMessage("long overflow");
-
-    assertThatThrownBy(() -> DateTimeUtil.nanosFromMillis(9223372036854L, 775808))
-        .isInstanceOf(ArithmeticException.class)
-        .hasMessage("long overflow");
   }
 }

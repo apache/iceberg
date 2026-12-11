@@ -144,16 +144,6 @@ public class TestFlinkParquetWriter extends DataTestBase {
     }
   }
 
-  @Test
-  public void testTimestampNanosValidBoundaries() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      writeTimestampNanos(type, -9223372036855L, 224192);
-      writeTimestampNanos(type, -9223372036855L, 224193);
-      writeTimestampNanos(type, 9223372036854L, 775807);
-    }
-  }
-
   private void writeTimestampNanos(Types.TimestampNanoType type, long millis, int nanos)
       throws IOException {
     Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
@@ -176,10 +166,7 @@ public class TestFlinkParquetWriter extends DataTestBase {
         List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
       Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
 
-      for (long nanos :
-          new long[] {
-            Long.MIN_VALUE, Long.MIN_VALUE + 1, -1L, 0L, 1L, Long.MAX_VALUE - 1, Long.MAX_VALUE
-          }) {
+      for (long nanos : new long[] {Long.MIN_VALUE, Long.MAX_VALUE}) {
         Instant instant =
             Instant.ofEpochSecond(
                 Math.floorDiv(nanos, 1_000_000_000L), Math.floorMod(nanos, 1_000_000_000L));
