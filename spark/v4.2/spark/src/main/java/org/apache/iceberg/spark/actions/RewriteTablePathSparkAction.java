@@ -39,6 +39,7 @@ import org.apache.iceberg.ManifestContent;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
+import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.ReachableFileUtil;
@@ -80,9 +81,11 @@ import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.api.java.function.ReduceFunction;
 import org.apache.spark.broadcast.Broadcast;
+import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
+import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -301,7 +304,7 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     Set<Long> startSnapshotIds = Sets.newHashSet();
     startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
     if (startMetadata != null && startSequenceNumber == 0) {
-      startSnapshotIds.addAll(snapshotIdsInStartVersion(startSnapshots, endMetadata));
+      startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshots, endMetadata));
     }
 
     Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
@@ -393,58 +396,52 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   }
 
   /**
-   * Return the IDs of the snapshots that added the manifests and live files of the start version.
+   * Return the IDs of the snapshots committed before the start version that added its manifests and
+   * live files.
    *
    * <p>Without sequence numbers, the start version's own snapshot IDs miss manifests and files
-   * added by snapshots that expired before it. Rewriting or merging a manifest keeps each entry's
-   * snapshot ID, so the start snapshots still list them. Every ID comes from a manifest written at
-   * or before the start version, so none can skip a manifest or file committed after it.
+   * added by snapshots that expired before it. The start version's manifests still record them:
+   * each manifest keeps the ID of the snapshot that added it, and each live entry keeps the ID of
+   * the snapshot that added its file. Every ID comes from a manifest written at or before the start
+   * version, so none can skip a manifest or file committed after it.
    *
-   * <p>Only start snapshots that are still in the end version are read, because the manifests of
-   * expired snapshots may be deleted. A start snapshot that is not read only leaves manifests and
-   * files in the copy plan. A start version without a sequence number has no delete files, so only
-   * data manifests are read.
+   * <p>Only start snapshots that are still in the end version are read. The scan only sees
+   * snapshots that the table still has, so it never reads the deleted manifests of an expired
+   * snapshot. A start snapshot that is not read only leaves manifests and files in the copy plan.
    */
-  private Set<Long> snapshotIdsInStartVersion(
+  private Set<Long> snapshotIdsCommittedBeforeStart(
       Set<Snapshot> startSnapshots, TableMetadata endMetadata) {
-    Map<String, ManifestFile> startManifestsByPath = Maps.newHashMap();
+    Set<Long> readableStartSnapshotIds = Sets.newHashSet();
     for (Snapshot snapshot : startSnapshots) {
       if (endMetadata.snapshot(snapshot.snapshotId()) != null) {
-        for (ManifestFile manifest : snapshot.dataManifests(table.io())) {
-          startManifestsByPath.putIfAbsent(manifest.path(), manifest);
-        }
+        readableStartSnapshotIds.add(snapshot.snapshotId());
       }
     }
 
-    Set<Long> snapshotIds = Sets.newHashSet();
-    if (startManifestsByPath.isEmpty()) {
-      return snapshotIds;
+    if (readableStartSnapshotIds.isEmpty()) {
+      return Sets.newHashSet();
     }
 
-    for (ManifestFile manifest : startManifestsByPath.values()) {
-      if (manifest.snapshotId() != null) {
-        snapshotIds.add(manifest.snapshotId());
-      }
-    }
+    Dataset<Row> startManifestDF =
+        manifestBeanDS(table, readableStartSnapshotIds)
+            .selectExpr("path AS manifest", "addedSnapshotId AS snapshot_id");
+    Dataset<Row> entryDF =
+        loadMetadataTable(table, MetadataTableType.ALL_ENTRIES)
+            .filter("status < 2") // select only live entries
+            .selectExpr("input_file_name() AS manifest", "snapshot_id");
+    Column joinCond = startManifestDF.col("manifest").equalTo(entryDF.col("manifest"));
+    // rewriting a manifest changes its added snapshot ID, not the snapshot IDs of its entries
+    Dataset<Row> entrySnapshotIds =
+        entryDF.join(startManifestDF, joinCond, "left_semi").select("snapshot_id");
 
-    Encoder<ManifestFile> manifestFileEncoder = Encoders.javaSerialization(ManifestFile.class);
-    snapshotIds.addAll(
-        spark()
-            .createDataset(Lists.newArrayList(startManifestsByPath.values()), manifestFileEncoder)
-            .repartition(startManifestsByPath.size())
-            .flatMap(liveEntrySnapshotIds(tableBroadcast()), Encoders.LONG())
+    return Sets.newHashSet(
+        startManifestDF
+            .select("snapshot_id")
+            .union(entrySnapshotIds)
+            .where("snapshot_id IS NOT NULL")
             .distinct()
+            .as(Encoders.LONG())
             .collectAsList());
-    return snapshotIds;
-  }
-
-  private static FlatMapFunction<ManifestFile, Long> liveEntrySnapshotIds(
-      Broadcast<Table> tableArg) {
-    return manifestFile -> {
-      Table table = tableArg.getValue();
-      return RewriteTablePathUtil.liveEntrySnapshotIds(manifestFile, table.io(), table.specs())
-          .iterator();
-    };
   }
 
   @VisibleForTesting
