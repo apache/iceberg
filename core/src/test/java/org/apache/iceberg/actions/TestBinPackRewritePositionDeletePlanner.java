@@ -143,6 +143,44 @@ class TestBinPackRewritePositionDeletePlanner {
   }
 
   @Test
+  void groupsDoNotMixPartitionSpecs() {
+    PartitionSpec oldSpec = table.spec();
+    // null partition values coerce to the same partition in the unified partition type
+    table
+        .newRowDelta()
+        .addRows(newDataFile(oldSpec, "data_bucket=0"))
+        .addDeletes(newDeleteFile(oldSpec, new PartitionData(oldSpec.partitionType()), 10))
+        .addDeletes(newDeleteFile(oldSpec, new PartitionData(oldSpec.partitionType()), 10))
+        .commit();
+
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    assertThat(newSpec.specId()).isNotEqualTo(oldSpec.specId());
+    table
+        .newRowDelta()
+        .addRows(newDataFile(newSpec, "data_bucket=0/id=1"))
+        .addDeletes(newDeleteFile(newSpec, new PartitionData(newSpec.partitionType()), 10))
+        .addDeletes(newDeleteFile(newSpec, new PartitionData(newSpec.partitionType()), 10))
+        .commit();
+
+    BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
+    planner.init(REWRITE_ALL);
+
+    FileRewritePlan<FileGroupInfo, PositionDeletesScanTask, DeleteFile, RewritePositionDeletesGroup>
+        plan = planner.plan();
+
+    List<RewritePositionDeletesGroup> groups = Lists.newArrayList(plan.groups().iterator());
+    assertThat(groups).hasSize(2);
+    assertThat(plan.totalGroupCount()).isEqualTo(2);
+    for (RewritePositionDeletesGroup group : groups) {
+      assertThat(group.inputFileNum()).isEqualTo(2);
+      assertThat(group.fileScanTasks().stream().map(task -> task.spec().specId()).distinct())
+          .as("Group must contain delete files of a single spec")
+          .hasSize(1);
+    }
+  }
+
+  @Test
   void testEmptyTable() {
     BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
     planner.init(REWRITE_ALL);
@@ -288,7 +326,11 @@ class TestBinPackRewritePositionDeletePlanner {
   }
 
   private static DataFile newDataFile(String partitionPath) {
-    return DataFiles.builder(TestBase.SPEC)
+    return newDataFile(TestBase.SPEC, partitionPath);
+  }
+
+  private static DataFile newDataFile(PartitionSpec spec, String partitionPath) {
+    return DataFiles.builder(spec)
         .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
         .withFileSizeInBytes(10)
         .withPartitionPath(partitionPath)
@@ -302,7 +344,11 @@ class TestBinPackRewritePositionDeletePlanner {
   }
 
   private static DeleteFile newDeleteFile(StructLike partition, long fileSize) {
-    return FileMetadata.deleteFileBuilder(TestBase.SPEC)
+    return newDeleteFile(TestBase.SPEC, partition, fileSize);
+  }
+
+  private static DeleteFile newDeleteFile(PartitionSpec spec, StructLike partition, long fileSize) {
+    return FileMetadata.deleteFileBuilder(spec)
         .ofPositionDeletes()
         .withPath("/path/to/delete-" + UUID.randomUUID() + ".parquet")
         .withFileSizeInBytes(fileSize)
