@@ -43,6 +43,11 @@ abstract class BaseRowReader<T extends ScanTask> extends BaseReader<InternalRow,
     super(table, fileIO, taskGroup, expectedSchema, caseSensitive, cacheDeleteFilesOnExecutors);
   }
 
+  @Override
+  protected boolean trackPerCallScanDuration() {
+    return false;
+  }
+
   protected CloseableIterable<InternalRow> newIterable(
       InputFile file,
       FileFormat format,
