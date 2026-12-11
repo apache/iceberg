@@ -30,3 +30,5 @@ sitemap.xml
 **/.venv/**
 **/runtime-deps.txt
 .github/pull_request_template.md
+.agents/**
+.claude/**

@@ -21,10 +21,13 @@ package org.apache.spark.sql.catalyst.analysis
 import org.apache.iceberg.catalog.LoadContext
 import org.apache.iceberg.spark.SparkSQLProperties
 import org.apache.iceberg.spark.SparkSupportsLoadContext
+import org.apache.spark.sql.AnalysisException
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.catalyst.FunctionIdentifier
+import org.apache.spark.sql.catalyst.analysis.ResolveViews.StaleViewCheck
 import org.apache.spark.sql.catalyst.analysis.ViewUtil.IcebergViewHelper
 import org.apache.spark.sql.catalyst.expressions.Alias
+import org.apache.spark.sql.catalyst.expressions.Attribute
 import org.apache.spark.sql.catalyst.expressions.Cast
 import org.apache.spark.sql.catalyst.expressions.SubqueryExpression
 import org.apache.spark.sql.catalyst.expressions.UpCast
@@ -32,6 +35,7 @@ import org.apache.spark.sql.catalyst.parser.ParseException
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
 import org.apache.spark.sql.catalyst.plans.logical.Project
 import org.apache.spark.sql.catalyst.plans.logical.SubqueryAlias
+import org.apache.spark.sql.catalyst.plans.logical.UnaryNode
 import org.apache.spark.sql.catalyst.plans.logical.views.CreateIcebergView
 import org.apache.spark.sql.catalyst.plans.logical.views.ResolvedV2View
 import org.apache.spark.sql.catalyst.plans.logical.views.UnResolvedRelationFromView
@@ -76,6 +80,10 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
         .map(_ => ResolvedV2View(catalog.asViewCatalog, ident))
         .getOrElse(u)
 
+    case check: StaleViewCheck if check.child.resolved =>
+      failIfStale(check)
+      check.child
+
     case c @ CreateIcebergView(
           ResolvedIdentifier(_, _),
           _,
@@ -95,6 +103,38 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
         queryColumnNames = query.schema.fieldNames.toIndexedSeq,
         rewritten = true)
   }
+
+  private def failIfStale(check: StaleViewCheck): Unit = {
+    val outputNames = check.child.output.map(_.name)
+    val columnCountUnchanged = outputNames.length == check.expectedNames.length
+
+    check.expectedNames.zipWithIndex.foreach { case (expectedName, pos) =>
+      val nameAtPosition = outputNames.lift(pos)
+      val allowOrdinalFallback = !check.queryColumnCountMatchesSchema && columnCountUnchanged &&
+        !outputNames.exists(conf.resolver(_, expectedName))
+      if (!allowOrdinalFallback && !nameAtPosition.exists(conf.resolver(_, expectedName))) {
+        throw staleViewError(
+          check.viewName,
+          s"expected query column `$expectedName` at position $pos " +
+            s"but found ${nameAtPosition.map(name => s"`$name`").getOrElse("no column")}")
+      }
+    }
+
+    check.expectedNames.lastOption.foreach { lastExpectedName =>
+      val lastExpectedPosition = check.expectedNames.length - 1
+      val lastMatchingPosition = outputNames.lastIndexWhere(conf.resolver(_, lastExpectedName))
+      if (lastMatchingPosition > lastExpectedPosition) {
+        throw staleViewError(
+          check.viewName,
+          s"expected query column `$lastExpectedName` at position $lastExpectedPosition " +
+            s"but found another column with that name at position $lastMatchingPosition")
+      }
+    }
+  }
+
+  private def staleViewError(viewName: String, reason: String): AnalysisException =
+    new AnalysisException(
+      s"Cannot read view $viewName: $reason. Re-create the view by running CREATE OR REPLACE VIEW")
 
   private def aliasColumns(
       plan: LogicalPlan,
@@ -191,7 +231,14 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
       Alias(cast, expected.name)(explicitMetadata = Some(expected.metadata))
     }.toIndexedSeq
 
-    SubqueryAlias(nameParts, Project(aliases, rewritten))
+    val queryColumnNames = view.queryColumnNames
+    val queryColumnCountMatchesSchema = queryColumnNames.length == view.schema.length
+    val expectedNames =
+      if (queryColumnCountMatchesSchema) queryColumnNames.toSeq else view.schema.fieldNames.toSeq
+    val checked =
+      StaleViewCheck(nameParts.quoted, expectedNames, queryColumnCountMatchesSchema, rewritten)
+
+    SubqueryAlias(nameParts, Project(aliases, checked))
   }
 
   // Read on every resolution rather than cached, so that SET takes effect within a session.
@@ -295,5 +342,20 @@ case class ResolveViews(spark: SparkSession) extends Rule[LogicalPlan] with Look
 
   private def isBuiltinFunction(name: String): Boolean = {
     catalogManager.v1SessionCatalog.isBuiltinFunction(FunctionIdentifier(name))
+  }
+}
+
+object ResolveViews {
+  private case class StaleViewCheck(
+      viewName: String,
+      expectedNames: Seq[String],
+      queryColumnCountMatchesSchema: Boolean,
+      child: LogicalPlan)
+      extends UnaryNode {
+    override def output: Seq[Attribute] = child.output
+    override lazy val resolved = false
+
+    override protected def withNewChildInternal(newChild: LogicalPlan): LogicalPlan =
+      copy(child = newChild)
   }
 }
