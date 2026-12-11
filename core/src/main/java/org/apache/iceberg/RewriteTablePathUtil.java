@@ -121,6 +121,13 @@ public class RewriteTablePathUtil {
    */
   public static TableMetadata replacePaths(
       TableMetadata metadata, String sourcePrefix, String targetPrefix) {
+    if (metadata.formatVersion() >= 4) {
+      throw new UnsupportedOperationException(
+          String.format(
+              "Cannot rewrite table paths: format version %s is not supported yet",
+              metadata.formatVersion()));
+    }
+
     String newLocation = newPath(metadata.location(), sourcePrefix, targetPrefix);
     List<Snapshot> newSnapshots = updatePathInSnapshots(metadata, sourcePrefix, targetPrefix);
     List<TableMetadata.MetadataLogEntry> metadataLogEntries =
@@ -243,7 +250,6 @@ public class RewriteTablePathUtil {
     List<Snapshot> newSnapshots = Lists.newArrayListWithCapacity(metadata.snapshots().size());
     for (Snapshot snapshot : metadata.snapshots()) {
       String manifestList = snapshot.manifestListLocation();
-      String rootManifest = snapshot.rootManifestLocation();
       Snapshot newSnapshot =
           new BaseSnapshot(
               snapshot.sequenceNumber(),
@@ -254,7 +260,8 @@ public class RewriteTablePathUtil {
               snapshot.summary(),
               snapshot.schemaId(),
               manifestList == null ? null : newPath(manifestList, sourcePrefix, targetPrefix),
-              rootManifest == null ? null : newPath(rootManifest, sourcePrefix, targetPrefix),
+              null /* rootManifest */,
+              null /* rootSizeInBytes */,
               snapshot.firstRowId(),
               snapshot.addedRows(),
               snapshot.keyId());
