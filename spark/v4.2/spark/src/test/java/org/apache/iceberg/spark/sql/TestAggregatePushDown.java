@@ -26,17 +26,32 @@ import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.avro.Avro;
 import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.data.avro.DataWriter;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.hive.HiveCatalog;
 import org.apache.iceberg.hive.TestHiveMetastore;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBase;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
@@ -45,6 +60,9 @@ import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestAggregatePushDown extends CatalogTestBase {
 
@@ -987,5 +1005,239 @@ public class TestAggregatePushDown extends CatalogTestBase {
     expected2.add(new Object[] {-7777, 9999, 6L});
     assertEquals(
         "min/max/count push down", expected2, rowsToJava(unboundedPushdownDs.collectAsList()));
+  }
+
+  @Test
+  public void groupByIdentityPartition() {
+    sql(
+        "CREATE TABLE %s (id LONG, amount DOUBLE, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 10.0, 'east'), (2, 20.0, 'west'), (3, null, null)", tableName);
+    sql("INSERT INTO %s VALUES (4, 30.0, 'east'), (5, null, 'west'), (6, null, null)", tableName);
+
+    assertGroupedAggregation(
+        "SELECT region, count(*), count(amount), min(amount), max(amount) FROM %s "
+            + "GROUP BY region ORDER BY region",
+        true);
+  }
+
+  @Test
+  public void groupByMultiplePartitionColumns() {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region, id)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'east'), (1, 'west')", tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+
+    assertGroupedAggregation(
+        "SELECT id, region, count(*) FROM %s GROUP BY id, region ORDER BY id, region", true);
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", true);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"FLOAT", "DOUBLE"})
+  public void groupByFloatingPointKeys(String type) {
+    sql("CREATE TABLE %s (id INT, ratio %s) USING iceberg PARTITIONED BY (ratio)", tableName, type);
+    sql(
+        "INSERT INTO %s VALUES (1, CAST('-0.0' AS %s)), (2, CAST('0.0' AS %s)), "
+            + "(3, CAST('NaN' AS %s)), (4, CAST('NaN' AS %s)), (5, null)",
+        tableName, type, type, type, type);
+
+    assertGroupedAggregation("SELECT ratio, count(*) FROM %s GROUP BY ratio ORDER BY ratio", true);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      quoteCharacter = '`',
+      value = {
+        "boolean | true | false",
+        "date | DATE '1969-12-31' | DATE '2024-02-29'",
+        "timestamp | TIMESTAMP_NTZ '1969-12-31 23:59:59.123456' | TIMESTAMP_NTZ '2024-02-29 12:34:56.654321'",
+        "timestamptz | TIMESTAMP '1969-12-31 23:59:59.123456+00:00' | TIMESTAMP '2024-02-29 12:34:56.654321+00:00'",
+        "decimal(10, 2) | -123.45BD | 678.90BD",
+        "uuid | '00000000-0000-0000-0000-000000000001' | 'ffffffff-ffff-ffff-ffff-ffffffffffff'",
+        "binary | X'0080FF' | X'FF8000'",
+        "fixed[3] | X'0080FF' | X'FF8000'"
+      })
+  public void groupByPrimitiveKeys(String type, String first, String second) {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "data", Types.fromPrimitiveString(type)));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("data").build();
+    validationCatalog.createTable(tableIdent, schema, spec);
+    sql("INSERT INTO %s VALUES (1, %s), (2, %s), (3, null)", tableName, first, second);
+    sql("INSERT INTO %s VALUES (4, %s), (5, %s), (6, null)", tableName, first, second);
+
+    assertGroupedAggregation("SELECT data, count(*) FROM %s GROUP BY data ORDER BY data", true);
+  }
+
+  @Test
+  public void groupByWithDataFilter() {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'east'), (3, 'west')", tableName);
+
+    assertGroupedAggregation(
+        "SELECT region, count(*), min(id), max(id) FROM %s WHERE id > 1 "
+            + "GROUP BY region ORDER BY region",
+        false);
+  }
+
+  @Test
+  public void groupByNestedField() {
+    sql(
+        "CREATE TABLE %s (id LONG, data STRUCT<region:STRING>) USING iceberg "
+            + "PARTITIONED BY (data.region)",
+        tableName);
+    sql(
+        "INSERT INTO %s VALUES (1, named_struct('region', 'east')), "
+            + "(2, named_struct('region', 'west')), (3, named_struct('region', null))",
+        tableName);
+    sql("INSERT INTO %s VALUES (4, named_struct('region', 'east'))", tableName);
+
+    assertGroupedAggregation(
+        "SELECT data.region, count(*) FROM %s GROUP BY data.region ORDER BY data.region", true);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void groupByEmptyInput(boolean hasSnapshot) {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    if (hasSnapshot) {
+      sql("INSERT INTO %s VALUES (1, 'east')", tableName);
+    }
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s WHERE region = 'west' GROUP BY region", true);
+  }
+
+  @Test
+  public void groupByEmptyFile() throws Exception {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    OutputFile output =
+        table.io().newOutputFile(table.location() + "/" + UUID.randomUUID() + ".avro");
+    FileAppender<Record> writer =
+        Avro.write(output).schema(table.schema()).createWriterFunc(DataWriter::create).build();
+    try (writer) {
+      writer.addAll(List.of());
+    }
+
+    DataFile file =
+        DataFiles.builder(table.spec())
+            .withPath(output.location())
+            .withPartitionPath("region=east")
+            .withFileSizeInBytes(output.toInputFile().getLength())
+            .withMetrics(writer.metrics())
+            .build();
+    assertThat(file.recordCount()).isZero();
+    assertThat(table.io().newInputFile(file.location()).exists()).isTrue();
+    table.newAppend().appendFile(file).commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    assertGroupedAggregation("SELECT region, count(*) FROM %s GROUP BY region", true);
+  }
+
+  @Test
+  public void groupByAcrossPartitionSpecs() {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+    validationCatalog.loadTable(tableIdent).updateSpec().addField("id").commit();
+    sql("REFRESH TABLE %s", tableName);
+    sql("INSERT INTO %s VALUES (3, 'east'), (4, 'west')", tableName);
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", true);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void groupByRemovedPartitionField(boolean writeNewFiles) {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+    validationCatalog.loadTable(tableIdent).updateSpec().removeField("region").commit();
+    sql("REFRESH TABLE %s", tableName);
+    if (writeNewFiles) {
+      sql("INSERT INTO %s VALUES (3, 'east'), (4, 'west')", tableName);
+    }
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", !writeNewFiles);
+  }
+
+  @Test
+  public void groupByPromotedPartitionField() {
+    sql("CREATE TABLE %s (id INT) USING iceberg PARTITIONED BY (id)", tableName);
+    sql("INSERT INTO %s VALUES (1), (2)", tableName);
+    sql("ALTER TABLE %s ALTER COLUMN id TYPE BIGINT", tableName);
+    sql("INSERT INTO %s VALUES (1), (2)", tableName);
+
+    assertGroupedAggregation("SELECT id, count(*) FROM %s GROUP BY id ORDER BY id", true);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"region", "bucket(4, id)"})
+  public void groupByNonIdentityField(String partition) {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (%s)",
+        tableName, partition);
+    sql("INSERT INTO %s VALUES (1, 'east'), (1, 'west'), (2, 'east')", tableName);
+
+    assertGroupedAggregation("SELECT id, count(*) FROM %s GROUP BY id ORDER BY id", false);
+  }
+
+  @Test
+  public void groupByComplexField() {
+    sql("CREATE TABLE %s (id LONG, data STRUCT<value:INT>) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, named_struct('value', 2)), (2, null)", tableName);
+
+    assertGroupedAggregation("SELECT data, count(*) FROM %s GROUP BY data ORDER BY data", false);
+  }
+
+  @Test
+  public void groupByWithRowDeletes() throws Exception {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region) "
+            + "TBLPROPERTIES ('format-version'='2', 'write.delete.mode'='merge-on-read')",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'east'), (3, 'west')", tableName);
+    sql("DELETE FROM %s WHERE id = 1", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      assertThat(tasks).anyMatch(task -> !task.deletes().isEmpty());
+    }
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", false);
+  }
+
+  private void assertGroupedAggregation(String query, boolean pushDown) {
+    List<Object[]> expected = Lists.newArrayList();
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "false"),
+        () -> {
+          assertExplainContains(sql("EXPLAIN " + query, tableName), "batchscan");
+          expected.addAll(sql(query, tableName));
+        });
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "true"),
+        () -> {
+          assertExplainContains(
+              sql("EXPLAIN " + query, tableName), pushDown ? "localtablescan" : "batchscan");
+          assertEquals("grouped aggregates", expected, sql(query, tableName));
+        });
   }
 }

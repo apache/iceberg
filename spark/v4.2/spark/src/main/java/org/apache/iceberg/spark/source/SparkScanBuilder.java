@@ -38,7 +38,10 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.AggregateEvaluator;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.BoundAggregate;
+import org.apache.iceberg.expressions.BoundReference;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.expressions.GroupedAggregateEvaluator;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -46,11 +49,15 @@ import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkAggregates;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkTableUtil;
+import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.spark.TimeTravel;
+import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.InternalRow;
+import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.aggregate.AggregateFunc;
 import org.apache.spark.sql.connector.expressions.aggregate.Aggregation;
 import org.apache.spark.sql.connector.read.Scan;
@@ -131,11 +138,10 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
   @Override
   public boolean pushAggregation(Aggregation aggregation) {
-    if (!canPushDownAggregation(aggregation)) {
+    if (!canPushDownAggregation()) {
       return false;
     }
 
-    AggregateEvaluator aggregateEvaluator;
     List<BoundAggregate<?, ?>> expressions =
         Lists.newArrayListWithExpectedSize(aggregation.aggregateExpressions().length);
 
@@ -157,12 +163,15 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       }
     }
 
-    aggregateEvaluator = AggregateEvaluator.create(expressions);
-
-    if (!metricsModeSupportsAggregatePushDown(aggregateEvaluator.aggregates())) {
+    if (!metricsModeSupportsAggregatePushDown(expressions)) {
       return false;
     }
 
+    if (aggregation.groupByExpressions().length > 0) {
+      return pushGroupedAggregation(aggregation, expressions);
+    }
+
+    AggregateEvaluator aggregateEvaluator = AggregateEvaluator.create(expressions);
     try (CloseableIterable<FileScanTask> fileScanTasks = planFilesWithStats()) {
       for (FileScanTask task : fileScanTasks) {
         if (!task.deletes().isEmpty()) {
@@ -192,24 +201,66 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     return true;
   }
 
-  private boolean canPushDownAggregation(Aggregation aggregation) {
-    if (!isMainTable()) {
+  private boolean pushGroupedAggregation(
+      Aggregation aggregation, List<BoundAggregate<?, ?>> aggregates) {
+    List<Integer> groupByFieldIds = Lists.newArrayList();
+    for (int pos = 0; pos < aggregation.groupByExpressions().length; pos += 1) {
+      if (!(aggregation.groupByExpressions()[pos] instanceof NamedReference)) {
+        LOG.info("Skipping grouped aggregate pushdown: unsupported group by expression");
+        return false;
+      }
+
+      NamedReference ref = (NamedReference) aggregation.groupByExpressions()[pos];
+      try {
+        BoundReference<?> bound =
+            Expressions.ref(SparkUtil.toColumnName(ref)).bind(schema().asStruct(), caseSensitive());
+        if (!Transforms.identity().canTransform(bound.type())) {
+          LOG.info(
+              "Skipping grouped aggregate pushdown: unsupported group by type {}", bound.type());
+          return false;
+        }
+
+        groupByFieldIds.add(bound.fieldId());
+      } catch (IllegalArgumentException | ValidationException e) {
+        LOG.info("Skipping grouped aggregate pushdown: cannot bind group by field {}", ref, e);
+        return false;
+      }
+    }
+
+    GroupedAggregateEvaluator evaluator =
+        GroupedAggregateEvaluator.create(schema(), table().specs(), groupByFieldIds, aggregates);
+    try (CloseableIterable<FileScanTask> tasks = planFilesWithStats()) {
+      for (FileScanTask task : tasks) {
+        if (!task.deletes().isEmpty()) {
+          LOG.info("Skipping grouped aggregate pushdown: detected row level deletes");
+          return false;
+        }
+
+        evaluator.update(task.file());
+      }
+    } catch (IOException e) {
+      LOG.info("Skipping grouped aggregate pushdown: ", e);
       return false;
     }
 
-    if (!readConf().aggregatePushDownEnabled()) {
+    if (!evaluator.allAggregatorsValid()) {
       return false;
     }
 
-    // If group by expression is the same as the partition, the statistics information can still
-    // be used to calculate min/max/count, will enable aggregate push down in next phase.
-    // TODO: enable aggregate push down for partition col group by expression
-    if (aggregation.groupByExpressions().length > 0) {
-      LOG.info("Skipping aggregate pushdown: group by aggregation push down is not supported");
-      return false;
+    Types.StructType resultType = evaluator.resultType();
+    List<StructLike> results = evaluator.results();
+    InternalRow[] rows = new InternalRow[results.size()];
+    for (int pos = 0; pos < results.size(); pos += 1) {
+      rows[pos] = new StructInternalRow(resultType).setStruct(results.get(pos));
     }
 
+    StructType pushedSchema = SparkSchemaUtil.convert(new Schema(resultType.fields()));
+    localScan = new SparkLocalScan(table(), pushedSchema, rows, filters());
     return true;
+  }
+
+  private boolean canPushDownAggregation() {
+    return isMainTable() && readConf().aggregatePushDownEnabled();
   }
 
   private boolean metricsModeSupportsAggregatePushDown(List<BoundAggregate<?, ?>> aggregates) {
