@@ -74,6 +74,9 @@ class TestMapBackedContentStats {
    * Stats on fields 1-4; field 5 is absent. Field 3 has no value-count entry, so valueCount()
    * throws on unboxing.
    */
+  private static final Map<Integer, PartitionSpec> UNPARTITIONED_SPECS =
+      specsById(PartitionSpec.unpartitioned());
+
   private static final DataFile FILE_WITH_STATS =
       dataFile(
           100L,
@@ -93,11 +96,11 @@ class TestMapBackedContentStats {
 
   @Test
   void typeMatchesIdsPresentInMaps() {
-    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA);
+    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS);
 
     assertThat(stats.type().fields()).isEmpty();
 
-    stats.wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+    stats.wrap(FILE_WITH_STATS);
 
     assertThat(stats.type().fields())
         .containsExactlyInAnyOrderElementsOf(
@@ -118,9 +121,7 @@ class TestMapBackedContentStats {
             bound(fieldId, Conversions.toByteBuffer(type, lower)),
             bound(fieldId, Conversions.toByteBuffer(type, upper)));
     FieldStats<?> stats =
-        new MapBackedContentStats(schema)
-            .wrap(file, PartitionSpec.unpartitioned())
-            .statsFor(fieldId);
+        new MapBackedContentStats(schema, UNPARTITIONED_SPECS).wrap(file).statsFor(fieldId);
 
     Comparator<Object> comparator = Comparators.forType(type.asPrimitiveType());
     assertThat(stats.lowerBound()).usingComparator(comparator).isEqualTo(lower);
@@ -168,8 +169,7 @@ class TestMapBackedContentStats {
             ImmutableMap.of(),
             ImmutableMap.of(10, lower.toByteBuffer()),
             ImmutableMap.of(10, upper.toByteBuffer()));
-    MapBackedContentStats stats =
-        new MapBackedContentStats(schema).wrap(file, PartitionSpec.unpartitioned());
+    MapBackedContentStats stats = new MapBackedContentStats(schema, UNPARTITIONED_SPECS).wrap(file);
 
     FieldStats<?> geom = stats.statsFor(10);
     assertThat(geom.lowerBound()).isInstanceOf(GeospatialBound.class).isEqualTo(lower);
@@ -186,8 +186,7 @@ class TestMapBackedContentStats {
             ImmutableMap.of(),
             ImmutableMap.of(),
             ImmutableMap.of());
-    MapBackedContentStats stats =
-        new MapBackedContentStats(SCHEMA).wrap(file, PartitionSpec.unpartitioned());
+    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS).wrap(file);
 
     FieldStats<?> id = stats.statsFor(1);
     assertThat(id.lowerBound()).isNull();
@@ -198,7 +197,7 @@ class TestMapBackedContentStats {
   @Test
   void counts() {
     MapBackedContentStats stats =
-        new MapBackedContentStats(SCHEMA).wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+        new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS).wrap(FILE_WITH_STATS);
 
     FieldStats<?> id = stats.statsFor(1);
     assertThat(id.hasValueCount()).isTrue();
@@ -240,7 +239,7 @@ class TestMapBackedContentStats {
   @Test
   void fieldWithoutStatsIsExcluded() {
     MapBackedContentStats stats =
-        new MapBackedContentStats(SCHEMA).wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+        new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS).wrap(FILE_WITH_STATS);
     assertThat(stats.type().field(StatsUtil.toBaseId(5))).isNull();
     assertThat(stats.statsFor(5)).isNull();
   }
@@ -255,8 +254,7 @@ class TestMapBackedContentStats {
             ImmutableMap.of(),
             ImmutableMap.of(),
             ImmutableMap.of());
-    MapBackedContentStats stats =
-        new MapBackedContentStats(SCHEMA).wrap(file, PartitionSpec.unpartitioned());
+    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS).wrap(file);
 
     assertThat(stats.statsFor(99)).isNull();
     assertThat(stats.type().fields()).isEmpty();
@@ -266,7 +264,7 @@ class TestMapBackedContentStats {
   @Test
   void wrapInvalidatesType() {
     MapBackedContentStats stats =
-        new MapBackedContentStats(SCHEMA).wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+        new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS).wrap(FILE_WITH_STATS);
     Types.StructType firstType = stats.type();
     assertThat(firstType.fields())
         .containsExactlyInAnyOrderElementsOf(
@@ -280,7 +278,7 @@ class TestMapBackedContentStats {
             ImmutableMap.of(),
             ImmutableMap.of(1, buf(Types.IntegerType.get(), 500)),
             ImmutableMap.of(1, buf(Types.IntegerType.get(), 5000)));
-    stats.wrap(file2, PartitionSpec.unpartitioned());
+    stats.wrap(file2);
 
     assertThat(stats.type().fields())
         .containsExactlyInAnyOrderElementsOf(
@@ -290,9 +288,9 @@ class TestMapBackedContentStats {
 
   @Test
   void reuseRebindsFields() {
-    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA);
+    MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, UNPARTITIONED_SPECS);
 
-    stats.wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+    stats.wrap(FILE_WITH_STATS);
     assertThat(stats.statsFor(1).lowerBound()).isEqualTo(1);
     assertThat(stats.statsFor(1).upperBound()).isEqualTo(1000);
     assertThat(stats.statsFor(1).valueCount()).isEqualTo(100L);
@@ -309,7 +307,7 @@ class TestMapBackedContentStats {
                 1, buf(Types.IntegerType.get(), 500), 5, buf(Types.BooleanType.get(), false)),
             ImmutableMap.of(
                 1, buf(Types.IntegerType.get(), 5000), 5, buf(Types.BooleanType.get(), true)));
-    stats.wrap(file2, PartitionSpec.unpartitioned());
+    stats.wrap(file2);
 
     assertThat(stats.statsFor(1).lowerBound()).isEqualTo(500);
     assertThat(stats.statsFor(1).upperBound()).isEqualTo(5000);
@@ -336,8 +334,7 @@ class TestMapBackedContentStats {
             ImmutableMap.of(),
             ImmutableMap.of(2, buf(Types.IntegerType.get(), 1)),
             ImmutableMap.of(2, buf(Types.IntegerType.get(), 9)));
-    MapBackedContentStats stats =
-        new MapBackedContentStats(schema).wrap(file, PartitionSpec.unpartitioned());
+    MapBackedContentStats stats = new MapBackedContentStats(schema, UNPARTITIONED_SPECS).wrap(file);
 
     FieldStats<?> element = stats.statsFor(2);
     assertThat(element.lowerBound()).isEqualTo(1);
@@ -629,7 +626,8 @@ class TestMapBackedContentStats {
                 SCORE_FIELD_ID, Conversions.toByteBuffer(Types.FloatType.get(), 100.0f)));
     DataFile file = dataFile(spec, Row.of(17), scoreStats);
 
-    MapBackedContentStats stats = new MapBackedContentStats(PARTITIONED_SCHEMA).wrap(file, spec);
+    MapBackedContentStats stats =
+        new MapBackedContentStats(PARTITIONED_SCHEMA, specsById(spec)).wrap(file);
 
     assertThat(stats.type())
         .isEqualTo(
@@ -644,16 +642,19 @@ class TestMapBackedContentStats {
 
   @Test
   void reuseRebindsPartitionSourceStats() {
-    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("id").build();
-    MapBackedContentStats stats = new MapBackedContentStats(PARTITIONED_SCHEMA);
+    PartitionSpec spec =
+        PartitionSpec.builderFor(PARTITIONED_SCHEMA).withSpecId(1).identity("id").build();
+    MapBackedContentStats stats =
+        new MapBackedContentStats(
+            PARTITIONED_SCHEMA, specsById(PartitionSpec.unpartitioned(), spec));
 
-    stats.wrap(dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT)), spec);
+    stats.wrap(dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT)));
     assertBounds(stats.statsFor(ID_FIELD_ID), 17, 17);
 
-    stats.wrap(dataFile(spec, Row.of(18), new Metrics(RECORD_COUNT)), spec);
+    stats.wrap(dataFile(spec, Row.of(18), new Metrics(RECORD_COUNT)));
     assertBounds(stats.statsFor(ID_FIELD_ID), 18, 18);
 
-    stats.wrap(FILE_WITH_STATS, PartitionSpec.unpartitioned());
+    stats.wrap(FILE_WITH_STATS);
     assertThat(stats.statsFor(ID_FIELD_ID).valueCount()).isEqualTo(100L);
     assertBounds(stats.statsFor(ID_FIELD_ID), 1, 1000);
   }
@@ -663,15 +664,25 @@ class TestMapBackedContentStats {
     PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).alwaysNull("id").build();
     DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(RECORD_COUNT));
 
-    MapBackedContentStats stats = new MapBackedContentStats(PARTITIONED_SCHEMA).wrap(file, spec);
+    MapBackedContentStats stats =
+        new MapBackedContentStats(PARTITIONED_SCHEMA, specsById(spec)).wrap(file);
 
     assertThat(stats.isEmpty()).isTrue();
     assertThat(stats.statsFor(ID_FIELD_ID)).isNull();
   }
 
+  private static Map<Integer, PartitionSpec> specsById(PartitionSpec... specs) {
+    ImmutableMap.Builder<Integer, PartitionSpec> builder = ImmutableMap.builder();
+    for (PartitionSpec spec : specs) {
+      builder.put(spec.specId(), spec);
+    }
+
+    return builder.build();
+  }
+
   private static FieldStats<?> partitionSourceStats(
       Schema schema, PartitionSpec spec, DataFile file, int fieldId) {
-    return new MapBackedContentStats(schema).wrap(file, spec).statsFor(fieldId);
+    return new MapBackedContentStats(schema, specsById(spec)).wrap(file).statsFor(fieldId);
   }
 
   private static void assertBounds(FieldStats<?> stats, Object lowerBound, Object upperBound) {

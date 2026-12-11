@@ -115,11 +115,11 @@ class RootManifestProducer implements ProducerActions {
     RootMetadata root = RootMetadata.fromSnapshot(base, parent, io);
 
     manifestLocations.clear();
+    TableMetadata current = ops.current();
+    TrackedFileAdapters.DataTrackedFile wrapper =
+        TrackedFileAdapters.forDataFile(current.schema(), current.specsById());
     V4ManifestWriter rootWriter = newRootWriter(base, attemptSequenceNumber, base.nextRowId());
     try (rootWriter) {
-      TableMetadata current = ops.current();
-      TrackedFileAdapters.DataTrackedFile wrapper =
-          TrackedFileAdapters.forDataFile(current.schema(), current.specsById());
       for (DataFile added : appendedDataFiles) {
         rootWriter.append(wrapper.wrap(added));
       }
