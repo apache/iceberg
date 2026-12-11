@@ -18,17 +18,39 @@
  */
 package org.apache.iceberg.spark.source;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import org.apache.iceberg.HasTableOperations;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
+import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
+import org.apache.spark.sql.connector.read.Scan;
+import org.apache.spark.sql.connector.read.SupportsReportStatistics;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class TestSparkChangelog extends TestBaseWithCatalog {
+
+  @BeforeEach
+  void createTable() {
+    sql(
+        "CREATE TABLE %s (id bigint) USING iceberg TBLPROPERTIES ('format-version'='2')",
+        tableName);
+  }
 
   @AfterEach
   void removeTable() {
@@ -36,22 +58,113 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   }
 
   @Test
-  void rejectsNativeChangelogScan() {
-    sql(
-        "CREATE TABLE %s (id bigint, data string) USING iceberg "
-            + "TBLPROPERTIES ('format-version'='2', 'write.update.mode'='copy-on-write')",
-        tableName);
-    Table table = validationCatalog.loadTable(tableIdent);
-    SparkChangelog changelog =
-        new SparkChangelog(
-            table,
-            new ChangelogContext(
-                new ChangelogRange.UnboundedRange(),
-                ChangelogContext.DeduplicationMode.NONE,
-                false));
+  void plansEmptyScan() {
+    Scan scan =
+        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
+    assertThat(((SupportsReportStatistics) scan).estimateStatistics().numRows()).hasValue(0L);
+  }
 
-    assertThatThrownBy(() -> changelog.newScanBuilder(CaseInsensitiveStringMap.empty()))
+  @Test
+  void exposesNativeScanSchema() {
+    Scan scan =
+        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
+    assertThat(scan.readSchema().fieldNames())
+        .containsExactly(
+            "id",
+            "_row_id",
+            "_last_updated_sequence_number",
+            "_change_type",
+            "_commit_version",
+            "_commit_timestamp");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "true, true, true, 3",
+    "true, true, false, 1",
+    "true, false, true, 2",
+    "true, false, false, 0",
+    "false, true, true, 3",
+    "false, true, false, 1",
+    "false, false, true, 2",
+    "false, false, false, 0"
+  })
+  void plansCommitRange(
+      boolean byVersion, boolean startInclusive, boolean endInclusive, long expectedRows) {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot start = table.currentSnapshot();
+    waitUntilAfter(start.timestampMillis());
+    sql("INSERT INTO %s VALUES (2), (3)", tableName);
+    table.refresh();
+    Snapshot end = table.currentSnapshot();
+    ChangelogRange range =
+        byVersion
+            ? new ChangelogRange.VersionRange(
+                Long.toString(start.sequenceNumber()),
+                Optional.of(Long.toString(end.sequenceNumber())),
+                startInclusive,
+                endInclusive)
+            : new ChangelogRange.TimestampRange(
+                TimeUnit.MILLISECONDS.toMicros(start.timestampMillis()),
+                Optional.of(TimeUnit.MILLISECONDS.toMicros(end.timestampMillis())),
+                startInclusive,
+                endInclusive);
+
+    Scan scan = buildScan(table, range);
+    assertThat(((SupportsReportStatistics) scan).estimateStatistics().numRows())
+        .hasValue(expectedRows);
+  }
+
+  @Test
+  void skipsCommitsWithTimestampsOutsideTheRange() {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot first = table.currentSnapshot();
+    sql("INSERT INTO %s VALUES (2)", tableName);
+    table.refresh();
+    Snapshot second = table.currentSnapshot();
+    sql("INSERT INTO %s VALUES (3)", tableName);
+    table.refresh();
+
+    Table skewed =
+        mock(
+            Table.class,
+            withSettings()
+                .extraInterfaces(HasTableOperations.class)
+                .defaultAnswer(delegatesTo(table)));
+    Snapshot skewedSnapshot = mock(Snapshot.class, delegatesTo(second));
+    when(skewedSnapshot.timestampMillis()).thenReturn(first.timestampMillis() - 1);
+    when(skewed.snapshot(second.snapshotId())).thenReturn(skewedSnapshot);
+
+    ChangelogRange range =
+        new ChangelogRange.TimestampRange(
+            TimeUnit.MILLISECONDS.toMicros(first.timestampMillis()), Optional.empty(), true, true);
+    Scan scan = buildScan(skewed, range);
+    assertThat(((SupportsReportStatistics) scan).estimateStatistics().numRows()).hasValue(2L);
+  }
+
+  @Test
+  void rejectsUnknownVersion() {
+    ChangelogRange range = new ChangelogRange.VersionRange("1", Optional.empty(), true, true);
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThatThrownBy(() -> buildScan(table, range))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot find Iceberg snapshot with sequence number: 1");
+  }
+
+  @Test
+  void rejectsNativeBatchReading() {
+    Scan scan =
+        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
+    assertThatThrownBy(scan::toBatch)
         .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("Spark CDC scan is not implemented");
+        .hasMessage("Spark CDC batch reading is not implemented");
+  }
+
+  private static Scan buildScan(Table table, ChangelogRange range) {
+    SparkChangelog changelog =
+        new SparkChangelog(table, new ChangelogContext(range, DeduplicationMode.NONE, false));
+    return changelog.newScanBuilder(CaseInsensitiveStringMap.empty()).build();
   }
 }

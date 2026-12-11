@@ -21,6 +21,7 @@ package org.apache.iceberg.spark.source;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
@@ -29,9 +30,13 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.catalog.ChangelogContext;
+import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
+import org.apache.spark.sql.connector.catalog.ChangelogRange;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
@@ -130,15 +135,148 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
   }
 
+  Scan build(ChangelogContext context, Schema outputSchema) {
+    SparkChangelogScan.NativeRange range =
+        resolveRange(CommitRange.from(context.range()), requiresPostProcessing(context));
+    IncrementalChangelogScan scan =
+        range.startSnapshotId() == null
+            ? null
+            : configureSplitPlanning(
+                newIcebergScan(schema())
+                    .fromSnapshotInclusive(range.startSnapshotId())
+                    .toSnapshot(range.endSnapshotId()));
+
+    return new SparkChangelogScan(
+        spark(), table(), scan, readConf(), outputSchema, filters(), range);
+  }
+
+  private SparkChangelogScan.NativeRange resolveRange(
+      CommitRange range, boolean requiresRowLineage) {
+    Snapshot oldest = null;
+    Snapshot latest = null;
+    Set<Long> excludedSnapshotIds = Sets.newHashSet();
+    List<Long> skippedSnapshotIds = Lists.newArrayList();
+    Set<Long> missingVersions = range.requiredVersions();
+
+    Snapshot current = table().currentSnapshot();
+    if (current != null) {
+      for (Snapshot snapshot : SnapshotUtil.ancestorsBetween(table(), current.snapshotId(), null)) {
+        missingVersions.remove(snapshot.sequenceNumber());
+        if (range.includes(snapshot)) {
+          validateSnapshot(snapshot, requiresRowLineage);
+          if (latest == null) {
+            latest = snapshot;
+          }
+
+          oldest = snapshot;
+          excludedSnapshotIds.addAll(skippedSnapshotIds);
+          skippedSnapshotIds.clear();
+        } else if (latest != null) {
+          skippedSnapshotIds.add(snapshot.snapshotId());
+        }
+      }
+    }
+
+    Preconditions.checkArgument(
+        !missingVersions.contains(range.start()),
+        "Cannot find Iceberg snapshot with sequence number: %s",
+        range.start());
+    Preconditions.checkArgument(
+        !missingVersions.contains(range.end()),
+        "Cannot find Iceberg snapshot with sequence number: %s",
+        range.end());
+
+    return new SparkChangelogScan.NativeRange(
+        oldest != null ? oldest.snapshotId() : null,
+        latest != null ? latest.snapshotId() : null,
+        excludedSnapshotIds,
+        requiresRowLineage);
+  }
+
+  private static void validateSnapshot(Snapshot snapshot, boolean requiresRowLineage) {
+    Preconditions.checkArgument(
+        snapshot.sequenceNumber() > 0,
+        "Cannot read Spark CDC from snapshot %s without a commit sequence number",
+        snapshot.snapshotId());
+    Preconditions.checkArgument(
+        !requiresRowLineage || snapshot.firstRowId() != null,
+        "Cannot read Spark CDC from snapshot %s without row lineage",
+        snapshot.snapshotId());
+  }
+
+  static boolean requiresPostProcessing(ChangelogContext context) {
+    return context.deduplicationMode() != DeduplicationMode.NONE || context.computeUpdates();
+  }
+
+  private static long parseVersion(String version) {
+    try {
+      return Long.parseLong(version);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Invalid Iceberg snapshot sequence number: " + version, e);
+    }
+  }
+
+  private record CommitRange(
+      boolean byVersion, Long start, Long end, boolean startInclusive, boolean endInclusive) {
+    CommitRange {
+      Preconditions.checkArgument(
+          end == null || start <= end, "Changelog start %s must not exceed end %s", start, end);
+    }
+
+    static CommitRange from(ChangelogRange range) {
+      if (range instanceof ChangelogRange.VersionRange versions) {
+        return new CommitRange(
+            true,
+            parseVersion(versions.startingVersion()),
+            versions.endingVersion().map(SparkChangelogScanBuilder::parseVersion).orElse(null),
+            versions.startingBoundInclusive(),
+            versions.endingBoundInclusive());
+      } else if (range instanceof ChangelogRange.TimestampRange timestamps) {
+        return new CommitRange(
+            false,
+            timestamps.startingTimestamp(),
+            timestamps.endingTimestamp().orElse(null),
+            timestamps.startingBoundInclusive(),
+            timestamps.endingBoundInclusive());
+      }
+
+      return new CommitRange(false, null, null, true, true);
+    }
+
+    Set<Long> requiredVersions() {
+      Set<Long> versions = Sets.newHashSet();
+      if (byVersion) {
+        versions.add(start);
+        if (end != null) {
+          versions.add(end);
+        }
+      }
+
+      return versions;
+    }
+
+    boolean includes(Snapshot snapshot) {
+      long commit =
+          byVersion
+              ? snapshot.sequenceNumber()
+              : TimeUnit.MILLISECONDS.toMicros(snapshot.timestampMillis());
+      return (start == null || commit > start || (commit == start && startInclusive))
+          && (end == null || commit < end || (commit == end && endInclusive));
+    }
+  }
+
+  private IncrementalChangelogScan newIcebergScan(Schema projection) {
+    return table()
+        .newIncrementalChangelogScan()
+        .caseSensitive(caseSensitive())
+        .filter(filter())
+        .project(projection)
+        .metricsReporter(metricsReporter());
+  }
+
   private IncrementalChangelogScan buildIcebergScan(
       Schema projection, Long startSnapshotId, Long endSnapshotId) {
-    IncrementalChangelogScan scan =
-        table()
-            .newIncrementalChangelogScan()
-            .caseSensitive(caseSensitive())
-            .filter(filter())
-            .project(projection)
-            .metricsReporter(metricsReporter());
+    IncrementalChangelogScan scan = newIcebergScan(projection);
 
     if (startSnapshotId != null) {
       scan = scan.fromSnapshotExclusive(startSnapshotId);
