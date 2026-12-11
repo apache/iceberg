@@ -147,12 +147,21 @@ class CommitValidator {
     Preconditions.checkState(base != null, "setParent must be invoked before running validations");
   }
 
+  private void requireNoV4ConcurrentCommit() {
+    Long parentId = parent != null ? parent.snapshotId() : null;
+    Preconditions.checkArgument(
+        base.formatVersion() < 4 || Objects.equals(parentId, startingSnapshotId),
+        "Cannot validate concurrent commit (%s) in v4 table",
+        parentId);
+  }
+
   /**
    * Validates that no data files matching the conflict detection scope have been added to the table
    * since the starting snapshot.
    */
   void assertNoAddedDataFiles() {
     requireParentSet();
+    requireNoV4ConcurrentCommit();
     try (CloseableIterable<ManifestEntry<DataFile>> conflictEntries = addedDataFiles()) {
       CloseableIterator<ManifestEntry<DataFile>> conflicts = conflictEntries.iterator();
       if (conflicts.hasNext()) {
@@ -217,6 +226,7 @@ class CommitValidator {
    */
   void assertNoNewDeletesFor(Iterable<DataFile> dataFiles) {
     requireParentSet();
+    requireNoV4ConcurrentCommit();
     assertNoNewDeletesFor(dataFiles, false);
   }
 
@@ -228,6 +238,7 @@ class CommitValidator {
    */
   void assertNoNewPositionDeletesFor(Iterable<DataFile> dataFiles) {
     requireParentSet();
+    requireNoV4ConcurrentCommit();
     assertNoNewDeletesFor(dataFiles, true);
   }
 
@@ -266,6 +277,7 @@ class CommitValidator {
    */
   void assertNoNewRowDeletes() {
     requireParentSet();
+    requireNoV4ConcurrentCommit();
     Set<String> locations =
         referencedDeleteFileLocations(
             addedDeleteFilesIndexedPerSnapshot(conflictDetectionPartitions));
@@ -340,6 +352,7 @@ class CommitValidator {
    */
   void assertNoDeletedDataFiles() {
     requireParentSet();
+    requireNoV4ConcurrentCommit();
     try (CloseableIterable<ManifestEntry<DataFile>> conflictEntries = deletedDataFiles()) {
       CloseableIterator<ManifestEntry<DataFile>> conflicts = conflictEntries.iterator();
       if (conflicts.hasNext()) {
@@ -411,6 +424,8 @@ class CommitValidator {
       return;
     }
 
+    requireNoV4ConcurrentCommit();
+
     Set<String> matchingOperations =
         skipDeletes
             ? VALIDATE_DATA_FILES_EXIST_SKIP_DELETE_OPERATIONS
@@ -454,12 +469,14 @@ class CommitValidator {
    *
    * @param referencedDataFiles data files referenced by this operation's deletion vectors
    */
-  void assertNoNewPositionDeletesFor(Set<String> referencedDataFiles) {
+  void assertNoNewDVsFor(Set<String> referencedDataFiles) {
     requireParentSet();
     // skip if there is no current table state or this operation doesn't add new DVs
     if (parent == null || referencedDataFiles.isEmpty()) {
       return;
     }
+
+    requireNoV4ConcurrentCommit();
 
     List<ManifestFile> addedDeleteManifests = Lists.newArrayList();
     Set<Long> newSnapshotIds =
@@ -535,11 +552,6 @@ class CommitValidator {
   }
 
   private Set<Long> validationHistory(Set<String> matchingOperations, Consumer<Snapshot> consumer) {
-    Preconditions.checkArgument(
-        base.formatVersion() < 4 || Objects.equals(parent.snapshotId(), startingSnapshotId),
-        "Cannot validate concurrent commit (%s) in v4 table",
-        parent.snapshotId());
-
     Set<Long> newSnapshots = Sets.newHashSet();
 
     Snapshot lastSnapshot = null;

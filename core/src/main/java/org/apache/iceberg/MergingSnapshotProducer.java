@@ -464,7 +464,7 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .scanWith(workerPool())
         .conflictDetectionFilter(conflictDetectionFilter)
         .setParent(base, parent)
-        .assertNoNewPositionDeletesFor(referencedDataFiles);
+        .assertNoNewDVsFor(referencedDataFiles);
   }
 
   @Override
