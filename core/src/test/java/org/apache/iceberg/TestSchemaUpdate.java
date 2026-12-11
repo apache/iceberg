@@ -1101,6 +1101,127 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  public void addToDeletedStruct() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("preferences")
+                    .addColumn("preferences", "feature3", Types.IntegerType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: preferences");
+  }
+
+  @Test
+  public void addToDeletedListOfStructs() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("points")
+                    .addColumn("points", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: points");
+  }
+
+  @Test
+  public void addToDeletedMapWithStructValues() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("locations")
+                    .addColumn("locations", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: locations");
+  }
+
+  @Test
+  public void deleteListOfStructsWithAddition() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("points", "z", Types.LongType.get())
+                    .deleteColumn("points"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: points");
+  }
+
+  @Test
+  public void deleteMapWithStructValuesWithAddition() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("locations", "z", Types.LongType.get())
+                    .deleteColumn("locations"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: locations");
+  }
+
+  @Test
+  public void addToExplicitElementOrValueOfDeletedColumn() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("points")
+                    .addColumn("points.element", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: points.element");
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .deleteColumn("locations")
+                    .addColumn("locations.value", "z", Types.LongType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: locations.value");
+  }
+
+  @Test
+  public void deleteColumnWithAdditionToExplicitElementOrValue() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("points.element", "z", Types.LongType.get())
+                    .deleteColumn("points"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: points");
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("locations.value", "z", Types.LongType.get())
+                    .deleteColumn("locations"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: locations");
+  }
+
+  @Test
+  public void addAndDeleteWithNestedStructAncestor() {
+    Schema schema =
+        new Schema(
+            required(
+                1,
+                "a",
+                Types.StructType.of(
+                    required(
+                        2, "b", Types.StructType.of(required(3, "x", Types.IntegerType.get()))))));
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(schema, 3)
+                    .deleteColumn("a")
+                    .addColumn("a.b", "c", Types.IntegerType.get()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add to a column that will be deleted: a.b");
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(schema, 3)
+                    .addColumn("a.b", "c", Types.IntegerType.get())
+                    .deleteColumn("a"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: a");
+  }
+
+  @Test
   public void testRenameMissingColumn() {
     assertThatThrownBy(
             () -> {
