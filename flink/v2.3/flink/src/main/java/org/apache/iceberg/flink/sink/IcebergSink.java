@@ -910,7 +910,7 @@ public class IcebergSink
       IcebergSink sink = build();
       String suffix = defaultSuffix(sink.uidSuffix, table.name());
       DataStream<RowData> rowDataInput = inputCreator.apply(suffix);
-      SinkUtil.checkCheckpointing(rowDataInput.getExecutionEnvironment().getCheckpointConfig());
+      SinkUtil.validateCheckpointing(rowDataInput.getExecutionEnvironment().getCheckpointConfig());
       // Please note that V2 sink framework will apply the uid here to the framework created
       // operators like writer,
       // committer. E.g. "Sink writer: <uidSuffix>

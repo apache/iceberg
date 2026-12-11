@@ -61,7 +61,7 @@ public class SinkUtil {
   private static final Logger LOG = LoggerFactory.getLogger(SinkUtil.class);
 
   /** Rejects unsupported checkpointing settings when checkpointing is enabled. */
-  public static void checkCheckpointing(CheckpointConfig checkpointConfig) {
+  public static void validateCheckpointing(CheckpointConfig checkpointConfig) {
     if (checkpointConfig.isCheckpointingEnabled()
         && checkpointConfig.isUnalignedCheckpointsEnabled()) {
       throw new UnsupportedOperationException(

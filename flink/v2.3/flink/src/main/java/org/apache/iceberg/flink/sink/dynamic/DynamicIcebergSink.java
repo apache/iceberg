@@ -514,7 +514,7 @@ public class DynamicIcebergSink
      * @return {@link DataStreamSink} for sink.
      */
     public DataStreamSink<DynamicRecordInternal> append() {
-      SinkUtil.checkCheckpointing(input.getExecutionEnvironment().getCheckpointConfig());
+      SinkUtil.validateCheckpointing(input.getExecutionEnvironment().getCheckpointConfig());
       uidPrefix = Optional.ofNullable(uidPrefix).orElse("");
 
       FlinkDynamicSinkConf flinkDynamicSinkConf =
