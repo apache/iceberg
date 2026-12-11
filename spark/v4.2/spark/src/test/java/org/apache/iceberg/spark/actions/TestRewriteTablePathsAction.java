@@ -1503,15 +1503,19 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   public void testRewritePathWithoutSnapshot() throws Exception {
+    String stagingPath = toAbsolute(staging.resolve("staged,files"));
+    String targetPath = toAbsolute(targetTableDir.resolve("west,east"));
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(table)
-            .rewriteLocationPrefix(tableLocation, newTableLocation())
+            .rewriteLocationPrefix(tableLocation, targetPath)
+            .stagingLocation(stagingPath)
             .endVersion("v1.metadata.json")
             .execute();
 
-    // the only rebuilt file is v1.metadata.json since it contains no snapshot
-    assertThat(result).hasVersionFiles(1).hasNoOtherFiles();
+    String metadataFile = "/metadata/v1.metadata.json";
+    assertThat(readPathPairList(result.fileListLocation()))
+        .containsExactly(new Tuple2<>(stagingPath + metadataFile, targetPath + metadataFile));
   }
 
   @Test

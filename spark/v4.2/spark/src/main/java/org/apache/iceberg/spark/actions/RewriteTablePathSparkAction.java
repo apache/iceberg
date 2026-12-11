@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.stream.Collectors;
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
@@ -381,7 +382,9 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         new BufferedWriter(
             new OutputStreamWriter(outputFile.createOrOverwrite(), StandardCharsets.UTF_8))) {
       for (Pair<String, String> pair : rows) {
-        writer.write(String.join(",", pair.first(), pair.second()));
+        writer.write(StringEscapeUtils.escapeCsv(pair.first()));
+        writer.write(',');
+        writer.write(StringEscapeUtils.escapeCsv(pair.second()));
         writer.newLine();
       }
     } catch (IOException e) {
