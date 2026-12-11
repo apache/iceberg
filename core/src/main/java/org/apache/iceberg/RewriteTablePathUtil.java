@@ -700,7 +700,9 @@ public class RewriteTablePathUtil {
 
     switch (entry.status()) {
       case ADDED:
-        writer.add(file);
+        // keep the data sequence number of the entry: a rewrite commits its files with the
+        // sequence number at which it started, not with the sequence number of its manifest
+        writer.add(file, entry.dataSequenceNumber());
         break;
       case EXISTING:
         writer.existing(
