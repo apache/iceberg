@@ -115,7 +115,7 @@ public class TestAppend extends AdaptiveMetadataTestBase {
     assertThat(base.currentSnapshot()).as("Should not have a current snapshot").isNull();
     assertThat(base.lastSequenceNumber()).as("Last sequence number should be 0").isEqualTo(0);
 
-    defaultTable.updateSpec().addField("id").commit();
+    defaultTable.updateSpec().addField("data").commit();
     PartitionSpec newSpec = defaultTable.spec();
 
     assertThat(defaultTable.specs()).as("Table should have 2 specs").hasSize(2);
@@ -123,7 +123,7 @@ public class TestAppend extends AdaptiveMetadataTestBase {
     DataFile fileNewSpec =
         DataFiles.builder(newSpec)
             .withPath("memory:/warehouse/table/data/data_bucket=0/id=0/data-b.parquet")
-            .withPartition(TestHelpers.Row.of(0, 0))
+            .withPartition(TestHelpers.Row.of(0, "a"))
             .withFileSizeInBytes(10)
             .withRecordCount(1)
             .build();

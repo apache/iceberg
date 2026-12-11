@@ -45,6 +45,11 @@ public class TypeUtil {
 
   private TypeUtil() {}
 
+  /** Returns whether a type is a floating point type. */
+  public static boolean isFloatingPoint(Type type) {
+    return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
+  }
+
   /**
    * Project extracts particular fields from a schema by ID.
    *

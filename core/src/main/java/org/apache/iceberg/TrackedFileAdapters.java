@@ -52,14 +52,6 @@ class TrackedFileAdapters {
     return ((TrackedDataFile) file).file();
   }
 
-  static TrackedFile asTrackedFile(DataFile file, Schema tableSchema) {
-    if (file instanceof TrackedDataFile wrapped) {
-      return wrapped.file();
-    }
-
-    return forDataFile(tableSchema).wrap(file);
-  }
-
   static DeleteFile asDVDeleteFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
     Preconditions.checkArgument(
         file.contentType() == FileContent.DATA,
@@ -86,8 +78,8 @@ class TrackedFileAdapters {
   }
 
   /** Returns a reusable adapter from {@link DataFile} to {@link TrackedFile}. */
-  static DataTrackedFile forDataFile(Schema tableSchema) {
-    return new DataTrackedFile(tableSchema);
+  static DataTrackedFile forDataFile(Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
+    return new DataTrackedFile(tableSchema, specsById);
   }
 
   /** Returns a reusable adapter from {@link ManifestFile} to {@link TrackedFile}. */
@@ -562,6 +554,8 @@ class TrackedFileAdapters {
 
   /** Adapts a {@link DataFile} to {@link TrackedFile}. */
   static class DataTrackedFile implements TrackedFile {
+    private final Schema tableSchema;
+    private final Map<Integer, PartitionSpec> specsById;
     private final MapBackedContentStats statsWrapper;
     private final WrappedEntryTracking trackingWrapper = new WrappedEntryTracking();
 
@@ -569,8 +563,11 @@ class TrackedFileAdapters {
     private DataFile file;
     private ContentStats stats;
 
-    DataTrackedFile(Schema tableSchema) {
-      this.statsWrapper = new MapBackedContentStats(tableSchema);
+    DataTrackedFile(Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
+      Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
+      this.tableSchema = tableSchema;
+      this.specsById = specsById;
+      this.statsWrapper = new MapBackedContentStats(tableSchema, specsById);
     }
 
     /**
@@ -612,8 +609,33 @@ class TrackedFileAdapters {
           "Invalid content for data file: %s",
           newFile.content());
 
+      PartitionSpec spec = specsById.get(newFile.specId());
+      Preconditions.checkArgument(
+          spec != null, "Cannot find partition spec for spec ID: %s", newFile.specId());
+      validatePartitionSources(newFile, spec);
+
       this.file = newFile;
-      this.stats = hasContentStats(newFile) ? statsWrapper.wrap(newFile) : null;
+      MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile);
+      this.stats = wrappedStats.isEmpty() ? null : wrappedStats;
+    }
+
+    private void validatePartitionSources(DataFile newFile, PartitionSpec spec) {
+      for (PartitionField field : spec.fields()) {
+        if (field.transform().isVoid()) {
+          continue;
+        }
+
+        Preconditions.checkArgument(
+            field.transform().preservesOrder(),
+            "Cannot convert data file %s: partition field does not preserve order: %s",
+            newFile.location(),
+            field);
+        Preconditions.checkArgument(
+            tableSchema.findField(field.sourceId()) != null,
+            "Cannot convert data file %s: partition source column was dropped: %s",
+            newFile.location(),
+            field);
+      }
     }
 
     @Override
@@ -1066,18 +1088,6 @@ class TrackedFileAdapters {
       case ADDED -> EntryStatus.ADDED;
       case DELETED -> EntryStatus.DELETED;
     };
-  }
-
-  private static boolean hasContentStats(ContentFile<?> file) {
-    return isPresent(file.valueCounts())
-        || isPresent(file.nullValueCounts())
-        || isPresent(file.nanValueCounts())
-        || isPresent(file.lowerBounds())
-        || isPresent(file.upperBounds());
-  }
-
-  private static boolean isPresent(Map<?, ?> map) {
-    return map != null && !map.isEmpty();
   }
 
   /**

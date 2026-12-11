@@ -50,8 +50,7 @@ public class AdaptiveMetadataTestBase {
   protected static final int BUCKETS_NUMBER = 16;
 
   // Partition spec used to create tables
-  public static final PartitionSpec SPEC =
-      PartitionSpec.builderFor(SCHEMA).bucket("data", BUCKETS_NUMBER).build();
+  public static final PartitionSpec SPEC = PartitionSpec.builderFor(SCHEMA).identity("id").build();
 
   public static final DataFile FILE_A =
       DataFiles.builder(SPEC)
@@ -176,7 +175,8 @@ public class AdaptiveMetadataTestBase {
       throws IOException {
     Types.StructType contentStatsType =
         StatsUtil.statsWriteSchema(table.schema(), MetricsConfig.forTable(table));
-    TrackedFileAdapters.DataTrackedFile wrapper = TrackedFileAdapters.forDataFile(table.schema());
+    TrackedFileAdapters.DataTrackedFile wrapper =
+        TrackedFileAdapters.forDataFile(table.schema(), table.specs());
 
     V4ManifestWriter writer =
         V4ManifestWriter.createLeaf(
