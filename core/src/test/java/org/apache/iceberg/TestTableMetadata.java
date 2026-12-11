@@ -123,7 +123,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -142,7 +144,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> snapshotLog =
         ImmutableList.<HistoryEntry>builder()
@@ -270,7 +274,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -289,7 +295,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     TableMetadata expected =
         new TableMetadata(
@@ -379,7 +387,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -399,7 +409,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> snapshotLog =
         ImmutableList.<HistoryEntry>builder()
@@ -469,7 +481,9 @@ public class TestTableMetadata {
             null,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     Schema schema = new Schema(6, Types.NestedField.required(10, "x", Types.StringType.get()));
 
@@ -610,7 +624,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -629,7 +645,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> reversedSnapshotLog = Lists.newArrayList();
     long currentTimestamp = System.currentTimeMillis();
@@ -692,7 +710,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     long currentSnapshotId = System.currentTimeMillis();
 
     manifestList =
@@ -711,7 +731,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> reversedSnapshotLog = Lists.newArrayList();
     reversedSnapshotLog.add(
@@ -791,7 +813,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -810,7 +834,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> reversedSnapshotLog = Lists.newArrayList();
     reversedSnapshotLog.add(
@@ -903,7 +929,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     long currentSnapshotId = System.currentTimeMillis();
     manifestList =
@@ -922,7 +950,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     List<HistoryEntry> reversedSnapshotLog = Lists.newArrayList();
     reversedSnapshotLog.add(
@@ -2116,7 +2146,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     TableMetadata withS1 = TableMetadata.buildFrom(base).addSnapshot(s1).build();
 
     // A snapshot with seqNum=1 and non-null parentId is stale (1 is not > lastSequenceNumber=1)
@@ -2133,7 +2165,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(withS1).addSnapshot(staleSnapshot))
         .isInstanceOf(RetryableValidationException.class)
@@ -2163,7 +2197,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             0L,
             5L,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     TableMetadata withS1 = TableMetadata.buildFrom(base).addSnapshot(s1).build();
     // nextRowId is now 5
 
@@ -2181,7 +2217,9 @@ public class TestTableMetadata {
             null,
             0L,
             1L,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(withS1).addSnapshot(staleSnapshot))
         .isInstanceOf(RetryableValidationException.class)
@@ -2207,7 +2245,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     TableMetadata withSnapshot = TableMetadata.buildFrom(base).addSnapshot(snapshot).build();
 
     assertThatThrownBy(
@@ -2239,11 +2279,12 @@ public class TestTableMetadata {
 
     Snapshot parent =
         new BaseSnapshot(
-            1, 1L, null, 1_000L, null, null, null, "file:/s1.avro", null, 0L, 0L, null);
+            1, 1L, null, 1_000L, null, null, null, "file:/s1.avro", null, 0L, 0L, null, null, null);
     TableMetadata withParent = TableMetadata.buildFrom(base).addSnapshot(parent).build();
 
     Snapshot child =
-        new BaseSnapshot(2, 2L, 1L, 1_000L, null, null, null, "file:/s2.avro", null, 0L, 0L, null);
+        new BaseSnapshot(
+            2, 2L, 1L, 1_000L, null, null, null, "file:/s2.avro", null, 0L, 0L, null, null, null);
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(withParent).addSnapshot(child))
         .isInstanceOf(ValidationException.class)
@@ -2279,7 +2320,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             parentFirstRowId,
             parentAddedRows,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     TableMetadata withParent = TableMetadata.buildFrom(base).addSnapshot(parent).build();
 
     long childSequenceNumber = formatVersion == 1 ? 0L : 2L;
@@ -2300,7 +2343,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             childFirstRowId,
             childAddedRows,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     TableMetadata withChild = TableMetadata.buildFrom(withParent).addSnapshot(child).build();
     assertThat(withChild.snapshot(2L).timestampMillis()).isEqualTo(999L);
@@ -2334,7 +2379,9 @@ public class TestTableMetadata {
             null /* rootManifest */,
             firstRowId,
             addedRows,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     TableMetadata updated =
         TableMetadata.buildFrom(base).setBranchSnapshot(snapshot, SnapshotRef.MAIN_BRANCH).build();

@@ -396,7 +396,9 @@ public class TestRewriteTablePathUtil extends TestBase {
             sourceRootManifest,
             null /* firstRowId */,
             null /* addedRows */,
-            null /* keyId */);
+            null /* keyId */,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     TableMetadata withRootManifest =
         TableMetadata.buildFrom(metadata).addSnapshot(snapshot).build();
 

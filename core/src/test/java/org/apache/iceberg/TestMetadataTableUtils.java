@@ -108,7 +108,9 @@ class TestMetadataTableUtils {
             "file:/nonexistent/root-manifest.parquet",
             base.nextRowId(),
             0L,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     ops.commit(
         base,
         TableMetadata.buildFrom(base).setBranchSnapshot(rootManifestSnapshot, branch).build());

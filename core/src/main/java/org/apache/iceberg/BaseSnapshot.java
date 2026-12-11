@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.util.ByteBuffers;
 
 class BaseSnapshot implements Snapshot {
   private final long snapshotId;
@@ -47,6 +49,8 @@ class BaseSnapshot implements Snapshot {
   private final Long firstRowId;
   private final Long addedRows;
   private final String keyId;
+  private final byte[] encryptedKeyMetadata;
+  private final String encryptedById;
 
   // lazily initialized
   private transient volatile List<ManifestFile> allManifests = null;
@@ -69,7 +73,9 @@ class BaseSnapshot implements Snapshot {
       String rootManifest,
       Long firstRowId,
       Long addedRows,
-      String keyId) {
+      String keyId,
+      ByteBuffer encryptedKeyMetadata,
+      String encryptedById) {
     Preconditions.checkArgument(
         manifestList == null || rootManifest == null,
         "Snapshot %s cannot have both a manifest list and a root manifest",
@@ -89,6 +95,14 @@ class BaseSnapshot implements Snapshot {
     Preconditions.checkArgument(
         firstRowId == null || addedRows != null,
         "Invalid added-rows (required when first-row-id is set): null");
+    Preconditions.checkArgument(
+        keyId == null || manifestList != null, "key-id is only allowed for a manifest list");
+    Preconditions.checkArgument(
+        encryptedKeyMetadata == null || rootManifest != null,
+        "encrypted-key-metadata is only allowed for a root manifest");
+    Preconditions.checkArgument(
+        encryptedById == null || encryptedKeyMetadata != null,
+        "encrypted-by-id is only allowed with encrypted-key-metadata");
     this.sequenceNumber = sequenceNumber;
     this.snapshotId = snapshotId;
     this.parentId = parentId;
@@ -102,6 +116,8 @@ class BaseSnapshot implements Snapshot {
     this.firstRowId = firstRowId;
     this.addedRows = firstRowId != null ? addedRows : null;
     this.keyId = keyId;
+    this.encryptedKeyMetadata = ByteBuffers.toByteArray(encryptedKeyMetadata);
+    this.encryptedById = encryptedById;
   }
 
   BaseSnapshot(
@@ -126,6 +142,8 @@ class BaseSnapshot implements Snapshot {
     this.firstRowId = null;
     this.addedRows = null;
     this.keyId = null;
+    this.encryptedKeyMetadata = null;
+    this.encryptedById = null;
   }
 
   @Override
@@ -176,6 +194,16 @@ class BaseSnapshot implements Snapshot {
   @Override
   public String keyId() {
     return keyId;
+  }
+
+  @Override
+  public ByteBuffer encryptedKeyMetadata() {
+    return encryptedKeyMetadata != null ? ByteBuffer.wrap(encryptedKeyMetadata) : null;
+  }
+
+  @Override
+  public String encryptedById() {
+    return encryptedById;
   }
 
   private synchronized void cacheManifests(FileIO fileIO) {
@@ -373,7 +401,9 @@ class BaseSnapshot implements Snapshot {
           && Objects.equal(this.schemaId, other.schemaId())
           && Objects.equal(this.firstRowId, other.firstRowId())
           && Objects.equal(this.addedRows, other.addedRows())
-          && Objects.equal(this.keyId, other.keyId());
+          && Objects.equal(this.keyId, other.keyId())
+          && Arrays.equals(this.encryptedKeyMetadata, other.encryptedKeyMetadata)
+          && Objects.equal(this.encryptedById, other.encryptedById());
     }
 
     return false;
@@ -389,7 +419,9 @@ class BaseSnapshot implements Snapshot {
         this.schemaId,
         this.firstRowId,
         this.addedRows,
-        this.keyId);
+        this.keyId,
+        Arrays.hashCode(this.encryptedKeyMetadata),
+        this.encryptedById);
   }
 
   @Override
@@ -405,6 +437,8 @@ class BaseSnapshot implements Snapshot {
         .add("first-row-id", firstRowId)
         .add("added-rows", addedRows)
         .add("key-id", keyId)
+        .add("encrypted-key-metadata", encryptedKeyMetadata == null ? "null" : "(redacted)")
+        .add("encrypted-by-id", encryptedById)
         .toString();
   }
 }
