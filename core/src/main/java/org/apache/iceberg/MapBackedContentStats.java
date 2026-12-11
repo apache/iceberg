@@ -29,6 +29,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
@@ -198,7 +199,10 @@ class MapBackedContentStats implements ContentStats {
     StatsUtil.PartitionSourceBounds<Object> bounds =
         allNull || allNaN
             ? NO_BOUNDS
-            : sourceBounds(sourceId, sourceType, partitionPositions, identityPosition != null);
+            : withTimeUpperBound(
+                sourceType,
+                partitionPositions,
+                sourceBounds(sourceId, sourceType, partitionPositions, identityPosition != null));
     return new FieldStatsStruct<>(
         struct,
         bounds.lower(),
@@ -251,6 +255,31 @@ class MapBackedContentStats implements ContentStats {
     return new StatsUtil.PartitionSourceBounds<>(
         columnBounds.lower() != null ? columnBounds.lower() : partitionBounds.lower(),
         columnBounds.upper() != null ? columnBounds.upper() : partitionBounds.upper());
+  }
+
+  @SuppressWarnings("unchecked")
+  private StatsUtil.PartitionSourceBounds<Object> withTimeUpperBound(
+      Type sourceType,
+      List<Integer> partitionPositions,
+      StatsUtil.PartitionSourceBounds<Object> bounds) {
+    Object upper = bounds.upper();
+    for (int position : partitionPositions) {
+      PartitionField field = wrappedSpec.fields().get(position);
+      Object value = partitionValue(position);
+      // 0.10.0 and earlier transformed negative values to 1 larger, so upper can be 1 period early
+      if (upper != null
+          && isTimeTransform(field)
+          && !value.equals(
+              ((Transform<Object, Object>) field.transform()).bind(sourceType).apply(upper))) {
+        upper = StatsUtil.sourceBoundsFor(tableSchema, field, value).upper();
+      }
+    }
+
+    return new StatsUtil.PartitionSourceBounds<>(bounds.lower(), upper);
+  }
+
+  private static boolean isTimeTransform(PartitionField field) {
+    return "time".equals(field.transform().dedupName());
   }
 
   private StatsUtil.PartitionSourceBounds<Object> columnBounds(int sourceId, Type sourceType) {

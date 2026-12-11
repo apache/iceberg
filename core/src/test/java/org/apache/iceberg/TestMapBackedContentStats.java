@@ -554,6 +554,51 @@ class TestMapBackedContentStats {
   }
 
   @Test
+  void usesPartitionUpperBoundWhenColumnUpperBoundIsInEarlierDay() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).day("ts").build();
+    long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
+    long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
+    // 0.10.0 and earlier transformed these values to day 0 instead of -1
+    DataFile file =
+        dataFile(
+            spec,
+            Row.of(0),
+            boundsMetrics(TS_FIELD_ID, Types.TimestampType.withZone(), lower, upper));
+
+    FieldStats<?> tsStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, TS_FIELD_ID);
+    assertBounds(
+        tsStats, lower, DateTimeUtil.isoTimestamptzToMicros("1970-01-01T23:59:59.999999+00:00"));
+  }
+
+  @Test
+  void keepsColumnUpperBoundBefore1970() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).day("ts").build();
+    long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
+    long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
+    DataFile file =
+        dataFile(
+            spec,
+            Row.of(-1),
+            boundsMetrics(TS_FIELD_ID, Types.TimestampType.withZone(), lower, upper));
+
+    FieldStats<?> tsStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, TS_FIELD_ID);
+    assertBounds(tsStats, lower, upper);
+  }
+
+  @Test
+  void usesPartitionUpperBoundWhenIdentityValueIsInEarlierDay() {
+    PartitionSpec spec =
+        PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("ts").day("ts").build();
+    long ts = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
+    // 0.10.0 and earlier transformed this value to day 0 instead of -1
+    DataFile file = dataFile(spec, Row.of(ts, 0), new Metrics(RECORD_COUNT));
+
+    FieldStats<?> tsStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, TS_FIELD_ID);
+    assertBounds(
+        tsStats, ts, DateTimeUtil.isoTimestamptzToMicros("1970-01-01T23:59:59.999999+00:00"));
+  }
+
+  @Test
   void narrowestBoundsSkipsMissingUpperBound() {
     Schema schema = new Schema(optional(1, "category", Types.StringType.get()));
     PartitionSpec spec =
