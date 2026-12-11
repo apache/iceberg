@@ -125,6 +125,30 @@ public class TestEvaluator {
   }
 
   @Test
+  public void notLessThanWithNullValue() {
+    Evaluator evaluator = new Evaluator(STRUCT, not(lessThan("x", 7)));
+    assertThat(evaluator.eval(TestHelpers.Row.of(null, 8, null, null)))
+        .as("not (null < 7) => false")
+        .isFalse();
+  }
+
+  @Test
+  public void notLessThanOrEqualWithNullValue() {
+    Evaluator evaluator = new Evaluator(STRUCT, not(lessThanOrEqual("x", 7)));
+    assertThat(evaluator.eval(TestHelpers.Row.of(null, 8, null, null)))
+        .as("not (null <= 7) => false")
+        .isFalse();
+  }
+
+  @Test
+  public void notGreaterThanOrEqualWithNullValue() {
+    Evaluator evaluator = new Evaluator(STRUCT, not(greaterThanOrEqual("x", 7)));
+    assertThat(evaluator.eval(TestHelpers.Row.of(null, 8, null, null)))
+        .as("not (null >= 7) => false")
+        .isFalse();
+  }
+
+  @Test
   public void testLessThanOrEqual() {
     Evaluator evaluator = new Evaluator(STRUCT, lessThanOrEqual("x", 7));
     assertThat(evaluator.eval(TestHelpers.Row.of(7, 8, null))).as("7 <= 7 => true").isTrue();
