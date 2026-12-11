@@ -264,6 +264,22 @@ class TestIcebergLookup {
   }
 
   @Test
+  void lookupReaderReadsOnlyAppendedRowsWhenCompactedAfterAppend() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    compactDataFiles(table);
+    long lastSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(readDeltaIds(reader, firstSnapshot, lastSnapshot))
+        .as("A compaction after an append must not add the compacted rows to the delta")
+        .containsExactly(6L);
+  }
+
+  @Test
   void lookupFunctionReturnsRowsFromCache() throws Exception {
     Table table = createTableWithRecords();
 
@@ -466,7 +482,9 @@ class TestIcebergLookup {
 
     appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
     reloadTrigger.triggerReload().join();
-    assertThat(lookupFunction.lookup(keyRow(6L))).hasSize(1);
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
 
     table.newDelete().deleteFromRowFilter(Expressions.equal("id", 6L)).commit();
     reloadTrigger.triggerReload().join();
@@ -476,7 +494,8 @@ class TestIcebergLookup {
         .isEmpty();
     assertThat(lookupFunction.lookup(keyRow(1L)))
         .as("A full reload must keep the rows that were not deleted")
-        .hasSize(1);
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
   }
 
   @Test
@@ -570,13 +589,29 @@ class TestIcebergLookup {
     assertThat(lookupFunction.lookup(keyRow(1L)))
         .singleElement()
         .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionAppliesDeltaOnReloadAfterLazyLoad() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
 
     deleteDataFilesFromStorage(table);
     appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
     reloadTrigger.triggerReload().join();
     assertThat(lookupFunction.lookup(keyRow(7L)))
+        .as("A reload after the lazy load must pick up the appended row")
         .singleElement()
         .satisfies(row -> assertRow(row, 7L, "grace", "E"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A reload after the lazy load must keep the rows loaded before it")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
   }
 
   @Test
