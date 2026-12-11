@@ -210,11 +210,15 @@ CloseableIterable<FileScanTask> planFiles();
 - **Build (no tests):** `./gradlew build -x test -x integrationTest`
 - **Single test class:** `./gradlew :iceberg-core:test --tests org.apache.iceberg.TestTableMetadata`
 - **Single test method:** `./gradlew :iceberg-core:test --tests "org.apache.iceberg.TestTableMetadata.testJsonSerialization"`
-- **Spark-versioned module:** `./gradlew :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
+- **Spark-versioned module:** `./gradlew -DsparkVersions=4.1 :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
 - **Format code:** `./gradlew spotlessApply`
 - **Check formatting:** `./gradlew spotlessCheck`
 - **Checkstyle (core module):** `./gradlew :iceberg-core:checkstyleMain :iceberg-core:checkstyleTest` (replace the module path for other modules).
 - **API compatibility:** `./gradlew revApi`
+
+## Review Skills
+
+Review skills distilled from PMC review history live in `.agents/skills/<name>/SKILL.md`. If your tool does not load skills automatically, read the `SKILL.md` and follow it. `iceberg-review` runs the applicable ones and merges the findings. The others are `pmc-review`, `rdblue-review` (Java code), `spec-review` (`format/`, `open-api/`), `test-review`, `revapi-review`, and `ai-slop-review`. `skeptical-review` verifies findings from any review by trying to disprove them against the code.
 
 ## PR & Commit Conventions
 
@@ -238,7 +242,7 @@ See the [ASF generative tooling guidelines](https://www.apache.org/legal/generat
 
 ## Boundaries
 
-- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `versions.props` without explicit discussion.
+- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `gradle/libs.versions.toml` without explicit discussion.
 - **Never** add Jackson annotations to serialization classes — always use custom `XxxParser` classes.
 - **Never** break public API without an approved `revapi.yml` exception.
 - **Never** add Hadoop dependencies where `FileIO` abstractions exist.
