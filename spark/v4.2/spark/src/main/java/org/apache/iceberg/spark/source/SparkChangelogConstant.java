@@ -24,7 +24,7 @@ import org.apache.iceberg.types.Types;
 
 final class SparkChangelogConstant {
 
-  static final int COMMIT_VERSION_ID = Integer.MAX_VALUE - 109;
+  static final int COMMIT_VERSION_ID = Integer.MAX_VALUE - 111;
   static final int COMMIT_TIMESTAMP_ID = Integer.MAX_VALUE - 110;
 
   static final String COMMIT_VERSION = "_commit_version";
