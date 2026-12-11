@@ -30,6 +30,7 @@ import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.spark.sql.connector.catalog.Changelog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
+import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
 import org.apache.spark.sql.connector.catalog.Column;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.read.ScanBuilder;
@@ -55,7 +56,8 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
           SparkReadOptions.STREAMING_SKIP_OVERWRITE_SNAPSHOTS);
 
   private final ChangelogContext context;
-  private final Schema dataSchema;
+  private final boolean requiresRowLineage;
+  private final Schema schema;
 
   public SparkChangelog(Table table, ChangelogContext context) {
     super(table);
@@ -63,7 +65,8 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
     Preconditions.checkArgument(
         TableUtil.formatVersion(table) >= 2,
         "Spark CDC requires format version 2 or later for commit sequence numbers");
-    boolean requiresRowLineage = SparkChangelogScanBuilder.requiresPostProcessing(context);
+    this.requiresRowLineage =
+        context.deduplicationMode() != DeduplicationMode.NONE || context.computeUpdates();
     Preconditions.checkArgument(
         !requiresRowLineage || TableUtil.supportsRowLineage(table),
         "Spark CDC post-processing requires row lineage. "
@@ -74,12 +77,15 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
                 MetadataColumns.ROW_ID.asRequired(),
                 MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.asRequired())
             : new Schema(MetadataColumns.ROW_ID, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
-    this.dataSchema = TypeUtil.join(table.schema(), lineageSchema);
+    this.schema =
+        TypeUtil.join(
+            TypeUtil.join(table.schema(), lineageSchema),
+            SparkChangelogConstant.CDC_METADATA_SCHEMA);
   }
 
   @Override
   Schema changelogSchema() {
-    return TypeUtil.join(dataSchema, SparkChangelogConstant.CDC_METADATA_SCHEMA);
+    return schema;
   }
 
   @Override
@@ -127,8 +133,7 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
           option);
     }
 
-    SparkChangelogScanBuilder builder =
-        new SparkChangelogScanBuilder(spark(), table(), dataSchema, options);
-    return () -> builder.build(context, changelogSchema());
+    return new SparkNativeChangelogScanBuilder(
+        table(), context.range(), sparkSchema(), requiresRowLineage);
   }
 }

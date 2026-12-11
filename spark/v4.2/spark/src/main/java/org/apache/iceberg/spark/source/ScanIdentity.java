@@ -96,7 +96,6 @@ sealed interface ScanIdentity {
       StructType readSchema,
       String filtersDesc,
       Long startSnapshotId,
-      Long endSnapshotId,
-      SparkChangelogScan.NativeRange nativeRange)
+      Long endSnapshotId)
       implements ScanIdentity {}
 }
