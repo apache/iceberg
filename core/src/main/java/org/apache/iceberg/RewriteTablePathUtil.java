@@ -458,13 +458,7 @@ public class RewriteTablePathUtil {
               .map(
                   entry ->
                       writeDataFileEntry(
-                          entry,
-                          manifestFile.sequenceNumber(),
-                          inCopyPlan,
-                          spec,
-                          sourcePrefix,
-                          targetPrefix,
-                          writer))
+                          entry, inCopyPlan, spec, sourcePrefix, targetPrefix, writer))
               .reduce(new RewriteResult<>(), RewriteResult::append);
     }
 
@@ -599,7 +593,6 @@ public class RewriteTablePathUtil {
                   entry ->
                       writeDeleteFileEntry(
                           entry,
-                          manifestFile.sequenceNumber(),
                           inCopyPlan,
                           spec,
                           sourcePrefix,
@@ -631,7 +624,6 @@ public class RewriteTablePathUtil {
 
   private static RewriteResult<DataFile> writeDataFileEntry(
       ManifestEntry<DataFile> entry,
-      long manifestSequenceNumber,
       Predicate<ManifestEntry<?>> inCopyPlan,
       PartitionSpec spec,
       String sourcePrefix,
@@ -648,7 +640,7 @@ public class RewriteTablePathUtil {
     String targetDataFilePath = newPath(sourceDataFilePath, sourcePrefix, targetPrefix);
     DataFile newDataFile =
         DataFiles.builder(spec).copy(entry.file()).withPath(targetDataFilePath).build();
-    appendEntryWithFile(entry, manifestSequenceNumber, writer, newDataFile);
+    appendEntryWithFile(entry, writer, newDataFile);
     // deleted entries and entries already in the target stay in metadata only
     if (entry.isLive() && inCopyPlan.test(entry)) {
       result.copyPlan().add(Pair.of(sourceDataFilePath, newDataFile.location()));
@@ -658,7 +650,6 @@ public class RewriteTablePathUtil {
 
   private static RewriteResult<DeleteFile> writeDeleteFileEntry(
       ManifestEntry<DeleteFile> entry,
-      long manifestSequenceNumber,
       Predicate<ManifestEntry<?>> inCopyPlan,
       PartitionSpec spec,
       String sourcePrefix,
@@ -678,7 +669,7 @@ public class RewriteTablePathUtil {
             rewrittenDeleteFileSizes.getOrDefault(file.location(), file.fileSizeInBytes());
         DeleteFile posDeleteFile =
             newPositionDeleteEntry(file, spec, sourcePrefix, targetPrefix, fileSizeInBytes);
-        appendEntryWithFile(entry, manifestSequenceNumber, writer, posDeleteFile);
+        appendEntryWithFile(entry, writer, posDeleteFile);
         // deleted entries and entries already in the target stay in metadata only
         if (entry.isLive() && inCopyPlan.test(entry)) {
           result
@@ -692,7 +683,7 @@ public class RewriteTablePathUtil {
         return result;
       case EQUALITY_DELETES:
         DeleteFile eqDeleteFile = newEqualityDeleteEntry(file, spec, sourcePrefix, targetPrefix);
-        appendEntryWithFile(entry, manifestSequenceNumber, writer, eqDeleteFile);
+        appendEntryWithFile(entry, writer, eqDeleteFile);
         if (entry.isLive() && inCopyPlan.test(entry)) {
           // No need to rewrite equality delete files as they do not contain absolute file paths.
           result.copyPlan().add(Pair.of(file.location(), eqDeleteFile.location()));
@@ -705,19 +696,13 @@ public class RewriteTablePathUtil {
   }
 
   private static <F extends ContentFile<F>> void appendEntryWithFile(
-      ManifestEntry<F> entry, long manifestSequenceNumber, ManifestWriter<F> writer, F file) {
+      ManifestEntry<F> entry, ManifestWriter<F> writer, F file) {
 
     switch (entry.status()) {
       case ADDED:
-        Long dataSequenceNumber = entry.dataSequenceNumber();
-        if (dataSequenceNumber == null || dataSequenceNumber == manifestSequenceNumber) {
-          // the entry inherits the sequence number of its manifest
-          writer.add(file);
-        } else {
-          // the entry was committed with a data sequence number of its own, e.g. by a rewrite
-          // of data files that uses the sequence number at which it started
-          writer.add(file, dataSequenceNumber);
-        }
+        // keep the data sequence number of the entry: a rewrite commits its files with the
+        // sequence number at which it started, not with the sequence number of its manifest
+        writer.add(file, entry.dataSequenceNumber());
         break;
       case EXISTING:
         writer.existing(

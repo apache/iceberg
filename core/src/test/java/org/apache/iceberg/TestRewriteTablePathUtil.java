@@ -603,48 +603,49 @@ public class TestRewriteTablePathUtil extends TestBase {
         .as("Sequence numbers require format version 2+")
         .isGreaterThanOrEqualTo(2);
 
-    long snapshotId = 3L;
-    long sequenceNumber = 3L;
-    long startSequenceNumber = 1L;
-    // FILE_A was added by a compaction with the data sequence number at which it started;
-    // FILE_B was added by an append and inherits the sequence number of its manifest
-    ManifestFile manifest =
-        committedManifest(
-            writeManifest(
-                snapshotId,
-                manifestEntry(
-                    ManifestEntry.Status.ADDED, snapshotId, startSequenceNumber, null, FILE_A),
-                manifestEntry(ManifestEntry.Status.ADDED, snapshotId, null, null, FILE_B)),
-            sequenceNumber);
-
-    OutputFile output =
-        Files.localOutput(
-            FileFormat.AVRO.addExtension(
-                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
-    RewriteTablePathUtil.rewriteDataManifest(
-        manifest,
-        0L,
-        Set.of(),
-        output,
-        table.io(),
-        formatVersion,
-        table.specs(),
-        "/path/to/",
-        "/path/new/");
+    table.newAppend().appendFile(FILE_A).commit();
+    long startSequenceNumber = table.currentSnapshot().sequenceNumber();
+    table.newAppend().appendFile(FILE_C).commit();
+    long appendSequenceNumber = table.currentSnapshot().sequenceNumber();
+    // FILE_B replaces FILE_A with the data sequence number at which the rewrite started
+    table
+        .newRewrite()
+        .deleteFile(FILE_A)
+        .addFile(FILE_B)
+        .dataSequenceNumber(startSequenceNumber)
+        .commit();
+    assertThat(table.currentSnapshot().sequenceNumber()).isGreaterThan(appendSequenceNumber);
 
     Map<String, Long> dataSequenceNumbers = Maps.newHashMap();
-    try (ManifestReader<DataFile> reader =
-        ManifestFiles.read(rewrittenManifest(manifest, output), table.io(), table.specs())) {
-      for (ManifestEntry<DataFile> rewritten : reader.entries()) {
-        dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+    for (ManifestFile manifest : table.currentSnapshot().dataManifests(table.io())) {
+      OutputFile output =
+          Files.localOutput(
+              FileFormat.AVRO.addExtension(
+                  temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+      RewriteTablePathUtil.rewriteDataManifest(
+          manifest,
+          0L,
+          Set.of(),
+          output,
+          table.io(),
+          formatVersion,
+          table.specs(),
+          "/path/to/",
+          "/path/new/");
+
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(rewrittenManifest(manifest, output), table.io(), table.specs())) {
+        for (ManifestEntry<DataFile> rewritten : reader.liveEntries()) {
+          dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+        }
       }
     }
 
     assertThat(dataSequenceNumbers)
         .as("An added entry should keep its data sequence number")
         .containsOnly(
-            entry("/path/new/data-a.parquet", startSequenceNumber),
-            entry("/path/new/data-b.parquet", sequenceNumber));
+            entry("/path/new/data-b.parquet", startSequenceNumber),
+            entry("/path/new/data-c.parquet", appendSequenceNumber));
   }
 
   @Test
@@ -653,89 +654,58 @@ public class TestRewriteTablePathUtil extends TestBase {
         .as("Delete files require format version 2+")
         .isGreaterThanOrEqualTo(2);
 
-    long snapshotId = 3L;
-    long sequenceNumber = 3L;
-    long startSequenceNumber = 1L;
-    // a delete file that was added with a data sequence number of its own, e.g. by a rewrite
-    ManifestFile manifest =
-        committedManifest(
-            writeManifest(
-                snapshotId,
-                manifestEntry(
-                    ManifestEntry.Status.ADDED,
-                    snapshotId,
-                    startSequenceNumber,
-                    null,
-                    FILE_A_EQUALITY_DELETES)),
-            sequenceNumber);
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newRowDelta().addDeletes(FILE_A_EQUALITY_DELETES).commit();
+    long startSequenceNumber = table.currentSnapshot().sequenceNumber();
+    table.newAppend().appendFile(FILE_B).commit();
+    // the delete file is replaced by one that keeps its data sequence number
+    table
+        .newRewrite()
+        .deleteFile(FILE_A_EQUALITY_DELETES)
+        .addFile(FILE_B_EQUALITY_DELETES, startSequenceNumber)
+        .commit();
+    assertThat(table.currentSnapshot().sequenceNumber()).isGreaterThan(startSequenceNumber);
 
-    OutputFile output =
-        Files.localOutput(
-            FileFormat.AVRO.addExtension(
-                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
-    RewriteTablePathUtil.rewriteDeleteManifest(
-        manifest,
-        0L,
-        Set.of(),
-        output,
-        table.io(),
-        formatVersion,
-        table.specs(),
-        "/path/to/",
-        "/path/new/",
-        "/staging/",
-        ImmutableMap.of());
+    Map<String, Long> dataSequenceNumbers = Maps.newHashMap();
+    for (ManifestFile manifest : table.currentSnapshot().deleteManifests(table.io())) {
+      OutputFile output =
+          Files.localOutput(
+              FileFormat.AVRO.addExtension(
+                  temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+      RewriteTablePathUtil.rewriteDeleteManifest(
+          manifest,
+          0L,
+          Set.of(),
+          output,
+          table.io(),
+          formatVersion,
+          table.specs(),
+          "/path/to/",
+          "/path/new/",
+          "/staging/",
+          ImmutableMap.of());
 
-    try (ManifestReader<DeleteFile> reader =
-        ManifestFiles.readDeleteManifest(
-            rewrittenManifest(manifest, output), table.io(), table.specs())) {
-      ManifestEntry<DeleteFile> rewritten = Iterables.getOnlyElement(reader.entries());
-      assertThat(rewritten.dataSequenceNumber())
-          .as("An added entry should keep its data sequence number")
-          .isEqualTo(startSequenceNumber);
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(
+              rewrittenManifest(manifest, output), table.io(), table.specs())) {
+        for (ManifestEntry<DeleteFile> rewritten : reader.liveEntries()) {
+          dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+        }
+      }
     }
-  }
 
-  // the manifest as the manifest list of its snapshot tracks it once the snapshot is committed
-  private ManifestFile committedManifest(ManifestFile manifest, long sequenceNumber) {
-    return manifestFile(
-        manifest.path(),
-        manifest.length(),
-        manifest.content(),
-        manifest.snapshotId(),
-        sequenceNumber);
+    assertThat(dataSequenceNumbers)
+        .as("An added entry should keep its data sequence number")
+        .containsOnly(entry("/path/new/data-b-equality-deletes.parquet", startSequenceNumber));
   }
 
   // the rewritten manifest as the manifest list of the copied table tracks it
   private ManifestFile rewrittenManifest(ManifestFile source, OutputFile rewritten) {
     InputFile input = rewritten.toInputFile();
-    return manifestFile(
-        input.location(),
-        input.getLength(),
-        source.content(),
-        source.snapshotId(),
-        source.sequenceNumber());
-  }
-
-  private ManifestFile manifestFile(
-      String path, long length, ManifestContent content, Long snapshotId, long sequenceNumber) {
-    return new GenericManifestFile(
-        path,
-        length,
-        SPEC.specId(),
-        content,
-        sequenceNumber,
-        sequenceNumber,
-        snapshotId,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null);
+    ManifestFile copy = source.copy();
+    ((StructLike) copy).set(0, input.location());
+    ((StructLike) copy).set(1, input.getLength());
+    return copy;
   }
 
   @Test
