@@ -1134,6 +1134,28 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  public void deleteListOfStructsWithAddition() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("points", "z", Types.LongType.get())
+                    .deleteColumn("points"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: points");
+  }
+
+  @Test
+  public void deleteMapWithStructValuesWithAddition() {
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID)
+                    .addColumn("locations", "z", Types.LongType.get())
+                    .deleteColumn("locations"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot delete a column that has additions: locations");
+  }
+
+  @Test
   public void testRenameMissingColumn() {
     assertThatThrownBy(
             () -> {

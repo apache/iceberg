@@ -203,8 +203,15 @@ class SchemaUpdate implements UpdateSchema {
     Types.NestedField field = findField(name);
     Preconditions.checkArgument(field != null, "Cannot delete missing column: %s", name);
     checkNotNestedInFile(name, field.fieldId());
+    // additions to a list or map are keyed by the id of its element or value
+    int addedParentId = field.fieldId();
+    if (field.type().isListType()) {
+      addedParentId = field.type().asListType().elementId();
+    } else if (field.type().isMapType()) {
+      addedParentId = field.type().asMapType().valueId();
+    }
     Preconditions.checkArgument(
-        !parentToAddedIds.containsKey(field.fieldId()),
+        !parentToAddedIds.containsKey(addedParentId),
         "Cannot delete a column that has additions: %s",
         name);
     Preconditions.checkArgument(
