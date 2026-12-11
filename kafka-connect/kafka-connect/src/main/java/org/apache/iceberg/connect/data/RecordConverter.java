@@ -68,6 +68,7 @@ import org.apache.iceberg.types.Types.ListType;
 import org.apache.iceberg.types.Types.MapType;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
+import org.apache.iceberg.types.Types.TimestampNanoType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.DateTimeUtil;
@@ -165,6 +166,8 @@ class RecordConverter {
         return convertTimestampValue(value, (TimestampType) type);
       case VARIANT:
         return convertVariantValue(value);
+      case TIMESTAMP_NANO:
+        return convertTimestampNanoValue(value, (TimestampNanoType) type);
     }
     throw new UnsupportedOperationException("Unsupported type: " + type.typeId());
   }
@@ -828,6 +831,17 @@ class RecordConverter {
     }
     throw new IllegalArgumentException(
         "Cannot convert Number to variant (unknown type): " + number.getClass().getName());
+  }
+
+  protected Temporal convertTimestampNanoValue(Object value, TimestampNanoType type) {
+    if (value instanceof Number) {
+      long nanos = ((Number) value).longValue();
+      return type.shouldAdjustToUTC()
+          ? DateTimeUtil.timestamptzFromNanos(nanos)
+          : DateTimeUtil.timestampFromNanos(nanos);
+    }
+
+    return type.shouldAdjustToUTC() ? convertOffsetDateTime(value) : convertLocalDateTime(value);
   }
 
   @SuppressWarnings("JavaUtilDate")

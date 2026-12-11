@@ -73,6 +73,7 @@ import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StringType;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.types.Types.TimeType;
+import org.apache.iceberg.types.Types.TimestampNanoType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.types.Types.UUIDType;
 import org.apache.iceberg.types.Types.VariantType;
@@ -684,6 +685,36 @@ public class TestRecordConverter {
             "2026-03-31 03:17:37.260514+0000",
             "2026-03-31T03:17:37.260514Z");
     assertTimestampConvert(expected, inputs, TimestampType.withoutZone());
+  }
+
+  @Test
+  public void testTimestampNanoWithZoneConversion() {
+    OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z");
+    assertTimestampNanoConvert(
+        expected,
+        ImmutableList.of(
+            DateTimeUtil.nanosFromTimestamptz(expected), "2023-05-18T11:22:33.123456789Z"),
+        TimestampNanoType.withZone());
+  }
+
+  @Test
+  public void testTimestampNanoWithoutZoneConversion() {
+    LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123456789");
+    assertTimestampNanoConvert(
+        expected,
+        ImmutableList.of(
+            DateTimeUtil.nanosFromTimestamp(expected), "2023-05-18T11:22:33.123456789"),
+        TimestampNanoType.withoutZone());
+  }
+
+  private void assertTimestampNanoConvert(
+      Temporal expected, List<Object> inputList, TimestampNanoType type) {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    inputList.forEach(
+        input -> assertThat(converter.convertTimestampNanoValue(input, type)).isEqualTo(expected));
   }
 
   private void assertTimestampConvert(Temporal expected, long expectedMillis, TimestampType type) {
