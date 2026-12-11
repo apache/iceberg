@@ -882,7 +882,7 @@ public class TestRewriteTablePathUtil extends TestBase {
         RewriteTablePathUtil.rewriteManifestList(
             snapshot,
             table.io(),
-            table.ops().current(),
+            formatVersion,
             ImmutableMap.of(measured.path(), rewrittenLength),
             ImmutableMap.of(),
             sourcePrefix,
@@ -931,7 +931,7 @@ public class TestRewriteTablePathUtil extends TestBase {
         RewriteTablePathUtil.rewriteManifestList(
             snapshot,
             table.io(),
-            table.ops().current(),
+            formatVersion,
             ImmutableMap.of(),
             ImmutableMap.of(manifest.path(), targetLength),
             sourcePrefix,

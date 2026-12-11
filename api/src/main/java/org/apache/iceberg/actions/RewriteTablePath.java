@@ -111,8 +111,8 @@ public interface RewriteTablePath extends Action<RewriteTablePath, RewriteTableP
    * Table this table was last copied to. If provided, the action resumes from the target table's
    * current version instead of a {@link #startVersion(String) start version}.
    *
-   * <p>The action fails if a start version is also set, or if the target table is not a complete
-   * copy of a version in this table's metadata log under the target prefix.
+   * <p>The action fails if a start version is also set, or if the target table does not match a
+   * version in this table's metadata log under the target prefix.
    *
    * @param targetTable the table this table was last copied to
    * @return this for method chaining
