@@ -31,6 +31,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.Tasks;
 import org.slf4j.Logger;
@@ -139,7 +140,11 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
 
         propertyLoadTasks.run(
             metadataLogEntry -> {
-              Map<String, String> properties = loadTableProperties(metadataLogEntry, io);
+              String location =
+                  current.formatVersion() >= 4
+                      ? LocationUtil.resolveLocation(current.location(), metadataLogEntry.file())
+                      : metadataLogEntry.file();
+              Map<String, String> properties = loadTableProperties(location, io);
               if (properties != null) {
                 propertiesByMetadataFile.put(metadataLogEntry.file(), properties);
               }
@@ -209,14 +214,12 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
         properties);
   }
 
-  private static Map<String, String> loadTableProperties(
-      TableMetadata.MetadataLogEntry metadataLogEntry, FileIO io) {
+  private static Map<String, String> loadTableProperties(String location, FileIO io) {
     try {
-      return TableMetadataParser.read(io, metadataLogEntry.file()).properties();
+      return TableMetadataParser.read(io, location).properties();
     } catch (NotFoundException e) {
       // Preserve access to the metadata log when a historical file has been deleted.
-      LOG.warn(
-          "Metadata file {} was not found, setting properties to null", metadataLogEntry.file(), e);
+      LOG.warn("Metadata file {} was not found, setting properties to null", location, e);
       return null;
     }
   }
