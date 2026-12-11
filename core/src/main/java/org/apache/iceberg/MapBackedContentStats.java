@@ -39,7 +39,7 @@ import org.apache.iceberg.util.NaNUtil;
 
 /** Reusable {@link ContentStats} view over a {@link ContentFile}'s stat maps. */
 class MapBackedContentStats implements ContentStats {
-  private static final StatsUtil.PartitionSourceBounds<Object> NO_BOUNDS =
+  private static final StatsUtil.PartitionSourceBounds<?> NO_BOUNDS =
       new StatsUtil.PartitionSourceBounds<>(null, null);
 
   private final Schema tableSchema;
@@ -103,7 +103,7 @@ class MapBackedContentStats implements ContentStats {
 
     FieldStats<?> stats = statsById.get(fieldId);
     if (stats != null && partitionPositions != null) {
-      return (FieldStats<T>) partitionSourceStats(fieldId, stats.type(), partitionPositions);
+      return partitionSourceStats(fieldId, stats.type(), partitionPositions);
     }
 
     return (FieldStats<T>) stats;
@@ -184,7 +184,7 @@ class MapBackedContentStats implements ContentStats {
     return positionsBySourceId;
   }
 
-  private FieldStats<?> partitionSourceStats(
+  private <T> FieldStats<T> partitionSourceStats(
       int sourceId, Types.StructType struct, List<Integer> partitionPositions) {
     Type sourceType = tableSchema.findType(sourceId);
     // transforms return null only for null input, so checking one field is enough
@@ -197,13 +197,14 @@ class MapBackedContentStats implements ContentStats {
     boolean hasColumnBounds =
         bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
     Long allValuesCount = hasColumnBounds ? null : recordCount;
-    StatsUtil.PartitionSourceBounds<Object> bounds =
+    StatsUtil.PartitionSourceBounds<T> bounds =
         allNull || allNaN
-            ? NO_BOUNDS
-            : withTimeUpperBound(
-                sourceType,
-                partitionPositions,
-                sourceBounds(sourceId, sourceType, partitionPositions, identityPosition != null));
+            ? noBounds()
+            : sourceBounds(sourceId, sourceType, partitionPositions, identityPosition != null);
+    if (bounds.upper() != null && hasTimeTransform(partitionPositions)) {
+      bounds = withTimeUpperBound(sourceType, partitionPositions, bounds);
+    }
+
     return new FieldStatsStruct<>(
         struct,
         bounds.lower(),
@@ -229,17 +230,12 @@ class MapBackedContentStats implements ContentStats {
     return wrappedFile.partition().get(position, Object.class);
   }
 
-  @SuppressWarnings("unchecked")
-  private StatsUtil.PartitionSourceBounds<Object> sourceBounds(
+  private <T> StatsUtil.PartitionSourceBounds<T> sourceBounds(
       int sourceId, Type sourceType, List<Integer> partitionPositions, boolean hasIdentity) {
-    Comparator<Object> comparator = Comparators.forType(sourceType.asPrimitiveType());
-    StatsUtil.PartitionSourceBounds<Object> partitionBounds = NO_BOUNDS;
+    Comparator<T> comparator = Comparators.forType(sourceType.asPrimitiveType());
+    StatsUtil.PartitionSourceBounds<T> partitionBounds = noBounds();
     for (int position : partitionPositions) {
-      StatsUtil.PartitionSourceBounds<Object> fieldBounds =
-          (StatsUtil.PartitionSourceBounds<Object>)
-              StatsUtil.sourceBoundsFor(
-                  tableSchema, wrappedSpec.fields().get(position), partitionValue(position));
-      partitionBounds = narrowest(comparator, partitionBounds, fieldBounds);
+      partitionBounds = narrowest(comparator, partitionBounds, fieldBounds(position));
     }
 
     // identity partition values are exact
@@ -247,7 +243,7 @@ class MapBackedContentStats implements ContentStats {
       return partitionBounds;
     }
 
-    StatsUtil.PartitionSourceBounds<Object> columnBounds = columnBounds(sourceId, sourceType);
+    StatsUtil.PartitionSourceBounds<T> columnBounds = columnBounds(sourceId, sourceType);
     // string and binary column bounds may be truncated, so the truncate partition may be narrower
     if (sourceType.typeId() == Type.TypeID.STRING || sourceType.typeId() == Type.TypeID.BINARY) {
       return narrowest(comparator, columnBounds, partitionBounds);
@@ -258,21 +254,27 @@ class MapBackedContentStats implements ContentStats {
         columnBounds.upper() != null ? columnBounds.upper() : partitionBounds.upper());
   }
 
-  @SuppressWarnings("unchecked")
-  private StatsUtil.PartitionSourceBounds<Object> withTimeUpperBound(
+  private boolean hasTimeTransform(List<Integer> partitionPositions) {
+    for (int position : partitionPositions) {
+      if (isTimeTransform(wrappedSpec.fields().get(position))) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private <T> StatsUtil.PartitionSourceBounds<T> withTimeUpperBound(
       Type sourceType,
       List<Integer> partitionPositions,
-      StatsUtil.PartitionSourceBounds<Object> bounds) {
-    Object upper = bounds.upper();
+      StatsUtil.PartitionSourceBounds<T> bounds) {
+    T upper = bounds.upper();
     for (int position : partitionPositions) {
       PartitionField field = wrappedSpec.fields().get(position);
       Object value = partitionValue(position);
       // 0.10.0 and earlier transformed negative values to 1 larger, so upper can be 1 period early
-      if (upper != null
-          && isTimeTransform(field)
-          && !value.equals(
-              ((Transform<Object, Object>) field.transform()).bind(sourceType).apply(upper))) {
-        upper = StatsUtil.sourceBoundsFor(tableSchema, field, value).upper();
+      if (isTimeTransform(field) && !value.equals(applyTransform(field, sourceType, upper))) {
+        upper = this.<T>fieldBounds(position).upper();
       }
     }
 
@@ -283,7 +285,24 @@ class MapBackedContentStats implements ContentStats {
     return "time".equals(field.transform().dedupName());
   }
 
-  private StatsUtil.PartitionSourceBounds<Object> columnBounds(int sourceId, Type sourceType) {
+  @SuppressWarnings("unchecked")
+  private static Object applyTransform(PartitionField field, Type sourceType, Object value) {
+    return ((Transform<Object, Object>) field.transform()).bind(sourceType).apply(value);
+  }
+
+  @SuppressWarnings("unchecked")
+  private <T> StatsUtil.PartitionSourceBounds<T> fieldBounds(int position) {
+    return (StatsUtil.PartitionSourceBounds<T>)
+        StatsUtil.sourceBoundsFor(
+            tableSchema, wrappedSpec.fields().get(position), partitionValue(position));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> StatsUtil.PartitionSourceBounds<T> noBounds() {
+    return (StatsUtil.PartitionSourceBounds<T>) NO_BOUNDS;
+  }
+
+  private <T> StatsUtil.PartitionSourceBounds<T> columnBounds(int sourceId, Type sourceType) {
     return new StatsUtil.PartitionSourceBounds<>(
         Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId)),
         Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId)));
@@ -312,17 +331,17 @@ class MapBackedContentStats implements ContentStats {
     return bounds != null ? bounds.get(id) : null;
   }
 
-  private static StatsUtil.PartitionSourceBounds<Object> narrowest(
-      Comparator<Object> comparator,
-      StatsUtil.PartitionSourceBounds<Object> left,
-      StatsUtil.PartitionSourceBounds<Object> right) {
+  private static <T> StatsUtil.PartitionSourceBounds<T> narrowest(
+      Comparator<T> comparator,
+      StatsUtil.PartitionSourceBounds<T> left,
+      StatsUtil.PartitionSourceBounds<T> right) {
     return new StatsUtil.PartitionSourceBounds<>(
         nonNullOrMax(comparator, left.lower(), right.lower()),
         nonNullOrMin(comparator, left.upper(), right.upper()));
   }
 
   // a null bound is unbounded
-  private static Object nonNullOrMax(Comparator<Object> comparator, Object left, Object right) {
+  private static <T> T nonNullOrMax(Comparator<T> comparator, T left, T right) {
     if (left == null || right == null) {
       return left != null ? left : right;
     }
@@ -330,7 +349,7 @@ class MapBackedContentStats implements ContentStats {
     return comparator.compare(left, right) >= 0 ? left : right;
   }
 
-  private static Object nonNullOrMin(Comparator<Object> comparator, Object left, Object right) {
+  private static <T> T nonNullOrMin(Comparator<T> comparator, T left, T right) {
     if (left == null || right == null) {
       return left != null ? left : right;
     }
