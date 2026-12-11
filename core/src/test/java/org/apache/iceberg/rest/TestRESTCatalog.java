@@ -43,6 +43,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -2468,6 +2469,44 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     assertThat(schema2.findField("data")).isNull();
     assertThat(schema2.findField("new-column")).isNull();
     assertThat(schema2.columns()).hasSize(1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void closesFileIOWhenCatalogInitializationFails(boolean failClientClose) throws IOException {
+    InMemoryFileIO io = new InMemoryFileIO();
+    RESTClient client = Mockito.mock(RESTClient.class);
+    if (failClientClose) {
+      Mockito.doThrow(new IOException("Failed to close client")).when(client).close();
+    }
+
+    Iterator<RESTClient> clients =
+        List.of(new RESTCatalogAdapter(backendCatalog), client).iterator();
+    RESTSessionCatalog catalog =
+        new RESTSessionCatalog(config -> clients.next(), (ctx, props) -> io);
+
+    assertThatThrownBy(
+            () ->
+                catalog.initialize(
+                    "test",
+                    ImmutableMap.of(RESTCatalogProperties.SNAPSHOT_LOADING_MODE, "invalid")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("INVALID");
+    verify(client).close();
+    assertThat(io.isClosed()).isTrue();
+  }
+
+  @Test
+  void keepsFileIOOpenUntilCatalogClose() throws IOException {
+    InMemoryFileIO io = new InMemoryFileIO();
+    try (RESTSessionCatalog catalog =
+        new RESTSessionCatalog(
+            config -> new RESTCatalogAdapter(backendCatalog), (ctx, props) -> io)) {
+      catalog.initialize("test", ImmutableMap.of());
+      assertThat(io.isClosed()).isFalse();
+    }
+
+    assertThat(io.isClosed()).isTrue();
   }
 
   @Test

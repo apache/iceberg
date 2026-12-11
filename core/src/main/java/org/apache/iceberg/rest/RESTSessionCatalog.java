@@ -111,6 +111,7 @@ import org.apache.iceberg.rest.responses.LoadViewResponse;
 import org.apache.iceberg.rest.responses.UnregisterTableResponse;
 import org.apache.iceberg.rest.responses.UpdateNamespacePropertiesResponse;
 import org.apache.iceberg.util.EnvironmentUtil;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.view.BaseView;
 import org.apache.iceberg.view.ImmutableSQLViewRepresentation;
@@ -211,7 +212,16 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     Map<String, String> props = EnvironmentUtil.resolveAll(unresolved);
 
     this.closeables = new CloseableGroup();
+    this.closeables.setSuppressCloseFailure(true);
+    try {
+      initializeCatalog(name, props);
+    } catch (RuntimeException e) {
+      Exceptions.close(closeables, true);
+      throw e;
+    }
+  }
 
+  private void initializeCatalog(String name, Map<String, String> props) {
     this.authManager = AuthManagers.loadAuthManager(name, props);
     this.closeables.addCloseable(this.authManager);
 
@@ -283,11 +293,10 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     }
 
     this.io = newFileIO(SessionContext.createEmpty(), mergedProps);
+    this.closeables.addCloseable(this.io);
 
     this.fileIOTracker = new FileIOTracker();
-    this.closeables.addCloseable(this.io);
     this.closeables.addCloseable(fileIOTracker);
-    this.closeables.setSuppressCloseFailure(true);
 
     this.snapshotMode =
         SnapshotMode.valueOf(
