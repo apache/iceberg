@@ -122,8 +122,6 @@ class SchemaUpdate implements UpdateSchema {
     if (parent != null) {
       Types.NestedField parentField = findField(parent);
       Preconditions.checkArgument(parentField != null, "Cannot find parent struct: %s", parent);
-      // deletes hold the id of the named column, not the id of a list element or map value
-      int namedParentId = parentField.fieldId();
       Type parentType = parentField.type();
       if (parentType.isNestedType()) {
         Type.NestedType nested = parentType.asNestedType();
@@ -143,9 +141,7 @@ class SchemaUpdate implements UpdateSchema {
       parentId = parentField.fieldId();
       Types.NestedField currentField = findField(parent + "." + name);
       Preconditions.checkArgument(
-          !deletes.contains(namedParentId) && !deletes.contains(parentId),
-          "Cannot add to a column that will be deleted: %s",
-          parent);
+          !isDeleted(parentId), "Cannot add to a column that will be deleted: %s", parent);
       Preconditions.checkArgument(
           currentField == null || deletes.contains(currentField.fieldId()),
           "Cannot add column, name already exists: %s.%s",
@@ -203,15 +199,9 @@ class SchemaUpdate implements UpdateSchema {
     Types.NestedField field = findField(name);
     Preconditions.checkArgument(field != null, "Cannot delete missing column: %s", name);
     checkNotNestedInFile(name, field.fieldId());
-    // additions to a list or map are keyed by the id of its element or value
-    int addedParentId = field.fieldId();
-    if (field.type().isListType()) {
-      addedParentId = field.type().asListType().elementId();
-    } else if (field.type().isMapType()) {
-      addedParentId = field.type().asMapType().valueId();
-    }
     Preconditions.checkArgument(
-        !parentToAddedIds.containsKey(addedParentId),
+        parentToAddedIds.keySet().stream()
+            .noneMatch(parentId -> isSelfOrNestedIn(parentId, field.fieldId())),
         "Cannot delete a column that has additions: %s",
         name);
     Preconditions.checkArgument(
@@ -219,6 +209,28 @@ class SchemaUpdate implements UpdateSchema {
     deletes.add(field.fieldId());
 
     return this;
+  }
+
+  /** Returns whether the field with the given id, or a field it is nested in, will be deleted. */
+  private boolean isDeleted(int fieldId) {
+    for (Integer id = fieldId; id != null; id = idToParent.get(id)) {
+      if (deletes.contains(id)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Returns whether the field with the given id is the other field or nested in it. */
+  private boolean isSelfOrNestedIn(int fieldId, int otherFieldId) {
+    for (Integer id = fieldId; id != null; id = idToParent.get(id)) {
+      if (id == otherFieldId) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   @Override
