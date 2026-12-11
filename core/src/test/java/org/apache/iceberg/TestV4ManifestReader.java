@@ -1504,8 +1504,8 @@ class TestV4ManifestReader {
         .containsExactly(COLUMN_FILE_1.fieldIds(), COLUMN_FILE_2.fieldIds());
     assertThat(actual.columnFiles())
         .as("Unselected column file fields should not be projected")
-        .extracting(ColumnFile::location, ColumnFile::fileFormat, ColumnFile::keyMetadata)
-        .containsOnly(tuple(null, null, null));
+        .extracting(ColumnFile::location, ColumnFile::keyMetadata)
+        .containsOnly(tuple(null, null));
   }
 
   @ParameterizedTest

@@ -694,7 +694,6 @@ class V4Metadata {
       Types.StructType.of(
           ColumnFile.LOCATION,
           ColumnFile.FIELD_IDS,
-          ColumnFile.FILE_FORMAT,
           ColumnFile.FILE_SIZE_IN_BYTES,
           ColumnFile.KEY_METADATA);
 
@@ -732,9 +731,8 @@ class V4Metadata {
       return switch (pos) {
         case 0 -> wrapped.location();
         case 1 -> wrapped.fieldIds();
-        case 2 -> wrapped.fileFormat().metadataValue();
-        case 3 -> wrapped.fileSizeInBytes();
-        case 4 -> wrapped.keyMetadata();
+        case 2 -> wrapped.fileSizeInBytes();
+        case 3 -> wrapped.keyMetadata();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
     }

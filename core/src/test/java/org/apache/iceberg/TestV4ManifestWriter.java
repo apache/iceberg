@@ -104,7 +104,6 @@ class TestV4ManifestWriter {
       new ColumnFileStruct(
           "s3://bucket/db/table/data/file-a-new-columns.parquet",
           Set.of(2),
-          FileFormat.PARQUET,
           500L,
           null); // key metadata
 
@@ -172,7 +171,6 @@ class TestV4ManifestWriter {
       new ColumnFileStruct(
           "s3://bucket/db/table/data/leaf-40-1-dv-update.parquet",
           Set.of(TrackedFile.DELETION_VECTOR.fieldId(), TrackedFile.TIGHT_STATS.fieldId()),
-          FileFormat.PARQUET,
           512,
           null);
 

@@ -26,7 +26,6 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.iceberg.V4Metadata.LeafTrackedFileWrapper;
@@ -265,31 +264,6 @@ class TestV4TrackedFileWrappers {
         wrapper.wrap(file, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build(), FIRST_ROW_ID);
 
     assertThat(get(row, TRACKED_FILE_SCHEMA, TrackedFile.FILE_FORMAT)).isEqualTo("parquet");
-  }
-
-  @Test
-  void rootWritesLowerCaseColumnFileFormat() {
-    ColumnFile columnFile = mock(ColumnFile.class);
-    when(columnFile.fileFormat()).thenReturn(FileFormat.PARQUET);
-
-    TrackedFile file = mock(TrackedFile.class);
-    when(file.contentType()).thenReturn(FileContent.DATA);
-    when(file.location()).thenReturn(DATA_LOCATION);
-    when(file.columnFiles()).thenReturn(List.of(columnFile));
-
-    RootTrackedFileWrapper wrapper =
-        new RootTrackedFileWrapper(
-            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
-    StructLike row =
-        wrapper.wrap(file, TrackingBuilder.added(COMMIT_SNAPSHOT_ID).build(), FIRST_ROW_ID);
-
-    List<?> columnFiles = (List<?>) get(row, TRACKED_FILE_SCHEMA, TrackedFile.COLUMN_FILES);
-    assertThat(
-            get(
-                (StructLike) columnFiles.get(0),
-                new Schema(ColumnFile.schema().fields()),
-                ColumnFile.FILE_FORMAT))
-        .isEqualTo("parquet");
   }
 
   @Test

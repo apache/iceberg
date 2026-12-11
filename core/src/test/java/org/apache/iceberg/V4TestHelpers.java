@@ -188,8 +188,7 @@ class V4TestHelpers {
   }
 
   static ColumnFile columnFile(String location, Set<Integer> fieldIds, ByteBuffer keyMetadata) {
-    return new ColumnFileStruct(
-        location, fieldIds, FileFormat.fromFileName(location), FILE_SIZE_IN_BYTES, keyMetadata);
+    return new ColumnFileStruct(location, fieldIds, FILE_SIZE_IN_BYTES, keyMetadata);
   }
 
   static PartitionData partition(PartitionSpec spec, Object... values) {

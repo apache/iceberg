@@ -37,7 +37,6 @@ class TestColumnFileStruct {
 
   private static final String LOCATION = "s3://bucket/data/column.parquet";
   private static final Set<Integer> FIELD_IDS = ImmutableSet.of(1, 2, 3);
-  private static final FileFormat FILE_FORMAT = FileFormat.PARQUET;
   private static final long FILE_SIZE_IN_BYTES = 1024L;
   private static final ByteBuffer KEY_METADATA = ByteBuffer.wrap(new byte[] {1, 2, 3});
   private static final Comparator<StructLike> COLUMN_FILE_COMPARATOR =
@@ -46,11 +45,10 @@ class TestColumnFileStruct {
   @Test
   void fieldAccess() {
     ColumnFile columnFile =
-        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_FORMAT, FILE_SIZE_IN_BYTES, KEY_METADATA);
+        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_SIZE_IN_BYTES, KEY_METADATA);
 
     assertThat(columnFile.location()).isEqualTo(LOCATION);
     assertThat(columnFile.fieldIds()).isEqualTo(FIELD_IDS);
-    assertThat(columnFile.fileFormat()).isEqualTo(FILE_FORMAT);
     assertThat(columnFile.fileSizeInBytes()).isEqualTo(FILE_SIZE_IN_BYTES);
     assertThat(columnFile.keyMetadata()).isEqualTo(KEY_METADATA);
   }
@@ -58,7 +56,7 @@ class TestColumnFileStruct {
   @Test
   void copy() {
     ColumnFile columnFile =
-        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_FORMAT, FILE_SIZE_IN_BYTES, KEY_METADATA);
+        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_SIZE_IN_BYTES, KEY_METADATA);
 
     ColumnFile copy = columnFile.copy();
 
@@ -74,13 +72,11 @@ class TestColumnFileStruct {
 
     columnFile.set(0, LOCATION);
     columnFile.set(1, ImmutableList.copyOf(FIELD_IDS));
-    columnFile.set(2, FILE_FORMAT.toString());
-    columnFile.set(3, FILE_SIZE_IN_BYTES);
-    columnFile.set(4, KEY_METADATA);
+    columnFile.set(2, FILE_SIZE_IN_BYTES);
+    columnFile.set(3, KEY_METADATA);
 
     assertThat(columnFile.location()).isEqualTo(LOCATION);
     assertThat(columnFile.fieldIds()).isEqualTo(FIELD_IDS);
-    assertThat(columnFile.fileFormat()).isEqualTo(FILE_FORMAT);
     assertThat(columnFile.fileSizeInBytes()).isEqualTo(FILE_SIZE_IN_BYTES);
     assertThat(columnFile.keyMetadata()).isEqualTo(KEY_METADATA);
   }
@@ -88,13 +84,12 @@ class TestColumnFileStruct {
   @Test
   void getFieldsByOrdinals() {
     ColumnFileStruct columnFile =
-        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_FORMAT, FILE_SIZE_IN_BYTES, KEY_METADATA);
+        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_SIZE_IN_BYTES, KEY_METADATA);
 
     assertThat(columnFile.get(0, String.class)).isEqualTo(LOCATION);
     assertThat(columnFile.get(1, List.class)).containsExactlyElementsOf(FIELD_IDS);
-    assertThat(columnFile.get(2, String.class)).isEqualTo("parquet");
-    assertThat(columnFile.get(3, Long.class)).isEqualTo(FILE_SIZE_IN_BYTES);
-    assertThat(columnFile.get(4, ByteBuffer.class)).isEqualTo(KEY_METADATA);
+    assertThat(columnFile.get(2, Long.class)).isEqualTo(FILE_SIZE_IN_BYTES);
+    assertThat(columnFile.get(3, ByteBuffer.class)).isEqualTo(KEY_METADATA);
   }
 
   @Test
@@ -121,7 +116,7 @@ class TestColumnFileStruct {
   void serializationRoundTrip(TestHelpers.RoundTripSerializer<ColumnFile> roundTripSerializer)
       throws IOException, ClassNotFoundException {
     ColumnFile columnFile =
-        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_FORMAT, FILE_SIZE_IN_BYTES, KEY_METADATA);
+        new ColumnFileStruct(LOCATION, FIELD_IDS, FILE_SIZE_IN_BYTES, KEY_METADATA);
 
     ColumnFile deserialized = roundTripSerializer.apply(columnFile);
 
