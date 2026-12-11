@@ -1255,7 +1255,7 @@ A snapshot consists of the following fields:
     | _optional_ | **`schema-id`**              | ID of the table's current schema when the snapshot was created |
     | _required_ | **`first-row-id`**           | The first `_row_id` assigned to the first row in the first data file in the first manifest, see [Row Lineage](#row-lineage) |
     | _required_ | **`added-rows`**             | The upper bound of the number of rows with assigned row IDs, see [Row Lineage](#row-lineage) |
-    | _optional_ | **`encrypted-key-metadata`** | Encrypted key and metadata used to encrypt the root manifest |
+    | _optional_ | **`encrypted-key-metadata`** | Encrypted key and metadata used to encrypt the root manifest, base64 encoded |
     | _optional_ | **`encrypted-by-id`**        | ID of the key used to encrypt or wrap `encrypted-key-metadata` |
     | _optional_ | **`constraint-statuses`**    | A struct that records the status of the table's constraints for the snapshot, see [Constraint Status](#constraint-status) |
 
