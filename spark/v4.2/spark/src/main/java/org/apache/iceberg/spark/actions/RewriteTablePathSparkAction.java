@@ -304,7 +304,8 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     Set<Long> startSnapshotIds = Sets.newHashSet();
     startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
     if (startMetadata != null && startSequenceNumber == 0) {
-      startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshots, endMetadata));
+      // without sequence numbers, entries whose snapshot expired before the start look new
+      startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshotIds));
     }
 
     Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
@@ -395,26 +396,11 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     }
   }
 
-  /**
-   * Return the IDs of the snapshots committed before the start version that added its manifests and
-   * live files.
-   *
-   * <p>Without sequence numbers, the start version's own snapshot IDs miss manifests and files
-   * added by snapshots that expired before it. The start version's manifests still record them:
-   * each manifest keeps the ID of the snapshot that added it, and each live entry keeps the ID of
-   * the snapshot that added its file. Every ID comes from a manifest written at or before the start
-   * version, so none can skip a manifest or file committed after it.
-   *
-   * <p>Only start snapshots that are still in the end version are read. The scan only sees
-   * snapshots that the table still has, so it never reads the deleted manifests of an expired
-   * snapshot. A start snapshot that is not read only leaves manifests and files in the copy plan.
-   */
-  private Set<Long> snapshotIdsCommittedBeforeStart(
-      Set<Snapshot> startSnapshots, TableMetadata endMetadata) {
+  private Set<Long> snapshotIdsCommittedBeforeStart(Set<Long> startSnapshotIds) {
     Set<Long> readableStartSnapshotIds = Sets.newHashSet();
-    for (Snapshot snapshot : startSnapshots) {
-      if (endMetadata.snapshot(snapshot.snapshotId()) != null) {
-        readableStartSnapshotIds.add(snapshot.snapshotId());
+    for (long snapshotId : startSnapshotIds) {
+      if (table.snapshot(snapshotId) != null) {
+        readableStartSnapshotIds.add(snapshotId);
       }
     }
 
