@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.util.AbstractMap;
 import java.util.Map;
 import java.util.Set;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
@@ -183,6 +184,8 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
   private static ByteBuffer geoBound(StructLike bound) {
     if (bound == null) {
       return null;
+    } else if (bound instanceof GeoBound geo) {
+      return GeospatialBound.createXYZM(geo.x(), geo.y(), geo.z(), geo.m()).toByteBuffer();
     }
 
     // field order is fixed by the stats schema: x, y, z, m
@@ -191,14 +194,11 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
     Double coordZ = bound.get(2, Double.class);
     Double coordM = bound.get(3, Double.class);
 
-    if (coordZ != null && coordM != null) {
-      return GeospatialBound.createXYZM(coordX, coordY, coordZ, coordM).toByteBuffer();
-    } else if (coordZ != null) {
-      return GeospatialBound.createXYZ(coordX, coordY, coordZ).toByteBuffer();
-    } else if (coordM != null) {
-      return GeospatialBound.createXYM(coordX, coordY, coordM).toByteBuffer();
-    } else {
-      return GeospatialBound.createXY(coordX, coordY).toByteBuffer();
-    }
+    return GeospatialBound.createXYZM(
+            coordX,
+            coordY,
+            coordZ != null ? coordZ : Double.NaN,
+            coordM != null ? coordM : Double.NaN)
+        .toByteBuffer();
   }
 }
