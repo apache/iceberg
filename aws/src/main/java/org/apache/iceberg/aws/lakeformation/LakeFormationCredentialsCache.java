@@ -42,6 +42,9 @@ class LakeFormationCredentialsCache {
   // credentials. The credential expiration, not this, bounds how long credentials are used.
   static final Duration EXPIRE_AFTER_ACCESS = Duration.ofHours(1);
   static final long MAX_ENTRIES = 1000;
+  static final Duration PREFETCH_RETRY_INTERVAL = Duration.ofSeconds(30);
+  static final Duration MIN_FAILURE_BACKOFF = Duration.ofSeconds(1);
+  static final Duration MAX_FAILURE_BACKOFF = Duration.ofSeconds(30);
 
   private static final LakeFormationCredentialsCache INSTANCE =
       new LakeFormationCredentialsCache(Clock.systemUTC(), Ticker.systemTicker());
@@ -76,10 +79,62 @@ class LakeFormationCredentialsCache {
 
   private CachedSupplier<AwsCredentials> newCachedSupplier(
       Supplier<GetTemporaryGlueTableCredentialsResponse> fetch) {
-    return CachedSupplier.builder(() -> toRefreshResult(fetch.get()))
+    Refresher refresher = new Refresher(fetch);
+    return CachedSupplier.builder(refresher::refresh)
         .cachedValueName(LakeFormationCredentialsCache.class.getName())
         .clock(clock)
         .build();
+  }
+
+  /**
+   * Fetches credentials for one cache entry and backs off after failures, so a throttled Lake
+   * Formation is not called on every resolution.
+   */
+  private class Refresher {
+    private final Supplier<GetTemporaryGlueTableCredentialsResponse> fetch;
+    private RefreshResult<AwsCredentials> lastResult = null;
+    private RuntimeException lastFailure = null;
+    private Instant retryAt = null;
+    private int failures = 0;
+
+    Refresher(Supplier<GetTemporaryGlueTableCredentialsResponse> fetch) {
+      this.fetch = fetch;
+    }
+
+    synchronized RefreshResult<AwsCredentials> refresh() {
+      Instant now = clock.instant();
+      if (retryAt != null && now.isBefore(retryAt)) {
+        throw lastFailure;
+      }
+
+      try {
+        RefreshResult<AwsCredentials> result = toRefreshResult(fetch.get());
+        lastResult = result;
+        lastFailure = null;
+        retryAt = null;
+        failures = 0;
+        return result;
+      } catch (RuntimeException e) {
+        if (lastResult != null && now.isBefore(lastResult.staleTime())) {
+          // A failed prefetch keeps the valid credentials and retries later, not on every call.
+          Instant nextPrefetch = now.plus(PREFETCH_RETRY_INTERVAL);
+          return RefreshResult.builder(lastResult.value())
+              .staleTime(lastResult.staleTime())
+              .prefetchTime(
+                  nextPrefetch.isBefore(lastResult.staleTime())
+                      ? nextPrefetch
+                      : lastResult.staleTime())
+              .build();
+        }
+
+        failures += 1;
+        Duration backoff = MIN_FAILURE_BACKOFF.multipliedBy(1L << Math.min(failures - 1, 5));
+        retryAt =
+            now.plus(backoff.compareTo(MAX_FAILURE_BACKOFF) < 0 ? backoff : MAX_FAILURE_BACKOFF);
+        lastFailure = e;
+        throw e;
+      }
+    }
   }
 
   private RefreshResult<AwsCredentials> toRefreshResult(

@@ -224,13 +224,14 @@ class TestLakeFormationCredentialsCache {
   }
 
   @Test
-  void failedFetchIsRetriedOnNextResolution() {
+  void failedFetchIsRetriedAfterBackoff() {
     failing = true;
     assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Rate exceeded");
 
     failing = false;
+    clock.advance(LakeFormationCredentialsCache.MIN_FAILURE_BACKOFF);
     AwsCredentials credentials = resolve(TABLE_A, ROLE_A);
 
     assertThat(credentials.accessKeyId()).isEqualTo("key-2");
@@ -267,8 +268,50 @@ class TestLakeFormationCredentialsCache {
     assertThat(fetches).hasValue(3);
 
     failing = false;
+    clock.advance(LakeFormationCredentialsCache.MIN_FAILURE_BACKOFF);
     assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-4");
     assertThat(fetches).hasValue(4);
+  }
+
+  @Test
+  void failedPrefetchIsNotRetriedOnEveryResolution() {
+    resolve(TABLE_A, ROLE_A);
+    clock.advance(Duration.ofMinutes(4));
+    resolve(TABLE_A, ROLE_A);
+    clock.advance(Duration.ofMinutes(4));
+
+    failing = true;
+    for (int i = 0; i < 20; i++) {
+      assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-1");
+    }
+    assertThat(fetches).hasValue(2);
+
+    clock.advance(LakeFormationCredentialsCache.PREFETCH_RETRY_INTERVAL);
+    failing = false;
+    assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-3");
+    assertThat(fetches).hasValue(3);
+  }
+
+  @Test
+  void failedFetchWithoutUsableCredentialsBacksOff() {
+    failing = true;
+    for (int i = 0; i < 20; i++) {
+      assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A)).hasMessage("Rate exceeded");
+    }
+    assertThat(fetches).hasValue(1);
+
+    clock.advance(LakeFormationCredentialsCache.MIN_FAILURE_BACKOFF);
+    assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A)).hasMessage("Rate exceeded");
+    assertThat(fetches).hasValue(2);
+
+    clock.advance(LakeFormationCredentialsCache.MIN_FAILURE_BACKOFF);
+    assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A)).hasMessage("Rate exceeded");
+    assertThat(fetches).hasValue(2);
+
+    clock.advance(LakeFormationCredentialsCache.MIN_FAILURE_BACKOFF);
+    failing = false;
+    assertThat(resolve(TABLE_A, ROLE_A).accessKeyId()).isEqualTo("key-3");
+    assertThat(fetches).hasValue(3);
   }
 
   @Test
