@@ -25,6 +25,7 @@ import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.UPD
 import java.util.Arrays;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ObjectArrays;
 import org.apache.iceberg.types.Types;
@@ -68,21 +69,31 @@ public class SparkWriteUtil {
   public static SparkWriteRequirements writeRequirements(
       Table table, DistributionMode mode, boolean fanoutEnabled, long advisoryPartitionSize) {
 
-    Distribution distribution = writeDistribution(table, mode);
-    SortOrder[] ordering = writeOrdering(table, fanoutEnabled);
+    return writeRequirements(table, table.spec(), mode, fanoutEnabled, advisoryPartitionSize);
+  }
+
+  static SparkWriteRequirements writeRequirements(
+      Table table,
+      PartitionSpec spec,
+      DistributionMode mode,
+      boolean fanoutEnabled,
+      long advisoryPartitionSize) {
+    Distribution distribution = writeDistribution(table, spec, mode);
+    SortOrder[] ordering = writeOrdering(table, spec, fanoutEnabled);
     return new SparkWriteRequirements(distribution, ordering, advisoryPartitionSize);
   }
 
-  private static Distribution writeDistribution(Table table, DistributionMode mode) {
+  private static Distribution writeDistribution(
+      Table table, PartitionSpec spec, DistributionMode mode) {
     switch (mode) {
       case NONE:
         return Distributions.unspecified();
 
       case HASH:
-        return Distributions.clustered(clustering(table));
+        return Distributions.clustered(Spark3Util.toTransforms(spec));
 
       case RANGE:
-        return Distributions.ordered(ordering(table));
+        return Distributions.ordered(ordering(table, spec));
 
       default:
         throw new IllegalArgumentException("Unsupported distribution mode: " + mode);
@@ -214,10 +225,14 @@ public class SparkWriteUtil {
   // - the table is partitioned and fanout writers are disabled,
   //   so records for one partition must be co-located within a task
   private static SortOrder[] writeOrdering(Table table, boolean fanoutEnabled) {
+    return writeOrdering(table, table.spec(), fanoutEnabled);
+  }
+
+  private static SortOrder[] writeOrdering(Table table, PartitionSpec spec, boolean fanoutEnabled) {
     if (fanoutEnabled && table.sortOrder().isUnsorted()) {
       return EMPTY_ORDERING;
     } else {
-      return ordering(table);
+      return ordering(table, spec);
     }
   }
 
@@ -226,7 +241,12 @@ public class SparkWriteUtil {
   }
 
   private static SortOrder[] ordering(Table table) {
-    return Spark3Util.toOrdering(SortOrderUtil.buildSortOrder(table));
+    return ordering(table, table.spec());
+  }
+
+  private static SortOrder[] ordering(Table table, PartitionSpec spec) {
+    return Spark3Util.toOrdering(
+        SortOrderUtil.buildSortOrder(table.schema(), spec, table.sortOrder()));
   }
 
   private static Expression[] concat(Expression[] clustering, Expression... otherClustering) {

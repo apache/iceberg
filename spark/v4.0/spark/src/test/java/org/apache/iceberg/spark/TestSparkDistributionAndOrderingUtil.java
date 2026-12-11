@@ -31,6 +31,8 @@ import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.MER
 import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.UPDATE;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
+import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -43,6 +45,9 @@ import org.apache.spark.sql.connector.expressions.SortOrder;
 import org.apache.spark.sql.connector.write.RowLevelOperation.Command;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
 
@@ -140,6 +145,83 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
   // write mode is NONE -> unspecified distribution + LOCALLY ORDERED BY date, id
   // write mode is HASH -> CLUSTER BY date + LOCALLY ORDER BY date, id
   // write mode is RANGE -> ORDER BY date, id
+
+  @ParameterizedTest
+  @EnumSource(DistributionMode.class)
+  void writeRequirementsUseOutputSpec(DistributionMode mode) {
+    sql(
+        "CREATE TABLE %s (id BIGINT, data STRING, date DATE) USING iceberg PARTITIONED BY (date)",
+        tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    int outputSpecId = table.spec().specId();
+    table.updateSpec().removeField("date").addField("data").commit();
+    table.replaceSortOrder().asc("id").commit();
+
+    SortOrder[] expectedOrdering =
+        new SortOrder[] {
+          Expressions.sort(Expressions.column("date"), SortDirection.ASCENDING),
+          Expressions.sort(Expressions.column("id"), SortDirection.ASCENDING)
+        };
+    Distribution expectedDistribution =
+        switch (mode) {
+          case NONE -> UNSPECIFIED_DISTRIBUTION;
+          case HASH -> Distributions.clustered(new Expression[] {Expressions.identity("date")});
+          case RANGE -> Distributions.ordered(expectedOrdering);
+        };
+
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(
+            SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
+            SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()),
+        expectedDistribution,
+        expectedOrdering);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void defaultWriteDistributionUsesOutputSpec(boolean outputPartitioned) {
+    sql(
+        "CREATE TABLE %s (id BIGINT, data STRING) USING iceberg %s",
+        tableName, outputPartitioned ? "PARTITIONED BY (data)" : "");
+    Table table = validationCatalog.loadTable(tableIdent);
+    int outputSpecId = table.spec().specId();
+    if (outputPartitioned) {
+      table.updateSpec().removeField("data").commit();
+    } else {
+      table.updateSpec().addField("data").commit();
+    }
+
+    Distribution expectedDistribution =
+        outputPartitioned
+            ? Distributions.clustered(new Expression[] {Expressions.identity("data")})
+            : UNSPECIFIED_DISTRIBUTION;
+    // the table is unsorted and fanout writers are enabled by default, so no local ordering
+    SortOrder[] expectedOrdering = EMPTY_ORDERING;
+
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId)),
+        expectedDistribution,
+        expectedOrdering);
+  }
+
+  @ParameterizedTest
+  @EnumSource(DistributionMode.class)
+  void unpartitionedOutputDisablesPartitionDistribution(DistributionMode mode) {
+    sql("CREATE TABLE %s (id BIGINT, data STRING) USING iceberg", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    int outputSpecId = table.spec().specId();
+    table.updateSpec().addField("data").commit();
+
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(
+            SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
+            SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()),
+        UNSPECIFIED_DISTRIBUTION,
+        EMPTY_ORDERING);
+  }
 
   @Test
   public void testDefaultWriteUnpartitionedUnsortedTable() {
@@ -2973,7 +3055,16 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
 
   private void checkWriteDistributionAndOrdering(
       Table table, Distribution expectedDistribution, SortOrder[] expectedOrdering) {
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    checkWriteDistributionAndOrdering(
+        table, ImmutableMap.of(), expectedDistribution, expectedOrdering);
+  }
+
+  private void checkWriteDistributionAndOrdering(
+      Table table,
+      Map<String, String> writeOptions,
+      Distribution expectedDistribution,
+      SortOrder[] expectedOrdering) {
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table, writeOptions);
 
     SparkWriteRequirements requirements = writeConf.writeRequirements();
 
