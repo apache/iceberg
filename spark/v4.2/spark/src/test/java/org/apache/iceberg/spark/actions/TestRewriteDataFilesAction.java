@@ -2125,6 +2125,8 @@ public class TestRewriteDataFilesAction extends TestBase {
     table.refresh();
     int outputSpecId = table.spec().specId();
     List<Object[]> expected = currentData();
+    int filesBefore = currentDataFiles(table).size();
+    long dataSizeBefore = testDataSize(table);
     table.updateSpec().removeField("c3").addField("c2").commit();
 
     Result result =
@@ -2134,7 +2136,8 @@ public class TestRewriteDataFilesAction extends TestBase {
             .binPack()
             .execute();
 
-    assertThat(result.rewrittenDataFilesCount()).isGreaterThan(0);
+    assertThat(result.rewrittenDataFilesCount()).isEqualTo(filesBefore);
+    assertThat(result.rewrittenBytesCount()).isEqualTo(dataSizeBefore);
     assertThat(currentData()).containsExactlyElementsOf(expected);
     shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
   }

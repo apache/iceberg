@@ -164,6 +164,10 @@ public class SparkWriteConf {
     return outputSpecId;
   }
 
+  private PartitionSpec outputSpec() {
+    return table.specs().get(outputSpecId());
+  }
+
   public int outputSortOrderId(SparkWriteRequirements writeRequirements) {
     Integer explicitId =
         confParser.intConf().option(SparkWriteOptions.OUTPUT_SORT_ORDER_ID).parseOptional();
@@ -300,14 +304,14 @@ public class SparkWriteConf {
       return SparkWriteRequirements.EMPTY;
     }
 
-    PartitionSpec spec = table.specs().get(outputSpecId());
+    PartitionSpec spec = outputSpec();
     return SparkWriteUtil.writeRequirements(
         table, spec, distributionMode(spec), fanoutWriterEnabled(), dataAdvisoryPartitionSize());
   }
 
   @VisibleForTesting
   DistributionMode distributionMode() {
-    return distributionMode(table.specs().get(outputSpecId()));
+    return distributionMode(outputSpec());
   }
 
   private DistributionMode distributionMode(PartitionSpec spec) {

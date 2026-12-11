@@ -31,6 +31,7 @@ import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.MER
 import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.UPDATE;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Table;
@@ -157,13 +158,6 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     table.updateSpec().removeField("date").addField("data").commit();
     table.replaceSortOrder().asc("id").commit();
 
-    CaseInsensitiveStringMap options =
-        new CaseInsensitiveStringMap(
-            ImmutableMap.of(
-                SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
-                SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()));
-    SparkWriteRequirements requirements =
-        new SparkWriteConf(spark, table, options).writeRequirements();
     SortOrder[] expectedOrdering =
         new SortOrder[] {
           Expressions.sort(Expressions.column("date"), SortDirection.ASCENDING),
@@ -171,12 +165,18 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
         };
     Distribution expectedDistribution =
         switch (mode) {
-          case NONE -> Distributions.unspecified();
+          case NONE -> UNSPECIFIED_DISTRIBUTION;
           case HASH -> Distributions.clustered(new Expression[] {Expressions.identity("date")});
           case RANGE -> Distributions.ordered(expectedOrdering);
         };
-    assertThat(requirements.distribution()).isEqualTo(expectedDistribution);
-    assertThat(requirements.ordering()).isEqualTo(expectedOrdering);
+
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(
+            SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
+            SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()),
+        expectedDistribution,
+        expectedOrdering);
   }
 
   @ParameterizedTest
@@ -193,16 +193,18 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
       table.updateSpec().addField("data").commit();
     }
 
-    CaseInsensitiveStringMap options =
-        new CaseInsensitiveStringMap(
-            ImmutableMap.of(SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId)));
-    SparkWriteRequirements requirements =
-        new SparkWriteConf(spark, table, options).writeRequirements();
-    Distribution expected =
+    Distribution expectedDistribution =
         outputPartitioned
             ? Distributions.clustered(new Expression[] {Expressions.identity("data")})
-            : Distributions.unspecified();
-    assertThat(requirements.distribution()).isEqualTo(expected);
+            : UNSPECIFIED_DISTRIBUTION;
+    // the table is unsorted and fanout writers are enabled by default, so no local ordering
+    SortOrder[] expectedOrdering = EMPTY_ORDERING;
+
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId)),
+        expectedDistribution,
+        expectedOrdering);
   }
 
   @ParameterizedTest
@@ -213,15 +215,13 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
     int outputSpecId = table.spec().specId();
     table.updateSpec().addField("data").commit();
 
-    CaseInsensitiveStringMap options =
-        new CaseInsensitiveStringMap(
-            ImmutableMap.of(
-                SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
-                SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()));
-    SparkWriteRequirements requirements =
-        new SparkWriteConf(spark, table, options).writeRequirements();
-    assertThat(requirements.distribution()).isEqualTo(Distributions.unspecified());
-    assertThat(requirements.ordering()).isEmpty();
+    checkWriteDistributionAndOrdering(
+        table,
+        ImmutableMap.of(
+            SparkWriteOptions.OUTPUT_SPEC_ID, String.valueOf(outputSpecId),
+            SparkWriteOptions.DISTRIBUTION_MODE, mode.modeName()),
+        UNSPECIFIED_DISTRIBUTION,
+        EMPTY_ORDERING);
   }
 
   @Test
@@ -3056,7 +3056,17 @@ public class TestSparkDistributionAndOrderingUtil extends TestBaseWithCatalog {
 
   private void checkWriteDistributionAndOrdering(
       Table table, Distribution expectedDistribution, SortOrder[] expectedOrdering) {
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+    checkWriteDistributionAndOrdering(
+        table, ImmutableMap.of(), expectedDistribution, expectedOrdering);
+  }
+
+  private void checkWriteDistributionAndOrdering(
+      Table table,
+      Map<String, String> writeOptions,
+      Distribution expectedDistribution,
+      SortOrder[] expectedOrdering) {
+    SparkWriteConf writeConf =
+        new SparkWriteConf(spark, table, new CaseInsensitiveStringMap(writeOptions));
 
     SparkWriteRequirements requirements = writeConf.writeRequirements();
 
