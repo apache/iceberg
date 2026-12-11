@@ -26,7 +26,6 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -260,10 +259,12 @@ public class ParquetValueReaders {
     }
 
     ParquetValueReader<T> reader = newStructReader.apply(readers);
-    ColumnDescriptor presence =
-        presenceColumn(
-            fileSchema, structPath, constantDefinitionLevel, expectedFields, readersById);
+    if (expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()))) {
+      return reader;
+    }
 
+    ColumnDescriptor presence =
+        ParquetSchemaUtil.presenceColumn(fileSchema, structPath, expectedFields);
     return presence == null
         ? reader
         : new PresenceReader<>(reader, presence, fileSchema.getMaxRepetitionLevel(structPath));
@@ -284,34 +285,6 @@ public class ParquetValueReaders {
     }
 
     throw new IllegalArgumentException(String.format("Missing required field: %s", field.name()));
-  }
-
-  /**
-   * Returns the column whose definition level shows whether the struct is present on each row, or
-   * null if a field reader already reads one or the struct can never be null.
-   */
-  private static ColumnDescriptor presenceColumn(
-      MessageType fileSchema,
-      String[] structPath,
-      int structDefinitionLevel,
-      List<Types.NestedField> expectedFields,
-      Map<Integer, ParquetValueReader<?>> readersById) {
-    boolean hasRealFieldReader =
-        expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()));
-    if (hasRealFieldReader || structDefinitionLevel <= 0) {
-      return null;
-    }
-
-    ColumnDescriptor presence = ParquetSchemaUtil.selectPresenceColumn(fileSchema, structPath);
-    Preconditions.checkState(
-        presence != null || !hasInitialDefault(expectedFields),
-        "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
-        Arrays.toString(structPath));
-    return presence;
-  }
-
-  private static boolean hasInitialDefault(List<Types.NestedField> fields) {
-    return fields.stream().anyMatch(field -> field.initialDefault() != null);
   }
 
   private static class NullReader<T> implements ParquetValueReader<T> {
