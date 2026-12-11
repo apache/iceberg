@@ -1584,12 +1584,21 @@ public class TableMetadata implements Serializable {
       List<HistoryEntry> newSnapshotLog =
           updateSnapshotLog(snapshotLog, snapshotsById, currentSnapshotId, changes);
 
+      long newLastSequenceNumber = lastSequenceNumber;
+      if (base != null) {
+        newLastSequenceNumber = Math.max(newLastSequenceNumber, base.lastSequenceNumber());
+      }
+
+      for (Snapshot snapshot : snapshots) {
+        newLastSequenceNumber = Math.max(newLastSequenceNumber, snapshot.sequenceNumber());
+      }
+
       return new TableMetadata(
           metadataLocation,
           formatVersion,
           uuid,
           location,
-          lastSequenceNumber,
+          newLastSequenceNumber,
           lastUpdatedMillis,
           lastColumnId,
           currentSchemaId,
