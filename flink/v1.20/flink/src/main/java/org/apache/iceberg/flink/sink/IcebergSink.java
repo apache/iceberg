@@ -1114,20 +1114,26 @@ public class IcebergSink
       shuffleStream = shuffleStream.uid("shuffle-" + uidSuffix);
     }
 
-    return shuffleStream
-        .partitionCustom(new RangePartitioner(iSchema, sortOrder), r -> r)
-        .flatMap(
-            (FlatMapFunction<StatisticsOrRecord, RowData>)
-                (statisticsOrRecord, out) -> {
-                  if (statisticsOrRecord.hasRecord()) {
-                    out.collect(statisticsOrRecord.record());
-                  }
-                })
-        // Set slot sharing group and the parallelism same as writerParallelism to
-        // promote operator chaining with the downstream writer operator
-        .slotSharingGroup("shuffle-partition-custom-group")
-        .setParallelism(writerParallelism)
-        .returns(RowData.class);
+    SingleOutputStreamOperator<RowData> rangeRecordsStream =
+        shuffleStream
+            .partitionCustom(new RangePartitioner(iSchema, sortOrder), r -> r)
+            .flatMap(
+                (FlatMapFunction<StatisticsOrRecord, RowData>)
+                    (statisticsOrRecord, out) -> {
+                      if (statisticsOrRecord.hasRecord()) {
+                        out.collect(statisticsOrRecord.record());
+                      }
+                    })
+            // Set slot sharing group and the parallelism same as writerParallelism to
+            // promote operator chaining with the downstream writer operator
+            .slotSharingGroup("shuffle-partition-custom-group")
+            .setParallelism(writerParallelism)
+            .returns(RowData.class);
+    if (uidSuffix != null) {
+      rangeRecordsStream = rangeRecordsStream.uid("shuffle-" + uidSuffix + "-range-records");
+    }
+
+    return rangeRecordsStream;
   }
 
   /**
