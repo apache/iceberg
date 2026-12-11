@@ -202,7 +202,11 @@ public class IcebergTableSource
         "Source watermarks are supported only in flip-27 iceberg source implementation");
 
     Preconditions.checkNotNull(
-        properties.get(FlinkReadOptions.WATERMARK_COLUMN),
+        flinkConfParser
+            .stringConf()
+            .option(FlinkReadOptions.WATERMARK_COLUMN)
+            .flinkConfig(FlinkReadOptions.WATERMARK_COLUMN_OPTION)
+            .parseOptional(),
         "watermark-column needs to be configured to use source watermark.");
   }
 

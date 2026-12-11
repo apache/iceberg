@@ -36,6 +36,7 @@ import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.FlinkConfigOptions;
+import org.apache.iceberg.flink.FlinkReadOptions;
 import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.TestHelpers;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -44,6 +45,8 @@ import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Use the IcebergSource (FLIP-27) */
 public class TestIcebergSourceSql extends TestSourceSqlBase {
@@ -214,21 +217,26 @@ public class TestIcebergSourceSql extends TestSourceSqlBase {
         .hasMessage("watermark-column needs to be configured to use source watermark.");
   }
 
-  @Test
-  public void testWatermarkValidConfig() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void sourceWatermarkWithConfiguredColumn(boolean useSessionConfig) throws Exception {
     List<Record> expected = generateExpectedRecords(true);
 
     String flinkTable = "`default_catalog`.`default_database`.flink_table";
+    if (useSessionConfig) {
+      getStreamingTableEnv().getConfig().set(FlinkReadOptions.WATERMARK_COLUMN_OPTION, "t1");
+    }
 
     SqlHelpers.sql(
         getStreamingTableEnv(),
         "CREATE TABLE %s "
             + "(eventTS AS CAST(t1 AS TIMESTAMP(3)), "
             + "WATERMARK FOR eventTS AS SOURCE_WATERMARK()) "
-            + "WITH ('catalog-type'='hadoop', 'warehouse'='%s', 'watermark-column'='t1') "
+            + "WITH ('catalog-type'='hadoop', 'warehouse'='%s'%s) "
             + "LIKE iceberg_catalog.`default`.%s",
         flinkTable,
         CATALOG_EXTENSION.warehouse(),
+        useSessionConfig ? "" : ", 'watermark-column'='t1'",
         TestFixtures.TABLE);
 
     TestHelpers.assertRecordsWithOrder(
