@@ -207,7 +207,7 @@ class MapBackedContentStats implements ContentStats {
     Integer identityPosition = identityPosition(partitionPositions);
     boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
 
-    // column bounds here mean the stats disagree, so the count isn't inferred
+    // the presence of bounds means non-null values, so don't infer all-null or all-NaN counts
     boolean hasColumnBounds =
         bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
     Long allValuesCount = hasColumnBounds ? null : recordCount;
