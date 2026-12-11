@@ -505,25 +505,27 @@ public class TestTruncatesProjection {
   @ParameterizedTest
   @MethodSource("integerTypes")
   void strictGreaterThanExcludesNullPartition(Type type, long minimum) {
-    int width = 10;
-    Schema schema = new Schema(optional(1, "value", type));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    for (int width : TruncateTestUtil.WIDTHS) {
+      Schema schema = new Schema(optional(1, "value", type));
+      PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
 
-    assertThat(evalProjection(spec, greaterThan("value", sourceValue(type, minimum)), true, null))
-        .isFalse();
+      assertThat(evalProjection(spec, greaterThan("value", sourceValue(type, minimum)), true, null))
+          .isFalse();
+    }
   }
 
   @ParameterizedTest
   @MethodSource("integerTypes")
   void strictGreaterThanOrEqualToExcludesNullPartition(Type type, long minimum) {
-    int width = 10;
-    Schema schema = new Schema(optional(1, "value", type));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
+    for (int width : TruncateTestUtil.WIDTHS) {
+      Schema schema = new Schema(optional(1, "value", type));
+      PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
 
-    assertThat(
-            evalProjection(
-                spec, greaterThanOrEqual("value", sourceValue(type, minimum)), true, null))
-        .isFalse();
+      assertThat(
+              evalProjection(
+                  spec, greaterThanOrEqual("value", sourceValue(type, minimum)), true, null))
+          .isFalse();
+    }
   }
 
   @ParameterizedTest
@@ -619,17 +621,22 @@ public class TestTruncatesProjection {
   @ParameterizedTest
   @MethodSource("org.apache.iceberg.transforms.TruncateTestUtil#integerTypeBounds")
   void strictLessThanRejectsNullPartitions(Type type, long minimum, long maximum) {
-    Schema schema = new Schema(optional(1, "value", type));
-    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", 3).build();
+    for (int width : TruncateTestUtil.WIDTHS) {
+      Schema schema = new Schema(optional(1, "value", type));
+      PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", width).build();
 
-    assertThat(
-            evalProjection(
-                spec, lessThan("value", TruncateTestUtil.sourceValue(type, 0)), true, null))
-        .isFalse();
-    assertThat(
-            evalProjection(
-                spec, lessThanOrEqual("value", TruncateTestUtil.sourceValue(type, 0)), true, null))
-        .isFalse();
+      assertThat(
+              evalProjection(
+                  spec, lessThan("value", TruncateTestUtil.sourceValue(type, 0)), true, null))
+          .isFalse();
+      assertThat(
+              evalProjection(
+                  spec,
+                  lessThanOrEqual("value", TruncateTestUtil.sourceValue(type, 0)),
+                  true,
+                  null))
+          .isFalse();
+    }
   }
 
   @ParameterizedTest

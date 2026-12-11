@@ -135,9 +135,11 @@ class ProjectionUtil {
       boolean strict) {
     int boundary = pred.literal().value();
     if (Math.floorMod(Integer.MIN_VALUE, width) == 0) {
-      return strict
-          ? truncateIntegerStrict(name, pred, transform)
-          : truncateInteger(name, pred, transform);
+      if (!strict) {
+        return truncateInteger(name, pred, transform);
+      }
+      UnboundPredicate<Integer> projection = truncateIntegerStrict(name, pred, transform);
+      return projection == null ? null : Expressions.and(Expressions.notNull(name), projection);
     }
 
     return truncateWrapped(
@@ -159,9 +161,11 @@ class ProjectionUtil {
       boolean strict) {
     long boundary = pred.literal().value();
     if (Math.floorMod(Long.MIN_VALUE, width) == 0) {
-      return strict
-          ? truncateLongStrict(name, pred, transform)
-          : truncateLong(name, pred, transform);
+      if (!strict) {
+        return truncateLong(name, pred, transform);
+      }
+      UnboundPredicate<Long> projection = truncateLongStrict(name, pred, transform);
+      return projection == null ? null : Expressions.and(Expressions.notNull(name), projection);
     }
 
     return truncateWrapped(
