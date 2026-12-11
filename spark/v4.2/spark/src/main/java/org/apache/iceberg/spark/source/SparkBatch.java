@@ -19,7 +19,10 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
+import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataColumns;
@@ -29,6 +32,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.SchemaParser;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ImmutableOrcBatchReadConf;
 import org.apache.iceberg.spark.ImmutableParquetBatchReadConf;
 import org.apache.iceberg.spark.OrcBatchReadConf;
@@ -36,6 +40,7 @@ import org.apache.iceberg.spark.ParquetBatchReadConf;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.broadcast.Broadcast;
@@ -57,6 +62,7 @@ class SparkBatch implements Batch {
   private final boolean executorCacheLocalityEnabled;
   private final ScanIdentity scanIdentity;
   private final boolean cacheDeleteFilesOnExecutors;
+  private Set<Integer> nestedFieldIds = null;
 
   SparkBatch(
       JavaSparkContext sparkContext,
@@ -149,6 +155,7 @@ class SparkBatch implements Batch {
   // - only primitives, variant, or metadata columns are projected, excluding geometry
   //   and geography which are primitives with no Arrow vector yet
   // - all tasks are of FileScanTask type and read only Parquet files
+  // - no equality delete uses a field nested in a struct, which has to be read with its struct
   private boolean useParquetBatchReads() {
     return readConf.parquetVectorizationEnabled()
         && projection.columns().stream().allMatch(this::supportsParquetBatchReads)
@@ -162,11 +169,40 @@ class SparkBatch implements Batch {
 
     } else if (task.isFileScanTask() && !task.isDataTask()) {
       FileScanTask fileScanTask = task.asFileScanTask();
-      return fileScanTask.file().format() == FileFormat.PARQUET;
+      return fileScanTask.file().format() == FileFormat.PARQUET
+          && !hasNestedEqualityField(fileScanTask);
 
     } else {
       return false;
     }
+  }
+
+  private boolean hasNestedEqualityField(FileScanTask task) {
+    for (DeleteFile delete : task.deletes()) {
+      if (delete.content() == FileContent.EQUALITY_DELETES) {
+        for (int fieldId : delete.equalityFieldIds()) {
+          if (nestedFieldIds().contains(fieldId)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  // IDs of the fields that have a parent, in any schema of the table
+  private Set<Integer> nestedFieldIds() {
+    if (nestedFieldIds == null) {
+      Set<Integer> ids = Sets.newHashSet();
+      for (Schema schema : table.schemas().values()) {
+        ids.addAll(TypeUtil.indexParents(schema.asStruct()).keySet());
+      }
+
+      this.nestedFieldIds = ids;
+    }
+
+    return nestedFieldIds;
   }
 
   private boolean supportsParquetBatchReads(Types.NestedField field) {
