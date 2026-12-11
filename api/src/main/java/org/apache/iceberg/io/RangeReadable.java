@@ -106,7 +106,20 @@ public interface RangeReadable extends Closeable {
     List<FileRange> validatedRanges = sortRanges(ranges);
     for (FileRange range : validatedRanges) {
       ByteBuffer buffer = allocate.apply(range.length());
-      readFully(range.offset(), buffer.array());
+      if (buffer.hasArray()) {
+        // the array may be larger than the buffer or start at a non-zero offset (e.g. a slice)
+        readFully(
+            range.offset(),
+            buffer.array(),
+            buffer.arrayOffset() + buffer.position(),
+            range.length());
+      } else {
+        // direct buffers have no accessible array, so copy through a temporary one
+        byte[] bytes = new byte[range.length()];
+        readFully(range.offset(), bytes);
+        buffer.duplicate().put(bytes);
+      }
+
       range.byteBuffer().complete(buffer);
     }
   }
