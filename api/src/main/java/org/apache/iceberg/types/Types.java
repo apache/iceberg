@@ -730,6 +730,7 @@ public class Types {
     /** The element types a vector may hold. */
     public enum ElementType {
       INT8("int8"),
+      INT16("int16"),
       INT32("int32"),
       INT64("int64"),
       FLOAT16("float16"),

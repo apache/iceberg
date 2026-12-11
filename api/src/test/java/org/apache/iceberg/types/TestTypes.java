@@ -74,6 +74,8 @@ public class TestTypes {
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
     assertThat(Types.fromTypeName("vector(INT8, 16)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT8, 16));
+    assertThat(Types.fromTypeName("vector(Int16, 64)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT16, 64));
     assertThat(Types.fromTypeName("vector(Float16, 32)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT16, 32));
     assertThat(Types.fromTypeName("vector( float64 , 1536 )"))
