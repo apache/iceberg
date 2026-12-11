@@ -207,7 +207,9 @@ public class IcebergTableSource
             .option(FlinkReadOptions.WATERMARK_COLUMN)
             .flinkConfig(FlinkReadOptions.WATERMARK_COLUMN_OPTION)
             .parseOptional(),
-        "watermark-column needs to be configured to use source watermark.");
+        "Set the table option '%s' or the session option '%s' to use source watermarks.",
+        FlinkReadOptions.WATERMARK_COLUMN,
+        FlinkReadOptions.WATERMARK_COLUMN_OPTION.key());
   }
 
   @Override

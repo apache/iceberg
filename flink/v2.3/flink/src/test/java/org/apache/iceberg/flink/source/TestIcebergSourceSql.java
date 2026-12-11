@@ -214,12 +214,14 @@ public class TestIcebergSourceSql extends TestSourceSqlBase {
 
     assertThatThrownBy(() -> SqlHelpers.sql(getStreamingTableEnv(), "SELECT * FROM %s", flinkTable))
         .isInstanceOf(NullPointerException.class)
-        .hasMessage("watermark-column needs to be configured to use source watermark.");
+        .hasMessage(
+            "Set the table option 'watermark-column' or the session option "
+                + "'connector.iceberg.watermark-column' to use source watermarks.");
   }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void sourceWatermarkWithConfiguredColumn(boolean useSessionConfig) throws Exception {
+  public void testWatermarkValidConfig(boolean useSessionConfig) throws Exception {
     List<Record> expected = generateExpectedRecords(true);
 
     String flinkTable = "`default_catalog`.`default_database`.flink_table";
@@ -242,7 +244,8 @@ public class TestIcebergSourceSql extends TestSourceSqlBase {
     TestHelpers.assertRecordsWithOrder(
         SqlHelpers.sql(
             getStreamingTableEnv(),
-            "SELECT t1, t2 FROM TABLE(TUMBLE(TABLE %s, DESCRIPTOR(eventTS), INTERVAL '1' SECOND))",
+            "SELECT t1, t2 FROM TABLE(TUMBLE(TABLE %s, DESCRIPTOR(eventTS), INTERVAL '1' SECOND)) "
+                + "WHERE CURRENT_WATERMARK(window_time) IS NOT NULL",
             flinkTable),
         expected,
         SCHEMA_TS);
