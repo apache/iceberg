@@ -33,7 +33,10 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.client.program.ClusterClient;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExternalizedCheckpointRetention;
 import org.apache.flink.configuration.RestartStrategyOptions;
+import org.apache.flink.configuration.StateRecoveryOptions;
+import org.apache.flink.core.execution.CheckpointType;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.core.execution.SavepointFormatType;
 import org.apache.flink.runtime.highavailability.nonha.embedded.HaLeadershipControl;
@@ -58,6 +61,7 @@ import org.apache.iceberg.flink.FlinkReadOptions;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.TestFixtures;
+import org.apache.iceberg.flink.maintenance.operator.CollectingSink;
 import org.apache.iceberg.flink.sink.FlinkSink;
 import org.apache.iceberg.flink.source.assigner.SimpleSplitAssignerFactory;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -245,6 +249,73 @@ public class TestIcebergSourceFailover {
   public void testContinuousWithJobManagerFailover(@InjectMiniCluster MiniCluster miniCluster)
       throws Exception {
     testContinuousIcebergSource(FailoverType.JM, miniCluster);
+  }
+
+  @Test
+  void restoresCheckpointWhenSwitchingFromV3ToV2(@InjectClusterClient ClusterClient<?> client)
+      throws Exception {
+    GenericAppenderHelper appender =
+        new GenericAppenderHelper(sourceTable, FileFormat.PARQUET, temporaryFolder);
+    List<Record> first = generateRecords(1, 0);
+    List<Record> second = generateRecords(1, 1);
+    first.get(0).setField("id", 1L);
+    second.get(0).setField("id", 2L);
+    appender.appendToTable(first);
+
+    Path checkpointDir = temporaryFolder.resolve("checkpoints");
+    Configuration configuration = new Configuration();
+    configuration.set(CheckpointingOptions.CHECKPOINTS_DIRECTORY, checkpointDir.toUri().toString());
+    configuration.set(
+        CheckpointingOptions.EXTERNALIZED_CHECKPOINT_RETENTION,
+        ExternalizedCheckpointRetention.RETAIN_ON_CANCELLATION);
+    CollectingSink<Long> beforeRestore = new CollectingSink<>();
+    JobID initialJob = startCheckpointJob(configuration, "3", beforeRestore);
+    Path checkpoint;
+    try {
+      assertThat(beforeRestore.poll(Duration.ofSeconds(30))).isEqualTo(1L);
+      long checkpointId = client.triggerCheckpoint(initialJob, CheckpointType.FULL).get();
+      checkpoint = checkpointDir.resolve(initialJob.toHexString()).resolve("chk-" + checkpointId);
+    } finally {
+      client.cancel(initialJob).get();
+    }
+
+    assertThat(checkpoint.resolve("_metadata")).isRegularFile();
+    appender.appendToTable(second);
+    configuration.set(StateRecoveryOptions.SAVEPOINT_PATH, checkpoint.toUri().toString());
+    CollectingSink<Long> afterRestore = new CollectingSink<>();
+    JobID restoredJob = startCheckpointJob(configuration, "2", afterRestore);
+    try {
+      assertThat(afterRestore.poll(Duration.ofSeconds(30))).isEqualTo(2L);
+      assertThat(client.triggerCheckpoint(restoredJob, CheckpointType.FULL).get()).isPositive();
+    } finally {
+      client.cancel(restoredJob).get();
+    }
+  }
+
+  private JobID startCheckpointJob(
+      Configuration configuration, String writeVersion, CollectingSink<Long> results)
+      throws Exception {
+    StreamExecutionEnvironment env =
+        StreamExecutionEnvironment.getExecutionEnvironment(configuration);
+    env.setParallelism(1);
+    env.enableCheckpointing(Duration.ofDays(1).toMillis());
+    IcebergSource<RowData> source =
+        sourceBuilder()
+            .streaming(true)
+            .monitorInterval(Duration.ofMillis(50))
+            .streamingStartingStrategy(StreamingStartingStrategy.INCREMENTAL_FROM_EARLIEST_SNAPSHOT)
+            .set(FlinkReadOptions.MAX_PLANNING_SNAPSHOT_COUNT, "1")
+            .set(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION, writeVersion)
+            .build();
+    env.fromSource(
+            source,
+            WatermarkStrategy.noWatermarks(),
+            "IcebergSource",
+            TypeInformation.of(RowData.class))
+        .uid("iceberg-source")
+        .map(row -> row.getLong(1))
+        .sinkTo(results);
+    return env.executeAsync("Iceberg enumerator checkpoint migration").getJobID();
   }
 
   private void testContinuousIcebergSource(FailoverType failoverType, MiniCluster miniCluster)
