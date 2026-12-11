@@ -325,8 +325,6 @@ class RESTTableOperations implements TableOperations {
     }
   }
 
-  // TODO: Integrate and test encryption with REST scan planning, see
-  // https://github.com/apache/iceberg/issues/19198
   @Override
   public FileIO io() {
     if (tableKeyId == null) {
