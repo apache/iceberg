@@ -19,6 +19,7 @@
 package org.apache.iceberg.flink.source;
 
 import static org.apache.iceberg.flink.SimpleDataUtil.SCHEMA;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Arrays;
@@ -39,6 +40,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.flink.FlinkConfigOptions;
+import org.apache.iceberg.flink.FlinkReadOptions;
 import org.apache.iceberg.flink.FlinkSchemaUtil;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.TestFixtures;
@@ -64,6 +66,47 @@ public class TestIcebergSourceBounded extends TestFlinkScan {
                     .build())
         .hasMessage("END_SNAPSHOT_ID and END_TAG cannot both be set.")
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void enumeratorCheckpointVersion() {
+    Table table = CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
+    Configuration sessionConfig = new Configuration();
+    sessionConfig.set(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION_OPTION, 3);
+    String readOption = FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION;
+
+    assertThat(sourceBuilder(table).build().getEnumeratorCheckpointSerializer().getVersion())
+        .isEqualTo(2);
+    assertThat(
+            sourceBuilder(table)
+                .set(readOption, "3")
+                .build()
+                .getEnumeratorCheckpointSerializer()
+                .getVersion())
+        .isEqualTo(3);
+    assertThat(
+            sourceBuilder(table)
+                .flinkConfig(sessionConfig)
+                .build()
+                .getEnumeratorCheckpointSerializer()
+                .getVersion())
+        .isEqualTo(3);
+    assertThat(
+            sourceBuilder(table)
+                .flinkConfig(sessionConfig)
+                .set(readOption, "2")
+                .build()
+                .getEnumeratorCheckpointSerializer()
+                .getVersion())
+        .isEqualTo(2);
+
+    assertThatThrownBy(() -> sourceBuilder(table).set(readOption, "4").build())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("enumerator-checkpoint-version must be 2 or 3: 4");
+  }
+
+  private IcebergSource.Builder<RowData> sourceBuilder(Table table) {
+    return IcebergSource.forRowData().tableLoader(tableLoader()).table(table);
   }
 
   @Override

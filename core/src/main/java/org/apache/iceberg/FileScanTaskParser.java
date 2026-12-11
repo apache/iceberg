@@ -37,8 +37,46 @@ public class FileScanTaskParser {
   private static final String LENGTH = "length";
   private static final String DELETE_FILES = "delete-files";
   private static final String RESIDUAL = "residual-filter";
+  private static final String SPLIT_TASK = "split-task";
 
   private FileScanTaskParser() {}
+
+  /** Returns whether the task supports the JSON representation with an external schema and spec. */
+  public static boolean supportsJsonWithoutSchemaAndSpec(FileScanTask task) {
+    return task.getClass() == BaseFileScanTask.class
+        || task instanceof BaseFileScanTask.SplitScanTask;
+  }
+
+  /** Serializes a supported file scan task with its schema and partition spec omitted. */
+  public static String toJsonWithoutSchemaAndSpec(FileScanTask task) {
+    return JsonUtil.generate(
+        generator -> {
+          generator.writeStartObject();
+          generator.writeBooleanField(SPLIT_TASK, task instanceof BaseFileScanTask.SplitScanTask);
+          writeFileFields(task, task.spec(), generator);
+          generator.writeEndObject();
+        },
+        false);
+  }
+
+  /** Restores a file scan task using the supplied schema and partition spec. */
+  public static FileScanTask fromJsonWithoutSchemaAndSpec(
+      String json,
+      String schemaString,
+      String specString,
+      PartitionSpec spec,
+      boolean caseSensitive) {
+    return JsonUtil.parse(
+        json,
+        node ->
+            readFileFields(
+                node,
+                schemaString,
+                specString,
+                spec,
+                caseSensitive,
+                JsonUtil.getBool(SPLIT_TASK, node)));
+  }
 
   static void toJson(FileScanTask fileScanTask, JsonGenerator generator) throws IOException {
     Preconditions.checkArgument(fileScanTask != null, "Invalid file scan task: null");
@@ -89,7 +127,7 @@ public class FileScanTaskParser {
     PartitionSpec spec = PartitionSpecParser.fromJson(schema, JsonUtil.get(SPEC, jsonNode));
     String specString = PartitionSpecParser.toJson(spec);
 
-    return readFileFields(jsonNode, schemaString, specString, spec, caseSensitive);
+    return readFileFields(jsonNode, schemaString, specString, spec, caseSensitive, true);
   }
 
   private static FileScanTask readFileFields(
@@ -97,7 +135,8 @@ public class FileScanTaskParser {
       String schemaString,
       String specString,
       PartitionSpec spec,
-      boolean caseSensitive) {
+      boolean caseSensitive,
+      boolean splitTask) {
     DataFile dataFile = null;
     if (jsonNode.has(DATA_FILE)) {
       dataFile = (DataFile) ContentFileParser.fromJson(jsonNode.get(DATA_FILE), spec);
@@ -131,6 +170,8 @@ public class FileScanTaskParser {
     ResidualEvaluator residualEvaluator = ResidualEvaluator.of(spec, filter, caseSensitive);
     BaseFileScanTask baseFileScanTask =
         new BaseFileScanTask(dataFile, deleteFiles, schemaString, specString, residualEvaluator);
-    return new BaseFileScanTask.SplitScanTask(start, length, baseFileScanTask);
+    return splitTask
+        ? new BaseFileScanTask.SplitScanTask(start, length, baseFileScanTask)
+        : baseFileScanTask;
   }
 }
