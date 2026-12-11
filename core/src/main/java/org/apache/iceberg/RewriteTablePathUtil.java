@@ -279,7 +279,7 @@ public class RewriteTablePathUtil {
    * @return a copy plan for manifest files whose metadata were contained in the rewritten manifest
    *     list
    * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #rewriteManifestList(Snapshot,
-   *     FileIO, TableMetadata, Map, Map, String, String, String, String)} instead.
+   *     FileIO, int, Map, Map, String, String, String, String)} instead.
    */
   @Deprecated
   public static RewriteResult<ManifestFile> rewriteManifestList(
@@ -294,7 +294,7 @@ public class RewriteTablePathUtil {
     return rewriteManifestList(
         snapshot,
         io,
-        tableMetadata,
+        tableMetadata.formatVersion(),
         rewrittenManifestLengths,
         Collections.emptyMap(),
         sourcePrefix,
@@ -308,7 +308,7 @@ public class RewriteTablePathUtil {
    *
    * @param snapshot snapshot represented by the manifest list
    * @param io file io
-   * @param tableMetadata metadata of table
+   * @param formatVersion format version of the table
    * @param rewrittenManifestLengths byte length of each manifest to rewrite, keyed by source
    *     manifest path
    * @param targetManifestLengths byte length at the target of manifests that are not rewritten,
@@ -322,7 +322,7 @@ public class RewriteTablePathUtil {
   public static RewriteResult<ManifestFile> rewriteManifestList(
       Snapshot snapshot,
       FileIO io,
-      TableMetadata tableMetadata,
+      int formatVersion,
       Map<String, Long> rewrittenManifestLengths,
       Map<String, Long> targetManifestLengths,
       String sourcePrefix,
@@ -363,7 +363,7 @@ public class RewriteTablePathUtil {
 
     try (FileAppender<ManifestFile> writer =
         ManifestLists.write(
-            tableMetadata.formatVersion(),
+            formatVersion,
             outputFile,
             encryptionManager,
             snapshot.snapshotId(),

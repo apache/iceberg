@@ -823,9 +823,10 @@ public class TestRewriteTablePathsAction extends TestBase {
                     .execute())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Cannot resume from target table version %s: current snapshot %s does not match %s in"
-                + " the source table version",
+            "Cannot resume from version %s of target table %s: current snapshot %s does not match %s"
+                + " in the source table version",
             fileName(currentMetadata(targetTable).metadataFileLocation()),
+            targetTable.name(),
             targetTable.currentSnapshot().snapshotId(),
             table.currentSnapshot().snapshotId());
   }
@@ -844,8 +845,9 @@ public class TestRewriteTablePathsAction extends TestBase {
                     .execute())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Target table location %s does not match the rewritten source location %s",
-            targetTable.location(), otherLocation);
+            "Cannot resume from target table %s: location %s does not match the rewritten source"
+                + " location %s",
+            targetTable.name(), targetTable.location(), otherLocation);
   }
 
   @Test
@@ -2029,7 +2031,7 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     assertThatThrownBy(() -> actions.targetTable(null))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("Target table cannot be null");
+        .hasMessageContaining("Invalid target table: null");
   }
 
   @Test

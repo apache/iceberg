@@ -166,7 +166,7 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
 
   @Override
   public RewriteTablePath targetTable(Table tgtTable) {
-    Preconditions.checkArgument(tgtTable != null, "Target table cannot be null.");
+    Preconditions.checkArgument(tgtTable != null, "Invalid target table: null");
     this.targetTable = tgtTable;
     return this;
   }
@@ -252,9 +252,10 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       Long targetSnapshotId = currentSnapshotId(targetTable);
       Preconditions.checkArgument(
           Objects.equals(sourceSnapshotId, targetSnapshotId),
-          "Cannot resume from target table version %s: current snapshot %s does not match %s in"
-              + " the source table version",
+          "Cannot resume from version %s of target table %s: current snapshot %s does not match %s"
+              + " in the source table version",
           targetVersion,
+          targetTable.name(),
           targetSnapshotId,
           sourceSnapshotId);
       String rewrittenLocation =
@@ -262,7 +263,9 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       Preconditions.checkArgument(
           RewriteTablePathUtil.maybeAppendFileSeparator(rewrittenLocation)
               .equals(RewriteTablePathUtil.maybeAppendFileSeparator(targetTable.location())),
-          "Target table location %s does not match the rewritten source location %s",
+          "Cannot resume from target table %s: location %s does not match the rewritten source"
+              + " location %s",
+          targetTable.name(),
           targetTable.location(),
           rewrittenLocation);
     } else if (startVersionName != null) {
@@ -587,7 +590,7 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         RewriteTablePathUtil.rewriteManifestList(
             snapshot,
             table.io(),
-            tableMetadata,
+            tableMetadata.formatVersion(),
             rewrittenManifestLengths,
             targetManifestLengths,
             sourcePrefix,
