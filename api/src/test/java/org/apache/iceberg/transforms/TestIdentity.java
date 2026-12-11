@@ -193,7 +193,7 @@ public class TestIdentity {
       Types.VariantType.get(),
       Types.GeometryType.crs84(),
       Types.GeographyType.crs84(),
-      Types.VectorType.of(Types.VectorType.ElementType.FLOAT, 768)
+      Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768)
     };
   }
 }

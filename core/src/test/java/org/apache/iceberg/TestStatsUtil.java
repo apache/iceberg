@@ -318,7 +318,7 @@ public class TestStatsUtil {
   @ParameterizedTest
   @FieldSource("BOUNDS_MODES")
   public void vectorBoundsModesKeepCountsOnly(MetricsModes.MetricsMode mode) {
-    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT, 4);
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 4);
     Types.StructType expected =
         Types.StructType.of(
             Types.NestedField.optional(30_003, "value_count", Types.LongType.get()),
@@ -333,7 +333,7 @@ public class TestStatsUtil {
 
   @Test
   public void vectorStatsReadSchemaProjectsCountsOnly() {
-    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT, 4);
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 4);
     Schema schema = new Schema(Types.NestedField.required(1, "vec", vector));
     Types.StructType vectorStats =
         Types.StructType.of(

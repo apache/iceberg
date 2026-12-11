@@ -68,16 +68,16 @@ public class TestTypes {
         .isThrownBy(() -> Types.fromTypeName("file"))
         .withMessage("Cannot parse type string to primitive: file");
 
-    assertThat(Types.fromTypeName("vector(int, 768)"))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT, 768));
-    assertThat(Types.fromTypeName("Vector(Float, 3)"))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT, 3));
+    assertThat(Types.fromTypeName("vector(int32, 768)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 768));
+    assertThat(Types.fromTypeName("Vector(Float32, 3)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
     assertThat(Types.fromTypeName("vector(INT8, 16)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT8, 16));
     assertThat(Types.fromTypeName("vector(Float16, 32)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT16, 32));
-    assertThat(Types.fromTypeName("vector( double , 1536 )"))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.DOUBLE, 1536));
+    assertThat(Types.fromTypeName("vector( float64 , 1536 )"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT64, 1536));
 
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromTypeName("abcdefghij"))
@@ -102,10 +102,10 @@ public class TestTypes {
 
     assertThat(Types.fromPrimitiveString("Decimal(2,3)")).isEqualTo(Types.DecimalType.of(2, 3));
 
-    assertThat(Types.fromPrimitiveString("vector(int, 768)"))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT, 768));
-    assertThat(Types.fromPrimitiveString("Vector( Float , 3 )"))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT, 3));
+    assertThat(Types.fromPrimitiveString("vector(int32, 768)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 768));
+    assertThat(Types.fromPrimitiveString("Vector( Float32 , 3 )"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
 
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromPrimitiveString("variant"))
@@ -243,28 +243,28 @@ public class TestTypes {
 
   @Test
   public void testVectorType() {
-    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.FLOAT, 768);
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768);
 
     assertThat(vector.typeId()).isEqualTo(Type.TypeID.VECTOR);
     assertThat(vector.isPrimitiveType()).isTrue();
-    assertThat(vector.elementType()).isEqualTo(Types.VectorType.ElementType.FLOAT);
+    assertThat(vector.elementType()).isEqualTo(Types.VectorType.ElementType.FLOAT32);
     assertThat(vector.dimension()).isEqualTo(768);
-    assertThat(vector.toString()).isEqualTo("vector(float, 768)");
+    assertThat(vector.toString()).isEqualTo("vector(float32, 768)");
   }
 
   @Test
   public void testVectorTypeEquality() {
-    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT, 8))
-        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT, 8))
-        .hasSameHashCodeAs(Types.VectorType.of(Types.VectorType.ElementType.INT, 8));
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .hasSameHashCodeAs(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8));
 
     // different element type
-    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT, 8))
-        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.LONG, 8));
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT64, 8));
 
     // different dimension
-    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT, 8))
-        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT, 16));
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 16));
   }
 
   @Test
@@ -278,11 +278,11 @@ public class TestTypes {
   @Test
   public void testVectorTypeInvalidDimension() {
     assertThatExceptionOfType(IllegalArgumentException.class)
-        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT, 0))
+        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 0))
         .withMessage("Vector dimension must be at least 1: 0");
 
     assertThatExceptionOfType(IllegalArgumentException.class)
-        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT, -1))
+        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, -1))
         .withMessage("Vector dimension must be at least 1: -1");
   }
 
@@ -299,17 +299,21 @@ public class TestTypes {
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromTypeName("vector(string, 8)"))
         .withMessage("Invalid vector element type: string");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.fromTypeName("vector(float, 8)"))
+        .withMessage("Invalid vector element type: float");
   }
 
   @Test
   public void vectorRejectsNonNullDefault() {
-    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT, 3);
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 3);
     Literal<?> defaultValue = Literal.of("unused");
 
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(
             () -> required("emb").withId(1).ofType(vector).withInitialDefault(defaultValue).build())
-        .withMessageStartingWith("Invalid default value for vector(int, 3):")
+        .withMessageStartingWith("Invalid default value for vector(int32, 3):")
         .withMessageContaining("must be null");
   }
 

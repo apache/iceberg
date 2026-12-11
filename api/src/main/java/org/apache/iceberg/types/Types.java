@@ -722,7 +722,7 @@ public class Types {
   /**
    * A fixed-length vector type, parameterized by the type of its elements and its dimension (the
    * number of elements, at least 1). Serializes as {@code vector(<element-type>, <dimension>)},
-   * e.g. {@code vector(int, 768)}.
+   * e.g. {@code vector(int32, 768)}.
    */
   public static class VectorType extends PrimitiveType {
     private static final String NAME = "vector";
@@ -730,11 +730,11 @@ public class Types {
     /** The element types a vector may hold. */
     public enum ElementType {
       INT8("int8"),
-      INT("int"),
-      LONG("long"),
+      INT32("int32"),
+      INT64("int64"),
       FLOAT16("float16"),
-      FLOAT("float"),
-      DOUBLE("double");
+      FLOAT32("float32"),
+      FLOAT64("float64");
 
       private final String typeName;
 
