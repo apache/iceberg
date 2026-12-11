@@ -746,6 +746,191 @@ public class TestRewriteTablePathsAction extends TestBase {
         rowsSorted(targetTableLocation(), "c1"));
   }
 
+  @Test
+  void targetTableResumesFromItsCurrentVersion() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    String targetVersion = fileName(currentMetadata(targetTable).metadataFileLocation());
+    appendDataFile(table, "c.parquet", 3);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), targetTableLocation())
+            .targetTable(targetTable)
+            .execute();
+
+    RewriteTablePath.Result startVersionResult =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), targetTableLocation())
+            .startVersion(targetVersion)
+            .execute();
+    List<String> startVersionTargets =
+        readPathPairList(startVersionResult.fileListLocation()).stream()
+            .map(Tuple2::_2)
+            .collect(Collectors.toList());
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("The target table's current version is the start version")
+        .containsExactlyInAnyOrderElementsOf(startVersionTargets);
+  }
+
+  @Test
+  void targetTableRecordsTargetLengthOfManifestsFromEarlierCopy() throws Exception {
+    String longerTargetLocation = targetTableLocation() + "a/target/prefix/longer/than/the/source";
+    Table targetTable = copyToTarget(table, longerTargetLocation);
+    appendDataFile(table, "c.parquet", 3);
+
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), longerTargetLocation)
+            .targetTable(targetTable)
+            .execute());
+
+    assertManifestLengthsMatchOnDisk(TABLES.load(longerTargetLocation));
+  }
+
+  @Test
+  void targetTableVersionMissingFromSourceMetadataLogIsRejected() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    targetTable.updateProperties().set("written-at-target", "true").commit();
+    String targetVersion = fileName(currentMetadata(targetTable).metadataFileLocation());
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .targetTable(targetTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot find provided version file %s in metadata log.", targetVersion);
+  }
+
+  @Test
+  void targetTableVersionWithDifferentCurrentSnapshotIsRejected() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    appendDataFile(table, "c.parquet", 3);
+    appendDataFile(targetTable, "d.parquet", 4);
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .targetTable(targetTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot resume from version %s of target table %s: current snapshot %s does not match %s"
+                + " in the source table version",
+            fileName(currentMetadata(targetTable).metadataFileLocation()),
+            targetTable.name(),
+            targetTable.currentSnapshot().snapshotId(),
+            table.currentSnapshot().snapshotId());
+  }
+
+  @Test
+  void targetTableAtAnotherLocationThanTargetPrefixIsRejected() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    String otherLocation = targetTableLocation() + "other-copy";
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), otherLocation)
+                    .targetTable(targetTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot resume from target table %s: location %s does not match the rewritten source"
+                + " location %s",
+            targetTable.name(), targetTable.location(), otherLocation);
+  }
+
+  @Test
+  void targetTableMissingManifestFromEarlierCopyIsRejected() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    ManifestFile copiedManifest = table.currentSnapshot().allManifests(table.io()).get(0);
+    appendDataFile(table, "c.parquet", 3);
+    String missingManifest = targetPath(table, copiedManifest.path());
+    targetTable.io().deleteFile(missingManifest);
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .targetTable(targetTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot find manifest %s in target table %s", missingManifest, targetTable.name());
+  }
+
+  @Test
+  void targetTableWithStartVersionIsRejected() {
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .startVersion("v2.metadata.json")
+                    .targetTable(table)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot set both start version (%s) and target table (%s)",
+            "v2.metadata.json", table.name());
+  }
+
+  @Test
+  void targetTableAtCurrentVersionCopiesNoSnapshots() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), targetTableLocation())
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result).hasManifestLists(0).hasManifests(0).hasContentFiles(0);
+  }
+
+  @Test
+  void targetTableWithoutSnapshotsResumesFromItsVersion() throws Exception {
+    Table sourceTable = createTableWithSnapshots(newTableLocation(), 0);
+    Table targetTable = copyToTarget(sourceTable, targetTableLocation());
+    appendDataFile(sourceTable, "a.parquet", 1);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  private Table copyToTarget(Table sourceTable, String targetLocation) throws Exception {
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetLocation)
+            .stagingLocation(stagingLocation())
+            .execute());
+    return TABLES.load(targetLocation);
+  }
+
   private DataFile appendDataFile(Table tbl, String fileName, int value) throws IOException {
     DataFile file = writeDataFile(tbl, fileName, value);
     tbl.newFastAppend().appendFile(file).commit();
@@ -1843,6 +2028,10 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThatThrownBy(() -> actions.endVersion(null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("End version('null') cannot be empty");
+
+    assertThatThrownBy(() -> actions.targetTable(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Invalid target table: null");
   }
 
   @Test

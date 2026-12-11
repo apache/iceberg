@@ -19,6 +19,7 @@
 package org.apache.iceberg.actions;
 
 import java.util.concurrent.ExecutorService;
+import org.apache.iceberg.Table;
 
 /**
  * An action that rewrites the table's metadata files to a staging directory, replacing all source
@@ -104,6 +105,21 @@ public interface RewriteTablePath extends Action<RewriteTablePath, RewriteTableP
    */
   default RewriteTablePath createFileList(boolean createFileList) {
     return this;
+  }
+
+  /**
+   * Table this table was last copied to. If provided, the action resumes from the target table's
+   * current version instead of a {@link #startVersion(String) start version}.
+   *
+   * <p>The action fails if a start version is also set, or if the target table does not match a
+   * version in this table's metadata log under the target prefix.
+   *
+   * @param targetTable the table this table was last copied to
+   * @return this for method chaining
+   */
+  default RewriteTablePath targetTable(Table targetTable) {
+    throw new UnsupportedOperationException(
+        "This implementation does not support providing a target table.");
   }
 
   /**
