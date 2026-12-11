@@ -82,19 +82,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A procedure that builds a SCALAR index on a single key column.
+ * A procedure that builds a SCALAR index on one or more key columns.
  *
  * <p>Builds the index by reading the source table, computing each row's position within its source
- * file (before any shuffle, so file-scan order is preserved), computing the transform value (HASH
- * bucket, or the key value itself for IDENTITY), sorting by {@code (transform_value, key_value)},
- * and writing one leaf file per resulting Spark partition. Commits the result through {@link
- * ScalarIndexCommitter} into a session-scoped {@link IndexCatalog} ({@link SparkIndexCatalogs}) --
- * see that class's javadoc for the persistence limitation this implies.
+ * file (before any shuffle, so file-scan order is preserved), computing the transform value (the
+ * HASH bucket, the key value itself for IDENTITY, or the Z-order value of all key columns for
+ * ZORDER), sorting by {@code (transform_value, key_value)}, and writing one leaf file per resulting
+ * Spark partition. Commits the result through {@link ScalarIndexCommitter} into a session-scoped
+ * {@link IndexCatalog} ({@link SparkIndexCatalogs}) -- see that class's javadoc for the persistence
+ * limitation this implies.
  *
- * <p>Only a single key column is supported, matching the current SCALAR proposal's scope
- * (multi-column composite indexes are an explicit Non-Goal). {@code IDENTITY} additionally requires
- * a numeric (long or int) key column, since the transform value is a {@code long} and a string
- * cannot be cast to one meaningfully.
+ * <p>Key columns must be string, int or long. {@code HASH} and {@code IDENTITY} take exactly one
+ * key column; {@code IDENTITY} additionally requires a numeric (long or int) key column, since the
+ * transform value is a {@code long} and a string cannot be cast to one meaningfully. {@code ZORDER}
+ * builds a composite index over several key columns.
  *
  * <p>Defaults to a full rebuild -- reading the entire source table and rewriting every leaf file --
  * every time it is called. Passing {@code options => map('mode', 'incremental')} builds only the
