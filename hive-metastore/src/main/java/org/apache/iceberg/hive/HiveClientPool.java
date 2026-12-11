@@ -50,19 +50,10 @@ public class HiveClientPool extends ClientPoolImpl<IMetaStoreClient, TException>
   private final HiveConf hiveConf;
 
   public HiveClientPool(int poolSize, Configuration conf) {
-    this(createHiveConf(conf), poolSize);
-  }
-
-  HiveClientPool(HiveConf hiveConf, int poolSize) {
     // Do not allow retry by default as we rely on RetryingHiveClient
     super(poolSize, TTransportException.class, false);
-    this.hiveConf = hiveConf;
-  }
-
-  static HiveConf createHiveConf(Configuration conf) {
-    HiveConf hiveConf = new HiveConf(conf, HiveClientPool.class);
-    hiveConf.addResource(conf);
-    return hiveConf;
+    this.hiveConf = new HiveConf(conf, HiveClientPool.class);
+    this.hiveConf.addResource(conf);
   }
 
   @Override
