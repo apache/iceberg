@@ -47,6 +47,7 @@ public class OAuth2RefreshCredentialsHandler
   // will be used to refresh the OAuth2 token
   private final String catalogEndpoint;
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private AuthManager authManager;
   private AuthSession authSession;
 
@@ -118,6 +119,8 @@ public class OAuth2RefreshCredentialsHandler
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
           authSession = authManager.catalogSession(httpClient, properties);
+          // only the root client owns the connection pool, so it must be closed with the provider
+          rootClient = httpClient;
           client = httpClient.withAuthSession(authSession);
         }
       }
@@ -132,6 +135,7 @@ public class OAuth2RefreshCredentialsHandler
     closeableGroup.addCloseable(authSession);
     closeableGroup.addCloseable(authManager);
     closeableGroup.addCloseable(client);
+    closeableGroup.addCloseable(rootClient);
     closeableGroup.setSuppressCloseFailure(true);
     try {
       closeableGroup.close();

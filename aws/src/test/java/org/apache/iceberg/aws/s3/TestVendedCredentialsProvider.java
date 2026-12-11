@@ -30,6 +30,8 @@ import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.ErrorHandlers;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.HttpMethod;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.Credential;
@@ -435,6 +437,36 @@ public class TestVendedCredentialsProvider {
 
     // token endpoint is hit once due to the properties containing an expired token
     mockServer.verify(mockRequest, VerificationTimes.once());
+  }
+
+  @Test
+  public void closeClosesRootHttpClient() {
+    mockServer
+        .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder().build()))
+                .withStatusCode(200));
+
+    VendedCredentialsProvider provider = VendedCredentialsProvider.create(PROPERTIES);
+    provider.fetchCredentials();
+
+    HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
+
+    provider.close();
+
+    // the child client shares the root client's connection pool, which close must shut down
+    assertThatThrownBy(
+            () ->
+                client.get(
+                    CREDENTIALS_URI,
+                    Map.of(),
+                    LoadCredentialsResponse.class,
+                    Map.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Connection pool shut down");
   }
 
   @Test

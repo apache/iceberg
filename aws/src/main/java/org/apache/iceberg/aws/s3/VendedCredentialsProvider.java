@@ -47,6 +47,7 @@ import software.amazon.awssdk.utils.cache.RefreshResult;
 public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAutoCloseable {
   public static final String URI = "credentials.uri";
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private final Map<String, String> properties;
   private final CachedSupplier<AwsCredentials> credentialCache;
   private final String catalogEndpoint;
@@ -78,6 +79,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
     IoUtils.closeQuietlyV2(authSession, null);
     IoUtils.closeQuietlyV2(authManager, null);
     IoUtils.closeQuietlyV2(client, null);
+    IoUtils.closeQuietlyV2(rootClient, null);
     IoUtils.closeQuietlyV2(credentialCache, null);
   }
 
@@ -96,6 +98,8 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
           authSession = authManager.catalogSession(httpClient, properties);
+          // only the root client owns the connection pool, so it must be closed with the provider
+          rootClient = httpClient;
           client = httpClient.withAuthSession(authSession);
         }
       }
