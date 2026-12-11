@@ -57,20 +57,23 @@ public class BaseDVFileWriter implements DVFileWriter {
 
   private final Supplier<EncryptedOutputFile> dvOutputFile;
   private final Function<String, PositionDeleteIndex> loadPreviousDeletes;
+  private final boolean overwrite;
   private final Map<String, Deletes> deletesByPath = Maps.newHashMap();
   private final Map<String, BlobMetadata> blobsByPath = Maps.newHashMap();
   private DeleteWriteResult result = null;
 
   public BaseDVFileWriter(
       OutputFileFactory fileFactory, Function<String, PositionDeleteIndex> loadPreviousDeletes) {
-    this(loadPreviousDeletes, fileFactory::newOutputFile);
+    this(loadPreviousDeletes, fileFactory::newOutputFile, true /* factory file names are unique */);
   }
 
   BaseDVFileWriter(
       Function<String, PositionDeleteIndex> loadPreviousDeletes,
-      Supplier<EncryptedOutputFile> dvOutputFile) {
+      Supplier<EncryptedOutputFile> dvOutputFile,
+      boolean overwrite) {
     this.dvOutputFile = dvOutputFile;
     this.loadPreviousDeletes = loadPreviousDeletes;
+    this.overwrite = overwrite;
   }
 
   @Override
@@ -113,10 +116,13 @@ public class BaseDVFileWriter implements DVFileWriter {
 
       EncryptedOutputFile outputFile = dvOutputFile.get();
       EncryptionKeyMetadata keyMetadata = outputFile.keyMetadata();
-      PuffinWriter writer =
-          Puffin.write(outputFile.encryptingOutputFile())
-              .createdBy(IcebergBuild.fullVersion())
-              .build();
+      Puffin.WriteBuilder builder =
+          Puffin.write(outputFile.encryptingOutputFile()).createdBy(IcebergBuild.fullVersion());
+      if (overwrite) {
+        builder.overwrite();
+      }
+
+      PuffinWriter writer = builder.build();
 
       try (PuffinWriter closeableWriter = writer) {
         for (Deletes deletes : deletesByPath.values()) {
