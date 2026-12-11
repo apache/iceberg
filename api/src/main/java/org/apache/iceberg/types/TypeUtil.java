@@ -45,7 +45,7 @@ public class TypeUtil {
 
   private TypeUtil() {}
 
-  /** Returns whether a type is a float or double. */
+  /** Returns whether a type is a floating point type. */
   public static boolean isFloatingPoint(Type type) {
     return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
   }
