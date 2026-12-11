@@ -19,6 +19,7 @@
 package org.apache.iceberg.flink.sink;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -38,7 +39,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass(name = "format={0}, parallelism = {1}, partitioned = {2}, isTableSchema = {3}")
 @MethodSource("parameters")
@@ -108,6 +111,27 @@ public class TestFlinkIcebergSink extends TestFlinkIcebergSinkBase {
             .setMaxParallelism(parallelism);
 
     this.tableLoader = CATALOG_EXTENSION.tableLoader();
+  }
+
+  @Test
+  void rejectsUnalignedCheckpoints() {
+    DataStream<RowData> input =
+        env.fromData(
+            Collections.emptyList(), FlinkCompatibilityUtil.toTypeInfo(SimpleDataUtil.ROW_TYPE));
+    FlinkSink.Builder builder = FlinkSink.forRowData(input).table(table).tableLoader(tableLoader);
+
+    assertUnalignedCheckpointsRejected(builder::append);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void acceptsSupportedCheckpointing(boolean checkpointingEnabled) {
+    DataStream<RowData> input =
+        env.fromData(
+            Collections.emptyList(), FlinkCompatibilityUtil.toTypeInfo(SimpleDataUtil.ROW_TYPE));
+    FlinkSink.Builder builder = FlinkSink.forRowData(input).table(table).tableLoader(tableLoader);
+
+    assertSupportedCheckpointing(checkpointingEnabled, builder::append);
   }
 
   @Test
