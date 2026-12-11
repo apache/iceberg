@@ -275,7 +275,7 @@ class TestIcebergLookup {
     IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
 
     assertThat(readDeltaIds(reader, firstSnapshot, lastSnapshot))
-        .as("A compaction after an append must not add the compacted rows to the delta")
+        .as("A delta must read the appended rows once, not the files rewritten by the compaction")
         .containsExactly(6L);
   }
 
@@ -589,14 +589,22 @@ class TestIcebergLookup {
     assertThat(lookupFunction.lookup(keyRow(1L)))
         .singleElement()
         .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+
+    appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
+    reloadTrigger.triggerReload().join();
+    assertThat(lookupFunction.lookup(keyRow(7L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 7L, "grace", "E"));
   }
 
   @Test
   void lookupFunctionAppliesDeltaOnReloadAfterLazyLoad() throws Exception {
     Table table = createTableWithRecords();
     ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
     lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, reloadTrigger);
     lookupFunction.open(new FunctionContext(null));
+
     assertThat(lookupFunction.lookup(keyRow(1L)))
         .singleElement()
         .satisfies(row -> assertRow(row, 1L, "alice", "A"));
@@ -604,6 +612,7 @@ class TestIcebergLookup {
     deleteDataFilesFromStorage(table);
     appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
     reloadTrigger.triggerReload().join();
+
     assertThat(lookupFunction.lookup(keyRow(7L)))
         .as("A reload after the lazy load must pick up the appended row")
         .singleElement()
