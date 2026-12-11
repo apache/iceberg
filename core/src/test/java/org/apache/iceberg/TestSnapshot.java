@@ -19,37 +19,36 @@
 package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshot extends TestBase {
 
-  @TestTemplate
+  @Test
   public void snapshotValueMethodsIncludeMetadataFields() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 10L, 5L, "key-1");
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 10L, 5L, "key-1");
     Snapshot same =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 10L, 5L, "key-1");
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 10L, 5L, "key-1");
     Snapshot differentFirstRowId =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 11L, 5L, "key-1");
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 11L, 5L, "key-1");
     Snapshot differentAddedRows =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 10L, 6L, "key-1");
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 10L, 6L, "key-1");
     Snapshot differentKeyId =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 10L, 5L, "key-2");
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 10L, 5L, "key-2");
     Snapshot withoutMetadataFields =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, null, null);
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, null, null, null);
 
     assertThat(snapshot).isEqualTo(same);
     assertThat(snapshot.hashCode()).isEqualTo(same.hashCode());
@@ -60,7 +59,92 @@ public class TestSnapshot extends TestBase {
     assertThat(snapshot.toString()).contains("first-row-id=10", "added-rows=5", "key-id=key-1");
   }
 
-  @TestTemplate
+  @Test
+  void snapshotWithRootManifestExposesLocation() {
+    Snapshot snapshot =
+        new BaseSnapshot(
+            0 /* sequenceNumber */,
+            1 /* snapshotId */,
+            null /* parentId */,
+            0 /* timestampMillis */,
+            DataOperations.APPEND,
+            null /* summary */,
+            1 /* schemaId */,
+            null /* manifestList */,
+            "root-manifest.parquet" /* rootManifest */,
+            10L /* firstRowId */,
+            5L /* addedRows */,
+            "key-1" /* keyId */);
+
+    assertThat(snapshot.rootManifestLocation()).isEqualTo("root-manifest.parquet");
+    assertThat(snapshot.manifestListLocation()).isNull();
+  }
+
+  @Test
+  void rejectsBothManifestListAndRootManifest() {
+    assertThatThrownBy(
+            () ->
+                new BaseSnapshot(
+                    0 /* sequenceNumber */,
+                    1 /* snapshotId */,
+                    null /* parentId */,
+                    0 /* timestampMillis */,
+                    DataOperations.APPEND,
+                    null /* summary */,
+                    1 /* schemaId */,
+                    "ml.avro" /* manifestList */,
+                    "root-manifest.parquet" /* rootManifest */,
+                    10L /* firstRowId */,
+                    5L /* addedRows */,
+                    "key-1" /* keyId */))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("cannot have both a manifest list and a root manifest");
+  }
+
+  @Test
+  void rejectsNeitherManifestListNorRootManifest() {
+    assertThatThrownBy(
+            () ->
+                new BaseSnapshot(
+                    0 /* sequenceNumber */,
+                    1 /* snapshotId */,
+                    null /* parentId */,
+                    0 /* timestampMillis */,
+                    DataOperations.APPEND,
+                    null /* summary */,
+                    1 /* schemaId */,
+                    null /* manifestList */,
+                    null /* rootManifest */,
+                    10L /* firstRowId */,
+                    5L /* addedRows */,
+                    "key-1" /* keyId */))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("must have a manifest list or a root manifest");
+  }
+
+  @Test
+  void allManifestsRejectsRootManifest() {
+    Snapshot snapshot =
+        new BaseSnapshot(
+            0 /* sequenceNumber */,
+            1 /* snapshotId */,
+            null /* parentId */,
+            0 /* timestampMillis */,
+            DataOperations.APPEND,
+            null /* summary */,
+            1 /* schemaId */,
+            null /* manifestList */,
+            "root-manifest.parquet" /* rootManifest */,
+            10L /* firstRowId */,
+            5L /* addedRows */,
+            "key-1" /* keyId */);
+
+    assertThatThrownBy(() -> snapshot.allManifests(table.io()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("root manifests are not supported");
+  }
+
+  @Test
   public void testAppendFilesFromTable() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -80,7 +164,7 @@ public class TestSnapshot extends TestBase {
     validateSnapshot(oldSnapshot, newSnapshot, FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendFoundFiles() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -103,7 +187,7 @@ public class TestSnapshot extends TestBase {
     validateSnapshot(oldSnapshot, newSnapshot, FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCachedDataFiles() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -137,7 +221,7 @@ public class TestSnapshot extends TestBase {
     assertThat(addedDataFile.partition()).isEqualTo(thirdSnapshotDataFile.partition());
   }
 
-  @TestTemplate
+  @Test
   public void testCachedDeleteFiles() {
     assumeThat(formatVersion).as("Delete files only supported in V2").isGreaterThanOrEqualTo(2);
 
@@ -184,7 +268,7 @@ public class TestSnapshot extends TestBase {
     assertThat(addedDeleteFile.partition()).isEqualTo(thirdSnapshotDeleteFile.partition());
   }
 
-  @TestTemplate
+  @Test
   public void testSequenceNumbersInAddedDataFiles() {
     long expectedSequenceNumber = 0L;
     if (formatVersion >= 2) {
@@ -221,7 +305,7 @@ public class TestSnapshot extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSequenceNumbersInRemovedDataFiles() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -268,7 +352,7 @@ public class TestSnapshot extends TestBase {
         .isEqualTo(expectedFileSequenceNumber);
   }
 
-  @TestTemplate
+  @Test
   public void testSequenceNumbersInAddedDeleteFiles() {
     assumeThat(formatVersion).as("Delete files only supported in V2").isGreaterThanOrEqualTo(2);
 

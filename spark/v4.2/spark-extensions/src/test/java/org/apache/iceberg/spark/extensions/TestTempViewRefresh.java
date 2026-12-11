@@ -24,8 +24,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
@@ -35,13 +33,10 @@ import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTempViewRefresh extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -70,7 +65,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     sql("DROP VIEW IF EXISTS tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testSessionWrite() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -94,7 +89,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testExternalWrite() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -131,7 +126,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSessionSchemaEvolutionAddColumn() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -157,7 +152,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, 100), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testExternalSchemaEvolutionAddColumn() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -196,7 +191,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSessionSchemaEvolutionDropColumn() {
     // create table with extra column
     sql("CREATE TABLE %s (id INT, salary INT, new_column INT) USING iceberg", tableName);
@@ -216,7 +211,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .hasMessageContaining("new_column");
   }
 
-  @TestTemplate
+  @Test
   public void testExternalSchemaEvolutionDropColumn() {
     // create table with extra column
     sql("CREATE TABLE %s (id INT, salary INT, new_column INT) USING iceberg", tableName);
@@ -245,7 +240,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSessionDropAndRecreateTable() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -270,7 +265,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .containsExactly(row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testExternalDropAndRecreateTable() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -302,7 +297,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSessionDropAndAddColumnSameNameSameType() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -327,7 +322,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .containsExactly(row(1, null), row(2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testExternalDropAndAddColumnSameNameSameType() throws IOException {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -366,7 +361,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSessionDropAndAddColumnSameNameDifferentType() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -387,7 +382,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .hasMessageContaining("salary");
   }
 
-  @TestTemplate
+  @Test
   public void testExternalDropAndAddColumnSameNameDifferentType() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -420,7 +415,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTypeWidening() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -442,7 +437,7 @@ public class TestTempViewRefresh extends ExtensionsTestBase {
         .hasMessageContaining("type has changed from INT to BIGINT");
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleQueriesReflectLatestData() {
     // create table and insert initial data
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);

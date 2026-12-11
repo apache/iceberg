@@ -67,20 +67,21 @@ public class Schema implements Serializable {
           Type.TypeID.VARIANT, 3,
           Type.TypeID.UNKNOWN, 3,
           Type.TypeID.GEOMETRY, 3,
-          Type.TypeID.GEOGRAPHY, 3);
+          Type.TypeID.GEOGRAPHY, 3,
+          Type.TypeID.FILE, 4);
 
   private final StructType struct;
   private final int schemaId;
   private final int[] identifierFieldIds;
   private final int highestFieldId;
 
-  private transient BiMap<String, Integer> aliasToId = null;
-  private transient Map<Integer, NestedField> idToField = null;
-  private transient Map<String, Integer> nameToId = null;
-  private transient Map<String, Integer> lowerCaseNameToId = null;
-  private transient Map<Integer, Accessor<StructLike>> idToAccessor = null;
-  private transient Map<Integer, String> idToName = null;
-  private transient Set<Integer> identifierFieldIdSet = null;
+  private final transient BiMap<String, Integer> aliasToId;
+  private transient volatile Map<Integer, NestedField> idToField = null;
+  private transient volatile Map<String, Integer> nameToId = null;
+  private transient volatile Map<String, Integer> lowerCaseNameToId = null;
+  private transient volatile Map<Integer, Accessor<StructLike>> idToAccessor = null;
+  private transient volatile Map<Integer, String> idToName = null;
+  private transient volatile Set<Integer> identifierFieldIdSet = null;
   private final transient Map<Integer, Integer> idsToReassigned;
   private final transient Map<Integer, Integer> idsToOriginal;
 
@@ -148,6 +149,8 @@ public class Schema implements Serializable {
     this.struct = StructType.of(finalColumns);
     this.aliasToId = aliases != null ? ImmutableBiMap.copyOf(aliases) : null;
 
+    validateFileBaseIds(struct, null);
+
     // validate IdentifierField
     if (identifierFieldIds != null) {
       Map<Integer, Integer> idToParent = TypeUtil.indexParents(struct);
@@ -158,6 +161,27 @@ public class Schema implements Serializable {
         identifierFieldIds != null ? Ints.toArray(identifierFieldIds) : new int[0];
 
     this.highestFieldId = lazyIdToName().keySet().stream().mapToInt(i -> i).max().orElse(0);
+  }
+
+  private static void validateFileBaseIds(Type type, String parentName) {
+    if (!type.isNestedType()) {
+      return;
+    }
+
+    for (NestedField field : type.asNestedType().fields()) {
+      String name = parentName != null ? parentName + "." + field.name() : field.name();
+      if (field.type().isFileType()) {
+        int baseId = field.type().asFileType().baseId();
+        Preconditions.checkArgument(
+            baseId == field.fieldId(),
+            "Invalid file column %s: file base ID %s does not match field ID %s",
+            name,
+            baseId,
+            field.fieldId());
+      } else {
+        validateFileBaseIds(field.type(), name);
+      }
+    }
   }
 
   static void validateIdentifierField(
@@ -214,42 +238,66 @@ public class Schema implements Serializable {
 
   private Map<Integer, NestedField> lazyIdToField() {
     if (idToField == null) {
-      this.idToField = TypeUtil.indexById(struct);
+      synchronized (this) {
+        if (idToField == null) {
+          this.idToField = TypeUtil.indexById(struct);
+        }
+      }
     }
     return idToField;
   }
 
   private Map<String, Integer> lazyNameToId() {
     if (nameToId == null) {
-      this.nameToId = ImmutableMap.copyOf(TypeUtil.indexByName(struct));
+      synchronized (this) {
+        if (nameToId == null) {
+          this.nameToId = ImmutableMap.copyOf(TypeUtil.indexByName(struct));
+        }
+      }
     }
     return nameToId;
   }
 
   private Map<Integer, String> lazyIdToName() {
     if (idToName == null) {
-      this.idToName = ImmutableMap.copyOf(TypeUtil.indexNameById(struct));
+      synchronized (this) {
+        if (idToName == null) {
+          this.idToName = ImmutableMap.copyOf(TypeUtil.indexNameById(struct));
+        }
+      }
     }
     return idToName;
   }
 
   private Map<String, Integer> lazyLowerCaseNameToId() {
     if (lowerCaseNameToId == null) {
-      this.lowerCaseNameToId = ImmutableMap.copyOf(TypeUtil.indexByLowerCaseName(struct));
+      synchronized (this) {
+        if (lowerCaseNameToId == null) {
+          this.lowerCaseNameToId = ImmutableMap.copyOf(TypeUtil.indexByLowerCaseName(struct));
+        }
+      }
     }
     return lowerCaseNameToId;
   }
 
   private Map<Integer, Accessor<StructLike>> lazyIdToAccessor() {
     if (idToAccessor == null) {
-      idToAccessor = Accessors.forSchema(this);
+      synchronized (this) {
+        if (idToAccessor == null) {
+          this.idToAccessor = Accessors.forSchema(this);
+        }
+      }
     }
     return idToAccessor;
   }
 
   private Set<Integer> lazyIdentifierFieldIdSet() {
     if (identifierFieldIdSet == null) {
-      identifierFieldIdSet = ImmutableSet.copyOf(Ints.asList(identifierFieldIds));
+      synchronized (this) {
+        if (identifierFieldIdSet == null) {
+          this.identifierFieldIdSet = ImmutableSet.copyOf(Ints.asList(identifierFieldIds));
+        }
+      }
     }
     return identifierFieldIdSet;
   }
@@ -578,18 +626,31 @@ public class Schema implements Serializable {
     if (getID == null) {
       return columns;
     }
+
     Type res =
         TypeUtil.assignIds(
             StructType.of(columns),
-            oldId -> {
-              int newId = getID.get(oldId);
-              if (newId != oldId) {
-                idsToReassigned.put(oldId, newId);
-                idsToOriginal.put(newId, oldId);
+            new TypeUtil.GetID() {
+              @Override
+              public int get(int oldId) {
+                return recordIfReassigned(oldId, getID.get(oldId));
               }
-              return newId;
+
+              @Override
+              public int get(int oldId, Type type) {
+                return recordIfReassigned(oldId, getID.get(oldId, type));
+              }
             });
     return res.asStructType().fields();
+  }
+
+  private int recordIfReassigned(int oldId, int newId) {
+    if (newId != oldId) {
+      idsToReassigned.put(oldId, newId);
+      idsToOriginal.put(newId, oldId);
+    }
+
+    return newId;
   }
 
   /**

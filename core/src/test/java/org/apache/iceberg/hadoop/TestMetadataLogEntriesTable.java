@@ -93,7 +93,7 @@ class TestMetadataLogEntriesTable extends HadoopTableTestBase {
 
     List<List<Object>> expected = Lists.newArrayList();
     for (List<Object> row : before.subList(0, before.size() - 1)) {
-      expected.add(Lists.newArrayList(row.get(0), row.get(1), null, null, null));
+      expected.add(Lists.newArrayList(row.get(0), row.get(1), null, null, null, null));
     }
 
     expected.add(Iterables.getLast(before));

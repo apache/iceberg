@@ -19,31 +19,56 @@
 package org.apache.iceberg;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
 import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.iceberg.expressions.Evaluator;
+import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.ExpressionUtil;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.Tasks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * A {@link Table} implementation that exposes a table's metadata log as rows.
+ *
+ * <p>Each row represents a historical or current metadata file and includes the snapshot details
+ * and table properties recorded in that file. The current metadata is included as the latest row.
+ *
+ * <p>Queries that project snapshot details or properties read the matching historical metadata
+ * files. The current row reuses the already loaded metadata.
+ */
 public class MetadataLogEntriesTable extends BaseMetadataTable {
+
   private static final Logger LOG = LoggerFactory.getLogger(MetadataLogEntriesTable.class);
 
-  private static final Types.NestedField LATEST_SNAPSHOT_ID =
-      Types.NestedField.optional(3, "latest_snapshot_id", Types.LongType.get());
-  private static final Types.NestedField LATEST_SCHEMA_ID =
-      Types.NestedField.optional(4, "latest_schema_id", Types.IntegerType.get());
-  private static final Types.NestedField LATEST_SEQUENCE_NUMBER =
-      Types.NestedField.optional(5, "latest_sequence_number", Types.LongType.get());
+  private static final Types.NestedField TIMESTAMP =
+      Types.NestedField.required(1, "timestamp", Types.TimestampType.withZone());
+  private static final Types.NestedField FILE =
+      Types.NestedField.required(2, "file", Types.StringType.get());
+  private static final Types.NestedField PROPERTIES =
+      Types.NestedField.optional(
+          6,
+          "properties",
+          Types.MapType.ofRequired(7, 8, Types.StringType.get(), Types.StringType.get()));
 
   private static final Schema METADATA_LOG_ENTRIES_SCHEMA =
       new Schema(
-          Types.NestedField.required(1, "timestamp", Types.TimestampType.withZone()),
-          Types.NestedField.required(2, "file", Types.StringType.get()),
-          LATEST_SNAPSHOT_ID,
-          LATEST_SCHEMA_ID,
-          LATEST_SEQUENCE_NUMBER);
+          TIMESTAMP,
+          FILE,
+          Types.NestedField.optional(3, "latest_snapshot_id", Types.LongType.get()),
+          Types.NestedField.optional(4, "latest_schema_id", Types.IntegerType.get()),
+          Types.NestedField.optional(5, "latest_sequence_number", Types.LongType.get()),
+          PROPERTIES);
+
+  // Reused subset struct for pre-filtering entries without rebuilding it per task.
+  private static final Types.StructType ENTRY_STRUCT = Types.StructType.of(TIMESTAMP, FILE);
 
   MetadataLogEntriesTable(Table table) {
     this(table, table.name() + ".metadata_log_entries");
@@ -68,7 +93,7 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
     return METADATA_LOG_ENTRIES_SCHEMA;
   }
 
-  private DataTask task(TableScan scan) {
+  private DataTask task(StaticTableScan scan) {
     TableMetadata current = table().operations().current();
     List<TableMetadata.MetadataLogEntry> metadataLogEntries =
         Lists.newArrayList(current.previousFiles().listIterator());
@@ -76,49 +101,57 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
         new TableMetadata.MetadataLogEntry(
             current.lastUpdatedMillis(), current.metadataFileLocation()));
 
-    // reading each historical metadata file is only needed for the latest_* columns
-    Schema projection = scan.schema();
+    // Pre-filter log entries using file and timestamp predicates before loading properties.
+    Expression entryFilter =
+        ExpressionUtil.extractByIdInclusive(
+            scan.filter(), schema(), scan.isCaseSensitive(), TIMESTAMP.fieldId(), FILE.fieldId());
+    if (entryFilter != Expressions.alwaysTrue()) {
+      Evaluator evaluator = new Evaluator(ENTRY_STRUCT, entryFilter, scan.isCaseSensitive());
+      metadataLogEntries.removeIf(
+          entry ->
+              !evaluator.eval(StaticDataTask.Row.of(entry.timestampMillis() * 1000, entry.file())));
+    }
+
+    FileIO io = table().io();
+    Schema projectedSchema = scan.schema();
+    boolean shouldLoadProperties = projectedSchema.findField(PROPERTIES.fieldId()) != null;
     boolean needsSnapshot =
-        projection.findField(LATEST_SNAPSHOT_ID.fieldId()) != null
-            || projection.findField(LATEST_SCHEMA_ID.fieldId()) != null
-            || projection.findField(LATEST_SEQUENCE_NUMBER.fieldId()) != null;
+        projectedSchema.findField("latest_snapshot_id") != null
+            || projectedSchema.findField("latest_schema_id") != null
+            || projectedSchema.findField("latest_sequence_number") != null;
+    ConcurrentMap<String, StaticDataTask.Row> rowsByFile = Maps.newConcurrentMap();
+    if (shouldLoadProperties || needsSnapshot) {
+      List<TableMetadata.MetadataLogEntry> historicalEntries = Lists.newArrayList();
+      for (TableMetadata.MetadataLogEntry entry : metadataLogEntries) {
+        if (entry.file().equals(current.metadataFileLocation())) {
+          rowsByFile.put(entry.file(), metadataLogEntryToRow(entry, current, needsSnapshot));
+        } else {
+          historicalEntries.add(entry);
+        }
+      }
+
+      Tasks.Builder<TableMetadata.MetadataLogEntry> tasks =
+          Tasks.foreach(historicalEntries).stopOnFailure();
+      if (scan.shouldPlanWithExecutor()) {
+        tasks.executeWith(scan.planExecutor());
+      }
+
+      tasks.run(
+          entry ->
+              rowsByFile.put(
+                  entry.file(),
+                  metadataLogEntryToRow(entry, loadMetadata(entry, io), needsSnapshot)));
+    }
 
     return StaticDataTask.of(
-        table().io().newInputFile(current.metadataFileLocation()),
+        io.newInputFile(current.metadataFileLocation()),
         schema(),
-        projection,
+        projectedSchema,
         metadataLogEntries,
-        metadataLogEntry -> {
-          Snapshot latestSnapshot =
-              needsSnapshot ? latestSnapshot(metadataLogEntry, current) : null;
-          return metadataLogEntryToRow(metadataLogEntry, latestSnapshot);
-        });
-  }
-
-  private Snapshot latestSnapshot(
-      TableMetadata.MetadataLogEntry metadataLogEntry, TableMetadata current) {
-    TableMetadata metadata;
-    if (metadataLogEntry.file().equals(current.metadataFileLocation())) {
-      metadata = current;
-    } else {
-      try {
-        metadata = TableMetadataParser.read(table().io(), metadataLogEntry.file());
-      } catch (NotFoundException e) {
-        LOG.warn(
-            "Metadata file {} was not found, setting snapshot details to null",
-            metadataLogEntry.file(),
-            e);
-        return null;
-      }
-    }
-
-    // use the snapshot log rather than the current snapshot, which is null after a replace
-    List<HistoryEntry> snapshotLog = metadata.snapshotLog();
-    if (snapshotLog.isEmpty()) {
-      return null;
-    }
-
-    return metadata.snapshot(Iterables.getLast(snapshotLog).snapshotId());
+        entry ->
+            shouldLoadProperties || needsSnapshot
+                ? rowsByFile.get(entry.file())
+                : metadataLogEntryToRow(entry, null, false));
   }
 
   private class MetadataLogScan extends StaticTableScan {
@@ -151,13 +184,31 @@ public class MetadataLogEntriesTable extends BaseMetadataTable {
   }
 
   private static StaticDataTask.Row metadataLogEntryToRow(
-      TableMetadata.MetadataLogEntry metadataLogEntry, Snapshot latestSnapshot) {
+      TableMetadata.MetadataLogEntry metadataLogEntry,
+      TableMetadata metadata,
+      boolean needsSnapshot) {
+    Snapshot latestSnapshot = null;
+    if (needsSnapshot && metadata != null && !metadata.snapshotLog().isEmpty()) {
+      latestSnapshot = metadata.snapshot(Iterables.getLast(metadata.snapshotLog()).snapshotId());
+    }
+
     return StaticDataTask.Row.of(
         metadataLogEntry.timestampMillis() * 1000,
         metadataLogEntry.file(),
         // latest snapshot in this file corresponding to the log entry
         latestSnapshot != null ? latestSnapshot.snapshotId() : null,
         latestSnapshot != null ? latestSnapshot.schemaId() : null,
-        latestSnapshot != null ? latestSnapshot.sequenceNumber() : null);
+        latestSnapshot != null ? latestSnapshot.sequenceNumber() : null,
+        metadata != null ? metadata.properties() : null);
+  }
+
+  private static TableMetadata loadMetadata(TableMetadata.MetadataLogEntry metadataLogEntry, FileIO io) {
+    try {
+      return TableMetadataParser.read(io, metadataLogEntry.file());
+    } catch (NotFoundException e) {
+      // Preserve access to the metadata log when a historical file has been deleted.
+      LOG.warn("Metadata file {} was not found", metadataLogEntry.file(), e);
+      return null;
+    }
   }
 }

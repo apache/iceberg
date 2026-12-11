@@ -24,34 +24,34 @@ import java.math.BigDecimal;
 import java.util.UUID;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestLiteralSerialization {
-  @Test
-  public void testLiterals() throws Exception {
-    Literal[] literals =
-        new Literal[] {
-          Literal.of(false),
-          Literal.of(34),
-          Literal.of(35L),
-          Literal.of(36.75F),
-          Literal.of(8.75D),
-          Literal.of("2017-11-29").to(Types.DateType.get()),
-          Literal.of("11:30:07").to(Types.TimeType.get()),
-          Literal.of("2017-11-29T11:30:07.123456").to(Types.TimestampType.withoutZone()),
-          Literal.of("2017-11-29T11:30:07.123456+01:00").to(Types.TimestampType.withZone()),
-          Literal.of("2017-11-29T11:30:07.123456789").to(Types.TimestampNanoType.withoutZone()),
-          Literal.of("2017-11-29T11:30:07.123456789+01:00").to(Types.TimestampNanoType.withZone()),
-          Literal.of("abc"),
-          Literal.of(UUID.randomUUID()),
-          Literal.of(new byte[] {1, 2, 3}).to(Types.FixedType.ofLength(3)),
-          Literal.of(new byte[] {3, 4, 5, 6}).to(Types.BinaryType.get()),
-          Literal.of(new BigDecimal("122.50")),
-        };
+  private static final Literal<?>[] LITERALS =
+      new Literal<?>[] {
+        Literal.of(false),
+        Literal.of(34),
+        Literal.of(35L),
+        Literal.of(36.75F),
+        Literal.of(8.75D),
+        Literal.of("2017-11-29").to(Types.DateType.get()),
+        Literal.of("11:30:07").to(Types.TimeType.get()),
+        Literal.of("2017-11-29T11:30:07.123456").to(Types.TimestampType.withoutZone()),
+        Literal.of("2017-11-29T11:30:07.123456+01:00").to(Types.TimestampType.withZone()),
+        Literal.of("2017-11-29T11:30:07.123456789").to(Types.TimestampNanoType.withoutZone()),
+        Literal.of("2017-11-29T11:30:07.123456789+01:00").to(Types.TimestampNanoType.withZone()),
+        Literal.of("abc"),
+        Literal.of(UUID.randomUUID()),
+        Literal.of(new byte[] {1, 2, 3}).to(Types.FixedType.ofLength(3)),
+        Literal.of(new byte[] {3, 4, 5, 6}).to(Types.BinaryType.get()),
+        Literal.of(new BigDecimal("122.50")),
+      };
 
-    for (Literal<?> lit : literals) {
-      checkValue(lit);
-    }
+  @ParameterizedTest
+  @FieldSource("LITERALS")
+  public void literals(Literal<?> lit) throws Exception {
+    checkValue(lit);
   }
 
   private <T> void checkValue(Literal<T> lit) throws Exception {

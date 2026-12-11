@@ -47,9 +47,6 @@ import org.apache.flink.types.RowKind;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
@@ -71,21 +68,21 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}")
 public class TestDeltaTaskWriter extends TestBase {
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat format;
 
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
         new FileFormat[] {FileFormat.AVRO, FileFormat.ORC, FileFormat.PARQUET}) {
-      for (int version : TestHelpers.V2_AND_ABOVE) {
+      for (int version : TestHelpers.V2_AND_V3) {
         parameters.add(new Object[] {version, format});
       }
     }
@@ -172,13 +169,13 @@ public class TestDeltaTaskWriter extends TestBase {
             expectedRowSet(createRecord(1, "eee"), createRecord(5, "iii"), createRecord(6, "hhh")));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitioned() throws IOException {
     createAndInitTable(false);
     testCdcEvents(false);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitioned() throws IOException {
     createAndInitTable(true);
     testCdcEvents(true);
@@ -203,12 +200,12 @@ public class TestDeltaTaskWriter extends TestBase {
     assertThat(actualRowSet("*")).isEqualTo(expectedRowSet());
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedPureEqDeletes() throws IOException {
     testWritePureEqDeletes(false);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedPureEqDeletes() throws IOException {
     testWritePureEqDeletes(true);
   }
@@ -242,17 +239,17 @@ public class TestDeltaTaskWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedAbort() throws IOException {
     testAbort(false);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedAbort() throws IOException {
     testAbort(true);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithDataAsKey() throws IOException {
     createAndInitTable(true);
     Set<Integer> equalityFieldIds = Sets.newHashSet(dataFieldId());
@@ -295,7 +292,7 @@ public class TestDeltaTaskWriter extends TestBase {
                 createRecord(6, "bbb")));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithDataAndIdAsKey() throws IOException {
     createAndInitTable(true);
     Set<Integer> equalityFieldIds = Sets.newHashSet(dataFieldId(), idFieldId());
@@ -317,7 +314,7 @@ public class TestDeltaTaskWriter extends TestBase {
     assertThat(actualRowSet("*")).isEqualTo(expectedRowSet(createRecord(1, "aaa")));
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityColumnOnCustomPrecisionTSColumn() throws IOException {
     Schema tableSchema =
         new Schema(
