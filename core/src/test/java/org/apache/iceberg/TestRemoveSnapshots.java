@@ -1802,6 +1802,7 @@ public class TestRemoveSnapshots extends TestBase {
 
     table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
     int extraColId = table.schema().findField("extra_col").fieldId();
+    int schemaWithExtraColId = table.schema().schemaId();
 
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1815,6 +1816,7 @@ public class TestRemoveSnapshots extends TestBase {
     table.newRowDelta().addDeletes(equalityDelete).commit();
 
     table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
     table.newAppend().appendFile(FILE_B).commit();
 
     removeSnapshots(table)
@@ -1822,9 +1824,9 @@ public class TestRemoveSnapshots extends TestBase {
         .cleanExpiredMetadata(true)
         .commit();
 
-    assertThat(table.schemas().values())
-        .as("Schema with the equality delete field must be retained")
-        .anyMatch(schema -> schema.findField(extraColId) != null);
+    assertThat(table.schemas().keySet())
+        .as("Only the equality delete schema and the current schema survive")
+        .containsExactlyInAnyOrder(schemaWithExtraColId, currentSchemaId);
     assertThat(Lists.newArrayList(table.newScan().planFiles())).hasSize(2);
   }
 
