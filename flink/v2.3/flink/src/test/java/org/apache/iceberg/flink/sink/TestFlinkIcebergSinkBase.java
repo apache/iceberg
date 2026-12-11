@@ -19,6 +19,7 @@
 package org.apache.iceberg.flink.sink;
 
 import static org.apache.iceberg.flink.TestFixtures.DATABASE;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.Collections;
@@ -91,6 +92,25 @@ public class TestFlinkIcebergSinkBase {
 
   protected List<RowData> convertToRowData(List<Row> rows) {
     return rows.stream().map(CONVERTER::toInternal).collect(Collectors.toList());
+  }
+
+  protected void assertUnalignedCheckpointsRejected(Runnable appendSink) {
+    env.getCheckpointConfig().enableUnalignedCheckpoints();
+
+    assertThatThrownBy(appendSink::run)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage(
+            "Cannot use unaligned checkpoints with an Iceberg sink: "
+                + "set execution.checkpointing.unaligned.enabled to false");
+  }
+
+  protected void assertSupportedCheckpointing(boolean checkpointingEnabled, Runnable appendSink) {
+    if (!checkpointingEnabled) {
+      env.getCheckpointConfig().disableCheckpointing();
+      env.getCheckpointConfig().enableUnalignedCheckpoints();
+    }
+
+    appendSink.run();
   }
 
   protected void testWriteRow(

@@ -523,6 +523,33 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
   }
 
   @Test
+  void rejectsUnalignedCheckpoints() {
+    DataStream<DynamicIcebergDataImpl> input =
+        env.fromData(
+            Collections.emptyList(), TypeInformation.of(new TypeHint<DynamicIcebergDataImpl>() {}));
+    DynamicIcebergSink.Builder<DynamicIcebergDataImpl> builder =
+        DynamicIcebergSink.forInput(input)
+            .generator(new ForwardGenerator())
+            .catalogLoader(CATALOG_EXTENSION.catalogLoader());
+
+    assertUnalignedCheckpointsRejected(builder::append);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void acceptsSupportedCheckpointing(boolean checkpointingEnabled) {
+    DataStream<DynamicIcebergDataImpl> input =
+        env.fromData(
+            Collections.emptyList(), TypeInformation.of(new TypeHint<DynamicIcebergDataImpl>() {}));
+    DynamicIcebergSink.Builder<DynamicIcebergDataImpl> builder =
+        DynamicIcebergSink.forInput(input)
+            .generator(new ForwardGenerator())
+            .catalogLoader(CATALOG_EXTENSION.catalogLoader());
+
+    assertSupportedCheckpointing(checkpointingEnabled, builder::append);
+  }
+
+  @Test
   void testNoShuffleTopology() throws Exception {
     DataStream<DynamicIcebergDataImpl> dataStream =
         env.fromData(
