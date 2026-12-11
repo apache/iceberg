@@ -51,6 +51,11 @@ public class FileScanTaskParser {
     PartitionSpec spec = fileScanTask.spec();
     PartitionSpecParser.toJson(spec, generator);
 
+    writeFileFields(fileScanTask, spec, generator);
+  }
+
+  private static void writeFileFields(
+      FileScanTask fileScanTask, PartitionSpec spec, JsonGenerator generator) throws IOException {
     if (fileScanTask.file() != null) {
       generator.writeFieldName(DATA_FILE);
       ContentFileParser.toJson(fileScanTask.file(), spec, generator);
@@ -84,6 +89,15 @@ public class FileScanTaskParser {
     PartitionSpec spec = PartitionSpecParser.fromJson(schema, JsonUtil.get(SPEC, jsonNode));
     String specString = PartitionSpecParser.toJson(spec);
 
+    return readFileFields(jsonNode, schemaString, specString, spec, caseSensitive);
+  }
+
+  private static FileScanTask readFileFields(
+      JsonNode jsonNode,
+      String schemaString,
+      String specString,
+      PartitionSpec spec,
+      boolean caseSensitive) {
     DataFile dataFile = null;
     if (jsonNode.has(DATA_FILE)) {
       dataFile = (DataFile) ContentFileParser.fromJson(jsonNode.get(DATA_FILE), spec);
