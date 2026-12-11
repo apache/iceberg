@@ -198,6 +198,26 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
     return false;
   }
 
+  /**
+   * Mark this entry as deleted in the given snapshot.
+   *
+   * @param newSnapshotId the snapshot ID in which the entry was deleted
+   */
+  void markDeleted(long newSnapshotId) {
+    this.status = EntryStatus.DELETED;
+    this.snapshotId = newSnapshotId;
+  }
+
+  /**
+   * Mark this entry as replaced in the given snapshot.
+   *
+   * @param newSnapshotId the snapshot ID in which the entry was replaced
+   */
+  void markReplaced(long newSnapshotId) {
+    this.status = EntryStatus.REPLACED;
+    this.snapshotId = newSnapshotId;
+  }
+
   @Override
   public EntryStatus status() {
     return status;
