@@ -52,15 +52,6 @@ class TrackedFileAdapters {
     return ((TrackedDataFile) file).file();
   }
 
-  static TrackedFile asTrackedFile(
-      DataFile file, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
-    if (file instanceof TrackedDataFile wrapped) {
-      return wrapped.file();
-    }
-
-    return forDataFile(tableSchema, specsById).wrap(file);
-  }
-
   static DeleteFile asDVDeleteFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
     Preconditions.checkArgument(
         file.contentType() == FileContent.DATA,
@@ -582,7 +573,7 @@ class TrackedFileAdapters {
       Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
       this.tableSchema = tableSchema;
       this.specsById = specsById;
-      this.statsWrapper = new MapBackedContentStats(tableSchema);
+      this.statsWrapper = new MapBackedContentStats(tableSchema, specsById);
     }
 
     /**
@@ -630,7 +621,7 @@ class TrackedFileAdapters {
       validatePartitionSources(newFile, spec);
 
       this.file = newFile;
-      MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile, spec);
+      MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile);
       this.stats = wrappedStats.isEmpty() ? null : wrappedStats;
     }
 
