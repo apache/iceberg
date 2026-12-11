@@ -30,6 +30,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,6 +109,22 @@ class TestMetadataLogEntriesTableProperties {
                 .description(
                     "Current metadata should be reused rather than loading the file twice"))
         .newInputFile(current.metadataFileLocation());
+  }
+
+  @Test
+  void readsHistoricalPropertiesFromRelativeMetadataFile() throws IOException {
+    TableMetadata current = table.operations().current();
+    String previousFile = Iterables.getOnlyElement(current.previousFiles()).file();
+    ObjectNode json = (ObjectNode) JsonUtil.mapper().readTree(TableMetadataParser.toJson(current));
+    json.put("format-version", 4);
+    json.put("next-row-id", current.nextRowId());
+    ObjectNode entry = (ObjectNode) json.get("metadata-log").get(0);
+    entry.put("metadata-file", LocationUtil.relativizeLocation(current.location(), previousFile));
+    TableMetadata v4 = TableMetadataParser.fromJson(current.metadataFileLocation(), json);
+
+    TableScan scan = metadataLogEntriesTable(v4, table.io()).newScan().select("properties");
+    assertThat(firstColumnValues(planTask(scan)))
+        .containsExactly(initialProperties, updatedProperties);
   }
 
   @Test
