@@ -21,7 +21,7 @@ package org.apache.iceberg.encryption;
 import java.util.Collection;
 import java.util.Map;
 import org.apache.iceberg.CombinedScanTask;
-import org.apache.iceberg.ContentFile;
+import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.io.FileIO;
@@ -33,7 +33,7 @@ import org.apache.iceberg.util.TableScanUtil;
 /** Resolves the files referenced by scan tasks into readable, decrypted {@link InputFile}s. */
 public class InputFilesDecryptor {
 
-  private final Iterable<? extends ContentFile<?>> referencedFiles;
+  private final Iterable<? extends EncryptedFile> referencedFiles;
   private final EncryptingFileIO encryptingIO;
   private volatile Map<String, InputFile> lazyInputFiles = null;
 
@@ -60,7 +60,7 @@ public class InputFilesDecryptor {
   }
 
   private InputFilesDecryptor(
-      Iterable<? extends ContentFile<?>> files, EncryptingFileIO encryptingIO) {
+      Iterable<? extends EncryptedFile> files, EncryptingFileIO encryptingIO) {
     this.referencedFiles = files;
     this.encryptingIO = encryptingIO;
   }
@@ -69,7 +69,7 @@ public class InputFilesDecryptor {
     if (lazyInputFiles == null) {
       synchronized (this) {
         if (lazyInputFiles == null) {
-          this.lazyInputFiles = encryptingIO.bulkDecrypt(referencedFiles);
+          this.lazyInputFiles = encryptingIO.bulkInputFiles(referencedFiles);
         }
       }
     }
@@ -77,10 +77,10 @@ public class InputFilesDecryptor {
     return lazyInputFiles;
   }
 
-  private static Collection<ContentFile<?>> referencedFiles(Iterable<? extends ScanTask> tasks) {
-    Map<String, ContentFile<?>> files = Maps.newHashMap();
+  private static Collection<EncryptedFile> referencedFiles(Iterable<? extends ScanTask> tasks) {
+    Map<String, EncryptedFile> files = Maps.newHashMap();
     for (ScanTask task : tasks) {
-      for (ContentFile<?> file : TableScanUtil.referencedFiles(task)) {
+      for (EncryptedFile file : TableScanUtil.referencedFiles(task)) {
         files.put(file.location(), file);
       }
     }
