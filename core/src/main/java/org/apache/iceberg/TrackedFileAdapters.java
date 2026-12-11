@@ -973,8 +973,8 @@ class TrackedFileAdapters {
   }
 
   private static class WrappedManifestTracking implements Tracking {
-    private ManifestFile manifest = null;
     private final long parentSnapshotTimestampMicros;
+    private ManifestFile manifest = null;
 
     WrappedManifestTracking(long parentSnapshotTimestampMicros) {
       this.parentSnapshotTimestampMicros = parentSnapshotTimestampMicros;

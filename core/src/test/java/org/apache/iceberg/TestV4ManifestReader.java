@@ -711,7 +711,7 @@ class TestV4ManifestReader {
 
   @ParameterizedTest
   @FieldSource("MANIFEST_FORMATS")
-  public void inheritanceMissingSnapshotTimestampFailure(FileFormat format) throws IOException {
+  void inheritanceMissingSnapshotTimestampFailure(FileFormat format) throws IOException {
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, UNPARTITIONED_FILE);
     when(manifest.snapshotTimestampMicros()).thenReturn(null);
 
