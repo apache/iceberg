@@ -31,11 +31,14 @@ import org.apache.iceberg.exceptions.BadRequestException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.ErrorHandlers;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.HttpMethod;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
+import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -137,6 +140,38 @@ public class TestOAuth2RefreshCredentialsHandler {
     assertThatThrownBy(handler::refreshAccessToken)
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Invalid GCS Credentials: empty");
+  }
+
+  @Test
+  public void closeClosesRootHttpClient() {
+    mockServer
+        .when(HttpRequest.request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            HttpResponse.response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder().build()))
+                .withStatusCode(200));
+
+    OAuth2RefreshCredentialsHandler provider = OAuth2RefreshCredentialsHandler.create(PROPERTIES);
+    assertThatThrownBy(() -> provider.refreshAccessToken())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Invalid GCS Credentials: empty");
+
+    HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
+
+    provider.close();
+
+    // the child client shares the root client's connection pool, which close must shut down
+    assertThatThrownBy(
+            () ->
+                client.get(
+                    CREDENTIALS_URI,
+                    Map.of(),
+                    LoadCredentialsResponse.class,
+                    Map.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Connection pool shut down");
   }
 
   @Test
