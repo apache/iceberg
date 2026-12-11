@@ -1797,6 +1797,40 @@ public class TestRemoveSnapshots extends TestBase {
   }
 
   @Test
+  public void testSchemasNeededByLiveEqualityDeletesAreRetained() {
+    assumeThat(formatVersion).as("Equality deletes require V2 or later").isGreaterThanOrEqualTo(2);
+
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    int extraColId = table.schema().findField("extra_col").fieldId();
+    int schemaWithExtraColId = table.schema().schemaId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+
+    DeleteFile equalityDelete =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .ofEqualityDeletes(extraColId)
+            .withPath("/path/to/equality-deletes.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newRowDelta().addDeletes(equalityDelete).commit();
+
+    table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("Only the equality delete schema and the current schema survive")
+        .containsExactlyInAnyOrder(schemaWithExtraColId, currentSchemaId);
+    assertThat(Lists.newArrayList(table.newScan().planFiles())).hasSize(2);
+  }
+
+  @Test
   public void testNoSchemasOrSpecsToRemove() {
     String tableName = "test_no_schemas_or_specs_to_remove";
     TestTables.TestTableOperations ops =
