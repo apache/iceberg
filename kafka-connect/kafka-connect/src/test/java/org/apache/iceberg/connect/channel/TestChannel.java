@@ -37,6 +37,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.MockProducer;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TransactionAbortableException;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -81,6 +82,30 @@ public class TestChannel extends ChannelTestBase {
   }
 
   @Test
+  void retriesWrappedAbortableTransaction() {
+    FailingProducer failingProducer =
+        new FailingProducer(
+            new KafkaException(
+                "Cannot execute transactional method because we are in an error state",
+                new TransactionAbortableException("abortable")),
+            1,
+            false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    assertThatCode(() -> channel.send(event)).doesNotThrowAnyException();
+
+    assertThat(failingProducer.commitAttempts()).isEqualTo(2);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+    assertThat(failingProducer.history()).hasSize(1);
+    assertThat(failingProducer.transactionCommitted()).isTrue();
+    assertThat(failingProducer.transactionInFlight()).isFalse();
+  }
+
+  @Test
   void retriesAbortableTransactionWhenCommittingConsumerOffsets() {
     producer = new FailingProducer(new TransactionAbortableException("abortable"), 1, false);
     when(clientFactory.createProducer(any())).thenReturn(producer);
@@ -93,6 +118,30 @@ public class TestChannel extends ChannelTestBase {
     assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
         .containsEntry(CTL_TOPIC_PARTITION, new OffsetAndMetadata(5L));
     assertThat(producer.consumerGroupOffsetsHistory()).hasSize(1);
+  }
+
+  @Test
+  void retriesWrappedAbortableTransactionWhenCommittingConsumerOffsets() {
+    FailingProducer failingProducer =
+        new FailingProducer(
+            new KafkaException(
+                "Cannot execute transactional method because we are in an error state",
+                new TransactionAbortableException("abortable")),
+            1,
+            false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    channel.controlTopicOffsets().put(0, 5L);
+
+    channel.commitConsumerOffsets();
+
+    assertThat(failingProducer.commitAttempts()).isEqualTo(2);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+    assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
+        .containsEntry(CTL_TOPIC_PARTITION, new OffsetAndMetadata(5L));
+    assertThat(failingProducer.consumerGroupOffsetsHistory()).hasSize(1);
   }
 
   @Test

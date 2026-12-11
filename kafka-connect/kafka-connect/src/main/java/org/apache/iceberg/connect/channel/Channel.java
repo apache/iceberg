@@ -37,6 +37,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.InvalidProducerEpochException;
 import org.apache.kafka.common.errors.ProducerFencedException;
@@ -110,18 +111,21 @@ abstract class Channel {
           }
           producer.commitTransaction();
           return;
-        } catch (TransactionAbortableException e) {
-          abortTransaction(e);
-          if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+        } catch (Exception e) {
+          if (e instanceof KafkaException kafkaException
+              && isTransactionAbortable(kafkaException)) {
+            abortTransaction(kafkaException);
+            if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+              throw kafkaException;
+            }
+          } else {
+            try {
+              producer.abortTransaction();
+            } catch (Exception ex) {
+              LOG.warn("Error aborting producer transaction", ex);
+            }
             throw e;
           }
-        } catch (Exception e) {
-          try {
-            producer.abortTransaction();
-          } catch (Exception ex) {
-            LOG.warn("Error aborting producer transaction", ex);
-          }
-          throw e;
         }
       }
     }
@@ -210,17 +214,20 @@ abstract class Channel {
             producer.sendOffsetsToTransaction(offsetsToCommit, consumer.groupMetadata());
             producer.commitTransaction();
             break;
-          } catch (TransactionAbortableException e) {
-            abortTransaction(e);
-            if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+          } catch (Exception e) {
+            if (e instanceof KafkaException kafkaException
+                && isTransactionAbortable(kafkaException)) {
+              abortTransaction(kafkaException);
+              if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+                throw kafkaException;
+              }
+            } else {
+              // fenced producers are fatal and can't abort, so only non-fenced producers abort
+              if (!isProducerFenced(e)) {
+                abortTransaction();
+              }
               throw e;
             }
-          } catch (Exception e) {
-            // fenced producers are fatal and can't abort, so only non-fenced producers abort
-            if (!isProducerFenced(e)) {
-              abortTransaction();
-            }
-            throw e;
           }
         }
       }
@@ -243,7 +250,17 @@ abstract class Channel {
     }
   }
 
-  private void abortTransaction(TransactionAbortableException error) {
+  private static boolean isTransactionAbortable(Throwable error) {
+    for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+      if (cause instanceof TransactionAbortableException) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private void abortTransaction(KafkaException error) {
     try {
       producer.abortTransaction();
     } catch (Exception e) {
