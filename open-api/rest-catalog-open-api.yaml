@@ -713,6 +713,59 @@ paths:
         5XX:
           $ref: '#/components/responses/ServerErrorResponse'
 
+    post:
+      tags:
+        - Catalog API
+      summary: Create a function in the given namespace
+      description: >
+        Create a function in the given namespace.
+
+
+        The function is created with all of its definitions. The server assigns `function-uuid`
+        and `definition-log`, so those must not be sent in the request.
+      operationId: createFunction
+      parameters:
+        - $ref: '#/components/parameters/idempotency-key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFunctionRequest'
+      responses:
+        200:
+          $ref: '#/components/responses/LoadFunctionResponse'
+        400:
+          $ref: '#/components/responses/BadRequestErrorResponse'
+        401:
+          $ref: '#/components/responses/UnauthorizedResponse'
+        403:
+          $ref: '#/components/responses/ForbiddenResponse'
+        404:
+          description: Not Found - The namespace specified does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergErrorResponse'
+              examples:
+                NamespaceNotFound:
+                  $ref: '#/components/examples/NoSuchNamespaceError'
+        409:
+          description: Conflict - The function already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergErrorResponse'
+              examples:
+                FunctionAlreadyExists:
+                  $ref: '#/components/examples/FunctionAlreadyExistsError'
+        419:
+          $ref: '#/components/responses/AuthenticationTimeoutResponse'
+        503:
+          $ref: '#/components/responses/ServiceUnavailableResponse'
+        5XX:
+          $ref: '#/components/responses/ServerErrorResponse'
+
   /v1/{prefix}/namespaces/{namespace}/functions/{function}:
     parameters:
       - $ref: '#/components/parameters/prefix'
@@ -749,6 +802,69 @@ paths:
                   $ref: '#/components/examples/NoSuchNamespaceError'
                 FunctionNotFound:
                   $ref: '#/components/examples/NoSuchFunctionError'
+        419:
+          $ref: '#/components/responses/AuthenticationTimeoutResponse'
+        503:
+          $ref: '#/components/responses/ServiceUnavailableResponse'
+        5XX:
+          $ref: '#/components/responses/ServerErrorResponse'
+
+    delete:
+      tags:
+        - Catalog API
+      summary: Drop a function from the catalog
+      description: >
+        Remove a function from the catalog.
+
+
+        All definitions of the function are removed.
+      operationId: dropFunction
+      parameters:
+        - $ref: '#/components/parameters/idempotency-key'
+      responses:
+        204:
+          description: Success, no content
+        400:
+          $ref: '#/components/responses/BadRequestErrorResponse'
+        401:
+          $ref: '#/components/responses/UnauthorizedResponse'
+        403:
+          $ref: '#/components/responses/ForbiddenResponse'
+        404:
+          description:
+            Not Found - NoSuchFunctionException, function to drop does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcebergErrorResponse'
+              examples:
+                FunctionToDeleteDoesNotExist:
+                  $ref: '#/components/examples/NoSuchFunctionError'
+        419:
+          $ref: '#/components/responses/AuthenticationTimeoutResponse'
+        503:
+          $ref: '#/components/responses/ServiceUnavailableResponse'
+        5XX:
+          $ref: '#/components/responses/ServerErrorResponse'
+
+    head:
+      tags:
+        - Catalog API
+      summary: Check if a function exists
+      description:
+        Check if a function exists within a given namespace. This request does not return a response body.
+      operationId: functionExists
+      responses:
+        204:
+          description: Success, no content
+        400:
+          description: Bad Request
+        401:
+          description: Unauthorized
+        403:
+          description: Forbidden
+        404:
+          description: Not Found
         419:
           $ref: '#/components/responses/AuthenticationTimeoutResponse'
         503:
@@ -5078,6 +5194,103 @@ components:
         metadata:
           $ref: '#/components/schemas/FunctionMetadata'
 
+    CreateFunctionRequest:
+      description: |
+        Request to create a function with all of its definitions.
+
+
+        The server assigns `function-uuid` and `definition-log`, so those fields are not part of
+        this request.
+      type: object
+      required:
+        - name
+        - definitions
+      properties:
+        name:
+          type: string
+        format-version:
+          type: integer
+          description: UDF specification format version.
+        location:
+          type: string
+          description: The function's base location. This is used to store function metadata files.
+        definitions:
+          type: array
+          description: >
+            List of function definitions to create. The server derives each `definition-id`
+            from the definition's parameter types as the UDF spec defines, and assigns the
+            version's `version-id` and `timestamp-ms` and the definition's `current-version-id`.
+            The server rejects the request with a 400 if two definitions derive the same
+            `definition-id` or set the same `specific-name`.
+          items:
+            $ref: '#/components/schemas/CreateFunctionDefinition'
+        properties:
+          type: object
+          description: A string-to-string map of properties.
+          additionalProperties:
+            type: string
+        secure:
+          type: boolean
+          description: Whether it is a secure function.
+          default: false
+        doc:
+          type: string
+          description: Documentation string.
+
+    CreateFunctionDefinition:
+      description: A function definition to create, with the single version it starts with.
+      type: object
+      required:
+        - parameters
+        - return-type
+        - version
+        - function-type
+      properties:
+        specific-name:
+          type: string
+          description: A user-assignable name for this definition that must be unique among all definitions within the UDF metadata.
+        parameters:
+          type: array
+          description: Ordered list of function parameters. Invocation order must match this list.
+          items:
+            $ref: '#/components/schemas/FunctionParameter'
+        return-type:
+          $ref: '#/components/schemas/FunctionDataType'
+        return-nullable:
+          type: boolean
+          description: A hint to indicate whether the return value is nullable or not.
+          default: true
+        version:
+          $ref: '#/components/schemas/CreateFunctionDefinitionVersion'
+        function-type:
+          type: string
+          description: Function type. When set to "udtf", "return-type" must be a struct describing the output schema.
+          enum: ["udf", "udtf"]
+        doc:
+          type: string
+          description: Documentation string.
+
+    CreateFunctionDefinitionVersion:
+      description: The implementation of a function definition to create.
+      type: object
+      required:
+        - representations
+      properties:
+        representations:
+          type: array
+          description: UDF implementations.
+          items:
+            $ref: '#/components/schemas/FunctionRepresentation'
+        deterministic:
+          type: boolean
+          description: Whether the function is deterministic.
+          default: false
+        on-null-input:
+          type: string
+          description: Defines how the UDF behaves when any input parameter is NULL.
+          enum: ["return-null", "call"]
+          default: "call"
+
     FunctionMetadata:
       description: |
         Portable UDF metadata format.
@@ -5139,7 +5352,10 @@ components:
       properties:
         definition-id:
           type: string
-          description: A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces.
+          description: >
+            A canonical string derived from the parameter types, formatted as a comma-separated
+            list with no spaces after the separators. Parameterized types keep their own spaces
+            as described in the UDF spec Definition ID section, e.g. "decimal(9, 2)".
         specific-name:
           type: string
           description: A user-assignable name for this definition that must be unique among all definitions within the UDF metadata.
@@ -5191,8 +5407,8 @@ components:
 
 
         Primitive and semi-structured type strings are encoded based on the Iceberg type JSON
-        representation (e.g., "int", "string", "timestamp", "decimal(9,2)", "variant"). Type
-        strings must contain no spaces or quote characters.
+        representation (e.g., "int", "string", "timestamp", "decimal(9, 2)", "variant"). Type
+        strings must contain no quote characters.
 
 
         Nested types are based on the Iceberg type JSON representation, but the UDF spec only
@@ -5261,33 +5477,20 @@ components:
           $ref: '#/components/schemas/FunctionDataType'
 
     FunctionDefinitionVersion:
-      type: object
-      required:
-        - version-id
-        - representations
-        - timestamp-ms
-      properties:
-        version-id:
-          type: integer
-          description: Monotonically increasing identifier of the definition version.
-        representations:
-          type: array
-          description: UDF implementations.
-          items:
-            $ref: '#/components/schemas/FunctionRepresentation'
-        deterministic:
-          type: boolean
-          description: Whether the function is deterministic.
-          default: false
-        on-null-input:
-          type: string
-          description: Defines how the UDF behaves when any input parameter is NULL.
-          enum: ["return-null", "call"]
-          default: "call"
-        timestamp-ms:
-          type: integer
-          format: int64
-          description: Creation timestamp of this version (unix epoch millis).
+      allOf:
+        - $ref: '#/components/schemas/CreateFunctionDefinitionVersion'
+        - type: object
+          required:
+            - version-id
+            - timestamp-ms
+          properties:
+            version-id:
+              type: integer
+              description: Monotonically increasing identifier of the definition version.
+            timestamp-ms:
+              type: integer
+              format: int64
+              description: Creation timestamp of this version (unix epoch millis).
 
     FunctionRepresentation:
       description: UDF implementation representation.
@@ -6447,6 +6650,16 @@ components:
       value: {
         "error": {
           "message": "The requested view identifier already exists",
+          "type": "AlreadyExistsException",
+          "code": 409
+        }
+      }
+
+    FunctionAlreadyExistsError:
+      summary: The requested function identifier already exists
+      value: {
+        "error": {
+          "message": "The requested function identifier already exists",
           "type": "AlreadyExistsException",
           "code": 409
         }
