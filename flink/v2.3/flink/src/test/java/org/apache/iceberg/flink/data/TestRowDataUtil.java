@@ -123,8 +123,7 @@ public class TestRowDataUtil {
     assertThat(RowDataUtil.convertConstant(Types.IntegerType.get(), 42)).isEqualTo(42);
     assertThat(RowDataUtil.convertConstant(Types.LongType.get(), 99L)).isEqualTo(99L);
     assertThat(RowDataUtil.convertConstant(Types.BooleanType.get(), true)).isEqualTo(true);
-    assertThat(RowDataUtil.convertConstant(Types.StringType.get(), "hello"))
-        .hasToString("hello");
+    assertThat(RowDataUtil.convertConstant(Types.StringType.get(), "hello")).hasToString("hello");
     assertThat(RowDataUtil.convertConstant(Types.IntegerType.get(), null)).isNull();
   }
 }
