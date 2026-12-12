@@ -283,8 +283,7 @@ public class TestFlinkParquetReader extends DataTestBase {
     try (CloseableIterable<RowData> reader =
         Parquet.read(output.toInputFile())
             .project(readSchema)
-            .createReaderFunc(
-                type -> FlinkParquetReaders.buildReader(readSchema, type, constants))
+            .createReaderFunc(type -> FlinkParquetReaders.buildReader(readSchema, type, constants))
             .build()) {
       List<RowData> rows = Lists.newArrayList(reader);
       assertThat(rows).hasSize(1);
