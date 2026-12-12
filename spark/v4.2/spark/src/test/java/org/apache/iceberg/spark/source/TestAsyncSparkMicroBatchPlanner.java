@@ -159,8 +159,7 @@ class TestAsyncSparkMicroBatchPlanner {
             () ->
                 assertThat(
                         planner.planFiles(
-                            new StreamingOffset(1L, 1L, false),
-                            new StreamingOffset(2L, 0L, false)))
+                            new StreamingOffset(1L, 1L, false), new StreamingOffset(2L, 0L, false)))
                     .isEmpty());
     planner.stop();
   }

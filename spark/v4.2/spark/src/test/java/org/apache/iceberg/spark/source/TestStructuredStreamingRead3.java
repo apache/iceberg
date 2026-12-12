@@ -991,8 +991,8 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(recordsReadByStream).containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  private StreamingQuery startStreamFromCheckpoint(
-      File checkpoint, Map<String, String> options) throws TimeoutException {
+  private StreamingQuery startStreamFromCheckpoint(File checkpoint, Map<String, String> options)
+      throws TimeoutException {
     Map<String, String> allOptions = Maps.newHashMap(options);
     allOptions.put(SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED, async.toString());
     if (async) {

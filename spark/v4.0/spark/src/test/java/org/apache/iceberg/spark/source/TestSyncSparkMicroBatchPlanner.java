@@ -48,8 +48,7 @@ class TestSyncSparkMicroBatchPlanner {
     when(table.specs()).thenReturn(Map.of());
     when(table.io()).thenReturn(null);
 
-    SyncSparkMicroBatchPlanner planner =
-        new SyncSparkMicroBatchPlanner(table, readConf, null);
+    SyncSparkMicroBatchPlanner planner = new SyncSparkMicroBatchPlanner(table, readConf, null);
 
     StreamingOffset offset =
         planner.latestOffset(new StreamingOffset(1L, 1L, false), ReadLimit.allAvailable());
@@ -71,8 +70,7 @@ class TestSyncSparkMicroBatchPlanner {
     when(table.specs()).thenReturn(Map.of());
     when(table.io()).thenReturn(null);
 
-    SyncSparkMicroBatchPlanner planner =
-        new SyncSparkMicroBatchPlanner(table, readConf, null);
+    SyncSparkMicroBatchPlanner planner = new SyncSparkMicroBatchPlanner(table, readConf, null);
 
     StreamingOffset offset =
         planner.latestOffset(new StreamingOffset(1L, 1L, false), ReadLimit.allAvailable());
