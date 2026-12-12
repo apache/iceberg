@@ -100,7 +100,9 @@ public class ResidualEvaluator implements Serializable {
     // Rewrite NOTs the same way ManifestEvaluator and the metrics evaluators do, so that
     // not(lt) and not(ltEq) do not match NULL partition values. The unpartitioned evaluator
     // keeps the original expression and returns it as-is.
-    this.expr = rewriteNot(expr);
+    // A null expression is valid here: RESTFileScanTaskParser passes one when a task has no
+    // residual filter, and rewriteNot would throw on it.
+    this.expr = expr == null ? null : rewriteNot(expr);
     this.caseSensitive = caseSensitive;
   }
 
