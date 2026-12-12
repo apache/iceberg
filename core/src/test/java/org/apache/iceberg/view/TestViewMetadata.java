@@ -490,6 +490,53 @@ public class TestViewMetadata {
   }
 
   @Test
+  public void unreferencedSchemasAreExpiredWithVersions() {
+    Schema s0 = new Schema(0, Types.NestedField.required(1, "a", Types.LongType.get()));
+    Schema s1 = new Schema(1, Types.NestedField.required(1, "b", Types.LongType.get()));
+    Schema s2 = new Schema(2, Types.NestedField.required(1, "c", Types.LongType.get()));
+    Schema s3 = new Schema(3, Types.NestedField.required(1, "d", Types.LongType.get()));
+    Schema s4 = new Schema(4, Types.NestedField.required(1, "e", Types.LongType.get()));
+
+    ViewMetadata metadata =
+        ViewMetadata.builder()
+            .setLocation("location")
+            .setProperties(ImmutableMap.of(ViewProperties.VERSION_HISTORY_SIZE, "2"))
+            .setCurrentVersion(newViewVersion(1, 0, "select 1"), s0)
+            .build();
+
+    metadata =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersion(newViewVersion(2, 1, "select 2"), s1)
+            .build();
+    metadata =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersion(newViewVersion(3, 2, "select 3"), s2)
+            .build();
+    metadata =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersion(newViewVersion(4, 3, "select 4"), s3)
+            .build();
+
+    assertThat(metadata.versions())
+        .extracting(ViewVersion::versionId)
+        .containsExactlyInAnyOrder(3, 4);
+    assertThat(metadata.schemasById().keySet()).containsExactlyInAnyOrder(2, 3);
+
+    ViewMetadata withCurrentOlderAndAddedSchema =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersionId(3)
+            .addSchema(s4)
+            .addVersion(newViewVersion(5, 2, "select 5"))
+            .build();
+
+    assertThat(withCurrentOlderAndAddedSchema.versions())
+        .extracting(ViewVersion::versionId)
+        .containsExactlyInAnyOrder(3, 5);
+    assertThat(withCurrentOlderAndAddedSchema.schemasById().keySet())
+        .containsExactlyInAnyOrder(2, 4);
+  }
+
+  @Test
   public void viewMetadataAndMetadataChanges() {
     Map<String, String> properties = ImmutableMap.of("key1", "prop1", "key2", "prop2");
     Schema schemaOne = new Schema(0, Types.NestedField.required(1, "x", Types.LongType.get()));
