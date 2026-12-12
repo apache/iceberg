@@ -103,12 +103,61 @@ public class TestSingleValueParser {
         },
       };
 
+  private static final Object[][] VALID_FLOAT_AND_DOUBLE = {
+    {Types.FloatType.get(), "0", "0.0"},
+    {Types.FloatType.get(), "1", "1.0"},
+    {Types.FloatType.get(), "-1", "-1.0"},
+    {Types.FloatType.get(), "3000000000", "3.0E9"},
+    {Types.FloatType.get(), "9223372036854775808", "9.223372E18"},
+    {Types.FloatType.get(), "16777217", "1.6777216E7"},
+    {Types.FloatType.get(), "3.4028235e38", "3.4028235E38"},
+    {Types.DoubleType.get(), "0", "0.0"},
+    {Types.DoubleType.get(), "1", "1.0"},
+    {Types.DoubleType.get(), "-1", "-1.0"},
+    {Types.DoubleType.get(), "2147483648", "2.147483648E9"},
+    {Types.DoubleType.get(), "9223372036854775808", "9.223372036854776E18"},
+    {Types.DoubleType.get(), "9007199254740993", "9.007199254740992E15"},
+    {Types.DoubleType.get(), "1" + "0".repeat(39), "1.0E39"},
+    {Types.DoubleType.get(), "1.7976931348623157e308", "1.7976931348623157E308"},
+  };
+
+  private static final Object[][] INVALID_FLOAT_AND_DOUBLE = {
+    {Types.FloatType.get(), "1" + "0".repeat(39)},
+    {Types.FloatType.get(), "-1" + "0".repeat(39)},
+    {Types.FloatType.get(), "1e39"},
+    {Types.FloatType.get(), "3.4028236e38"},
+    {Types.FloatType.get(), "\"1.5\""},
+    {Types.FloatType.get(), "\"1\""},
+    {Types.FloatType.get(), "true"},
+    {Types.DoubleType.get(), "1" + "0".repeat(400)},
+    {Types.DoubleType.get(), "-1e400"},
+    {Types.DoubleType.get(), "1e400"},
+    {Types.DoubleType.get(), "1.7976931348623159e308"},
+    {Types.DoubleType.get(), "\"1.5\""},
+    {Types.DoubleType.get(), "\"1\""},
+    {Types.DoubleType.get(), "true"},
+  };
+
   @ParameterizedTest
   @FieldSource("VALID_DEFAULTS")
   public void validDefaults(Type type, String defaultValue) throws IOException {
     String roundTripDefaultValue = defaultValueParseAndUnParseRoundTrip(type, defaultValue);
     jsonStringEquals(
         defaultValue.toLowerCase(Locale.ROOT), roundTripDefaultValue.toLowerCase(Locale.ROOT));
+  }
+
+  @ParameterizedTest
+  @FieldSource("VALID_FLOAT_AND_DOUBLE")
+  void validFloatAndDouble(Type type, String json, String expectedJson) {
+    assertThat(defaultValueParseAndUnParseRoundTrip(type, json)).isEqualTo(expectedJson);
+  }
+
+  @ParameterizedTest
+  @FieldSource("INVALID_FLOAT_AND_DOUBLE")
+  void testInvalidFloatAndDouble(Type type, String json) {
+    assertThatThrownBy(() -> SingleValueParser.fromJson(type, json))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("Cannot parse default as a %s value".formatted(type));
   }
 
   @Test
