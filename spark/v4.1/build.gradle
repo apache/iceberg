@@ -202,6 +202,21 @@ project(":iceberg-spark:iceberg-spark-runtime-${sparkMajorVersion}_${scalaVersio
     }
   }
 
+  evaluationDependsOn(":iceberg-spark:iceberg-spark-${sparkMajorVersion}_${scalaVersion}")
+  evaluationDependsOn(":iceberg-spark:iceberg-spark-extensions-${sparkMajorVersion}_${scalaVersion}")
+
+  afterEvaluate {
+    tasks.named('sourceJar') {
+      from project(":iceberg-spark:iceberg-spark-${sparkMajorVersion}_${scalaVersion}").sourceSets.main.allSource
+      from project(":iceberg-spark:iceberg-spark-extensions-${sparkMajorVersion}_${scalaVersion}").sourceSets.main.allSource
+    }
+
+    tasks.named('javadocJar') {
+      from tasks.getByPath(":iceberg-spark:iceberg-spark-${sparkMajorVersion}_${scalaVersion}:javadoc")
+      from tasks.getByPath(":iceberg-spark:iceberg-spark-extensions-${sparkMajorVersion}_${scalaVersion}:javadoc")
+    }
+  }
+
   configurations {
     implementation {
       exclude group: 'org.apache.spark'
