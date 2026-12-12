@@ -209,11 +209,7 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               shouldTerminate = endOffsetPeek || endOffsetSynthetic;
             } else {
               LOG.trace("planFiles hasn't reached {}, waiting", endOffset);
-              // files of skipped snapshots never enter the queue: when the queue is drained and
-              // no snapshot in the batch range can deliver more elements, the batch is complete
-              if (queue.isEmpty() && noMoreElementsInRange(startOffset, endOffset)) {
-                shouldTerminate = true;
-              }
+              shouldTerminate = shouldTerminateBatch(startOffset, endOffset);
             }
           } while (!shouldTerminate
               && refreshFailedThrowable == null
@@ -396,10 +392,18 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
   }
 
   /**
-   * Determines whether no further scan tasks can enter the queue for the batch's offset range, by
-   * walking the snapshot lineage from the start offset to the end offset. Skipped snapshots never
-   * enter the queue; processed snapshots do, and the queue is filled in lineage order up to the
-   * last queued snapshot.
+   * Determines whether the batch can terminate because no further scan tasks can enter the
+   * queue for its offset range.
+   */
+  private boolean shouldTerminateBatch(StreamingOffset startOffset, StreamingOffset endOffset) {
+    return queue.isEmpty() && noMoreElementsInRange(startOffset, endOffset);
+  }
+
+  /**
+   * Determines whether no further scan tasks can enter the queue for the batch's offset range,
+   * by walking the snapshot lineage from the start offset to the end offset. Skipped snapshots
+   * never enter the queue; processed snapshots do, and the queue is filled in lineage order up
+   * to the last queued snapshot.
    */
   boolean noMoreElementsInRange(StreamingOffset startOffset, StreamingOffset endOffset) {
     if (startOffset.snapshotId() == endOffset.snapshotId()) {

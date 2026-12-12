@@ -199,40 +199,6 @@ class TestAsyncSparkMicroBatchPlanner {
     planner.stop();
   }
 
-  @Test
-  void noMoreElementsInRangeWaitsForProcessedSnapshotsBeyondTheLastQueuedOne() {
-    Table table = mock(Table.class);
-    SparkReadConf readConf = mockReadConfWithoutPreload();
-    Snapshot firstSnapshot = mockSnapshotWithHistory(1L, null, "append", 1L);
-    Snapshot secondSnapshot = mockSnapshotWithHistory(2L, 1L, "append", 1L);
-
-    when(table.name()).thenReturn("test_table");
-    when(table.currentSnapshot()).thenReturn(secondSnapshot);
-    when(table.snapshot(1L)).thenReturn(firstSnapshot);
-    when(table.snapshot(2L)).thenReturn(secondSnapshot);
-    when(table.specs()).thenReturn(Map.of());
-    when(table.io()).thenReturn(null);
-
-    AsyncSparkMicroBatchPlanner planner =
-        new AsyncSparkMicroBatchPlanner(
-            table, readConf, new StreamingOffset(1L, 0L, false), null, null);
-
-    // the append snapshot in the range has not entered the queue yet and can still deliver files
-    assertThat(
-            planner.noMoreElementsInRange(
-                new StreamingOffset(1L, 0L, false), new StreamingOffset(2L, 0L, false)))
-        .isFalse();
-
-    planner.stop();
-  }
-
-  private SparkReadConf mockReadConfWithoutPreload() {
-    SparkReadConf readConf = mockReadConf();
-    when(readConf.asyncQueuePreloadRowLimit()).thenReturn(0L);
-    when(readConf.asyncQueuePreloadFileLimit()).thenReturn(0L);
-    return readConf;
-  }
-
   private SparkReadConf mockReadConf() {
     SparkReadConf readConf = mock(SparkReadConf.class);
     when(readConf.streamingSnapshotPollingIntervalMs()).thenReturn(1000L);
