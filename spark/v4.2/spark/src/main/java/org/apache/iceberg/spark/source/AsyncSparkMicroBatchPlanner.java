@@ -36,6 +36,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.util.Pair;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.connector.read.streaming.ReadAllAvailable;
 import org.apache.spark.sql.connector.read.streaming.ReadLimit;
 import org.slf4j.Logger;
@@ -168,6 +169,7 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               table().name(),
               startOffset,
               endOffset);
+
           List<FileScanTask> result = new LinkedList<>();
           Pair<StreamingOffset, FileScanTask> elem;
           StreamingOffset currentOffset;
@@ -207,6 +209,7 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               shouldTerminate = endOffsetPeek || endOffsetSynthetic;
             } else {
               LOG.trace("planFiles hasn't reached {}, waiting", endOffset);
+              shouldTerminate = shouldTerminateBatch(startOffset, endOffset);
             }
           } while (!shouldTerminate
               && refreshFailedThrowable == null
@@ -281,6 +284,17 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
           lastValidSnapshot = nextValidSnapshot;
         }
       } while (nextValidSnapshot != null);
+
+      // snapshots after the last valid one are all skipped; advance the offset to the latest
+      // snapshot so the checkpoint does not stay on an older snapshot that can expire
+      Snapshot latestSnapshot = table().currentSnapshot();
+      if (lastValidSnapshot.snapshotId() != latestSnapshot.snapshotId()) {
+        return new StreamingOffset(
+            latestSnapshot.snapshotId(),
+            MicroBatchUtils.addedFilesCount(table(), latestSnapshot),
+            false);
+      }
+
       return new StreamingOffset(
           lastValidSnapshot.snapshotId(),
           MicroBatchUtils.addedFilesCount(table(), lastValidSnapshot),
@@ -375,6 +389,70 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
     // if we got here the queue is empty
     LOG.debug("latestOffset no data, returning null");
     return null;
+  }
+
+  /**
+   * Determines whether the batch can terminate because no further scan tasks can enter the queue
+   * for its offset range.
+   */
+  private boolean shouldTerminateBatch(StreamingOffset startOffset, StreamingOffset endOffset) {
+    return queue.isEmpty() && noMoreElementsInRange(startOffset, endOffset);
+  }
+
+  /**
+   * Determines whether no further scan tasks can enter the queue for the batch's offset range, by
+   * walking the snapshot lineage from the start offset to the end offset. Skipped snapshots never
+   * enter the queue; processed snapshots do, and the queue is filled in lineage order up to the
+   * last queued snapshot.
+   */
+  boolean noMoreElementsInRange(StreamingOffset startOffset, StreamingOffset endOffset) {
+    if (startOffset.snapshotId() == endOffset.snapshotId()) {
+      return false;
+    }
+
+    Snapshot lastQueued = lastQueuedSnapshot;
+    long currentSnapshotId = startOffset.snapshotId();
+    while (currentSnapshotId != endOffset.snapshotId()) {
+      Snapshot next;
+      try {
+        next = SnapshotUtil.snapshotAfter(table(), currentSnapshotId);
+      } catch (RuntimeException e) {
+        LOG.warn(
+            "Cannot walk snapshots from {} to {}, assuming more data for the batch",
+            startOffset.snapshotId(),
+            endOffset.snapshotId(),
+            e);
+        return false;
+      }
+
+      if (shouldProcess(next) && !isQueuedOrBefore(next, lastQueued)) {
+        return false;
+      }
+
+      currentSnapshotId = next.snapshotId();
+    }
+
+    Snapshot endSnapshot = table().snapshot(endOffset.snapshotId());
+    return endSnapshot == null
+        || !shouldProcess(endSnapshot)
+        || isQueuedOrBefore(endSnapshot, lastQueued);
+  }
+
+  private boolean isQueuedOrBefore(Snapshot snapshot, Snapshot lastQueued) {
+    if (lastQueued == null) {
+      return false;
+    }
+
+    Snapshot current = lastQueued;
+    while (current != null) {
+      if (current.snapshotId() == snapshot.snapshotId()) {
+        return true;
+      }
+
+      current = current.parentId() != null ? table().snapshot(current.parentId()) : null;
+    }
+
+    return false;
   }
 
   // Background task wrapper that traps exceptions
