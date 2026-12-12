@@ -52,8 +52,11 @@ import org.apache.iceberg.util.StructLikeSet;
 import org.apache.iceberg.util.StructProjection;
 import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.expressions.Expressions;
 import org.apache.spark.sql.connector.expressions.NamedReference;
+import org.apache.spark.sql.connector.expressions.NullOrdering;
 import org.apache.spark.sql.connector.expressions.PartitionFieldReference;
+import org.apache.spark.sql.connector.expressions.SortDirection;
 import org.apache.spark.sql.connector.expressions.SortOrder;
 import org.apache.spark.sql.connector.expressions.Transform;
 import org.apache.spark.sql.connector.expressions.filter.PartitionPredicate;
@@ -62,7 +65,6 @@ import org.apache.spark.sql.connector.read.SupportsReportPartitioning;
 import org.apache.spark.sql.connector.read.partitioning.KeyGroupedPartitioning;
 import org.apache.spark.sql.connector.read.partitioning.Partitioning;
 import org.apache.spark.sql.connector.read.partitioning.UnknownPartitioning;
-import org.apache.spark.sql.internal.SQLConf;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -78,7 +80,8 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   private final List<PartitionField> partitionPredicateFields;
   private final StructType partitionPredicateType;
   private final boolean preserveDataOrdering;
-  private final int maxFilesPerOrderedTask;
+  private final int maxFilesPerOrderedSplit;
+  private final boolean partitionKeyOrderingEnabled;
 
   private Set<PartitionSpec> specs = null; // lazy cache of scanned specs
   private List<T> tasks = null; // lazy cache of uncombined tasks
@@ -113,9 +116,12 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     this.partitionPredicateFields = activePartitionFields(table.spec());
     this.partitionPredicateType = activePartitionType(table.spec());
     this.preserveDataOrdering =
-        readConf.preserveDataOrdering() && canPreserveDataOrdering(spark, table);
-    this.maxFilesPerOrderedTask =
-        preserveDataOrdering ? readConf.preserveDataOrderingMaxFilesPerTask() : 0;
+        readConf.preserveDataOrdering()
+            && canPreserveDataOrdering(preserveDataGrouping, table.name());
+    this.maxFilesPerOrderedSplit =
+        preserveDataOrdering ? readConf.preserveDataOrderingMaxFilesPerSplit() : 0;
+    this.partitionKeyOrderingEnabled =
+        spark.sessionState().conf().v2BucketingPartitionKeyOrderingEnabled();
 
     if (scan == null) {
       this.specs = Collections.emptySet();
@@ -125,30 +131,13 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     }
   }
 
-  private boolean canPreserveDataOrdering(SparkSession spark, Table table) {
-    SQLConf sqlConf = spark.sessionState().conf();
+  private static boolean canPreserveDataOrdering(boolean preserveDataGrouping, String tableName) {
     if (!preserveDataGrouping) {
       LOG.warn(
           "Ignoring {} for table {}: it requires {}",
           SparkSQLProperties.PRESERVE_DATA_ORDERING,
-          table.name(),
+          tableName,
           SparkSQLProperties.PRESERVE_DATA_GROUPING);
-      return false;
-
-    } else if (sqlConf.v2BucketingAllowCompatibleTransforms()) {
-      LOG.warn(
-          "Ignoring {} for table {}: incompatible with {}",
-          SparkSQLProperties.PRESERVE_DATA_ORDERING,
-          table.name(),
-          SQLConf.V2_BUCKETING_ALLOW_COMPATIBLE_TRANSFORMS().key());
-      return false;
-
-    } else if (sqlConf.v2BucketingAllowJoinKeysSubsetOfPartitionKeys()) {
-      LOG.warn(
-          "Ignoring {} for table {}: incompatible with {}",
-          SparkSQLProperties.PRESERVE_DATA_ORDERING,
-          table.name(),
-          SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key());
       return false;
     }
 
@@ -182,7 +171,23 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   @Override
   public synchronized SortOrder[] outputOrdering() {
     taskGroups();
-    return reportedOrdering;
+    return reportedOrdering.length > 0 ? reportedOrdering : partitionKeyOrdering();
+  }
+
+  // Spark 4.2 derives this ordering only for scans that report no ordering at all
+  private SortOrder[] partitionKeyOrdering() {
+    if (!partitionKeyOrderingEnabled) {
+      return NO_ORDERING;
+    }
+
+    return Arrays.stream(groupingKeyTransforms())
+        .filter(transform -> "identity".equals(transform.name()))
+        .map(transform -> sortAscending(transform.references()[0]))
+        .toArray(SortOrder[]::new);
+  }
+
+  private static SortOrder sortAscending(NamedReference reference) {
+    return Expressions.sort(reference, SortDirection.ASCENDING, NullOrdering.NULLS_FIRST);
   }
 
   @Override
@@ -338,7 +343,7 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     org.apache.iceberg.SortOrder sortOrder = table().sortOrder();
     int prefixLength = sortOrderPrefixLength(sortOrder);
     if (prefixLength > 0
-        && SparkOrderingUtil.withinFileLimit(plannedTaskGroups, maxFilesPerOrderedTask)) {
+        && SparkOrderingUtil.withinFileLimit(plannedTaskGroups, maxFilesPerOrderedSplit)) {
       LOG.info(
           "Reporting {} field(s) of sort order {} for table {}",
           prefixLength,

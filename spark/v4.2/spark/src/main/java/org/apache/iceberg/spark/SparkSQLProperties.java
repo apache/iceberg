@@ -45,10 +45,11 @@ public class SparkSQLProperties {
       "spark.sql.iceberg.planning.preserve-data-ordering";
   public static final boolean PRESERVE_DATA_ORDERING_DEFAULT = false;
 
-  // Controls the max number of files in a task when preserving data ordering
-  public static final String PRESERVE_DATA_ORDERING_MAX_FILES_PER_TASK =
-      "spark.sql.iceberg.planning.preserve-data-ordering.max-files-per-task";
-  public static final int PRESERVE_DATA_ORDERING_MAX_FILES_PER_TASK_DEFAULT = 64;
+  // Max number of files a read split can merge when preserving data ordering; if any split has
+  // more, the scan reports no ordering
+  public static final String PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT =
+      "spark.sql.iceberg.planning.preserve-data-ordering.max-files-per-split";
+  public static final int PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT_DEFAULT = 64;
 
   // Controls whether to push down aggregate (MAX/MIN/COUNT) to Iceberg
   public static final String AGGREGATE_PUSH_DOWN_ENABLED =

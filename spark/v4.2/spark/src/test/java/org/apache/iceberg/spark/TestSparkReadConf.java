@@ -65,14 +65,14 @@ public class TestSparkReadConf extends TestBaseWithCatalog {
   }
 
   @Test
-  void preserveDataOrderingMaxFilesPerTaskMustBeAtLeastTwo() {
+  void preserveDataOrderingMaxFilesPerSplitMustBeAtLeastTwo() {
     Table table = validationCatalog.loadTable(tableIdent);
     withSQLConf(
-        ImmutableMap.of(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_TASK, "1"),
+        ImmutableMap.of(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT, "1"),
         () -> {
           SparkReadConf conf = new SparkReadConf(spark, table, CaseInsensitiveStringMap.empty());
           assertThatIllegalArgumentException()
-              .isThrownBy(conf::preserveDataOrderingMaxFilesPerTask)
+              .isThrownBy(conf::preserveDataOrderingMaxFilesPerSplit)
               .withMessageContaining("must be >= 2: 1");
         });
   }

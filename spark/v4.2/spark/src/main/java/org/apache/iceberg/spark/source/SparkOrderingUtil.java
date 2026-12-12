@@ -71,13 +71,14 @@ class SparkOrderingUtil {
     return true;
   }
 
-  static boolean withinFileLimit(List<? extends ScanTaskGroup<?>> taskGroups, int maxFilesPerTask) {
+  static boolean withinFileLimit(
+      List<? extends ScanTaskGroup<?>> taskGroups, int maxFilesPerSplit) {
     for (ScanTaskGroup<?> taskGroup : taskGroups) {
-      if (taskGroup.tasks().size() > maxFilesPerTask) {
+      if (taskGroup.tasks().size() > maxFilesPerSplit) {
         LOG.debug(
             "Cannot report ordering: a task group has {} tasks, more than the limit of {}",
             taskGroup.tasks().size(),
-            maxFilesPerTask);
+            maxFilesPerSplit);
         return false;
       }
     }

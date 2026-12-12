@@ -270,16 +270,16 @@ public class SparkReadConf {
         .parse();
   }
 
-  public int preserveDataOrderingMaxFilesPerTask() {
+  public int preserveDataOrderingMaxFilesPerSplit() {
     int maxFiles =
         confParser
             .intConf()
-            .sessionConf(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_TASK)
-            .defaultValue(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_TASK_DEFAULT)
+            .sessionConf(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT)
+            .defaultValue(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT_DEFAULT)
             .parse();
     Preconditions.checkArgument(
         maxFiles >= 2,
-        "Max files per task for preserving data ordering must be >= 2: %s",
+        "Max files per split for preserving data ordering must be >= 2: %s",
         maxFiles);
     return maxFiles;
   }
