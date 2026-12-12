@@ -135,11 +135,18 @@ public class ManifestFiles {
       FileIO io,
       Map<Integer, PartitionSpec> specsById,
       boolean isCommitted) {
+    return read(manifest, newInputFile(io, manifest), specsById, isCommitted);
+  }
+
+  static ManifestReader<DataFile> read(
+      ManifestFile manifest,
+      InputFile file,
+      Map<Integer, PartitionSpec> specsById,
+      boolean isCommitted) {
     Preconditions.checkArgument(
         manifest.content() == ManifestContent.DATA,
         "Cannot read a delete manifest with a ManifestReader: %s",
         manifest);
-    InputFile file = newInputFile(io, manifest);
     InheritableMetadata inheritableMetadata = InheritableMetadataFactory.fromManifest(manifest);
     return new ManifestReader<>(
         file,
@@ -292,11 +299,15 @@ public class ManifestFiles {
    */
   public static ManifestReader<DeleteFile> readDeleteManifest(
       ManifestFile manifest, FileIO io, Map<Integer, PartitionSpec> specsById) {
+    return readDeleteManifest(manifest, newInputFile(io, manifest), specsById);
+  }
+
+  static ManifestReader<DeleteFile> readDeleteManifest(
+      ManifestFile manifest, InputFile file, Map<Integer, PartitionSpec> specsById) {
     Preconditions.checkArgument(
         manifest.content() == ManifestContent.DELETES,
         "Cannot read a data manifest with a DeleteManifestReader: %s",
         manifest);
-    InputFile file = newInputFile(io, manifest);
     InheritableMetadata inheritableMetadata = InheritableMetadataFactory.fromManifest(manifest);
     return new ManifestReader<>(
         file, manifest.partitionSpecId(), specsById, inheritableMetadata, FileType.DELETE_FILES);
@@ -524,7 +535,7 @@ public class ManifestFiles {
     return writer.toManifestFile();
   }
 
-  private static InputFile newInputFile(FileIO io, ManifestFile manifest) {
+  static InputFile newInputFile(FileIO io, ManifestFile manifest) {
     InputFile input = io.newInputFile(manifest);
     if (cachingEnabled(io)) {
       return contentCache(io).tryCache(input);

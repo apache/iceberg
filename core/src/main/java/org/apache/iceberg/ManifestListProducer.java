@@ -634,14 +634,14 @@ class ManifestListProducer implements ProducerActions {
     }
 
     @Override
-    protected ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-      return newManifestReader(manifest, true);
+    protected InputFile newInputFile(ManifestFile manifest) {
+      return ManifestFiles.newInputFile(ops.io(), manifest);
     }
 
     @Override
     protected ManifestReader<DataFile> newManifestReader(
-        ManifestFile manifest, boolean isCommitted) {
-      return ManifestFiles.read(manifest, ops.io(), ops.current().specsById(), isCommitted);
+        ManifestFile manifest, InputFile file, boolean isCommitted) {
+      return ManifestFiles.read(manifest, file, ops.current().specsById(), isCommitted);
     }
   }
 
@@ -697,8 +697,14 @@ class ManifestListProducer implements ProducerActions {
     }
 
     @Override
-    protected ManifestReader<DeleteFile> newManifestReader(ManifestFile manifest) {
-      return ManifestListProducer.this.newDeleteManifestReader(manifest);
+    protected InputFile newInputFile(ManifestFile manifest) {
+      return ManifestFiles.newInputFile(ops.io(), manifest);
+    }
+
+    @Override
+    protected ManifestReader<DeleteFile> newManifestReader(
+        ManifestFile manifest, InputFile file, boolean isCommitted) {
+      return ManifestFiles.readDeleteManifest(manifest, file, ops.current().specsById());
     }
   }
 }
