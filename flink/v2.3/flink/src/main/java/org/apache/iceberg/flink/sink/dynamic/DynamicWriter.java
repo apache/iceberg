@@ -155,10 +155,22 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
   }
 
   @Override
-  public void close() throws Exception {
-    for (TaskWriter<RowData> writer : writers.values()) {
-      writer.close();
+  public void close() {
+    for (Map.Entry<WriteTarget, TaskWriter<RowData>> entry : writers.entrySet()) {
+      try {
+        entry.getValue().abort();
+      } catch (Exception e) {
+        LOG.warn(
+            "Failed to abort the writer for table {} subtask {} attempt {}, "
+                + "uncommitted files may be left behind",
+            entry.getKey().tableName(),
+            subTaskId,
+            attemptId,
+            e);
+      }
     }
+
+    writers.clear();
   }
 
   @Override

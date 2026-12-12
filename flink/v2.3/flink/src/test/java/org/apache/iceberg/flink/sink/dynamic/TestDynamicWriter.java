@@ -19,11 +19,16 @@
 package org.apache.iceberg.flink.sink.dynamic;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.io.File;
 import java.net.URI;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import javax.annotation.Nonnull;
 import org.apache.flink.configuration.Configuration;
@@ -324,6 +329,41 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
 
     // File names must be different
     assertThat(firstFile.getName()).isNotEqualTo(secondFile.getName());
+  }
+
+  @Test
+  void testCloseAbortsUncommittedWriters() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Table table1 = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
+    Table table2 = catalog.createTable(TABLE2, SimpleDataUtil.SCHEMA);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+    dynamicWriter.write(getDynamicRecordInternal(table1), null);
+    dynamicWriter.write(getDynamicRecordInternal(table2), null);
+
+    dynamicWriter.close();
+
+    assertThat(getNumDataFiles(table1)).isEqualTo(0);
+    assertThat(getNumDataFiles(table2)).isEqualTo(0);
+  }
+
+  @Test
+  void testCloseDoesNotFailWhenWriterCloseFails() throws Exception {
+    DynamicWriter dynamicWriter = createDynamicWriter(CATALOG_EXTENSION.catalog());
+    DynFields.BoundField<Map<WriteTarget, TaskWriter<RowData>>> writers =
+        DynFields.builder().hiddenImpl(DynamicWriter.class, "writers").build(dynamicWriter);
+    TaskWriter<RowData> writer1 = mock(TaskWriter.class);
+    TaskWriter<RowData> writer2 = mock(TaskWriter.class);
+    for (TaskWriter<RowData> writer : List.of(writer1, writer2)) {
+      doThrow(new RuntimeException("Storage is not reachable")).when(writer).close();
+      doThrow(new RuntimeException("Storage is not reachable")).when(writer).abort();
+    }
+    writers.get().put(new WriteTarget("table1", "main", 0, 0, false, Sets.newHashSet()), writer1);
+    writers.get().put(new WriteTarget("table2", "main", 0, 0, false, Sets.newHashSet()), writer2);
+
+    assertThatCode(dynamicWriter::close).doesNotThrowAnyException();
+
+    verify(writer1).abort();
+    verify(writer2).abort();
   }
 
   private static @Nonnull DynamicWriter createDynamicWriter(
