@@ -916,6 +916,88 @@ public class TestRewriteFiles extends TestBase {
   }
 
   @Test
+  public void testAddingDVForDataFileWithExistingDVIsRejected() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    DeleteFile existingDV = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(existingDV).addDeletes(fileBDeletes()), branch);
+
+    DeleteFile newDV = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(fileBDeletes()),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDV)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+  }
+
+  @Test
+  public void testRewriteOfDVInSharedPuffinFileWithLiveDVIsRejected() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    // DV(A) and DV(B) are stored in the same Puffin file
+    DeleteFile dvA = newDV(FILE_A);
+    DeleteFile dvB = newDVInPuffinFile(dvA, FILE_B, dvA.contentOffset() + 100);
+    commit(table, table.newRowDelta().addDeletes(dvA).addDeletes(dvB), branch);
+
+    // deleting DV(B) must not allow a new DV for FILE_A while DV(A) is still live, even though both
+    // DVs share a location
+    DeleteFile newDVA = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(dvB),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDVA)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+
+    // replacing DV(A) itself still commits because its full file identity is deleted
+    commit(
+        table,
+        table
+            .newRewrite()
+            .rewriteFiles(
+                ImmutableSet.of(),
+                ImmutableSet.of(dvA),
+                ImmutableSet.of(),
+                ImmutableSet.of(newDVA)),
+        branch);
+    assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.REPLACE);
+  }
+
+  private DeleteFile newDVInPuffinFile(DeleteFile dv, DataFile dataFile, long offset) {
+    return FileMetadata.deleteFileBuilder(table.specs().get(dataFile.specId()))
+        .ofPositionDeletes()
+        .withPath(dv.location())
+        .withFileSizeInBytes(dv.fileSizeInBytes())
+        .withPartition(dataFile.partition())
+        .withRecordCount(dv.recordCount())
+        .withReferencedDataFile(dataFile.location())
+        .withContentOffset(offset)
+        .withContentSizeInBytes(dv.contentSizeInBytes())
+        .build();
+  }
+
+  @Test
   public void testRewriteOfUnrelatedFileSucceedsWhenDVRemovedByReplaceSnapshot() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 

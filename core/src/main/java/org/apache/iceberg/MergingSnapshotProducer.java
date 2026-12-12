@@ -46,6 +46,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
+import org.apache.iceberg.util.DeleteFileSet;
 import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.PartitionSet;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -847,6 +848,50 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to validate required files exist", e);
     }
+  }
+
+  // validates that added DVs do not duplicate DVs that are already in the table
+  protected void validateExistingDVs(
+      TableMetadata base, Snapshot parent, Set<DeleteFile> deletedDeleteFiles) {
+    Map<String, List<DeleteFile>> dvsByReferencedFile = Maps.newHashMap();
+    for (DeleteFile delete : addedDeleteFiles) {
+      if (ContentFileUtil.isDV(delete)) {
+        List<DeleteFile> dvs =
+            dvsByReferencedFile.computeIfAbsent(
+                delete.referencedDataFile(), ignored -> Lists.newArrayList());
+        dvs.add(delete);
+      }
+    }
+
+    if (parent == null || dvsByReferencedFile.isEmpty()) {
+      return;
+    }
+
+    DeleteFileSet deletedFiles = DeleteFileSet.of(deletedDeleteFiles);
+
+    PartitionSet partitions = PartitionSet.create(base.specsById());
+    dvsByReferencedFile
+        .values()
+        .forEach(dvs -> dvs.forEach(dv -> partitions.add(dv.specId(), dv.partition())));
+
+    DeleteFileIndex index =
+        DeleteFileIndex.builderFor(ops().io(), parent.deleteManifests(ops().io()))
+            .schemasById(base.schemasById())
+            .specsById(base.specsById())
+            .filterPartitions(partitions)
+            .build();
+
+    dvsByReferencedFile
+        .keySet()
+        .forEach(
+            dataFile -> {
+              DeleteFile existing = index.dv(dataFile);
+              if (existing != null && !deletedFiles.contains(existing)) {
+                throw new ValidationException(
+                    "Cannot add a deletion vector for %s: table already has %s",
+                    dataFile, ContentFileUtil.dvDesc(existing));
+              }
+            });
   }
 
   // validates there are no concurrently added DVs for referenced data files

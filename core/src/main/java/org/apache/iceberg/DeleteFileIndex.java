@@ -157,6 +157,10 @@ class DeleteFileIndex {
     return forDataFile(file.dataSequenceNumber(), file);
   }
 
+  DeleteFile dv(CharSequence dataFileLocation) {
+    return dvByPath == null ? null : dvByPath.get(dataFileLocation.toString());
+  }
+
   DeleteFile[] forDataFile(long sequenceNumber, DataFile file) {
     if (isEmpty) {
       return EMPTY_DELETES;
