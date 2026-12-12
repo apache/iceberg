@@ -41,6 +41,24 @@ public class RowDataUtil {
 
   private RowDataUtil() {}
 
+  /**
+   * Converts Flink timestamp data to nanoseconds, rejecting values outside the long range.
+   *
+   * @throws ArithmeticException if the nanosecond value overflows a long
+   */
+  public static long nanosFromTimestampData(TimestampData timestampData) {
+    long millis = timestampData.getMillisecond();
+    int nanosOfMillisecond = timestampData.getNanoOfMillisecond();
+
+    // Avoid intermediate underflow for valid timestamps near Long.MIN_VALUE.
+    if (millis < 0) {
+      return Math.addExact(
+          Math.multiplyExact(millis + 1, 1_000_000L), nanosOfMillisecond - 1_000_000L);
+    }
+
+    return Math.addExact(Math.multiplyExact(millis, 1_000_000L), nanosOfMillisecond);
+  }
+
   public static Object convertConstant(Type type, Object value) {
     if (value == null) {
       return null;
