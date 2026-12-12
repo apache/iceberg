@@ -171,8 +171,9 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               endOffset);
 
           // skipped snapshots never enter the queue, so an end offset on a skipped snapshot can
-          // never be reached by polling; the batch is empty when the range holds no valid snapshot
-          if (!hasValidSnapshotInRange(startOffset.snapshotId(), endOffset.snapshotId())) {
+          // never be reached by polling; the batch is empty when the range can no longer deliver
+          // scan tasks through the queue
+          if (!hasValidSnapshotInRange(startOffset, endOffset)) {
             return new LinkedList<>();
           }
 
@@ -397,24 +398,38 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
   }
 
   /**
-   * Determines whether the snapshot range (startSnapshotId, endSnapshotId] contains a snapshot the
-   * reader would process, by walking the snapshot lineage.
+   * Determines whether the offset range can still deliver scan tasks through the queue, by checking
+   * the start offset's snapshot for unconsumed files and walking the snapshot lineage up to the end
+   * offset's snapshot.
    */
-  private boolean hasValidSnapshotInRange(long startSnapshotId, long endSnapshotId) {
-    if (startSnapshotId == endSnapshotId) {
-      return false;
+  boolean hasValidSnapshotInRange(StreamingOffset startOffset, StreamingOffset endOffset) {
+    if (startOffset.snapshotId() == endOffset.snapshotId()) {
+      return true;
     }
 
-    long currentSnapshotId = startSnapshotId;
-    while (currentSnapshotId != endSnapshotId) {
+    Snapshot startSnapshot = table().snapshot(startOffset.snapshotId());
+    if (startSnapshot == null) {
+      LOG.warn(
+          "Cannot load start snapshot {} of the batch, assuming more data",
+          startOffset.snapshotId());
+      return true;
+    }
+
+    if (shouldProcess(startSnapshot)
+        && startOffset.position() < MicroBatchUtils.addedFilesCount(table(), startSnapshot)) {
+      return true;
+    }
+
+    long currentSnapshotId = startOffset.snapshotId();
+    while (currentSnapshotId != endOffset.snapshotId()) {
       Snapshot next;
       try {
         next = SnapshotUtil.snapshotAfter(table(), currentSnapshotId);
       } catch (RuntimeException e) {
         LOG.warn(
             "Cannot walk snapshots from {} to {}, assuming more data for the batch",
-            startSnapshotId,
-            endSnapshotId,
+            startOffset.snapshotId(),
+            endOffset.snapshotId(),
             e);
         return true;
       }

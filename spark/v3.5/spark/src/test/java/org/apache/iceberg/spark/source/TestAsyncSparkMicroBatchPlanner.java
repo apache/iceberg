@@ -164,6 +164,45 @@ class TestAsyncSparkMicroBatchPlanner {
     planner.stop();
   }
 
+  @Test
+  void hasValidSnapshotInRangeTracksRemainingFilesOfTheStartSnapshot() {
+    Table table = mock(Table.class);
+    SparkReadConf readConf = mockReadConf();
+    Snapshot appendSnapshot = mockSnapshotWithHistory(1L, null, "append", 1L);
+    Snapshot replaceSnapshot = mockSnapshotWithHistory(2L, 1L, "replace", 0L);
+
+    when(table.name()).thenReturn("test_table");
+    when(table.currentSnapshot()).thenReturn(replaceSnapshot);
+    when(table.snapshot(1L)).thenReturn(appendSnapshot);
+    when(table.snapshot(2L)).thenReturn(replaceSnapshot);
+    when(table.specs()).thenReturn(Map.of());
+    when(table.io()).thenReturn(null);
+
+    AsyncSparkMicroBatchPlanner planner =
+        new AsyncSparkMicroBatchPlanner(
+            table, readConf, new StreamingOffset(1L, 1L, false), null, null);
+
+    // a batch within one snapshot delivers that snapshot's remaining files
+    assertThat(
+            planner.hasValidSnapshotInRange(
+                new StreamingOffset(1L, 0L, false), new StreamingOffset(1L, 1L, false)))
+        .isTrue();
+
+    // the start offset's snapshot still has unconsumed files to deliver
+    assertThat(
+            planner.hasValidSnapshotInRange(
+                new StreamingOffset(1L, 0L, false), new StreamingOffset(2L, 0L, false)))
+        .isTrue();
+
+    // a fully consumed start offset with only skipped snapshots up to the end offset
+    assertThat(
+            planner.hasValidSnapshotInRange(
+                new StreamingOffset(1L, 1L, false), new StreamingOffset(2L, 0L, false)))
+        .isFalse();
+
+    planner.stop();
+  }
+
   private SparkReadConf mockReadConf() {
     SparkReadConf readConf = mock(SparkReadConf.class);
     when(readConf.streamingSnapshotPollingIntervalMs()).thenReturn(1000L);
