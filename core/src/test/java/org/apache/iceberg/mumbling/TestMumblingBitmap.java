@@ -25,12 +25,18 @@ import static org.apache.iceberg.mumbling.MumblingTestUtil.sparse;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.google.common.collect.Iterables;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.PrimitiveIterator;
 import java.util.Random;
 import java.util.stream.IntStream;
 import org.apache.iceberg.ManifestBitmap;
 import org.apache.iceberg.mumbling.MumblingBitmap.Mutable;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 
 class TestMumblingBitmap {
@@ -42,6 +48,16 @@ class TestMumblingBitmap {
     DENSE_CONTAINER[3] = (byte) 0xFF;
     DENSE_CONTAINER[5] = (byte) 0xFF;
     DENSE_CONTAINER[7] = (byte) 0xFF;
+  }
+
+  private static final byte[] SPARSE_CONTAINER = new byte[31];
+
+  static {
+    SPARSE_CONTAINER[0] = 0;
+    SPARSE_CONTAINER[1] = 15;
+    SPARSE_CONTAINER[2] = 29;
+    SPARSE_CONTAINER[3] = (byte) 140;
+    SPARSE_CONTAINER[4] = (byte) 255;
   }
 
   private static final MumblingBitmap MUTABLE_TEST_BASE =
@@ -1190,6 +1206,270 @@ class TestMumblingBitmap {
     assertThat(bitmap.isSet(101)).isFalse();
     assertThat(bitmap.isSet(357)).isFalse();
     assertThat(bitmap.cardinality()).isEqualTo(65);
+  }
+
+  @Test
+  public void testDenseIterator() {
+    // dense with byte positions 1, 3, 5, and 7 set to 0xFF
+    PrimitiveIterator.OfInt iterator = new MumblingBitmap.DenseContainerIterator(DENSE_CONTAINER);
+
+    List<Integer> bytePos1Positions = List.of(8, 9, 10, 11, 12, 13, 14, 15);
+    List<Integer> bytePos3Positions = List.of(24, 25, 26, 27, 28, 29, 30, 31);
+    List<Integer> bytePos5Positions = List.of(40, 41, 42, 43, 44, 45, 46, 47);
+    List<Integer> bytePos7Positions = List.of(56, 57, 58, 59, 60, 61, 62, 63);
+
+    assertThat(Lists.newArrayList(iterator))
+        .containsExactlyElementsOf(
+            Iterables.concat(
+                bytePos1Positions, bytePos3Positions, bytePos5Positions, bytePos7Positions));
+  }
+
+  @Test
+  public void testDenseIteratorRelocatedByteBuffer() {
+    ByteBuffer dense = relocate(ByteBuffer.wrap(DENSE_CONTAINER));
+
+    // dense with byte positions 1, 3, 5, and 7 set to 0xFF
+    MumblingBitmap.DenseContainerIterator iterator = new MumblingBitmap.DenseContainerIterator();
+    iterator.wrap(dense);
+
+    List<Integer> bytePos1Positions = List.of(8, 9, 10, 11, 12, 13, 14, 15);
+    List<Integer> bytePos3Positions = List.of(24, 25, 26, 27, 28, 29, 30, 31);
+    List<Integer> bytePos5Positions = List.of(40, 41, 42, 43, 44, 45, 46, 47);
+    List<Integer> bytePos7Positions = List.of(56, 57, 58, 59, 60, 61, 62, 63);
+
+    assertThat(Lists.newArrayList(iterator))
+        .containsExactlyElementsOf(
+            Iterables.concat(
+                bytePos1Positions, bytePos3Positions, bytePos5Positions, bytePos7Positions));
+  }
+
+  @Test
+  public void testDenseIteratorFirstLast() {
+    byte[] dense = new byte[32];
+    dense[0] = (byte) 0b1000_0001;
+    dense[31] = (byte) 0b1000_0001;
+
+    PrimitiveIterator.OfInt iterator = new MumblingBitmap.DenseContainerIterator(dense);
+
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 7, 248, 255);
+  }
+
+  @Test
+  public void testDenseIteratorEmpty() {
+    byte[] dense = new byte[32];
+
+    PrimitiveIterator.OfInt iterator = new MumblingBitmap.DenseContainerIterator(dense);
+
+    assertThat(Lists.newArrayList(iterator)).isEmpty();
+  }
+
+  @Test
+  public void testDenseIteratorContract() {
+    byte[] dense = new byte[32];
+    dense[0] = (byte) 0b1000_0000;
+
+    PrimitiveIterator.OfInt iterator = new MumblingBitmap.DenseContainerIterator(dense);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+  }
+
+  @Test
+  public void testDenseIteratorReuse() {
+    byte[] dense = new byte[32];
+    dense[0] = (byte) 0b1000_0000;
+
+    MumblingBitmap.DenseContainerIterator iterator =
+        new MumblingBitmap.DenseContainerIterator(dense);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+
+    iterator.wrap(dense);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+  }
+
+  @Test
+  public void testSparseIterator() {
+    PrimitiveIterator.OfInt iterator =
+        new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 5);
+
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140, 255);
+  }
+
+  @Test
+  public void testSparseIteratorRelocatedByteBuffer() {
+    ByteBuffer sparse = relocate(ByteBuffer.wrap(SPARSE_CONTAINER, 0, 5));
+
+    MumblingBitmap.SparseContainerIterator iterator = new MumblingBitmap.SparseContainerIterator();
+    iterator.wrap(sparse);
+
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140, 255);
+  }
+
+  @Test
+  public void testSparseIteratorFirstLast() {
+    byte[] sparse = new byte[31];
+    List<Integer> positions = Lists.newArrayList();
+    for (int i = 0; i < sparse.length; i += 1) {
+      sparse[i] = (byte) (8 * i + 4);
+      positions.add(8 * i + 4);
+    }
+
+    PrimitiveIterator.OfInt iterator = new MumblingBitmap.SparseContainerIterator(sparse, 31);
+
+    assertThat(Lists.newArrayList(iterator)).containsExactlyElementsOf(positions);
+  }
+
+  @Test
+  public void testSparseIteratorEmpty() {
+    PrimitiveIterator.OfInt iterator =
+        new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 0);
+
+    assertThat(Lists.newArrayList(iterator)).isEmpty();
+  }
+
+  @Test
+  public void testSparseIteratorContract() {
+    // cardinality is 4 to exclude position 255
+    PrimitiveIterator.OfInt iterator =
+        new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 4);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+  }
+
+  @Test
+  public void testSparseIteratorReuse() {
+    MumblingBitmap.SparseContainerIterator iterator =
+        new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 5);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140, 255);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+
+    iterator.wrap(SPARSE_CONTAINER, 3);
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
+  }
+
+  @Test
+  public void testSparseContainerInvalidCardinality() {
+    assertThatThrownBy(() -> new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, -1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid cardinality for sparse container: -1");
+
+    assertThatThrownBy(() -> new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 32))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid cardinality for sparse container: 32");
+  }
+
+  @Test
+  public void testBitmapIterator() {
+    MumblingBitmap bitmap = bitmap(sparse(0, 255), dense(DENSE_CONTAINER), sparse(), sparse(255));
+
+    List<Integer> setPositions = Lists.newArrayList();
+
+    // container 0
+    setPositions.add(0);
+    setPositions.add(255);
+
+    // container 1
+    List<Integer> bytePos1Positions = List.of(8, 9, 10, 11, 12, 13, 14, 15);
+    List<Integer> bytePos3Positions = List.of(24, 25, 26, 27, 28, 29, 30, 31);
+    List<Integer> bytePos5Positions = List.of(40, 41, 42, 43, 44, 45, 46, 47);
+    List<Integer> bytePos7Positions = List.of(56, 57, 58, 59, 60, 61, 62, 63);
+    Iterable<Integer> denseContainerPositions =
+        Iterables.concat(
+            bytePos1Positions, bytePos3Positions, bytePos5Positions, bytePos7Positions);
+    Iterables.transform(denseContainerPositions, posInContainer -> posInContainer + 256)
+        .forEach(setPositions::add);
+
+    // container 3
+    setPositions.add(256 * 3 + 255);
+
+    assertThat(bitmap).containsExactlyElementsOf(setPositions);
+  }
+
+  @Test
+  public void testBitmapIteratorRelocatedByteBuffer() {
+    ByteBuffer buffer =
+        relocate(build(sparse(0, 255), dense(DENSE_CONTAINER), sparse(), sparse(255)));
+    MumblingBitmap bitmap = new MumblingBitmap(buffer);
+
+    List<Integer> setPositions = Lists.newArrayList();
+
+    // container 0
+    setPositions.add(0);
+    setPositions.add(255);
+
+    // container 1
+    List<Integer> bytePos1Positions = List.of(8, 9, 10, 11, 12, 13, 14, 15);
+    List<Integer> bytePos3Positions = List.of(24, 25, 26, 27, 28, 29, 30, 31);
+    List<Integer> bytePos5Positions = List.of(40, 41, 42, 43, 44, 45, 46, 47);
+    List<Integer> bytePos7Positions = List.of(56, 57, 58, 59, 60, 61, 62, 63);
+    Iterable<Integer> denseContainerPositions =
+        Iterables.concat(
+            bytePos1Positions, bytePos3Positions, bytePos5Positions, bytePos7Positions);
+    Iterables.transform(denseContainerPositions, posInContainer -> posInContainer + 256)
+        .forEach(setPositions::add);
+
+    // container 3
+    setPositions.add(256 * 3 + 255);
+
+    assertThat(bitmap).containsExactlyElementsOf(setPositions);
+  }
+
+  @Test
+  public void testBitmapIteratorEmpty() {
+    ByteBuffer empty = ByteBuffer.wrap(new byte[] {0x01, 0x00, 0x00, 0x00, 0x00, 0x00});
+    assertThat(new MumblingBitmap(empty).iterator().hasNext()).isFalse();
+
+    assertThat(bitmap(sparse()).iterator().hasNext()).isFalse();
+  }
+
+  @Test
+  public void testBitmapIteratorContract() {
+    MumblingBitmap bitmap = bitmap(sparse(0, 255), sparse(), sparse(255));
+
+    List<Integer> setPositions = Lists.newArrayList();
+
+    // container 0
+    setPositions.add(0);
+    setPositions.add(255);
+
+    // container 2
+    setPositions.add(256 * 2 + 255);
+
+    assertThat(bitmap).containsExactlyElementsOf(setPositions);
+
+    Iterator<Integer> iterator = bitmap.iterator();
+
+    assertThat(iterator.hasNext()).isTrue();
+    assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
+    assertThat(Lists.newArrayList(iterator)).containsExactlyElementsOf(setPositions);
+    assertThat(iterator.hasNext()).isFalse();
+    assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
   /** Returns the positions from {@code start} (inclusive) to {@code end} (exclusive). */
