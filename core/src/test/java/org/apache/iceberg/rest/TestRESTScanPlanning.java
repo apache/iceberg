@@ -331,6 +331,22 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
   }
 
   @Test
+  void remoteScanPlanningWithIgnoreResiduals() throws IOException {
+    configurePlanningBehavior(TestPlanningBehavior.Builder::synchronousWithPagination);
+    Table table = restTableFor(restCatalog, "ignore_residuals_table");
+    table.newFastAppend().appendFile(FILE_B).commit();
+    setParserContext(table);
+
+    try (CloseableIterable<FileScanTask> iterable =
+        table.newScan().filter(Expressions.lessThan("id", 4)).ignoreResiduals().planFiles()) {
+      List<FileScanTask> tasks = Lists.newArrayList(iterable);
+      assertThat(tasks)
+          .hasSize(2)
+          .allSatisfy(task -> assertThat(task.residual()).isEqualTo(Expressions.alwaysTrue()));
+    }
+  }
+
+  @Test
   public void cancelPlanMethodAvailability() {
     configurePlanningBehavior(TestPlanningBehavior.Builder::synchronousWithPagination);
     RESTTable table = restTableFor(restCatalog, "cancel_method_table");
