@@ -46,6 +46,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -76,6 +77,7 @@ public class TestHiveViewCommits {
           required(3, "id", Types.IntegerType.get(), "unique ID"),
           required(4, "data", Types.StringType.get()));
   private static final TableIdentifier VIEW_IDENTIFIER = TableIdentifier.of(NS, VIEW_NAME);
+  private static final TableIdentifier NEW_VIEW_IDENTIFIER = TableIdentifier.of(NS, "created_view");
   private static final String VIEW_QUERY = "select * from ns.tbl";
 
   @RegisterExtension
@@ -445,6 +447,123 @@ public class TestHiveViewCommits {
         .hasMessage("Invalid Hive object for " + DB_NAME + "." + "`test_iceberg_view`");
   }
 
+  @Test
+  void alreadyExistsSuccessOnCreate() throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) catalog.newViewOps(NEW_VIEW_IDENTIFIER);
+    ViewMetadata metadata = newViewMetadata();
+    HiveViewOperations spyOps = spy(ops);
+    createAndThrowAlreadyExists(ops, spyOps);
+
+    try {
+      spyOps.commit(null, metadata);
+
+      assertThat(metadataFileExists(ops.refresh()))
+          .as("Current metadata file should still exist")
+          .isTrue();
+    } finally {
+      catalog.dropView(NEW_VIEW_IDENTIFIER);
+    }
+  }
+
+  @Test
+  void alreadyExistsConcurrentCreate() throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) catalog.newViewOps(NEW_VIEW_IDENTIFIER);
+    ViewMetadata metadata = newViewMetadata();
+    HiveViewOperations spyOps = spy(ops);
+    doReturn(new NoLock()).when(spyOps).lockObject();
+    doAnswer(
+            i -> {
+              catalog
+                  .buildView(NEW_VIEW_IDENTIFIER)
+                  .withSchema(SCHEMA)
+                  .withDefaultNamespace(NS)
+                  .withQuery("hive", VIEW_QUERY)
+                  .create();
+              return i.callRealMethod();
+            })
+        .when(spyOps)
+        .persistTable(any(), anyBoolean(), any());
+
+    try {
+      assertThatThrownBy(() -> spyOps.commit(null, metadata))
+          .isInstanceOf(AlreadyExistsException.class)
+          .hasMessage("View already exists: %s", NEW_VIEW_IDENTIFIER);
+      assertThat(metadataFileCount(ops.refresh()))
+          .as("Only the metadata file of the concurrently created view should exist")
+          .isEqualTo(1);
+    } finally {
+      catalog.dropView(NEW_VIEW_IDENTIFIER);
+    }
+  }
+
+  @Test
+  void alreadyExistsConcurrentTableCreate() throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) catalog.newViewOps(NEW_VIEW_IDENTIFIER);
+    ViewMetadata metadata = newViewMetadata();
+    HiveViewOperations spyOps = spy(ops);
+    doReturn(new NoLock()).when(spyOps).lockObject();
+    doAnswer(
+            i -> {
+              catalog.createTable(NEW_VIEW_IDENTIFIER, SCHEMA);
+              return i.callRealMethod();
+            })
+        .when(spyOps)
+        .persistTable(any(), anyBoolean(), any());
+
+    try {
+      assertThatThrownBy(() -> spyOps.commit(null, metadata))
+          .isInstanceOf(AlreadyExistsException.class)
+          .hasMessage("View already exists: %s", NEW_VIEW_IDENTIFIER);
+      assertThat(
+              new File(metadata.location().replace("file:", ""), "metadata")
+                  .listFiles(file -> file.getName().endsWith("metadata.json")))
+          .as("Only the metadata file of the concurrently created table should exist")
+          .hasSize(1);
+    } finally {
+      catalog.dropTable(NEW_VIEW_IDENTIFIER, true);
+    }
+  }
+
+  @Test
+  void alreadyExistsUnknownOnCreate() throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) catalog.newViewOps(NEW_VIEW_IDENTIFIER);
+    ViewMetadata metadata = newViewMetadata();
+    HiveViewOperations spyOps = spy(ops);
+    createAndThrowAlreadyExists(ops, spyOps);
+    breakFallbackCatalogCommitCheck(spyOps);
+
+    try {
+      assertThatThrownBy(() -> spyOps.commit(null, metadata))
+          .isInstanceOf(CommitStateUnknownException.class)
+          .hasMessageStartingWith("Table already exists");
+      assertThat(metadataFileExists(ops.refresh()))
+          .as("Current metadata file should still exist")
+          .isTrue();
+    } finally {
+      catalog.dropView(NEW_VIEW_IDENTIFIER);
+    }
+  }
+
+  @Test
+  void alreadyExistsCheckOOMOnCreate() throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) catalog.newViewOps(NEW_VIEW_IDENTIFIER);
+    ViewMetadata metadata = newViewMetadata();
+    HiveViewOperations spyOps = spy(ops);
+    createAndThrowAlreadyExists(ops, spyOps);
+    when(spyOps.refresh()).thenThrow(new OutOfMemoryError());
+
+    try {
+      assertThatThrownBy(() -> spyOps.commit(null, metadata))
+          .isInstanceOf(OutOfMemoryError.class)
+          .hasMessage(null);
+      assertThat(metadataFileExists(ops.refresh()))
+          .as("Current metadata file should still exist")
+          .isTrue();
+    } finally {
+      catalog.dropView(NEW_VIEW_IDENTIFIER);
+    }
+  }
+
   /** Uses NoLock and pretends we throw an error because of a concurrent commit */
   @Test
   public void testNoLockThriftExceptionConcurrentCommit() throws TException, InterruptedException {
@@ -641,6 +760,38 @@ public class TestHiveViewCommits {
               String location = i.getArgument(2, String.class);
               realOperations.persistTable(tbl, true, location);
               throw new TException("Datacenter on fire");
+            })
+        .when(spyOperations)
+        .persistTable(any(), anyBoolean(), any());
+  }
+
+  private ViewMetadata newViewMetadata() {
+    return ViewMetadata.builder()
+        .setLocation(catalog.defaultWarehouseLocation(NEW_VIEW_IDENTIFIER))
+        .setCurrentVersion(
+            ImmutableViewVersion.builder()
+                .versionId(1)
+                .schemaId(SCHEMA.schemaId())
+                .timestampMillis(System.currentTimeMillis())
+                .defaultNamespace(NS)
+                .addRepresentations(
+                    ImmutableSQLViewRepresentation.builder()
+                        .sql(VIEW_QUERY)
+                        .dialect("hive")
+                        .build())
+                .build(),
+            SCHEMA)
+        .build();
+  }
+
+  private void createAndThrowAlreadyExists(
+      HiveViewOperations realOperations, HiveViewOperations spyOperations)
+      throws TException, InterruptedException {
+    doAnswer(
+            i -> {
+              realOperations.persistTable(i.getArgument(0, Table.class), false, null);
+              throw new org.apache.hadoop.hive.metastore.api.AlreadyExistsException(
+                  "Table already exists");
             })
         .when(spyOperations)
         .persistTable(any(), anyBoolean(), any());
