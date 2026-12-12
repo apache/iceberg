@@ -22,9 +22,12 @@ import java.util.function.Function;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.deletes.DeleteCounter;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.types.Types;
 
 public class GenericDeleteFilter extends DeleteFilter<Record> {
   private final Function<String, InputFile> inputFileProvider;
@@ -48,6 +51,27 @@ public class GenericDeleteFilter extends DeleteFilter<Record> {
     this(decryptor::getInputFile, task, tableSchema, requestedSchema);
   }
 
+  /**
+   * Creates a filter that also finds equality delete fields that were dropped from the table.
+   *
+   * @param decryptor a decryptor to open delete files
+   * @param task a task for the data file to filter
+   * @param table the table the task belongs to
+   * @param requestedSchema the schema requested by the reader
+   */
+  public GenericDeleteFilter(
+      InputFilesDecryptor decryptor, FileScanTask task, Table table, Schema requestedSchema) {
+    super(
+        task.file().location(),
+        task.deletes(),
+        fieldLookup(table),
+        requestedSchema,
+        new DeleteCounter(),
+        true);
+    this.inputFileProvider = decryptor::getInputFile;
+    this.asStructLike = new InternalRecordWrapper(requiredSchema().asStruct());
+  }
+
   private GenericDeleteFilter(
       Function<String, InputFile> inputFileProvider,
       FileScanTask task,
@@ -56,6 +80,13 @@ public class GenericDeleteFilter extends DeleteFilter<Record> {
     super(task.file().location(), task.deletes(), tableSchema, requestedSchema);
     this.inputFileProvider = inputFileProvider;
     this.asStructLike = new InternalRecordWrapper(requiredSchema().asStruct());
+  }
+
+  private static Function<Integer, Types.NestedField> fieldLookup(Table table) {
+    return id -> {
+      Types.NestedField field = table.schema().findField(id);
+      return field != null ? field : Schema.indexFields(table.schemas().values()).get(id);
+    };
   }
 
   @Override

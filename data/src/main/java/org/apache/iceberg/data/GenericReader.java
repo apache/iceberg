@@ -23,6 +23,7 @@ import java.util.Map;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
@@ -39,14 +40,14 @@ import org.apache.iceberg.util.PartitionUtil;
 
 class GenericReader implements Serializable {
   private final EncryptingFileIO io;
-  private final Schema tableSchema;
+  private final Table table;
   private final Schema projection;
   private final boolean caseSensitive;
   private final boolean reuseContainers;
 
   GenericReader(TableScan scan, boolean reuseContainers) {
     this.io = EncryptingFileIO.combine(scan.table().io(), scan.table().encryption());
-    this.tableSchema = scan.table().schema();
+    this.table = scan.table();
     this.projection = scan.schema();
     this.caseSensitive = scan.isCaseSensitive();
     this.reuseContainers = reuseContainers;
@@ -61,8 +62,7 @@ class GenericReader implements Serializable {
   }
 
   private CloseableIterable<Record> open(FileScanTask task, InputFilesDecryptor decryptor) {
-    DeleteFilter<Record> deletes =
-        new GenericDeleteFilter(decryptor, task, tableSchema, projection);
+    DeleteFilter<Record> deletes = new GenericDeleteFilter(decryptor, task, table, projection);
     Schema readSchema = deletes.requiredSchema();
 
     CloseableIterable<Record> records = openFile(task, readSchema, decryptor);
