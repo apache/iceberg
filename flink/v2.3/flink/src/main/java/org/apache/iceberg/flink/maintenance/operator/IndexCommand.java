@@ -26,12 +26,12 @@ import org.apache.flink.annotation.Internal;
  *
  * <p>{@link Type#ADD_DATA_ROW} adds an existing main-data row to the worker's PK index shard
  * immediately, so this cycle's delete can remove it. {@link Type#ADD_STAGING_DATA_ROW} adds a
- * staging snapshot's new data row; the index applies it only after this cycle's delete resolves, so
- * a re-inserted key survives a same-cycle delete. {@link Type#REMOVE_DATA_ROW} evicts the row of a
- * data file an external commit removed from the target branch, matched by file path and position.
- * All three carry the row location as {@link #rowPosition}. {@link Type#RESOLVE_DELETE} resolves an
- * equality delete key against the index and emits {@link DVPosition}s for all matching rows. All
- * flow through the keyed stream and route via {@link #key}.
+ * staging snapshot's new data row. It joins the index at once, but a delete of the same cycle does
+ * not see it, so a re-inserted key survives a same-cycle delete. {@link Type#REMOVE_DATA_ROW}
+ * evicts the row of a data file an external commit removed from the target branch, matched by file
+ * path and position. All three carry the row location as {@link #rowPosition}. {@link
+ * Type#RESOLVE_DELETE} resolves an equality delete key against the index and emits {@link
+ * DVPosition}s for all matching rows. All flow through the keyed stream and route via {@link #key}.
  *
  * <p>{@link Type#CLEAR_INDEX} is emitted on the broadcast side when the index is rebuilt and the
  * worker must evict keyed entries that won't be re-added by that rebuild (e.g. PKs whose data file

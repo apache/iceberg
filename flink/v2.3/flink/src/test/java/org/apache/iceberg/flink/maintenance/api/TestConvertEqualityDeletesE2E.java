@@ -268,6 +268,64 @@ class TestConvertEqualityDeletesE2E extends OperatorTestBase {
     }
   }
 
+  /**
+   * After a restore from a savepoint, a delete resolves the rows an earlier cycle copied to the
+   * target.
+   */
+  @Test
+  void convertsUpsertAfterRestoreFromSavepoint(
+      @TempDir File savepointDir, @InjectClusterClient ClusterClient<?> clusterClient)
+      throws Exception {
+    Table table = createTableWithDelete(3);
+    insert(table, 1, "a");
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table
+        .newRowDelta()
+        .addRows(writeDataFile(table, 1, "a"))
+        .addDeletes(writeEqualityDelete(table, 1, "a"))
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+
+    appendConvertTask(env, STAGING_BRANCH, "ConvertEqualityDeletesUpsertRestoreUID");
+    String savepointPath;
+    JobClient jobClient = null;
+    try {
+      jobClient = env.executeAsync();
+      awaitConverted(table, table.snapshot(STAGING_BRANCH).snapshotId());
+      savepointPath =
+          jobClient.triggerSavepoint(savepointDir.getPath(), SavepointFormatType.CANONICAL).get();
+    } finally {
+      closeJobClient(jobClient);
+    }
+
+    SimpleDataUtil.assertTableRecords(table, ImmutableList.of(createRecord(1, "a")));
+
+    table
+        .newRowDelta()
+        .addDeletes(writeEqualityDelete(table, 1, "a"))
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+    long deleteSnapshotId = table.snapshot(STAGING_BRANCH).snapshotId();
+
+    StreamExecutionEnvironment restoredEnv = StreamExecutionEnvironment.getExecutionEnvironment();
+    appendConvertTask(restoredEnv, STAGING_BRANCH, "ConvertEqualityDeletesUpsertRestoreUID");
+    StreamGraph streamGraph = restoredEnv.getStreamGraph();
+    // Submitting the graph directly skips the executor, which is what normally assigns the job id
+    streamGraph.setJobId(JobID.generate());
+    streamGraph.setSavepointRestoreSettings(SavepointRestoreSettings.forPath(savepointPath));
+    JobID restoredJobId = clusterClient.submitJob(streamGraph).get();
+    try {
+      awaitConverted(table, deleteSnapshotId);
+      SimpleDataUtil.assertTableRecords(table, ImmutableList.of());
+    } finally {
+      clusterClient.cancel(restoredJobId).get();
+      Awaitility.await()
+          .until(() -> clusterClient.getJobStatus(restoredJobId).get().isTerminalState());
+    }
+  }
+
   private void appendConvertTask(
       StreamExecutionEnvironment environment, String stagingBranch, String uidSuffix)
       throws IOException {

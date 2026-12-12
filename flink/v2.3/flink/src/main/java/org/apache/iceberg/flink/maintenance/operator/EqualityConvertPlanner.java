@@ -86,9 +86,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>An {@link EqualityConvertPlan} with the current cycle's metadata is emitted via the {@link
  * #METADATA_STREAM} side output after the read commands. The planner emits phase watermarks before
- * that plan. A {@link EqualityConvertPlan#cycleStart} marker is emitted first, before any phase
- * watermark. The marker tells the committer a cycle has started, and the committer holds watermarks
- * until the commit.
+ * that plan. A {@link EqualityConvertPlan#cycleStart} marker is emitted first, before any watermark
+ * of the cycle. The marker tells the committer a cycle has started, and the committer holds
+ * watermarks until the commit.
  *
  * <p>Assumes a single equality-field set supplied via the builder; staging eq-deletes with a
  * different {@code equalityFieldIds} fail fast in {@link #retrieveStagingFiles}. Concurrent writes
@@ -113,7 +113,9 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private static final String REINDEX_COUNT_METRIC = "reindexCount";
   private static final String INCREMENTAL_REINDEX_COUNT_METRIC = "incrementalReindexCount";
 
-  private static final int STATE_VERSION = 1;
+  // 1: the index is recorded as current only once it is complete. 2: the worker keeps its rows as
+  // IndexedRow state.
+  private static final int STATE_VERSION = 2;
 
   private final String tableName;
   private final String taskName;
@@ -135,6 +137,9 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private transient ListState<Integer> eqFieldIdsState;
   // Absent in state of a version that recorded the index as current before it was complete.
   private transient ListState<Integer> stateVersionState;
+  // The worker compares the phase tags of its rows with the phase timestamps of later cycles, so
+  // phase timestamps keep increasing across a restore, even if the trigger timestamps go back.
+  private transient ListState<Long> nextPhaseTsState;
 
   private transient Table table;
 
@@ -147,6 +152,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private transient Long pendingStagingSnapshotId;
 
   private transient long nextPhaseTs;
+  private transient long lastInputWatermark;
 
   private transient Counter processedEqDeleteFileNumCounter;
   private transient Counter processedStagingSnapshotNumCounter;
@@ -249,13 +255,37 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
       pendingStagingSnapshotId = stateValue;
     }
 
+    nextPhaseTsState =
+        context
+            .getOperatorStateStore()
+            .getListState(new ListStateDescriptor<>("nextPhaseTs", Types.LONG));
+
+    Long restoredNextPhaseTs = null;
+    for (Long stateValue : nextPhaseTsState.get()) {
+      Preconditions.checkState(
+          restoredNextPhaseTs == null, "nextPhaseTs state should hold at most one value");
+      restoredNextPhaseTs = stateValue;
+    }
+
+    nextPhaseTs = restoredNextPhaseTs != null ? restoredNextPhaseTs : 0L;
+    lastInputWatermark = Long.MIN_VALUE;
+
     stateVersionState =
         context
             .getOperatorStateStore()
             .getListState(new ListStateDescriptor<>("stateVersion", Types.INT));
 
-    // The index recorded by an older version can be incomplete while it looks current.
-    if (context.isRestored() && !stateVersionState.get().iterator().hasNext()) {
+    Integer restoredStateVersion = null;
+    for (Integer stateValue : stateVersionState.get()) {
+      Preconditions.checkState(
+          restoredStateVersion == null, "stateVersion state should hold at most one value");
+      restoredStateVersion = stateValue;
+    }
+
+    // The index recorded by an older version can be incomplete while it looks current, or kept in a
+    // worker state layout the current worker does not read.
+    if (context.isRestored()
+        && (restoredStateVersion == null || restoredStateVersion < STATE_VERSION)) {
       LOG.info(
           "Restored state of an older version for table {} task {}, rebuilding the worker index.",
           tableName,
@@ -287,18 +317,35 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
 
     stateVersionState.clear();
     stateVersionState.add(STATE_VERSION);
+
+    nextPhaseTsState.clear();
+    nextPhaseTsState.add(nextPhaseTs);
+  }
+
+  /**
+   * Forwards every input watermark. The {@link LockRemover} releases the maintenance lock and the
+   * recovery lock on the watermarks of other tasks' triggers and of the recovery trigger, so
+   * swallowing them deadlocks the maintenance job.
+   */
+  @Override
+  public void processWatermark(Watermark mark) throws Exception {
+    lastInputWatermark = mark.getTimestamp();
+    super.processWatermark(mark);
   }
 
   @Override
   public void processElement(StreamRecord<Trigger> element) throws Exception {
     long triggerTs = element.getTimestamp();
-    nextPhaseTs = Math.max(triggerTs, nextPhaseTs + 1);
+    nextPhaseTs = Math.max(triggerTs, Math.max(nextPhaseTs + 1, lastInputWatermark + 1));
 
     // Mark cycle start before the first phase watermark. The committer holds back watermarks from
     // here until the plan arrives; without the marker it cannot tell a phase watermark emitted
     // before the plan from an idle watermark that must be forwarded, and forwarding the former
     // would release the maintenance lock before the commit.
     output.collect(METADATA_STREAM, new StreamRecord<>(EqualityConvertPlan.cycleStart(triggerTs)));
+    // Every record of earlier cycles has a lower timestamp and every record of this cycle a higher
+    // one. Lets the worker resolve the deletes of the cycle's first phase on arrival.
+    output.emitWatermark(new Watermark(nextPhaseTs - 1));
 
     Long currentMainSnapshotId = lastMainSnapshotId;
     try {
@@ -597,8 +644,8 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
    * rebuild or delta that failed part way can leave such entries.
    *
    * <p>The worker detects stale state by comparing the generation stamped on the commands it
-   * receives with the one it stored, so every rebuild hands out a higher generation, including a
-   * rebuild while the target branch stands still.
+   * receives with the generation of each indexed row, so every rebuild hands out a higher
+   * generation, including a rebuild while the target branch stands still.
    *
    * <p>Clears {@link #indexSnapshotId} before emitting anything, and the caller records the head
    * only after this returns. Neither the next trigger nor a restore from a checkpoint taken after a
@@ -895,8 +942,8 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private void emitSnapshotDataPhase(
       List<DataFile> snapshotDataFiles, List<DeleteFile> stagingDVFiles) {
     // Shared-branch skip: when stagingBranch == targetBranch, these files are already on target
-    // and were indexed by bootstrap/reindex. Re-emitting would duplicate entries in
-    // dataRowPositions.
+    // and were indexed by bootstrap/reindex. Re-emitting would duplicate entries in the worker
+    // index.
     if (!stagingOnTargetBranch) {
       // Rows the writer's DV deletes are never the live row of a key, so the reader skips them.
       Map<String, DeleteFile> dvByDataFile = Maps.newHashMap();
@@ -972,6 +1019,9 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
    * Emits a phase-end watermark and bumps the phase timestamp. Every phase-emitting method must
    * call this exactly once after its records; the worker uses these watermarks to gate keyed-state
    * transitions. Missing or extra calls silently break ordering.
+   *
+   * <p>With the cycle-start watermark that {@link #processElement} emits before the first phase, a
+   * watermark of {@code T - 1} tells the worker that every phase before {@code T} is complete.
    */
   private void advancePhase() {
     output.emitWatermark(new Watermark(nextPhaseTs));
