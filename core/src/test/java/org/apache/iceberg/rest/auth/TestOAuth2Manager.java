@@ -161,6 +161,50 @@ class TestOAuth2Manager {
   }
 
   @Test
+  void catalogSessionMtlsTokenEndpointUsesDedicatedClient() throws Exception {
+    // When mTLS to the token endpoint is configured, token fetch and refresh must go through a
+    // dedicated client (carrying the client certificate), never the shared catalog client.
+    RESTClient dedicated = Mockito.mock(RESTClient.class);
+    when(dedicated.withAuthSession(any())).thenReturn(dedicated);
+    when(dedicated.postForm(any(), any(), eq(OAuthTokenResponse.class), anyMap(), any()))
+        .thenReturn(
+            OAuthTokenResponse.builder()
+                .withToken("mtls-token")
+                .addScope("scope")
+                .withIssuedTokenType(OAuth2Properties.ACCESS_TOKEN_TYPE)
+                .withTokenType("bearer")
+                .setExpirationInSeconds(3600)
+                .build());
+
+    Map<String, String> properties =
+        Map.of(
+            OAuth2Properties.CREDENTIAL,
+            "client:secret",
+            OAuth2MutualTlsConfigurer.KEYSTORE_PATH,
+            "/identity.p12");
+
+    try (OAuth2Manager manager =
+            new OAuth2Manager("test") {
+              @Override
+              protected RESTClient newTokenEndpointClient(Map<String, String> props) {
+                return dedicated;
+              }
+            };
+        OAuth2Util.AuthSession catalogSession = manager.catalogSession(client, properties)) {
+      assertThat(catalogSession.headers())
+          .containsOnly(entry("Authorization", "Bearer mtls-token"));
+    }
+
+    // the token request went to the dedicated mTLS client
+    Mockito.verify(dedicated)
+        .postForm(any(), anyMap(), eq(OAuthTokenResponse.class), anyMap(), any());
+    // the dedicated client is closed together with the manager
+    Mockito.verify(dedicated).close();
+    // the shared catalog client was never used for token operations
+    Mockito.verifyNoInteractions(client);
+  }
+
+  @Test
   void catalogSessionCredentialsProvidedWithoutInitSession() {
     // Emulate the case where initSession is not called before catalogSession,
     // so the credentials are exchanged for a token during the catalogSession call.
