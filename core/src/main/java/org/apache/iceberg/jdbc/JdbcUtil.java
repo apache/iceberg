@@ -349,19 +349,17 @@ final class JdbcUtil {
   static final String V0_UNREGISTER_TABLE_SQL =
       V0_DROP_TABLE_SQL + " AND " + BaseMetastoreTableOperations.METADATA_LOCATION_PROP + " = ?";
   private static final String GET_NAMESPACE_SQL =
-      "SELECT "
+      "SELECT DISTINCT "
           + TABLE_NAMESPACE
           + " FROM "
           + CATALOG_TABLE_VIEW_NAME
           + " WHERE "
           + CATALOG_NAME
-          + " = ? AND "
-          + " ("
+          + " = ? AND ("
           + TABLE_NAMESPACE
           + " = ? OR "
           + TABLE_NAMESPACE
-          + " LIKE ? ESCAPE '!')"
-          + " LIMIT 1";
+          + " LIKE ? ESCAPE '!')";
   static final String LIST_NAMESPACES_SQL =
       "SELECT DISTINCT "
           + TABLE_NAMESPACE
@@ -440,19 +438,17 @@ final class JdbcUtil {
           + ")"
           + ")";
   static final String GET_NAMESPACE_PROPERTIES_SQL =
-      "SELECT "
+      "SELECT DISTINCT "
           + NAMESPACE_NAME
           + " FROM "
           + NAMESPACE_PROPERTIES_TABLE_NAME
           + " WHERE "
           + CATALOG_NAME
-          + " = ? AND "
-          + " ( "
+          + " = ? AND ("
           + NAMESPACE_NAME
           + " = ? OR "
           + NAMESPACE_NAME
-          + " LIKE ? ESCAPE '!' "
-          + " ) ";
+          + " LIKE ? ESCAPE '!')";
   static final String INSERT_NAMESPACE_PROPERTIES_SQL =
       "INSERT INTO "
           + NAMESPACE_PROPERTIES_TABLE_NAME
@@ -825,23 +821,63 @@ final class JdbcUtil {
 
     String namespaceEquals = JdbcUtil.namespaceToString(namespace);
     // when namespace has sub-namespace then additionally checking it with LIKE statement.
-    // catalog.db can exists as: catalog.db.ns1 or catalog.db.ns1.ns2
+    // catalog.db can exists as: catalog.db.ns1 or catalog.db.ns1.ns2.
+    // Verify candidates in Java because SQL LIKE may be case-insensitive (e.g. SQLite) and SQL
+    // SUBSTR length semantics differ across engines for multi-byte / supplementary characters.
+    String namespacePrefix = namespaceEquals + ".";
     String namespaceStartsWith =
         namespaceEquals.replace("!", "!!").replace("_", "!_").replace("%", "!%") + ".%";
-    if (exists(connections, GET_NAMESPACE_SQL, catalogName, namespaceEquals, namespaceStartsWith)) {
+    if (namespaceExists(
+        connections,
+        GET_NAMESPACE_SQL,
+        catalogName,
+        namespaceEquals,
+        namespaceStartsWith,
+        namespacePrefix)) {
       return true;
     }
 
-    return exists(
+    return namespaceExists(
         connections,
         JdbcUtil.GET_NAMESPACE_PROPERTIES_SQL,
+        catalogName,
+        namespaceEquals,
+        namespaceStartsWith,
+        namespacePrefix);
+  }
+
+  @FunctionalInterface
+  private interface RowMatcher {
+    boolean matches(ResultSet rs) throws SQLException;
+  }
+
+  private static boolean exists(JdbcClientPool connections, String sql, String... args) {
+    return exists(connections, sql, rs -> true, args);
+  }
+
+  private static boolean namespaceExists(
+      JdbcClientPool connections,
+      String sql,
+      String catalogName,
+      String namespaceEquals,
+      String namespaceStartsWith,
+      String namespacePrefix) {
+    return exists(
+        connections,
+        sql,
+        rs -> {
+          String candidate = rs.getString(1);
+          return candidate != null
+              && (candidate.equals(namespaceEquals) || candidate.startsWith(namespacePrefix));
+        },
         catalogName,
         namespaceEquals,
         namespaceStartsWith);
   }
 
   @SuppressWarnings("checkstyle:NestedTryDepth")
-  private static boolean exists(JdbcClientPool connections, String sql, String... args) {
+  private static boolean exists(
+      JdbcClientPool connections, String sql, RowMatcher rowMatcher, String... args) {
     try {
       return connections.run(
           conn -> {
@@ -851,8 +887,10 @@ final class JdbcUtil {
               }
 
               try (ResultSet rs = preparedStatement.executeQuery()) {
-                if (rs.next()) {
-                  return true;
+                while (rs.next()) {
+                  if (rowMatcher.matches(rs)) {
+                    return true;
+                  }
                 }
               }
             }
