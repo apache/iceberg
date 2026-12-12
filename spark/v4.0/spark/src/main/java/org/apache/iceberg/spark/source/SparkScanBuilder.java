@@ -167,17 +167,18 @@ public class SparkScanBuilder
     for (Predicate predicate : predicates) {
       try {
         Expression expr = SparkV2Filters.convert(predicate);
+        Expression bound = null;
 
         if (expr != null) {
           // try binding the expression to ensure it can be pushed down
-          Binder.bind(schema.asStruct(), expr, caseSensitive);
+          bound = Binder.bind(schema.asStruct(), expr, caseSensitive);
           expressions.add(expr);
           pushableFilters.add(predicate);
         }
 
         if (expr == null
             || unpartitioned()
-            || !ExpressionUtil.selectsPartitions(expr, table, caseSensitive)) {
+            || !ExpressionUtil.selectsPartitions(bound, table, caseSensitive)) {
           postScanFilters.add(predicate);
         } else {
           LOG.info("Evaluating completely on Iceberg side: {}", predicate);

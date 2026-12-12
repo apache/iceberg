@@ -158,15 +158,16 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     for (Predicate predicate : predicates) {
       try {
         Expression expr = SparkV2Filters.convert(predicate);
+        Expression bound = null;
 
         if (expr != null) {
           // try binding the expression to ensure it can be pushed down
-          Binder.bind(projection.asStruct(), expr, caseSensitive);
+          bound = Binder.bind(projection.asStruct(), expr, caseSensitive);
           expressions.add(expr);
           pushablePredicates.add(predicate);
         }
 
-        if (expr == null || !ExpressionUtil.selectsPartitions(expr, table, caseSensitive)) {
+        if (expr == null || !ExpressionUtil.selectsPartitions(bound, table, caseSensitive)) {
           postScanPredicates.add(predicate);
         } else {
           LOG.info("Evaluating completely on Iceberg side: {}", predicate);
