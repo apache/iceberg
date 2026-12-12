@@ -19,8 +19,10 @@
 package org.apache.iceberg.variants;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Random;
@@ -28,7 +30,9 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.RandomUtil;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestPrimitiveWrapper {
@@ -105,5 +109,89 @@ public class TestPrimitiveWrapper {
   public void testSerialization(VariantPrimitive<?> primitive) throws Exception {
     VariantTestUtil.assertEqual(primitive, TestHelpers.roundTripSerialize(primitive));
     VariantTestUtil.assertEqual(primitive, TestHelpers.KryoHelpers.roundTripSerialize(primitive));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "0, DECIMAL4, 0",
+    "0E-10, DECIMAL8, 0E-10",
+    "0E+5, DECIMAL4, 0",
+    "0E+40, DECIMAL4, 0",
+    "0.5, DECIMAL4, 0.5",
+    "999999999, DECIMAL4, 999999999",
+    "1E-9, DECIMAL4, 1E-9",
+    "1E-10, DECIMAL8, 1E-10",
+    "-1E-10, DECIMAL8, -1E-10",
+    "123456.7890, DECIMAL8, 123456.7890",
+    "1E-18, DECIMAL8, 1E-18",
+    "1E-19, DECIMAL16, 1E-19",
+    "-1E-19, DECIMAL16, -1E-19",
+    "1E-38, DECIMAL16, 1E-38",
+    "1E+3, DECIMAL4, 1000",
+    "-1.5E+8, DECIMAL4, -150000000",
+    "1E+8, DECIMAL4, 100000000",
+    "1E+9, DECIMAL8, 1000000000",
+    "1E+17, DECIMAL8, 100000000000000000",
+    "1E+18, DECIMAL16, 1000000000000000000",
+    "1E+37, DECIMAL16, 10000000000000000000000000000000000000"
+  })
+  void decimalUsesSmallestTypeForPrecisionAndScale(
+      String input, PhysicalType expectedType, String expectedValue) {
+    VariantPrimitive<BigDecimal> primitive = Variants.of(new BigDecimal(input));
+
+    assertThat(primitive.type()).isEqualTo(expectedType);
+    assertThat(primitive.get()).isEqualTo(new BigDecimal(expectedValue));
+
+    ByteBuffer buffer = ByteBuffer.allocate(primitive.sizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
+    primitive.writeTo(buffer, 0);
+    VariantValue read = VariantValue.from(Variants.emptyMetadata(), buffer);
+    assertThat(read.type()).isEqualTo(expectedType);
+    assertThat(read.asPrimitive().get()).isEqualTo(new BigDecimal(expectedValue));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "1E-39, 39",
+    "0E-39, 39",
+    "1E+38, 39",
+    "-1E+38, 39",
+    "123456789012345678901234567890123456789, 39",
+    "1234567890123456789012345678901234567890, 40"
+  })
+  void decimalOver38DigitsFails(String input, long precision) {
+    assertThatThrownBy(() -> Variants.of(new BigDecimal(input)))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Unsupported decimal precision: %s", precision);
+  }
+
+  @Test
+  void decimalWithExtremeNegativeScaleFails() {
+    BigDecimal value = new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE);
+
+    assertThatThrownBy(() -> Variants.of(value))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Unsupported decimal precision: %s", 1L - Integer.MIN_VALUE);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"DECIMAL4, 1E+3, -3", "DECIMAL8, 1E-39, 39", "DECIMAL16, 1E-40, 40"})
+  void decimalWithInvalidScaleFailsToWrite(PhysicalType type, String input, int scale) {
+    VariantPrimitive<BigDecimal> primitive = Variants.of(type, new BigDecimal(input));
+    ByteBuffer buffer = ByteBuffer.allocate(primitive.sizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
+
+    assertThatThrownBy(() -> primitive.writeTo(buffer, 0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Invalid decimal scale: %s (must be between 0 and 38)", scale);
+  }
+
+  @Test
+  void decimal16LargerThan16BytesFails() {
+    BigDecimal value = new BigDecimal(BigInteger.ONE.shiftLeft(127));
+    VariantPrimitive<BigDecimal> primitive = Variants.of(PhysicalType.DECIMAL16, value);
+    ByteBuffer buffer = ByteBuffer.allocate(primitive.sizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
+
+    assertThatThrownBy(() -> primitive.writeTo(buffer, 0))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Invalid decimal16 value: %s needs more than 16 bytes", value);
   }
 }
