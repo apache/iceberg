@@ -65,6 +65,7 @@ class SchemaUpdate implements UpdateSchema {
   private final TypeUtil.NextID nextColumnId = this::assignNewColumnId;
   private int lastColumnId;
   private boolean allowIncompatibleChanges = false;
+  private Set<Integer> identifierFieldIds;
   private Set<String> identifierFieldNames;
   private boolean caseSensitive = true;
 
@@ -87,7 +88,8 @@ class SchemaUpdate implements UpdateSchema {
     this.schema = schema;
     this.lastColumnId = lastColumnId;
     this.idToParent = Maps.newHashMap(TypeUtil.indexParents(schema.asStruct()));
-    this.identifierFieldNames = schema.identifierFieldNames();
+    this.identifierFieldIds = Sets.newHashSet(schema.identifierFieldIds());
+    this.identifierFieldNames = Sets.newHashSet();
   }
 
   @Override
@@ -250,11 +252,6 @@ class SchemaUpdate implements UpdateSchema {
     Types.NestedField newField =
         Types.NestedField.from(update != null ? update : field).withName(newName).build();
     updates.put(fieldId, newField);
-
-    if (identifierFieldNames.contains(name)) {
-      identifierFieldNames.remove(name);
-      identifierFieldNames.add(newName);
-    }
 
     return this;
   }
@@ -419,14 +416,47 @@ class SchemaUpdate implements UpdateSchema {
 
   @Override
   public UpdateSchema setIdentifierFields(Collection<String> names) {
-    this.identifierFieldNames = Sets.newHashSet(names);
+    this.identifierFieldIds = Sets.newHashSet();
+    this.identifierFieldNames = Sets.newHashSet();
+    resolveIdentifierFieldNames(names);
     return this;
   }
 
   @Override
   public UpdateSchema caseSensitive(boolean caseSensitivity) {
     this.caseSensitive = caseSensitivity;
+    if (!identifierFieldNames.isEmpty()) {
+      Set<String> unresolved = identifierFieldNames;
+      this.identifierFieldNames = Sets.newHashSet();
+      resolveIdentifierFieldNames(unresolved);
+    }
     return this;
+  }
+
+  private void resolveIdentifierFieldNames(Collection<String> names) {
+    for (String name : names) {
+      Integer addedId = addedNameToId.get(caseSensitivityAwareName(name));
+      if (addedId != null) {
+        identifierFieldIds.add(addedId);
+        continue;
+      }
+
+      Types.NestedField field = findField(name);
+      if (field != null && !isDeleted(field.fieldId())) {
+        identifierFieldIds.add(field.fieldId());
+      } else {
+        identifierFieldNames.add(name);
+      }
+    }
+  }
+
+  private boolean isDeleted(int fieldId) {
+    for (Integer currentId = fieldId; currentId != null; currentId = idToParent.get(currentId)) {
+      if (deletes.contains(currentId)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private boolean isAdded(String name) {
@@ -512,7 +542,14 @@ class SchemaUpdate implements UpdateSchema {
   @Override
   public Schema apply() {
     return applyChanges(
-        schema, deletes, updates, parentToAddedIds, moves, identifierFieldNames, caseSensitive);
+        schema,
+        deletes,
+        updates,
+        parentToAddedIds,
+        moves,
+        identifierFieldIds,
+        identifierFieldNames,
+        caseSensitive);
   }
 
   @Override
@@ -569,30 +606,14 @@ class SchemaUpdate implements UpdateSchema {
       Map<Integer, Types.NestedField> updates,
       Multimap<Integer, Integer> parentToAddedIds,
       Multimap<Integer, Move> moves,
+      Set<Integer> identifierFieldIds,
       Set<String> identifierFieldNames,
       boolean caseSensitive) {
     // validate existing identifier fields are not deleted
     Map<Integer, Integer> idToParent = TypeUtil.indexParents(schema.asStruct());
 
-    for (String name : identifierFieldNames) {
-      Types.NestedField field =
-          caseSensitive ? schema.findField(name) : schema.caseInsensitiveFindField(name);
-      if (field != null) {
-        Preconditions.checkArgument(
-            !deletes.contains(field.fieldId()),
-            "Cannot delete identifier field %s. To force deletion, "
-                + "also call setIdentifierFields to update identifier fields.",
-            field);
-        Integer parentId = idToParent.get(field.fieldId());
-        while (parentId != null) {
-          Preconditions.checkArgument(
-              !deletes.contains(parentId),
-              "Cannot delete field %s as it will delete nested identifier field %s",
-              schema.findField(parentId),
-              field);
-          parentId = idToParent.get(parentId);
-        }
-      }
+    for (Integer id : identifierFieldIds) {
+      validateIdentifierFieldNotDeleted(schema.findField(id), schema, deletes, idToParent);
     }
 
     // apply schema changes
@@ -604,13 +625,14 @@ class SchemaUpdate implements UpdateSchema {
     // validate identifier requirements based on the latest schema
     Map<String, Integer> nameToId =
         caseSensitive ? TypeUtil.indexByName(struct) : TypeUtil.indexByLowerCaseName(struct);
-    Set<Integer> freshIdentifierFieldIds = Sets.newHashSet();
+    Set<Integer> freshIdentifierFieldIds = Sets.newHashSet(identifierFieldIds);
     for (String name : identifierFieldNames) {
+      String lookupName = caseSensitive ? name : name.toLowerCase(Locale.ROOT);
       Preconditions.checkArgument(
-          nameToId.containsKey(name),
+          nameToId.containsKey(lookupName),
           "Cannot add field %s as an identifier field: not found in current schema or added columns",
           name);
-      freshIdentifierFieldIds.add(nameToId.get(name));
+      freshIdentifierFieldIds.add(nameToId.get(lookupName));
     }
 
     Map<Integer, Types.NestedField> idToField = TypeUtil.indexById(struct);
@@ -618,6 +640,30 @@ class SchemaUpdate implements UpdateSchema {
         id -> Schema.validateIdentifierField(id, idToField, idToParent));
 
     return new Schema(struct.fields(), freshIdentifierFieldIds);
+  }
+
+  private static void validateIdentifierFieldNotDeleted(
+      Types.NestedField field,
+      Schema schema,
+      List<Integer> deletes,
+      Map<Integer, Integer> idToParent) {
+    if (field == null) {
+      return;
+    }
+    Preconditions.checkArgument(
+        !deletes.contains(field.fieldId()),
+        "Cannot delete identifier field %s. To force deletion, "
+            + "also call setIdentifierFields to update identifier fields.",
+        field);
+    Integer parentId = idToParent.get(field.fieldId());
+    while (parentId != null) {
+      Preconditions.checkArgument(
+          !deletes.contains(parentId),
+          "Cannot delete field %s as it will delete nested identifier field %s",
+          schema.findField(parentId),
+          field);
+      parentId = idToParent.get(parentId);
+    }
   }
 
   private static class ApplyChanges extends TypeUtil.SchemaVisitor<Type> {
