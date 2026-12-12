@@ -25,9 +25,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -997,6 +999,288 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .hasMessageContaining(
             "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
             firstSnapshotid);
+  }
+
+  @Test
+  public void testResumeFromCheckpointWhenOnlySkippedSnapshotsFollowExpiredSnapshot()
+      throws Exception {
+    table.updateSpec().removeField("id_bucket").addField(ref("id")).commit();
+
+    File writerCheckpointFolder = temp.resolve("writer-checkpoint-folder").toFile();
+    File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
+    File output = temp.resolve("junit").toFile();
+
+    Map<String, String> options =
+        Maps.newHashMap(
+            ImmutableMap.of(
+                SparkReadOptions.STREAMING_SKIP_DELETE_SNAPSHOTS,
+                "true",
+                SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED,
+                async.toString()));
+    if (async) {
+      options.put(SparkReadOptions.STREAMING_SNAPSHOT_POLLING_INTERVAL_MS, "1");
+    }
+
+    DataStreamWriter querySource =
+        spark
+            .readStream()
+            .options(options)
+            .format("iceberg")
+            .load(tableName)
+            .writeStream()
+            .option("checkpointLocation", writerCheckpoint.toString())
+            .format("parquet")
+            .queryName("checkpoint_test")
+            .option("path", output.getPath());
+
+    List<SimpleRecord> firstRecords =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    appendData(firstRecords);
+    table.refresh();
+    long firstSnapshotId = table.currentSnapshot().snapshotId();
+
+    StreamingQuery firstRun = querySource.start();
+    firstRun.processAllAvailable();
+    firstRun.stop();
+
+    // only snapshots that the stream skips follow the one recorded in the checkpoint
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 1)).commit();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.DELETE);
+
+    StreamingQuery secondRun = querySource.start();
+    secondRun.processAllAvailable();
+    secondRun.stop();
+
+    table.expireSnapshots().expireSnapshotId(firstSnapshotId).commit();
+    assertThat(table.snapshot(firstSnapshotId)).isNull();
+
+    // nothing is left to read, so resuming must not depend on the expired snapshot
+    StreamingQuery thirdRun = querySource.start();
+    thirdRun.processAllAvailable();
+    thirdRun.stop();
+
+    List<SimpleRecord> secondRecords = Lists.newArrayList(new SimpleRecord(3, "three"));
+    appendData(secondRecords);
+
+    StreamingQuery fourthRun = querySource.start();
+    fourthRun.processAllAvailable();
+    fourthRun.stop();
+
+    List<SimpleRecord> actual =
+        spark.read().load(output.getPath()).as(Encoders.bean(SimpleRecord.class)).collectAsList();
+    assertThat(actual)
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(firstRecords, secondRecords));
+  }
+
+  @Test
+  public void testResumeWhenSeveralSkippedSnapshotsFollowExpiredSnapshot() throws Exception {
+    File output = temp.resolve("junit").toFile();
+    DataStreamWriter<Row> querySource = skipDeleteQuery(output);
+
+    List<SimpleRecord> firstRecords =
+        Lists.newArrayList(
+            new SimpleRecord(1, "one"), new SimpleRecord(2, "two"), new SimpleRecord(3, "three"));
+    List<Long> dataSnapshotIds = appendEachRecord(firstRecords);
+
+    runToCompletion(querySource);
+
+    // each record is in its own file, so each delete removes a whole file
+    for (SimpleRecord record : firstRecords) {
+      table.newDelete().deleteFromRowFilter(Expressions.equal("id", record.getId())).commit();
+    }
+
+    StreamingQuery secondRun = querySource.start();
+    secondRun.processAllAvailable();
+    long emptyBatches =
+        Arrays.stream(secondRun.recentProgress()).filter(p -> p.numInputRows() == 0).count();
+    secondRun.stop();
+    // moving the offset past the skipped snapshots takes at most one empty micro-batch
+    assertThat(emptyBatches).isLessThanOrEqualTo(1);
+
+    expireSnapshots(dataSnapshotIds);
+    runToCompletion(querySource);
+
+    List<SimpleRecord> secondRecords = Lists.newArrayList(new SimpleRecord(4, "four"));
+    appendEachRecord(secondRecords);
+    runToCompletion(querySource);
+
+    assertThat(readOutput(output))
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(firstRecords, secondRecords));
+  }
+
+  @Test
+  public void testResumeWhenDataSnapshotIsBetweenSkippedSnapshots() throws Exception {
+    File output = temp.resolve("junit").toFile();
+    DataStreamWriter<Row> querySource = skipDeleteQuery(output);
+
+    List<SimpleRecord> firstRecords =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    List<Long> dataSnapshotIds = Lists.newArrayList(appendEachRecord(firstRecords));
+
+    runToCompletion(querySource);
+
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 1)).commit();
+    List<SimpleRecord> secondRecords = Lists.newArrayList(new SimpleRecord(3, "three"));
+    dataSnapshotIds.addAll(appendEachRecord(secondRecords));
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 2)).commit();
+
+    runToCompletion(querySource);
+
+    expireSnapshots(dataSnapshotIds);
+    runToCompletion(querySource);
+
+    List<SimpleRecord> thirdRecords = Lists.newArrayList(new SimpleRecord(4, "four"));
+    appendEachRecord(thirdRecords);
+    runToCompletion(querySource);
+
+    assertThat(readOutput(output))
+        .containsExactlyInAnyOrderElementsOf(
+            Iterables.concat(firstRecords, secondRecords, thirdRecords));
+  }
+
+  @Test
+  public void testResumeWhenOnlyReplaceSnapshotsFollowExpiredSnapshot() throws Exception {
+    // no skip options: REPLACE snapshots are always skipped by the reader
+    File output = temp.resolve("junit").toFile();
+    DataStreamWriter<Row> querySource = streamingQuery(output, ImmutableMap.of());
+
+    List<SimpleRecord> firstRecords =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    List<Long> dataSnapshotIds = appendEachRecord(firstRecords);
+
+    runToCompletion(querySource);
+
+    table.rewriteManifests().clusterBy(file -> 1).commit();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+
+    runToCompletion(querySource);
+
+    expireSnapshots(dataSnapshotIds);
+    runToCompletion(querySource);
+
+    List<SimpleRecord> secondRecords = Lists.newArrayList(new SimpleRecord(3, "three"));
+    appendEachRecord(secondRecords);
+    runToCompletion(querySource);
+
+    assertThat(readOutput(output))
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(firstRecords, secondRecords));
+  }
+
+  @Test
+  public void testAvailableNowMovesOffsetPastSkippedSnapshots() throws Exception {
+    // expiry is not covered here: Trigger.AvailableNow walks from the initial offset, see #18000
+    File output = temp.resolve("junit").toFile();
+    DataStreamWriter<Row> querySource =
+        streamingQuery(output, ImmutableMap.of()).trigger(Trigger.AvailableNow());
+
+    List<SimpleRecord> records =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    appendEachRecord(records);
+    runUntilDone(querySource);
+
+    table.rewriteManifests().clusterBy(file -> 1).commit();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+    long replaceSnapshotId = table.currentSnapshot().snapshotId();
+
+    StreamingQuery query = querySource.start();
+    assertThat(query.awaitTermination(TimeUnit.MINUTES.toMillis(2))).isTrue();
+    assertThat(query.lastProgress()).isNotNull();
+    assertThat(StreamingOffset.fromJson(query.lastProgress().sources()[0].endOffset()).snapshotId())
+        .isEqualTo(replaceSnapshotId);
+
+    assertThat(readOutput(output)).containsExactlyInAnyOrderElementsOf(records);
+  }
+
+  @Test
+  public void testResumeWithRateLimitWhenOnlySkippedSnapshotsFollowExpiredSnapshot()
+      throws Exception {
+    File output = temp.resolve("junit").toFile();
+    DataStreamWriter<Row> querySource =
+        streamingQuery(
+            output, ImmutableMap.of(SparkReadOptions.STREAMING_MAX_FILES_PER_MICRO_BATCH, "1"));
+    List<SimpleRecord> firstRecords =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    List<Long> dataSnapshotIds = appendEachRecord(firstRecords);
+
+    runToCompletion(querySource);
+
+    table.rewriteManifests().clusterBy(file -> 1).commit();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+
+    runToCompletion(querySource);
+
+    expireSnapshots(dataSnapshotIds);
+    runToCompletion(querySource);
+
+    List<SimpleRecord> secondRecords = Lists.newArrayList(new SimpleRecord(3, "three"));
+    appendEachRecord(secondRecords);
+    runToCompletion(querySource);
+
+    assertThat(readOutput(output))
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(firstRecords, secondRecords));
+  }
+
+  private void runUntilDone(DataStreamWriter<Row> availableNowQuery) throws Exception {
+    // throws if the query failed
+    assertThat(availableNowQuery.start().awaitTermination(TimeUnit.MINUTES.toMillis(2))).isTrue();
+  }
+
+  private List<Long> appendEachRecord(List<SimpleRecord> records) {
+    List<Long> snapshotIds = Lists.newArrayList();
+    for (SimpleRecord record : records) {
+      appendData(Lists.newArrayList(record));
+      table.refresh();
+      snapshotIds.add(table.currentSnapshot().snapshotId());
+    }
+
+    return snapshotIds;
+  }
+
+  private void expireSnapshots(List<Long> snapshotIds) {
+    for (long snapshotId : snapshotIds) {
+      table.expireSnapshots().expireSnapshotId(snapshotId).commit();
+      assertThat(table.snapshot(snapshotId)).isNull();
+    }
+  }
+
+  private DataStreamWriter<Row> skipDeleteQuery(File output) {
+    return streamingQuery(
+        output, ImmutableMap.of(SparkReadOptions.STREAMING_SKIP_DELETE_SNAPSHOTS, "true"));
+  }
+
+  private DataStreamWriter<Row> streamingQuery(File output, Map<String, String> readOptions) {
+    File checkpoint =
+        temp.resolve("writer-checkpoint-folder").resolve("writer-checkpoint").toFile();
+    Map<String, String> options = Maps.newHashMap(readOptions);
+    options.put(SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED, async.toString());
+    if (async) {
+      options.put(SparkReadOptions.STREAMING_SNAPSHOT_POLLING_INTERVAL_MS, "1");
+    }
+
+    return spark
+        .readStream()
+        .options(options)
+        .format("iceberg")
+        .load(tableName)
+        .writeStream()
+        .option("checkpointLocation", checkpoint.toString())
+        .format("parquet")
+        .queryName("checkpoint_test")
+        .option("path", output.getPath());
+  }
+
+  private void runToCompletion(DataStreamWriter<Row> querySource) throws Exception {
+    StreamingQuery query = querySource.start();
+    query.processAllAvailable();
+    query.stop();
+  }
+
+  private List<SimpleRecord> readOutput(File output) {
+    return spark
+        .read()
+        .load(output.getPath())
+        .as(Encoders.bean(SimpleRecord.class))
+        .collectAsList();
   }
 
   @Test
