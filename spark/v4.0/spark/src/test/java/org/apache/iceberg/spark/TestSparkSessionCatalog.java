@@ -21,12 +21,20 @@ package org.apache.iceberg.spark;
 import static org.apache.hadoop.hive.conf.HiveConf.ConfVars.METASTOREURIS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import java.util.Collections;
+import java.util.List;
+import org.apache.iceberg.catalog.LoadContext;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.spark.sql.catalyst.analysis.NoSuchNamespaceException;
+import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
+import org.apache.spark.sql.catalyst.analysis.NoSuchViewException;
 import org.apache.spark.sql.connector.catalog.FunctionCatalog;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.SupportsNamespaces;
@@ -38,6 +46,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 public class TestSparkSessionCatalog extends TestBase {
+  private static final Identifier TABLE_IDENT = Identifier.of(new String[] {"default"}, "table");
+  private static final Identifier VIEW_IDENT = Identifier.of(new String[] {"default"}, "view");
+  private static final LoadContext REFERENCED_BY_CONTEXT =
+      LoadContext.builder().referencedBy(List.of(TableIdentifier.of("default", "outer"))).build();
+
   private final String envHmsUriKey = "spark.hadoop." + METASTOREURIS.varname;
   private final String catalogHmsUriKey = "spark.sql.catalog.spark_catalog.uri";
   private final String hmsUri = hiveConf.get(METASTOREURIS.varname);
@@ -126,6 +139,141 @@ public class TestSparkSessionCatalog extends TestBase {
     catalog.setDelegateCatalog(sessionCatalog);
 
     assertThat(catalog.listViews("default")).containsExactly(viewIdent);
+  }
+
+  @Test
+  void loadTableWithReferencedByFailsWhenCatalogCannotPassContext() {
+    TableCatalog icebergCatalog = icebergCatalogWithViews();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    assertThatThrownBy(() -> catalog.loadTable(TABLE_IDENT, REFERENCED_BY_CONTEXT))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage(
+            "Cannot load table default.table with referenced-by: %s does not support load context",
+            icebergCatalog.getClass().getName());
+  }
+
+  @Test
+  void loadTableWithoutReferencedByUsesCatalogWithoutContext() throws NoSuchTableException {
+    TableCatalog icebergCatalog = icebergCatalogWithViews();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(TABLE_IDENT, LoadContext.empty());
+
+    verify(icebergCatalog).loadTable(TABLE_IDENT);
+  }
+
+  @Test
+  void loadTableWithoutReferencedByUsesCatalogWithoutContextWhenContextSupported()
+      throws NoSuchTableException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(TABLE_IDENT, LoadContext.empty());
+
+    verify(icebergCatalog).loadTable(TABLE_IDENT);
+    verify((SparkSupportsLoadContext) icebergCatalog, never())
+        .loadTable(any(Identifier.class), any(LoadContext.class));
+  }
+
+  @Test
+  void loadTableWithReferencedByPassesContext() throws NoSuchTableException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(TABLE_IDENT, REFERENCED_BY_CONTEXT);
+
+    verify((SparkSupportsLoadContext) icebergCatalog).loadTable(TABLE_IDENT, REFERENCED_BY_CONTEXT);
+    verify(icebergCatalog, never()).loadTable(TABLE_IDENT);
+  }
+
+  @Test
+  void loadTableAsOfVersionWithReferencedByPassesContext() throws NoSuchTableException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(TABLE_IDENT, "1", REFERENCED_BY_CONTEXT);
+
+    verify((SparkSupportsLoadContext) icebergCatalog)
+        .loadTable(TABLE_IDENT, "1", REFERENCED_BY_CONTEXT);
+    verify(icebergCatalog, never()).loadTable(TABLE_IDENT, "1");
+  }
+
+  @Test
+  void loadTableAsOfTimestampWithReferencedByPassesContext() throws NoSuchTableException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadTable(TABLE_IDENT, 1L, REFERENCED_BY_CONTEXT);
+
+    verify((SparkSupportsLoadContext) icebergCatalog)
+        .loadTable(TABLE_IDENT, 1L, REFERENCED_BY_CONTEXT);
+    verify(icebergCatalog, never()).loadTable(TABLE_IDENT, 1L);
+  }
+
+  @Test
+  void loadViewWithoutReferencedByUsesCatalogWithoutContextWhenContextSupported()
+      throws NoSuchViewException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    when(((ViewCatalog) icebergCatalog).viewExists(VIEW_IDENT)).thenReturn(true);
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadView(VIEW_IDENT, LoadContext.empty());
+
+    verify((ViewCatalog) icebergCatalog).loadView(VIEW_IDENT);
+    verify((SparkSupportsLoadContext) icebergCatalog, never())
+        .loadView(any(Identifier.class), any(LoadContext.class));
+  }
+
+  @Test
+  void loadViewWithReferencedByDoesNotCheckExistenceWithoutContext() throws NoSuchViewException {
+    TableCatalog icebergCatalog = icebergCatalogWithLoadContext();
+    SparkSessionCatalog<?> catalog = catalogWithViews(icebergCatalog, sessionCatalogWithViews());
+
+    catalog.loadView(VIEW_IDENT, REFERENCED_BY_CONTEXT);
+
+    verify((SparkSupportsLoadContext) icebergCatalog).loadView(VIEW_IDENT, REFERENCED_BY_CONTEXT);
+    verify((ViewCatalog) icebergCatalog, never()).viewExists(any());
+  }
+
+  private static TableCatalog sessionCatalogWithViews() {
+    return mock(
+        TableCatalog.class,
+        withSettings()
+            .extraInterfaces(FunctionCatalog.class, SupportsNamespaces.class, ViewCatalog.class));
+  }
+
+  private static TableCatalog icebergCatalogWithViews() {
+    return mock(TableCatalog.class, withSettings().extraInterfaces(ViewCatalog.class));
+  }
+
+  private static TableCatalog icebergCatalogWithLoadContext() {
+    return mock(
+        TableCatalog.class,
+        withSettings().extraInterfaces(ViewCatalog.class, SparkSupportsLoadContext.class));
+  }
+
+  private static SparkSessionCatalog<?> catalogWithViews(
+      TableCatalog icebergCatalog, TableCatalog sessionCatalog) {
+    SparkSessionCatalog<?> catalog = new CatalogWithIcebergViews<>(icebergCatalog);
+    catalog.initialize("spark_catalog", new CaseInsensitiveStringMap(Collections.emptyMap()));
+    catalog.setDelegateCatalog(sessionCatalog);
+    return catalog;
+  }
+
+  private static class CatalogWithIcebergViews<
+          T extends TableCatalog & FunctionCatalog & SupportsNamespaces & ViewCatalog>
+      extends SparkSessionCatalog<T> {
+    private final TableCatalog icebergCatalog;
+
+    private CatalogWithIcebergViews(TableCatalog icebergCatalog) {
+      this.icebergCatalog = icebergCatalog;
+    }
+
+    @Override
+    protected TableCatalog buildSparkCatalog(String name, CaseInsensitiveStringMap options) {
+      return icebergCatalog;
+    }
   }
 
   private static class NoViewCatalog<

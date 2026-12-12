@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.iceberg.V4Metadata.LeafTrackedFileWrapper;
 import org.apache.iceberg.V4Metadata.RootTrackedFileWrapper;
+import org.apache.iceberg.mumbling.MumblingBitmaps;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Type;
@@ -47,6 +48,7 @@ class TestV4TrackedFileWrappers {
   private static final long PREVIOUS_MODIFIED_SNAPSHOT_ID = 8L;
   private static final long PREVIOUS_DATA_SEQ = 6L;
   private static final long PREVIOUS_FILE_SEQ = 5L;
+  private static final long PREVIOUS_SNAPSHOT_TIMESTAMP = 1_000_000L;
   private static final long PREVIOUS_FIRST_ROW_ID = 500L;
   private static final long FIRST_ROW_ID = 1_000L;
   private static final String DATA_LOCATION = "s3://bucket/table/file.parquet";
@@ -339,6 +341,39 @@ class TestV4TrackedFileWrappers {
     assertThat(get(row, TRACKED_FILE_SCHEMA, Tracking.SEQUENCE_NUMBER)).isEqualTo(COMMIT_SEQ);
     assertThat(get(row, TRACKED_FILE_SCHEMA, Tracking.FILE_SEQUENCE_NUMBER))
         .isEqualTo(PREVIOUS_FILE_SEQ);
+  }
+
+  @Test
+  void rootWritesPositionsForManifestModifiedInCommit() {
+    Tracking source = mock(Tracking.class);
+    when(source.status()).thenReturn(EntryStatus.EXISTING);
+    when(source.snapshotId()).thenReturn(PREVIOUS_SNAPSHOT_ID);
+    when(source.dataSequenceNumber()).thenReturn(PREVIOUS_DATA_SEQ);
+    when(source.fileSequenceNumber()).thenReturn(PREVIOUS_FILE_SEQ);
+    when(source.firstRowId()).thenReturn(PREVIOUS_FIRST_ROW_ID);
+
+    TrackedFile manifest = mock(TrackedFile.class);
+    when(manifest.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    when(manifest.location()).thenReturn(MANIFEST_LOCATION);
+    when(manifest.manifestInfo()).thenReturn(mock(ManifestInfo.class));
+
+    ManifestBitmap deleted = MumblingBitmaps.newMutableBitmap(1, 3);
+    ManifestBitmap replaced = MumblingBitmaps.newMutableBitmap(2, 4);
+    Tracking tracking =
+        TrackingBuilder.from(source, COMMIT_SNAPSHOT_ID)
+            .deletedPositions(deleted)
+            .replacedPositions(replaced)
+            .build();
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+    StructLike row = wrapper.wrap(manifest, tracking, null /* assignedFirstRowId */);
+
+    assertThat(get(row, TRACKED_FILE_SCHEMA, Tracking.DELETED_POSITIONS))
+        .isEqualTo(deleted.buffer());
+    assertThat(get(row, TRACKED_FILE_SCHEMA, Tracking.REPLACED_POSITIONS))
+        .isEqualTo(replaced.buffer());
   }
 
   @Test
@@ -813,6 +848,98 @@ class TestV4TrackedFileWrappers {
   }
 
   @Test
+  void leafRejectsSnapshotTimestampForAddedFile() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(EntryStatus.ADDED);
+    when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
+    when(tracking.fileSequenceNumber()).thenReturn(null);
+    when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+
+    LeafTrackedFileWrapper wrapper =
+        new LeafTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp for ADDED file: %s", PREVIOUS_SNAPSHOT_TIMESTAMP);
+  }
+
+  @Test
+  void rootRejectsSnapshotTimestampForAddedFile() {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(EntryStatus.ADDED);
+    when(tracking.snapshotId()).thenReturn(COMMIT_SNAPSHOT_ID);
+    when(tracking.fileSequenceNumber()).thenReturn(null);
+    when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(PREVIOUS_SNAPSHOT_TIMESTAMP);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking, FIRST_ROW_ID))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp for ADDED file: %s", PREVIOUS_SNAPSHOT_TIMESTAMP);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = EntryStatus.class,
+      names = {"EXISTING", "DELETED", "REPLACED"})
+  void leafRejectsNullSnapshotTimestampForStatus(EntryStatus status) {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(status);
+    when(tracking.dataSequenceNumber()).thenReturn(5L);
+    when(tracking.snapshotTimestampMicros()).thenReturn(null);
+
+    LeafTrackedFileWrapper wrapper =
+        new LeafTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp (null) for %s file", status);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = EntryStatus.class,
+      names = {"EXISTING", "DELETED", "REPLACED"})
+  void rootRejectsNullSnapshotTimestampForStatus(EntryStatus status) {
+    TrackedFile file = mock(TrackedFile.class);
+    when(file.contentType()).thenReturn(FileContent.DATA);
+    when(file.location()).thenReturn(DATA_LOCATION);
+
+    Tracking tracking = mock(Tracking.class);
+    when(tracking.status()).thenReturn(status);
+    when(tracking.snapshotId()).thenReturn(PREVIOUS_SNAPSHOT_ID);
+    when(tracking.dataSequenceNumber()).thenReturn(PREVIOUS_DATA_SEQ);
+    when(tracking.firstRowId()).thenReturn(PREVIOUS_FIRST_ROW_ID);
+    when(tracking.snapshotTimestampMicros()).thenReturn(null);
+
+    RootTrackedFileWrapper wrapper =
+        new RootTrackedFileWrapper(
+            COMMIT_SNAPSHOT_ID, COMMIT_SEQ, UNPARTITIONED_SPECS, UNPARTITIONED_TYPE, NO_STATS_TYPE);
+
+    assertThatThrownBy(() -> wrapper.wrap(file, tracking, null /* assignedFirstRowId */))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp (null) for %s file", status);
+  }
+
+  @Test
   void leafAcceptsAddedFileWithoutCommitSnapshotId() {
     TrackedFile file = mock(TrackedFile.class);
     when(file.contentType()).thenReturn(FileContent.DATA);
@@ -824,6 +951,7 @@ class TestV4TrackedFileWrappers {
     when(tracking.dataSequenceNumber()).thenReturn(null);
     when(tracking.fileSequenceNumber()).thenReturn(null);
     when(tracking.firstRowId()).thenReturn(null);
+    when(tracking.snapshotTimestampMicros()).thenReturn(null);
 
     LeafTrackedFileWrapper wrapper =
         new LeafTrackedFileWrapper(

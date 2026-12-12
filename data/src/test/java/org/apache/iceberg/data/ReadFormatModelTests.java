@@ -1187,6 +1187,326 @@ public abstract class ReadFormatModelTests<T> {
 
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
+  void testStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeStruct =
+        Types.StructType.of(Types.NestedField.optional(3, "inner", Types.IntegerType.get()));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "nested", writeStruct));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record presentNested = GenericRecord.create(writeStruct);
+    presentNested.setField("inner", 10);
+    Record present = GenericRecord.create(writeSchema);
+    present.setField("id", 1L);
+    present.setField("nested", presentNested);
+
+    Record nullNested = GenericRecord.create(writeSchema);
+    nullNested.setField("id", 2L);
+    nullNested.setField("nested", null);
+
+    // a present struct whose only field is null must still read as present
+    Record nullInner = GenericRecord.create(writeStruct);
+    nullInner.setField("inner", null);
+    Record presentWithNullInner = GenericRecord.create(writeSchema);
+    presentWithNullInner.setField("id", 3L);
+    presentWithNullInner.setField("nested", nullInner);
+
+    List<Record> genericRecords = List.of(present, nullNested, presentWithNullInner);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of "nested" was dropped, so the struct projects no fields
+    Types.StructType readStruct = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(idField, Types.NestedField.optional(2, "nested", readStruct));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          if (record.getField("nested") != null) {
+            expected.setField("nested", GenericRecord.create(readStruct));
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testArrayElementStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeElement =
+        Types.StructType.of(Types.NestedField.optional(4, "inner", Types.IntegerType.get()));
+    Schema writeSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("arr")
+                .withId(2)
+                .ofType(Types.ListType.ofOptional(3, writeElement))
+                .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record element = GenericRecord.create(writeElement);
+    element.setField("inner", 10);
+    // a present element whose only field is null must still read as present
+    Record elementWithNullInner = GenericRecord.create(writeElement);
+    elementWithNullInner.setField("inner", null);
+    Record withElements = GenericRecord.create(writeSchema);
+    withElements.setField("id", 1L);
+    withElements.setField("arr", Lists.newArrayList(element, null, elementWithNullInner));
+
+    Record nullArr = GenericRecord.create(writeSchema);
+    nullArr.setField("id", 2L);
+    nullArr.setField("arr", null);
+
+    Record emptyArr = GenericRecord.create(writeSchema);
+    emptyArr.setField("id", 3L);
+    emptyArr.setField("arr", Lists.newArrayList());
+
+    List<Record> genericRecords = List.of(withElements, nullArr, emptyArr);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of the element struct was dropped, so the element projects no fields
+    Types.StructType readElement = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("arr")
+                .withId(2)
+                .ofType(Types.ListType.ofOptional(3, readElement))
+                .build());
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          List<?> arr = (List<?>) record.getField("arr");
+          if (arr != null) {
+            // a present element reads as an empty struct, a null element stays null
+            expected.setField(
+                "arr",
+                arr.stream()
+                    .map(item -> item == null ? null : GenericRecord.create(readElement))
+                    .toList());
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testMapValueStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeValue =
+        Types.StructType.of(Types.NestedField.optional(5, "inner", Types.IntegerType.get()));
+    Schema writeSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("map")
+                .withId(2)
+                .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), writeValue))
+                .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record present = GenericRecord.create(writeValue);
+    present.setField("inner", 10);
+    // a present value whose only field is null must still read as present
+    Record presentWithNullInner = GenericRecord.create(writeValue);
+    presentWithNullInner.setField("inner", null);
+    Map<String, Record> writtenMap = Maps.newLinkedHashMap();
+    writtenMap.put("k1", present);
+    writtenMap.put("k2", null);
+    writtenMap.put("k3", presentWithNullInner);
+    Record row = GenericRecord.create(writeSchema);
+    row.setField("id", 1L);
+    row.setField("map", writtenMap);
+    List<Record> genericRecords = List.of(row);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of the value struct was dropped, so the value projects no fields
+    Types.StructType readValue = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("map")
+                .withId(2)
+                .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), readValue))
+                .build());
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Map<String, Record> expectedMap = Maps.newLinkedHashMap();
+          // a present value reads as an empty struct, a null value stays null
+          expectedMap.put("k1", GenericRecord.create(readValue));
+          expectedMap.put("k2", null);
+          expectedMap.put("k3", GenericRecord.create(readValue));
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          expected.setField("map", expectedMap);
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testNestedStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeInner =
+        Types.StructType.of(Types.NestedField.optional(5, "a", Types.IntegerType.get()));
+    Types.StructType writeOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", writeInner));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeOuter));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record innerWithValue = GenericRecord.create(writeInner);
+    innerWithValue.setField("a", 100);
+    Record innerWithNull = GenericRecord.create(writeInner);
+    innerWithNull.setField("a", null);
+
+    Record withInner = GenericRecord.create(writeOuter);
+    withInner.setField("b", 10);
+    withInner.setField("inner", innerWithValue);
+    Record withNullFieldInner = GenericRecord.create(writeOuter);
+    withNullFieldInner.setField("b", 20);
+    withNullFieldInner.setField("inner", innerWithNull);
+    Record withNullInner = GenericRecord.create(writeOuter);
+    withNullInner.setField("b", 30);
+    withNullInner.setField("inner", null);
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (Record struct : Lists.newArrayList(withInner, withNullFieldInner, withNullInner, null)) {
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of "s.inner" was dropped, so the nested struct projects no fields
+    Types.StructType readInner = Types.StructType.of();
+    Types.StructType readOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", readInner));
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readOuter));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          Record struct = (Record) record.getField("s");
+          if (struct != null) {
+            Record expectedStruct = GenericRecord.create(readOuter);
+            expectedStruct.setField("b", struct.getField("b"));
+            if (struct.getField("inner") != null) {
+              expectedStruct.setField("inner", GenericRecord.create(readInner));
+            }
+
+            expected.setField("s", expectedStruct);
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testStructWithOnlyRepeatedLeafWithoutProjectedFields(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeStruct =
+        Types.StructType.of(
+            Types.NestedField.optional(
+                3, "a", Types.ListType.ofOptional(4, Types.IntegerType.get())));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeStruct));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    // the struct's only leaf is repeated, so reading its presence must consume every element
+    List<List<Integer>> lists = Lists.newArrayList();
+    lists.add(Lists.newArrayList(1, 2, 3));
+    lists.add(Lists.newArrayList());
+    lists.add(null);
+    lists.add(Lists.newArrayList(4, null));
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (List<Integer> values : lists) {
+      Record struct = GenericRecord.create(writeStruct);
+      struct.setField("a", values);
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    Record nullStruct = GenericRecord.create(writeSchema);
+    nullStruct.setField("id", genericRecords.size() + 1L);
+    nullStruct.setField("s", null);
+    genericRecords.add(nullStruct);
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the list was dropped, so the struct projects no fields
+    Types.StructType readStruct = Types.StructType.of();
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readStruct));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          if (record.getField("s") != null) {
+            expected.setField("s", GenericRecord.create(readStruct));
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
   void testArrayElementDefault(FileFormat fileFormat) throws IOException {
     assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
 

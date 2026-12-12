@@ -24,18 +24,26 @@ import static org.assertj.core.api.Assertions.atIndex;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
+import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.RewriteTablePathUtil;
 import org.apache.iceberg.SnapshotChanges;
+import org.apache.iceberg.StaticTableOperations;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.AnalysisException;
+import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -258,6 +266,60 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
             "Expected exactly 5 manifest files to be rewritten, but found "
                 + rewrittenManifestFilesCount)
         .isEqualTo(5);
+  }
+
+  @Test
+  public void testRewriteTablePathKeepsDataSequenceNumbers() throws IOException {
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
+    // the compacted file is committed with the sequence number at which the compaction started
+    sql(
+        "CALL %s.system.rewrite_data_files(table => '%s', options => map('min-input-files', '2'))",
+        catalogName, tableIdent);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot().sequenceNumber()).isEqualTo(3L);
+    assertThat(dataSequenceNumbers(table))
+        .as("The compacted file should have the sequence number of the compaction's start")
+        .containsExactly(2L);
+
+    String targetLocation = targetTableDir.toFile().toURI().toString();
+    String stagingLocation = staging.toFile().toURI().toString();
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.rewrite_table_path("
+                + "table => '%s', "
+                + "source_prefix => '%s', "
+                + "target_prefix => '%s', "
+                + "staging_location => '%s')",
+            catalogName, tableIdent, table.location(), targetLocation, stagingLocation);
+    copyTableFiles((String) result.get(0)[1]);
+
+    String targetMetadataLocation =
+        RewriteTablePathUtil.newPath(
+            TableUtil.metadataFileLocation(table), table.location(), targetLocation);
+    Table copiedTable =
+        new BaseTable(new StaticTableOperations(targetMetadataLocation, table.io()), "copy");
+    assertThat(dataSequenceNumbers(copiedTable))
+        .as("The copied table should keep the data sequence number of the compacted file")
+        .containsExactly(2L);
+  }
+
+  private List<Long> dataSequenceNumbers(Table table) throws IOException {
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      return Lists.newArrayList(
+          CloseableIterable.transform(tasks, task -> task.file().dataSequenceNumber()));
+    }
+  }
+
+  private void copyTableFiles(String fileListLocation) throws IOException {
+    List<Row> pathPairs = spark.read().format("csv").load(fileListLocation).collectAsList();
+    for (Row pathPair : pathPairs) {
+      Path target = Paths.get(URI.create(pathPair.getString(1)));
+      Files.createDirectories(target.getParent());
+      Files.copy(Paths.get(URI.create(pathPair.getString(0))), target);
+    }
   }
 
   private String removePrefix(String path) {

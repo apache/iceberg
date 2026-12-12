@@ -2008,6 +2008,43 @@ public class TestRewriteDataFilesAction extends TestBase {
   }
 
   @Test
+  void binPackSortedTableIntoOlderSpec() {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c3").build();
+    Table table =
+        TABLES.create(
+            SCHEMA,
+            spec,
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
+            tableLocation);
+    table.replaceSortOrder().asc("c1").commit();
+    spark
+        .range(1, 1001)
+        .selectExpr("CAST(id AS INT) AS c1", "'constant' AS c2", "CAST(id % 3 AS STRING) AS c3")
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .save(tableLocation);
+    table.refresh();
+    int outputSpecId = table.spec().specId();
+    List<Object[]> expected = currentData();
+    int filesBefore = currentDataFiles(table).size();
+    long dataSizeBefore = testDataSize(table);
+    table.updateSpec().removeField("c3").addField("c2").commit();
+
+    Result result =
+        basicRewrite(table)
+            .option(RewriteDataFiles.OUTPUT_SPEC_ID, String.valueOf(outputSpecId))
+            .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+            .binPack()
+            .execute();
+
+    assertThat(result.rewrittenDataFilesCount()).isEqualTo(filesBefore);
+    assertThat(result.rewrittenBytesCount()).isEqualTo(dataSizeBefore);
+    assertThat(currentData()).containsExactlyElementsOf(expected);
+    shouldRewriteDataFilesWithPartitionSpec(table, outputSpecId);
+  }
+
+  @Test
   public void testBinPackRewriterWithSpecificUnparitionedOutputSpec() {
     Table table = createTable(10);
     shouldHaveFiles(table, 10);
