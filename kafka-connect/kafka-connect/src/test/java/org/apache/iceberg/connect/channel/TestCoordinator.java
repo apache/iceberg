@@ -631,6 +631,87 @@ public class TestCoordinator extends ChannelTestBase {
   }
 
   @Test
+  public void testLastCommitTime() {
+    when(config.tables()).thenReturn(ImmutableList.of(TABLE_IDENTIFIER.toString()));
+
+    SinkTaskContext context = mock(SinkTaskContext.class);
+    Coordinator coordinator =
+        new Coordinator(catalog, config, ImmutableList.of(), clientFactory, context);
+
+    assertThat(coordinator.lastCommitTimeMillis()).isEmpty();
+
+    table
+        .newAppend()
+        .appendFile(EventTestUtil.createDataFile())
+        .set(OFFSETS_SNAPSHOT_PROP, "{\"0\":1}")
+        .commit();
+    long lastCommitTimeMs = table.currentSnapshot().timestampMillis();
+
+    assertThat(coordinator.lastCommitTimeMillis()).hasValue(lastCommitTimeMs);
+
+    // a snapshot that was not committed by the connector, like a compaction, is ignored
+    table.newAppend().appendFile(EventTestUtil.createDataFile()).commit();
+    assertThat(table.currentSnapshot().summary()).doesNotContainKey(OFFSETS_SNAPSHOT_PROP);
+
+    assertThat(coordinator.lastCommitTimeMillis()).hasValue(lastCommitTimeMs);
+
+    when(config.tables()).thenReturn(ImmutableList.of("db.missing"));
+    assertThat(coordinator.lastCommitTimeMillis()).isEmpty();
+
+    when(config.tables()).thenReturn(ImmutableList.of(TABLE_IDENTIFIER.toString()));
+    when(config.dynamicTablesEnabled()).thenReturn(true);
+    assertThat(coordinator.lastCommitTimeMillis()).isEmpty();
+  }
+
+  @Test
+  public void testCommitIntervalResumesFromLastCommit() throws InterruptedException {
+    table
+        .newAppend()
+        .appendFile(EventTestUtil.createDataFile())
+        .set(OFFSETS_SNAPSHOT_PROP, "{\"0\":1}")
+        .commit();
+
+    when(config.tables()).thenReturn(ImmutableList.of(TABLE_IDENTIFIER.toString()));
+    when(config.commitIntervalMs()).thenReturn(200);
+    when(config.commitTimeoutMs()).thenReturn(Integer.MAX_VALUE);
+    when(config.commitStartupGraceMs()).thenReturn(0);
+
+    // the commit interval elapses while there is no coordinator
+    Thread.sleep(250);
+
+    SinkTaskContext context = mock(SinkTaskContext.class);
+    Coordinator coordinator =
+        new Coordinator(catalog, config, ImmutableList.of(), clientFactory, context);
+    coordinator.start();
+    initConsumer();
+
+    coordinator.process();
+
+    // the new coordinator does not wait for another interval before starting a commit
+    assertThat(producer.history()).hasSize(1);
+    Event event = AvroUtil.decode(producer.history().get(0).value());
+    assertThat(event.type()).isEqualTo(PayloadType.START_COMMIT);
+  }
+
+  @Test
+  public void testCommitIntervalStartsWhenNoLastCommit() {
+    when(config.tables()).thenReturn(ImmutableList.of(TABLE_IDENTIFIER.toString()));
+    when(config.commitIntervalMs()).thenReturn(200);
+    when(config.commitTimeoutMs()).thenReturn(Integer.MAX_VALUE);
+    when(config.commitStartupGraceMs()).thenReturn(0);
+
+    SinkTaskContext context = mock(SinkTaskContext.class);
+    Coordinator coordinator =
+        new Coordinator(catalog, config, ImmutableList.of(), clientFactory, context);
+    coordinator.start();
+    initConsumer();
+
+    coordinator.process();
+
+    assertThat(producer.history()).isEmpty();
+  }
+
+  @Test
   public void testCoordinatorCommittedOffsetValidation() {
     when(config.commitMaxConsecutiveFailures()).thenReturn(1);
 

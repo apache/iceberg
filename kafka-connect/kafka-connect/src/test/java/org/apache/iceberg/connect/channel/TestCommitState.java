@@ -150,6 +150,55 @@ public class TestCommitState {
     assertThat(commitState.validThroughTs(true)).isNull();
   }
 
+  @Test
+  public void testResumeCommitInterval() {
+    IcebergSinkConfig config = mock(IcebergSinkConfig.class);
+    when(config.commitIntervalMs()).thenReturn(300_000);
+    when(config.commitStartupGraceMs()).thenReturn(15_000);
+    long now = System.currentTimeMillis();
+
+    // the last commit is recent, so the interval continues from the last commit
+    CommitState commitState = new CommitState(config);
+    commitState.resumeCommitInterval(now - 100_000);
+    assertThat(commitState.isCommitIntervalReached()).isFalse();
+    assertIntervalStartedBetween(config, commitState, 100_000, 110_000);
+
+    // the last commit is older than the interval, so the next commit is due after the grace period
+    when(config.commitIntervalMs()).thenReturn(300_000);
+    commitState = new CommitState(config);
+    commitState.resumeCommitInterval(now - 400_000);
+    assertThat(commitState.isCommitIntervalReached()).isFalse();
+    assertIntervalStartedBetween(config, commitState, 285_000, 295_000);
+
+    // a last commit time in the future is treated as now
+    when(config.commitIntervalMs()).thenReturn(300_000);
+    commitState = new CommitState(config);
+    commitState.resumeCommitInterval(now + 100_000);
+    assertThat(commitState.isCommitIntervalReached()).isFalse();
+    assertIntervalStartedBetween(config, commitState, 0, 10_000);
+  }
+
+  @Test
+  public void testResumeCommitIntervalWithoutGracePeriod() {
+    IcebergSinkConfig config = mock(IcebergSinkConfig.class);
+    when(config.commitIntervalMs()).thenReturn(300_000);
+    when(config.commitStartupGraceMs()).thenReturn(0);
+
+    CommitState commitState = new CommitState(config);
+    commitState.resumeCommitInterval(System.currentTimeMillis() - 400_000);
+
+    assertThat(commitState.isCommitIntervalReached()).isTrue();
+  }
+
+  // the interval start time is not exposed, so vary the interval to find how long ago it started
+  private void assertIntervalStartedBetween(
+      IcebergSinkConfig config, CommitState commitState, int minElapsedMs, int maxElapsedMs) {
+    when(config.commitIntervalMs()).thenReturn(minElapsedMs);
+    assertThat(commitState.isCommitIntervalReached()).isTrue();
+    when(config.commitIntervalMs()).thenReturn(maxElapsedMs);
+    assertThat(commitState.isCommitIntervalReached()).isFalse();
+  }
+
   private Envelope wrapInEnvelope(Payload payload) {
     Event event = mock(Event.class);
     when(event.payload()).thenReturn(payload);
