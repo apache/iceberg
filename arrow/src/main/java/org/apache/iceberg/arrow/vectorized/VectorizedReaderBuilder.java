@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.arrow.vectorized;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -27,13 +28,18 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.arrow.ArrowAllocation;
 import org.apache.iceberg.arrow.vectorized.VectorizedArrowReader.ConstantVectorReader;
+import org.apache.iceberg.parquet.ParquetSchemaUtil;
+import org.apache.iceberg.parquet.ParquetValueReader;
+import org.apache.iceberg.parquet.ParquetValueReaders;
 import org.apache.iceberg.parquet.ParquetVariantVisitor;
 import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
+import org.apache.iceberg.parquet.VariantReaderBuilder;
 import org.apache.iceberg.parquet.VectorizedReader;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.variants.Variant;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.MessageType;
@@ -41,6 +47,8 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 
 public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedReader<?>> {
+  private static final String TYPED_VALUE = "typed_value";
+
   private final MessageType parquetSchema;
   private final Schema icebergSchema;
   private final BufferAllocator rootAllocator;
@@ -102,27 +110,32 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
   @Override
   public VectorizedReader<?> message(
       Types.StructType expected, MessageType message, List<VectorizedReader<?>> fieldReaders) {
-    GroupType groupType = message.asGroupType();
-    Map<Integer, VectorizedReader<?>> readersById = Maps.newHashMap();
-    List<Type> fields = groupType.getFields();
-
-    IntStream.range(0, fields.size())
-        .filter(pos -> fields.get(pos).getId() != null)
-        .forEach(pos -> readersById.put(fields.get(pos).getId().intValue(), fieldReaders.get(pos)));
-
     List<Types.NestedField> icebergFields =
         expected != null ? expected.fields() : ImmutableList.of();
+    return vectorizedReader(
+        reorderFields(icebergFields, message.asGroupType().getFields(), fieldReaders));
+  }
 
-    List<VectorizedReader<?>> reorderedFields =
-        Lists.newArrayListWithExpectedSize(icebergFields.size());
+  private List<VectorizedReader<?>> reorderFields(
+      List<Types.NestedField> expectedFields,
+      List<Type> parquetFields,
+      List<VectorizedReader<?>> fieldReaders) {
+    Map<Integer, VectorizedReader<?>> readersById = Maps.newHashMap();
+    IntStream.range(0, parquetFields.size())
+        .filter(pos -> parquetFields.get(pos).getId() != null)
+        .forEach(
+            pos ->
+                readersById.put(parquetFields.get(pos).getId().intValue(), fieldReaders.get(pos)));
 
-    for (Types.NestedField field : icebergFields) {
+    List<VectorizedReader<?>> reordered = Lists.newArrayListWithExpectedSize(expectedFields.size());
+    for (Types.NestedField field : expectedFields) {
       VectorizedReader<?> reader =
           VectorizedArrowReader.replaceWithMetadataReader(
               field, readersById.get(field.fieldId()), idToConstant, setArrowValidityVector);
-      reorderedFields.add(defaultReader(field, reader));
+      reordered.add(defaultReader(field, reader));
     }
-    return vectorizedReader(reorderedFields);
+
+    return reordered;
   }
 
   private VectorizedReader<?> defaultReader(Types.NestedField field, VectorizedReader<?> reader) {
@@ -145,26 +158,142 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     return readerFactory.apply(reorderedFields);
   }
 
+  /**
+   * Returns whether projected structs are read by a vectorized struct reader. Engines that return
+   * true must handle {@link VectorHolder.StructVectorHolder}.
+   */
+  protected boolean supportsStructs() {
+    return false;
+  }
+
   @Override
   public VectorizedReader<?> struct(
       Types.StructType expected, GroupType groupType, List<VectorizedReader<?>> fieldReaders) {
-    if (expected != null) {
+    if (expected == null) {
+      return null;
+    }
+
+    if (!supportsStructs()) {
       throw new UnsupportedOperationException(
           "Vectorized reads are not supported yet for struct fields");
     }
-    return null;
+
+    // structs inside lists and maps are not read vectorized, like primitive()
+    if (parquetSchema.getMaxRepetitionLevel(currentPath()) > 0) {
+      return null;
+    }
+
+    if (groupType.getId() == null) {
+      return null;
+    }
+
+    Types.NestedField structField = icebergSchema.findField(groupType.getId().intValue());
+    if (structField == null) {
+      return null;
+    }
+
+    checkFieldsHaveReaders(expected, groupType, fieldReaders);
+
+    List<VectorizedReader<?>> reorderedFields =
+        reorderFields(expected.fields(), groupType.getFields(), fieldReaders);
+
+    int structDefinitionLevel = parquetSchema.getMaxDefinitionLevel(currentPath());
+
+    // PresenceColumnSelector keeps this column in the projection
+    ColumnDescriptor presence =
+        readsFileField(expected, groupType, fieldReaders)
+            ? null
+            : ParquetSchemaUtil.presenceColumn(parquetSchema, currentPath(), expected.fields());
+    VectorizedArrowReader.PresenceReader presenceReader = null;
+    if (presence != null) {
+      presenceReader = new VectorizedArrowReader.PresenceReader(presence);
+    } else if (groupType.isRepetition(Type.Repetition.OPTIONAL)
+        && reorderedFields.stream().allMatch(reader -> reader == VectorizedArrowReader.nulls())) {
+      // like the row reader, a struct with no presence column and only null fields reads as null
+      return VectorizedArrowReader.nulls();
+    }
+
+    return new VectorizedArrowReader.VectorizedStructReader(
+        structField,
+        reorderedFields.stream()
+            .map(VectorizedArrowReader.class::cast)
+            .collect(ImmutableList.toImmutableList()),
+        structDefinitionLevel,
+        presenceReader);
+  }
+
+  private void checkFieldsHaveReaders(
+      Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
+    for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
+      Type field = struct.getType(pos);
+      if (field.getId() != null
+          && fieldReaders.get(pos) == null
+          && expected.field(field.getId().intValue()) != null) {
+        throw new UnsupportedOperationException(
+            String.format(
+                "Vectorized reads are not supported yet for list or map field %s in struct %s",
+                field.getName(), Arrays.toString(currentPath())));
+      }
+    }
+  }
+
+  private static boolean readsFileField(
+      Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
+    for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
+      Type field = struct.getType(pos);
+      if (field.getId() != null
+          && fieldReaders.get(pos) != null
+          && expected.field(field.getId().intValue()) != null) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   @Override
   public ParquetVariantVisitor<VectorizedReader<?>> variantVisitor() {
+    // skip variants that are not projected, like primitives, so their shredded layout is not read
+    Type variant = parquetSchema.getType(currentPath());
+    if (variant.getId() == null || icebergSchema.findField(variant.getId().intValue()) == null) {
+      return null;
+    }
+
+    if (isShredded(variant.asGroupType())) {
+      // shredded variants are read by the row-based reader built in variant()
+      return null;
+    }
+
     return new VectorizedVariantVisitor(
         currentPath(), parquetSchema, icebergSchema, rootAllocator, setArrowValidityVector);
   }
 
   @Override
+  @SuppressWarnings("unchecked")
   public VectorizedReader<?> variant(
       Types.VariantType iVariant, GroupType variant, VectorizedReader<?> result) {
-    return result;
+    // variants inside lists and maps are not read vectorized, like primitive()
+    if (iVariant == null
+        || parquetSchema.getMaxRepetitionLevel(currentPath()) > 0
+        || !isShredded(variant)) {
+      return result;
+    }
+
+    String[] path = currentPath();
+    ParquetValueReader<Variant> reader =
+        (ParquetValueReader<Variant>)
+            ParquetVariantVisitor.visit(
+                variant, new VariantReaderBuilder(parquetSchema, Arrays.asList(path)));
+    int definitionLevel = parquetSchema.getMaxDefinitionLevel(path) - 1;
+
+    return new VectorizedArrowReader.RowBasedVariantReader(
+        icebergSchema.findField(variant.getId().intValue()),
+        ParquetValueReaders.option(variant, definitionLevel, reader),
+        rootAllocator);
+  }
+
+  private static boolean isShredded(GroupType variant) {
+    return variant.containsField(TYPED_VALUE);
   }
 
   @Override

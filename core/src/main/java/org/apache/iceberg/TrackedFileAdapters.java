@@ -39,11 +39,25 @@ class TrackedFileAdapters {
         file.contentType() == FileContent.DATA,
         "Invalid content type for DataFile: %s",
         file.contentType());
+    List<ColumnFile> columnFiles = file.columnFiles();
+    if (columnFiles != null && !columnFiles.isEmpty()) {
+      throw new UnsupportedOperationException(
+          "Cannot convert data file with column updates: " + file.location());
+    }
+
     return new TrackedDataFile(file, resolveSpecId(file, specsById));
   }
 
-  static TrackedFile asTrackedFile(DataFile file) {
+  static TrackedFile asTrackedFileUnchecked(DataFile file) {
     return ((TrackedDataFile) file).file();
+  }
+
+  static TrackedFile asTrackedFile(DataFile file, Schema tableSchema) {
+    if (file instanceof TrackedDataFile wrapped) {
+      return wrapped.file();
+    }
+
+    return forDataFile(tableSchema).wrap(file);
   }
 
   static DeleteFile asDVDeleteFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
@@ -63,14 +77,13 @@ class TrackedFileAdapters {
     return new TrackedManifestFile(file);
   }
 
+  static TrackedFile asTrackedFile(ManifestFile file, long parentSnapshotTimestampMicros) {
+    return new ManifestTrackedFile(parentSnapshotTimestampMicros).wrap(file);
+  }
+
   /** Returns a reusable adapter from {@link DataFile} to {@link TrackedFile}. */
   static DataTrackedFile forDataFile(Schema tableSchema) {
     return new DataTrackedFile(tableSchema);
-  }
-
-  /** Returns a reusable adapter from {@link ManifestFile} to {@link TrackedFile}. */
-  static ManifestTrackedFile forManifestFile() {
-    return new ManifestTrackedFile();
   }
 
   /** Shared base for data and delete file adapters. */
@@ -124,6 +137,12 @@ class TrackedFileAdapters {
     public Long fileSequenceNumber() {
       Tracking tracking = tracking();
       return tracking != null ? tracking.fileSequenceNumber() : null;
+    }
+
+    @Override
+    public Long lastUpdatedTimestampMicros() {
+      Tracking tracking = tracking();
+      return tracking != null ? tracking.snapshotTimestampMicros() : null;
     }
   }
 
@@ -199,11 +218,6 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Map<Integer, Long> totalBytes() {
-      return ContentStatsBackedMap.totalBytes(file().contentStats());
-    }
-
-    @Override
     public Map<Integer, ByteBuffer> lowerBounds() {
       return ContentStatsBackedMap.lowerBounds(file().contentStats());
     }
@@ -211,6 +225,11 @@ class TrackedFileAdapters {
     @Override
     public Map<Integer, ByteBuffer> upperBounds() {
       return ContentStatsBackedMap.upperBounds(file().contentStats());
+    }
+
+    @Override
+    public boolean tightStats() {
+      return file().tightStats();
     }
   }
 
@@ -396,10 +415,6 @@ class TrackedFileAdapters {
       this.file = file;
     }
 
-    private TrackedFile file() {
-      return file;
-    }
-
     @Override
     public String path() {
       return file.location();
@@ -431,7 +446,9 @@ class TrackedFileAdapters {
 
     @Override
     public long sequenceNumber() {
-      return file.tracking().dataSequenceNumber();
+      return file.tracking() != null
+          ? file.tracking().dataSequenceNumber()
+          : ManifestWriter.UNASSIGNED_SEQ;
     }
 
     @Override
@@ -441,7 +458,7 @@ class TrackedFileAdapters {
 
     @Override
     public Long snapshotId() {
-      return file.tracking().snapshotId();
+      return file.tracking() != null ? file.tracking().snapshotId() : null;
     }
 
     @Override
@@ -506,7 +523,12 @@ class TrackedFileAdapters {
 
     @Override
     public Long firstRowId() {
-      return file.tracking().firstRowId();
+      return file.tracking() != null ? file.tracking().firstRowId() : null;
+    }
+
+    @Override
+    public Long snapshotTimestampMicros() {
+      return file.tracking() != null ? file.tracking().snapshotTimestampMicros() : null;
     }
 
     @Override
@@ -628,6 +650,11 @@ class TrackedFileAdapters {
     }
 
     @Override
+    public boolean tightStats() {
+      return file.tightStats();
+    }
+
+    @Override
     public Integer sortOrderId() {
       return file.sortOrderId();
     }
@@ -653,6 +680,11 @@ class TrackedFileAdapters {
     }
 
     @Override
+    public List<ColumnFile> columnFiles() {
+      return null;
+    }
+
+    @Override
     public TrackedFile copy() {
       throw new UnsupportedOperationException("copy is not implemented");
     }
@@ -666,26 +698,21 @@ class TrackedFileAdapters {
   /** Adapts a {@link ManifestFile} to {@link TrackedFile}. */
   static class ManifestTrackedFile implements TrackedFile {
     private final WrappedManifestInfo manifestInfo = new WrappedManifestInfo();
-    private final WrappedManifestTracking trackingWrapper = new WrappedManifestTracking();
+    private final WrappedManifestTracking trackingWrapper;
     private Tracking tracking;
     private ManifestFile manifest;
     private long recordCount;
     private FileContent contentType;
 
-    ManifestTrackedFile() {}
+    ManifestTrackedFile(long parentSnapshotTimestampMicros) {
+      this.trackingWrapper = new WrappedManifestTracking(parentSnapshotTimestampMicros);
+    }
 
     /**
      * Re-points this adapter at {@code newManifest}. Converts the manifest's own fields only;
      * write-time tracking updates are applied by the versioned writer.
-     *
-     * <p>Returns the inner {@link TrackedFile} when {@code newManifest} is a {@link
-     * TrackedManifestFile}.
      */
     public TrackedFile wrap(ManifestFile newManifest) {
-      if (newManifest instanceof TrackedManifestFile tracked) {
-        return tracked.file();
-      }
-
       Preconditions.checkArgument(newManifest != null, "Invalid manifest file: null");
 
       this.manifest = newManifest;
@@ -749,6 +776,11 @@ class TrackedFileAdapters {
     }
 
     @Override
+    public boolean tightStats() {
+      return false;
+    }
+
+    @Override
     public Integer sortOrderId() {
       // Manifests have no table sort order.
       return null;
@@ -771,6 +803,11 @@ class TrackedFileAdapters {
 
     @Override
     public List<Long> splitOffsets() {
+      return null;
+    }
+
+    @Override
+    public List<ColumnFile> columnFiles() {
       return null;
     }
 
@@ -904,12 +941,17 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public ByteBuffer deletedPositions() {
+    public ManifestBitmap deletedPositions() {
       return null;
     }
 
     @Override
-    public ByteBuffer replacedPositions() {
+    public ManifestBitmap replacedPositions() {
+      return null;
+    }
+
+    @Override
+    public Long snapshotTimestampMicros() {
       return null;
     }
 
@@ -931,7 +973,12 @@ class TrackedFileAdapters {
   }
 
   private static class WrappedManifestTracking implements Tracking {
+    private final long parentSnapshotTimestampMicros;
     private ManifestFile manifest = null;
+
+    WrappedManifestTracking(long parentSnapshotTimestampMicros) {
+      this.parentSnapshotTimestampMicros = parentSnapshotTimestampMicros;
+    }
 
     WrappedManifestTracking wrap(ManifestFile newManifest) {
       this.manifest = newManifest;
@@ -970,13 +1017,20 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public ByteBuffer deletedPositions() {
+    public ManifestBitmap deletedPositions() {
       return null;
     }
 
     @Override
-    public ByteBuffer replacedPositions() {
+    public ManifestBitmap replacedPositions() {
       return null;
+    }
+
+    @Override
+    public Long snapshotTimestampMicros() {
+      // Pre-v4 manifests have no snapshot timestamp, so use the parent snapshot's timestamp. It's
+      // the latest time they could have changed.
+      return parentSnapshotTimestampMicros;
     }
 
     @Override
@@ -1007,7 +1061,6 @@ class TrackedFileAdapters {
     return isPresent(file.valueCounts())
         || isPresent(file.nullValueCounts())
         || isPresent(file.nanValueCounts())
-        || isPresent(file.totalBytes())
         || isPresent(file.lowerBounds())
         || isPresent(file.upperBounds());
   }

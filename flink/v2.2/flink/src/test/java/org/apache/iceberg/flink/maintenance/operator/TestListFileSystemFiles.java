@@ -22,26 +22,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.flink.maintenance.api.DeleteOrphanFiles;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "usePrefixListing = {0}")
+@MethodSource("parameters")
 class TestListFileSystemFiles extends OperatorTestBase {
-  @Parameter(index = 0)
+  @Parameter(0)
   private boolean usePrefixListing;
 
-  @Parameters(name = "usePrefixListing = {0}")
   private static Object[][] parameters() {
     return new Object[][] {{true}, {false}};
   }
 
-  @TestTemplate
+  @Test
   void testMetadataFilesWithTable() throws Exception {
     Table table = createTable();
     insert(table, 1, "a");
@@ -64,7 +63,7 @@ class TestListFileSystemFiles extends OperatorTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void testMetadataFilesWithPartitionTable() throws Exception {
     Table table = createPartitionedTable();
     insertPartitioned(table, 1, "p1");
@@ -88,7 +87,7 @@ class TestListFileSystemFiles extends OperatorTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void testMetadataFilesWithEmptyTable() throws Exception {
     Table table = createTable();
     try (OneInputStreamOperatorTestHarness<Trigger, String> testHarness =

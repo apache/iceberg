@@ -18,6 +18,9 @@
  */
 package org.apache.iceberg.arrow.vectorized;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.arrow.memory.ArrowBuf;
@@ -36,6 +39,7 @@ import org.apache.arrow.vector.TimeStampMicroTZVector;
 import org.apache.arrow.vector.TimeStampMicroVector;
 import org.apache.arrow.vector.TimeStampNanoTZVector;
 import org.apache.arrow.vector.TimeStampNanoVector;
+import org.apache.arrow.vector.VarBinaryVector;
 import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -44,10 +48,14 @@ import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.arrow.ArrowAllocation;
 import org.apache.iceberg.arrow.ArrowSchemaUtil;
 import org.apache.iceberg.arrow.vectorized.parquet.VectorizedColumnIterator;
+import org.apache.iceberg.parquet.ColumnIterator;
 import org.apache.iceberg.parquet.ParquetUtil;
+import org.apache.iceberg.parquet.ParquetValueReader;
 import org.apache.iceberg.parquet.VectorizedReader;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.variants.Variant;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.column.Dictionary;
 import org.apache.parquet.column.page.PageReadStore;
@@ -134,6 +142,14 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
   public void setBatchSize(int batchSize) {
     this.batchSize = (batchSize == 0) ? DEFAULT_BATCH_SIZE : batchSize;
     this.vectorizedColumnIterator.setBatchSize(batchSize);
+  }
+
+  void registerStructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
+    vectorizedColumnIterator.addStructPresence(structNulls, structDefinitionLevel);
+  }
+
+  VectorizedArrowReader fileBackedLeaf() {
+    return vectorizedColumnIterator != null ? this : null;
   }
 
   @Override
@@ -1091,6 +1107,297 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public String toString() {
       return "VectorizedVariantReader";
+    }
+  }
+
+  static final class RowBasedVariantReader extends VectorizedArrowReader {
+    private static final Types.NestedField METADATA_FIELD =
+        Types.NestedField.required(
+            VectorizedVariantVisitor.UNUSED_FIELD_ID, "metadata", Types.BinaryType.get());
+    private static final Types.NestedField VALUE_FIELD =
+        Types.NestedField.optional(
+            VectorizedVariantVisitor.UNUSED_FIELD_ID, "value", Types.BinaryType.get());
+
+    private final ParquetValueReader<Variant> reader;
+    private final BufferAllocator allocator;
+    private int batchSize = DEFAULT_BATCH_SIZE;
+    private VarBinaryVector metadataVector;
+    private VarBinaryVector valueVector;
+    private NullabilityHolder nulls;
+    private ByteBuffer metadataBuffer = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
+    private ByteBuffer valueBuffer = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
+
+    RowBasedVariantReader(
+        Types.NestedField icebergField,
+        ParquetValueReader<Variant> reader,
+        BufferAllocator allocator) {
+      super(icebergField);
+      this.reader = reader;
+      this.allocator = allocator;
+    }
+
+    @Override
+    public VectorHolder read(VectorHolder reuse, int numValsToRead) {
+      if (metadataVector == null) {
+        this.metadataVector = newVector(icebergField().name() + ".metadata");
+        this.valueVector = newVector(icebergField().name() + ".value");
+      } else {
+        metadataVector.setValueCount(0);
+        valueVector.setValueCount(0);
+      }
+
+      if (nulls == null || nulls.size() < numValsToRead) {
+        this.nulls = new NullabilityHolder(Math.max(batchSize, numValsToRead));
+      } else {
+        nulls.reset();
+      }
+
+      for (int i = 0; i < numValsToRead; i += 1) {
+        Variant variant = reader.read(null);
+        if (variant == null) {
+          metadataVector.setNull(i);
+          valueVector.setNull(i);
+          nulls.setNull(i);
+        } else {
+          int metadataSize = variant.metadata().sizeInBytes();
+          this.metadataBuffer = ensureCapacity(metadataBuffer, metadataSize);
+          variant.metadata().writeTo(metadataBuffer, 0);
+          metadataVector.setSafe(i, metadataBuffer.array(), 0, metadataSize);
+
+          int valueSize = variant.value().sizeInBytes();
+          this.valueBuffer = ensureCapacity(valueBuffer, valueSize);
+          variant.value().writeTo(valueBuffer, 0);
+          valueVector.setSafe(i, valueBuffer.array(), 0, valueSize);
+
+          nulls.setNotNull(i);
+        }
+      }
+
+      metadataVector.setValueCount(numValsToRead);
+      valueVector.setValueCount(numValsToRead);
+
+      return new VectorHolder.VariantVectorHolder(
+          icebergField(),
+          numValsToRead,
+          VectorHolder.vectorHolder(metadataVector, METADATA_FIELD, nulls),
+          VectorHolder.vectorHolder(valueVector, VALUE_FIELD, nulls));
+    }
+
+    private static ByteBuffer ensureCapacity(ByteBuffer buffer, int size) {
+      if (buffer.capacity() >= size) {
+        return buffer;
+      }
+
+      return ByteBuffer.allocate(Math.max(size, 2 * buffer.capacity()))
+          .order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private VarBinaryVector newVector(String name) {
+      VarBinaryVector vector = new VarBinaryVector(name, allocator);
+      vector.setInitialCapacity(batchSize * AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
+      vector.allocateNewSafe();
+      return vector;
+    }
+
+    @Override
+    public void setRowGroupInfo(
+        PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
+      reader.setPageSource(source);
+    }
+
+    @Override
+    public void setBatchSize(int batchSize) {
+      this.batchSize = (batchSize == 0) ? DEFAULT_BATCH_SIZE : batchSize;
+    }
+
+    @Override
+    public void close() {
+      if (metadataVector != null) {
+        metadataVector.close();
+      }
+
+      if (valueVector != null) {
+        valueVector.close();
+      }
+    }
+
+    @Override
+    public String toString() {
+      return "RowBasedVariantReader";
+    }
+  }
+
+  static class PresenceReader extends VectorizedArrowReader {
+    private final ColumnDescriptor presenceColumn;
+    private final ColumnIterator<?> levels;
+    private final List<StructPresence> structPresences = Lists.newArrayList();
+
+    PresenceReader(ColumnDescriptor presenceColumn) {
+      this.presenceColumn = presenceColumn;
+      this.levels = ColumnIterator.newIterator(presenceColumn, "");
+    }
+
+    @Override
+    public void setBatchSize(int batchSize) {
+      structPresences.clear();
+    }
+
+    @Override
+    void registerStructPresence(NullabilityHolder nulls, int structDefinitionLevel) {
+      structPresences.add(new StructPresence(nulls, structDefinitionLevel));
+    }
+
+    @Override
+    VectorizedArrowReader fileBackedLeaf() {
+      return this;
+    }
+
+    @Override
+    public void setRowGroupInfo(
+        PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
+      levels.setPageSource(source.getPageReader(presenceColumn));
+    }
+
+    @Override
+    public VectorHolder read(VectorHolder reuse, int numValsToRead) {
+      for (int row = 0; row < numValsToRead; row++) {
+        // a row starts at repetition level 0; its first entry's definition level gives presence
+        int definitionLevel = levels.currentDefinitionLevel();
+        for (StructPresence presence : structPresences) {
+          if (definitionLevel >= presence.structDefinitionLevel) {
+            presence.structNulls.setNotNull(row);
+          } else {
+            presence.structNulls.setNull(row);
+          }
+        }
+
+        do {
+          levels.nextNull();
+        } while (levels.currentRepetitionLevel() > 0);
+      }
+
+      return null;
+    }
+
+    @Override
+    public void close() {}
+
+    @Override
+    public String toString() {
+      return "PresenceReader";
+    }
+
+    private static class StructPresence {
+      private final NullabilityHolder structNulls;
+      private final int structDefinitionLevel;
+
+      private StructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
+        this.structNulls = structNulls;
+        this.structDefinitionLevel = structDefinitionLevel;
+      }
+    }
+  }
+
+  static class VectorizedStructReader extends VectorizedArrowReader {
+    private final List<VectorizedArrowReader> childReaders;
+    private final int structDefinitionLevel;
+    private final PresenceReader presenceReader;
+    private NullabilityHolder structNulls;
+
+    VectorizedStructReader(
+        Types.NestedField icebergField,
+        List<VectorizedArrowReader> childReaders,
+        int structDefinitionLevel,
+        PresenceReader presenceReader) {
+      super(icebergField);
+      this.childReaders = childReaders;
+      this.structDefinitionLevel = structDefinitionLevel;
+      this.presenceReader = presenceReader;
+    }
+
+    @Override
+    VectorizedArrowReader fileBackedLeaf() {
+      for (VectorizedArrowReader child : childReaders) {
+        VectorizedArrowReader leaf = child.fileBackedLeaf();
+        if (leaf != null) {
+          return leaf;
+        }
+      }
+
+      // expose the presence leaf so an ancestor reuses it instead of double-reading the column
+      return presenceReader;
+    }
+
+    @Override
+    public VectorHolder read(VectorHolder reuse, int numValsToRead) {
+      // without a presence leaf the struct is present on every row
+      structNulls.reset();
+      if (presenceReader != null) {
+        // fills structNulls and returns no values
+        presenceReader.read(null, numValsToRead);
+      }
+
+      List<VectorHolder> reuseChildren = null;
+      if (reuse instanceof VectorHolder.StructVectorHolder) {
+        reuseChildren = ((VectorHolder.StructVectorHolder) reuse).childHolders();
+      }
+
+      List<VectorHolder> childHolders = Lists.newArrayListWithExpectedSize(childReaders.size());
+      for (int idx = 0; idx < childReaders.size(); idx++) {
+        VectorHolder reuseChild = reuseChildren == null ? null : reuseChildren.get(idx);
+        childHolders.add(childReaders.get(idx).read(reuseChild, numValsToRead));
+      }
+
+      return new VectorHolder.StructVectorHolder(
+          icebergField(), numValsToRead, childHolders, structNulls);
+    }
+
+    @Override
+    public void setRowGroupInfo(
+        PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
+      for (VectorizedArrowReader child : childReaders) {
+        child.setRowGroupInfo(source, metadata);
+      }
+
+      if (presenceReader != null) {
+        presenceReader.setRowGroupInfo(source, metadata);
+      }
+    }
+
+    @Override
+    public void setBatchSize(int batchSize) {
+      int resolvedBatchSize = (batchSize == 0) ? DEFAULT_BATCH_SIZE : batchSize;
+      for (VectorizedArrowReader child : childReaders) {
+        child.setBatchSize(resolvedBatchSize);
+      }
+
+      if (presenceReader != null) {
+        presenceReader.setBatchSize(resolvedBatchSize);
+      }
+
+      this.structNulls = new NullabilityHolder(resolvedBatchSize);
+      if (structDefinitionLevel > 0) {
+        VectorizedArrowReader presenceLeaf = fileBackedLeaf();
+        if (presenceLeaf != null) {
+          presenceLeaf.registerStructPresence(structNulls, structDefinitionLevel);
+        }
+      }
+    }
+
+    @Override
+    public void close() {
+      for (VectorizedArrowReader child : childReaders) {
+        child.close();
+      }
+
+      if (presenceReader != null) {
+        presenceReader.close();
+      }
+    }
+
+    @Override
+    public String toString() {
+      return "VectorizedStructReader(" + childReaders.size() + ")";
     }
   }
 }

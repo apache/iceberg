@@ -1232,6 +1232,154 @@ public class Types {
     }
   }
 
+  public static final class FileType extends NestedType {
+    public static final String NAME = "file";
+    public static final int NUM_NESTED_FIELDS = 6;
+    private static final int URI_ID_OFFSET = 1;
+    private static final int OFFSET_ID_OFFSET = 2;
+    private static final int SIZE_ID_OFFSET = 3;
+    private static final int CONTENT_TYPE_ID_OFFSET = 4;
+    private static final int CHECKSUM_ID_OFFSET = 5;
+    private static final int INLINE_ID_OFFSET = 6;
+
+    private static final String URI = "uri";
+    private static final String OFFSET = "offset";
+    private static final String SIZE = "size";
+    private static final String CONTENT_TYPE = "content_type";
+    private static final String CHECKSUM = "checksum";
+    private static final String INLINE = "inline";
+
+    /**
+     * Returns a file type for the field with the given ID.
+     *
+     * <p>The nested fields of the file use the {@link #NUM_NESTED_FIELDS} IDs that follow {@code
+     * baseId}. {@code baseId} must be the ID of the field that holds this type. UpdateSchema
+     * assigns new IDs to each column that it adds. A file type for a new column can use any {@code
+     * baseId}.
+     *
+     * @param baseId the ID of the field that holds this type
+     * @return a file type with nested field IDs derived from baseId
+     */
+    public static FileType of(int baseId) {
+      return new FileType(baseId);
+    }
+
+    private final int baseId;
+
+    // Lazy and derived from baseId
+    private transient List<NestedField> fieldList = null;
+
+    private FileType(int baseId) {
+      this.baseId = baseId;
+    }
+
+    /** Returns the ID of the field that holds this type. */
+    public int baseId() {
+      return baseId;
+    }
+
+    @Override
+    public TypeID typeId() {
+      return TypeID.FILE;
+    }
+
+    @Override
+    public boolean isFileType() {
+      return true;
+    }
+
+    @Override
+    public FileType asFileType() {
+      return this;
+    }
+
+    @Override
+    public List<NestedField> fields() {
+      return lazyFieldList();
+    }
+
+    public NestedField field(String name) {
+      for (NestedField field : fields()) {
+        if (field.name().equals(name)) {
+          return field;
+        }
+      }
+
+      return null;
+    }
+
+    @Override
+    public NestedField field(int id) {
+      int index = id - baseId - 1;
+      if (index >= 0 && index < NUM_NESTED_FIELDS) {
+        return fields().get(index);
+      }
+
+      return null;
+    }
+
+    public NestedField caseInsensitiveField(String name) {
+      for (NestedField field : fields()) {
+        if (field.name().equalsIgnoreCase(name)) {
+          return field;
+        }
+      }
+
+      return null;
+    }
+
+    @Override
+    public Type fieldType(String name) {
+      NestedField field = field(name);
+      if (field != null) {
+        return field.type();
+      }
+      return null;
+    }
+
+    /** Returns the nested fields of this type as a struct. */
+    public StructType asStruct() {
+      return StructType.of(fields());
+    }
+
+    @Override
+    public String toString() {
+      return NAME;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) {
+        return true;
+      } else if (!(other instanceof FileType)) {
+        return false;
+      }
+
+      return baseId == ((FileType) other).baseId;
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(FileType.class, baseId);
+    }
+
+    private List<NestedField> lazyFieldList() {
+      if (fieldList == null) {
+        this.fieldList =
+            ImmutableList.of(
+                NestedField.optional(baseId + URI_ID_OFFSET, URI, StringType.get()),
+                NestedField.optional(baseId + OFFSET_ID_OFFSET, OFFSET, LongType.get()),
+                NestedField.optional(baseId + SIZE_ID_OFFSET, SIZE, LongType.get()),
+                NestedField.optional(
+                    baseId + CONTENT_TYPE_ID_OFFSET, CONTENT_TYPE, StringType.get()),
+                NestedField.optional(baseId + CHECKSUM_ID_OFFSET, CHECKSUM, StringType.get()),
+                NestedField.optional(baseId + INLINE_ID_OFFSET, INLINE, BinaryType.get()));
+      }
+
+      return fieldList;
+    }
+  }
+
   public static class ListType extends NestedType {
     public static ListType ofOptional(int elementId, Type elementType) {
       Preconditions.checkNotNull(elementType, "Element type cannot be null");

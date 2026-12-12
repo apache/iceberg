@@ -24,8 +24,6 @@ import static org.apache.iceberg.TestBase.SCHEMA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
@@ -106,6 +104,8 @@ import org.junit.jupiter.params.provider.FieldSource;
  */
 public abstract class ReadFormatModelTests<T> {
 
+  @TempDir private File tableDir;
+
   protected abstract Class<T> engineType();
 
   protected abstract Object engineSchema(Schema schema);
@@ -124,19 +124,49 @@ public abstract class ReadFormatModelTests<T> {
     return false;
   }
 
-  @TempDir private File tableDir;
+  protected void assertRecordsEqual(
+      Schema schema, List<Record> expected, CloseableIterable<T> actual) {
+    int rowOffset = 0;
+
+    for (T recordOrBatch : actual) {
+      int numRows = countRows(List.of(recordOrBatch));
+      assertThat(rowOffset + numRows).isLessThanOrEqualTo(expected.size());
+      assertEquals(
+          schema,
+          convertToEngineRecords(expected.subList(rowOffset, rowOffset + numRows), schema),
+          List.of(recordOrBatch));
+
+      rowOffset += numRows;
+    }
+
+    assertThat(rowOffset).isEqualTo(expected.size());
+  }
 
   /**
    * Returns the set of type IDs that this engine cannot handle. The base implementation returns an
-   * empty collection; engines override to declare which top-level columns should be excluded from
-   * test schemas.
+   * empty collection, engines override to declare which types should be filtered from test schemas
+   * or cause tests to be skipped.
    */
   protected Collection<Type.TypeID> unsupportedTypeIds() {
     return Set.of();
   }
 
-  private Schema filterUnsupported(Schema schema) {
-    Collection<Type.TypeID> unsupportedTypeIds = unsupportedTypeIds();
+  /**
+   * Types unsupported by this engine for the given file format. Defaults to the format-independent
+   * set.
+   */
+  protected Collection<Type.TypeID> unsupportedTypeIds(FileFormat fileFormat) {
+    return unsupportedTypeIds();
+  }
+
+  /** Returns true if the schema contains any of the given types, ignoring the root struct. */
+  protected static boolean containsType(Schema schema, Collection<Type.TypeID> typeIds) {
+    Types.StructType root = schema.asStruct();
+    return TypeUtil.find(schema, type -> type != root && typeIds.contains(type.typeId())) != null;
+  }
+
+  private Schema filterUnsupported(FileFormat fileFormat, Schema schema) {
+    Collection<Type.TypeID> unsupportedTypeIds = unsupportedTypeIds(fileFormat);
     if (unsupportedTypeIds.isEmpty()) {
       return schema;
     }
@@ -150,8 +180,35 @@ public abstract class ReadFormatModelTests<T> {
     return kept.size() == schema.columns().size() ? schema : new Schema(kept);
   }
 
-  protected Schema supportedSchema(DataGenerator generator) {
-    Schema filtered = filterUnsupported(generator.schema());
+  protected void assumeSupportedTypes(FileFormat fileFormat, Schema schema) {
+    assumeThat(containsType(schema, unsupportedTypeIds(fileFormat)))
+        .as("Schema contains a type unsupported by this engine")
+        .isFalse();
+  }
+
+  /**
+   * Returns the number of rows in the read result, batch engines override to sum across batches.
+   */
+  protected int countRows(List<T> records) {
+    return records.size();
+  }
+
+  private ReadBuilder<T, ?> readBuilder(FileFormat fileFormat, InputFile inputFile) {
+    ReadBuilder<T, ?> builder =
+        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile);
+    return supportsBatchReads() ? builder.recordsPerBatch(3) : builder;
+  }
+
+  protected void assertContainersNotReused(T first, T second) {
+    assertThat(second).isNotSameAs(first);
+  }
+
+  protected void assertContainersReused(T first, T second) {
+    assertThat(second).isSameAs(first);
+  }
+
+  protected Schema supportedSchema(FileFormat fileFormat, DataGenerator generator) {
+    Schema filtered = filterUnsupported(fileFormat, generator.schema());
     assumeThat(filtered.columns())
         .as("All columns of %s are unsupported by this engine", generator)
         .isNotEmpty();
@@ -259,22 +316,17 @@ public abstract class ReadFormatModelTests<T> {
   @FieldSource("FORMAT_AND_GENERATOR")
   void testDataWriterGenericWriteEngineRead(FileFormat fileFormat, DataGenerator dataGenerator)
       throws IOException {
-    Schema schema = supportedSchema(dataGenerator);
+    Schema schema = supportedSchema(fileFormat, dataGenerator);
 
     List<Record> genericRecords = project(dataGenerator.generateRecords(), schema);
     writeGenericRecords(fileFormat, schema, genericRecords);
 
     // Read back and verify
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
-    try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .build()) {
-      readRecords = ImmutableList.copyOf(reader);
-    }
 
-    assertEquals(schema, convertToEngineRecords(genericRecords, schema), readRecords);
+    try (CloseableIterable<T> reader = readBuilder(fileFormat, inputFile).project(schema).build()) {
+      assertRecordsEqual(schema, genericRecords, reader);
+    }
   }
 
   /** Write with Generic Record, read with engine type T */
@@ -282,7 +334,7 @@ public abstract class ReadFormatModelTests<T> {
   @FieldSource("FORMAT_AND_GENERATOR")
   void testEqualityDeleteWriterGenericWriteEngineRead(
       FileFormat fileFormat, DataGenerator dataGenerator) throws IOException {
-    Schema schema = supportedSchema(dataGenerator);
+    Schema schema = supportedSchema(fileFormat, dataGenerator);
     FileWriterBuilder<EqualityDeleteWriter<Record>, Object> writerBuilder =
         FormatModelRegistry.equalityDeleteWriteBuilder(fileFormat, Record.class, encryptedFile);
 
@@ -308,15 +360,10 @@ public abstract class ReadFormatModelTests<T> {
 
     // Read back and verify
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
-    try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .build()) {
-      readRecords = ImmutableList.copyOf(reader);
-    }
 
-    assertEquals(schema, convertToEngineRecords(genericRecords, schema), readRecords);
+    try (CloseableIterable<T> reader = readBuilder(fileFormat, inputFile).project(schema).build()) {
+      assertRecordsEqual(schema, genericRecords, reader);
+    }
   }
 
   /** Write position deletes, read with Generic Record */
@@ -375,19 +422,13 @@ public abstract class ReadFormatModelTests<T> {
     writeGenericRecords(fileFormat, fullSchema, genericRecords);
 
     List<Record> projectedGenericRecords = project(genericRecords, projectedSchema);
-    List<T> expectedEngineRecords =
-        convertToEngineRecords(projectedGenericRecords, projectedSchema);
 
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
-    try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(projectedSchema)
-            .build()) {
-      readRecords = ImmutableList.copyOf(reader);
-    }
 
-    assertEquals(projectedSchema, expectedEngineRecords, readRecords);
+    try (CloseableIterable<T> reader =
+        readBuilder(fileFormat, inputFile).project(projectedSchema).build()) {
+      assertRecordsEqual(projectedSchema, projectedGenericRecords, reader);
+    }
   }
 
   @ParameterizedTest
@@ -413,27 +454,21 @@ public abstract class ReadFormatModelTests<T> {
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
     List<T> readRecords;
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .filter(lessThanFilter)
-            .build()) {
+        readBuilder(fileFormat, inputFile).project(schema).filter(lessThanFilter).build()) {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).isEmpty();
+    assertThat(countRows(readRecords)).isZero();
 
     // Filter: id >= count - 1, so only the last record matches across all row groups
     Expression greaterThanFilter = Expressions.greaterThanOrEqual("id", count - 1);
 
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .filter(greaterThanFilter)
-            .build()) {
+        readBuilder(fileFormat, inputFile).project(schema).filter(greaterThanFilter).build()) {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).hasSizeGreaterThan(0).hasSizeLessThan(genericRecords.size());
+    assertThat(countRows(readRecords)).isGreaterThan(0).isLessThan(genericRecords.size());
   }
 
   /**
@@ -463,7 +498,7 @@ public abstract class ReadFormatModelTests<T> {
     // caseSensitive=false: upper-cased column name must be resolved correctly.
     List<T> readRecords;
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
+        readBuilder(fileFormat, inputFile)
             .project(schema)
             .filter(upperCaseFilter)
             .caseSensitive(false)
@@ -471,13 +506,13 @@ public abstract class ReadFormatModelTests<T> {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).isNotEmpty();
+    assertThat(countRows(readRecords)).isGreaterThan(0);
 
     // caseSensitive=true: upper-cased column name cannot be resolved, so must throw.
     assertThatThrownBy(
             () -> {
               try (CloseableIterable<T> reader =
-                  FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
+                  readBuilder(fileFormat, inputFile)
                       .project(schema)
                       .filter(upperCaseFilter)
                       .caseSensitive(true)
@@ -500,7 +535,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testReaderBuilderSplit(FileFormat fileFormat) throws IOException {
-
     assumeSupports(fileFormat, FEATURE_SPLIT);
 
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
@@ -519,44 +553,37 @@ public abstract class ReadFormatModelTests<T> {
 
     List<T> readRecords;
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
+        readBuilder(fileFormat, inputFile)
             .project(schema)
             .split(firstSplitStart, firstSplitLength)
             .build()) {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).hasSizeGreaterThan(0).hasSizeLessThan(records.size());
+    assertThat(countRows(readRecords)).isGreaterThan(0).isLessThan(records.size());
 
     // split(fileLength, 0): empty range at the end of the file, so no records should be returned
     List<T> emptyReadRecords;
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .split(fileLength, 0)
-            .build()) {
+        readBuilder(fileFormat, inputFile).project(schema).split(fileLength, 0).build()) {
       emptyReadRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(emptyReadRecords).isEmpty();
+    assertThat(countRows(emptyReadRecords)).isZero();
 
     // split(0, fileLength): full file range, so all records should be returned
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .split(0, fileLength)
-            .build()) {
+        readBuilder(fileFormat, inputFile).project(schema).split(0, fileLength).build()) {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).hasSize(records.size());
+    assertThat(countRows(readRecords)).isEqualTo(records.size());
   }
 
   /** Verifies the contract of reuseContainers */
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testReaderBuilderReuseContainers(FileFormat fileFormat) throws IOException {
-
     assumeSupports(fileFormat, FEATURE_REUSE_CONTAINERS);
 
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
@@ -569,31 +596,25 @@ public abstract class ReadFormatModelTests<T> {
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
 
     // Without reuseContainers: every record must be a distinct object instance
-    List<T> noReuseRecords;
-    try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .build()) {
-      noReuseRecords = ImmutableList.copyOf(reader);
-    }
+    try (CloseableIterable<T> reader = readBuilder(fileFormat, inputFile).project(schema).build()) {
+      List<T> noReuseRecords = ImmutableList.copyOf(reader);
 
-    for (int i = 0; i < noReuseRecords.size(); i++) {
-      for (int j = i + 1; j < noReuseRecords.size(); j++) {
-        assertThat(noReuseRecords.get(i)).isNotSameAs(noReuseRecords.get(j));
+      assertThat(noReuseRecords).hasSizeGreaterThan(1);
+      for (int i = 0; i < noReuseRecords.size(); i++) {
+        for (int j = i + 1; j < noReuseRecords.size(); j++) {
+          assertContainersNotReused(noReuseRecords.get(i), noReuseRecords.get(j));
+        }
       }
     }
 
-    // With reuseContainers: all collected elements must be the same object instance
-    List<T> reuseRecords;
+    // With reuseContainers: verify that the underlying containers are reused
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(schema)
-            .reuseContainers()
-            .build()) {
-      reuseRecords = ImmutableList.copyOf(reader);
-    }
+        readBuilder(fileFormat, inputFile).project(schema).reuseContainers().build()) {
+      List<T> reuseRecords = ImmutableList.copyOf(reader);
 
-    reuseRecords.forEach(r -> assertThat(r).isSameAs(reuseRecords.get(0)));
+      assertThat(reuseRecords).hasSizeGreaterThan(1);
+      reuseRecords.forEach(r -> assertContainersReused(reuseRecords.get(0), r));
+    }
   }
 
   @ParameterizedTest
@@ -691,7 +712,7 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void missingStructWithEmptyDefault(FileFormat fileFormat) throws IOException {
-    assumeTrue(supportsStructDefaults(), "Engine does not support struct defaults");
+    assumeThat(supportsStructDefaults()).as("Engine supports struct defaults").isTrue();
     assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
     Types.NestedField id = Types.NestedField.required(1, "id", Types.LongType.get());
     Schema written = new Schema(id);
@@ -755,6 +776,7 @@ public abstract class ReadFormatModelTests<T> {
                 .withDoc("Used to test nested field defaults")
                 .build());
 
+    assumeSupportedTypes(fileFormat, writeSchema);
     List<Record> genericRecords = RandomGenericData.generate(writeSchema, 10, 1L);
     writeGenericRecords(fileFormat, writeSchema, genericRecords);
 
@@ -825,6 +847,7 @@ public abstract class ReadFormatModelTests<T> {
                 .withDoc("Used to test nested map value field defaults")
                 .build());
 
+    assumeSupportedTypes(fileFormat, writeSchema);
     List<Record> genericRecords = RandomGenericData.generate(writeSchema, 10, 1L);
     writeGenericRecords(fileFormat, writeSchema, genericRecords);
 
@@ -910,6 +933,7 @@ public abstract class ReadFormatModelTests<T> {
                 .withDoc("Used to test nested field defaults")
                 .build());
 
+    assumeSupportedTypes(fileFormat, writeSchema);
     List<Record> genericRecords = RandomGenericData.generate(writeSchema, 10, 1L);
     writeGenericRecords(fileFormat, writeSchema, genericRecords);
 
@@ -984,6 +1008,8 @@ public abstract class ReadFormatModelTests<T> {
         Types.NestedField.optional("nested").withId(2).ofType(writeNested).build();
     Schema writeSchema = new Schema(idField, nestedField);
 
+    assumeSupportedTypes(fileFormat, writeSchema);
+
     Record presentNested = GenericRecord.create(writeNested);
     presentNested.setField("a", "x");
     presentNested.setField("b", "y");
@@ -1047,6 +1073,7 @@ public abstract class ReadFormatModelTests<T> {
                     Types.NestedField.required(5, "inner", Types.StringType.get())))
             .build();
     Schema writeSchema = new Schema(idField, nestedField);
+    assumeSupportedTypes(fileFormat, writeSchema);
     Types.StructType nestedType = nestedField.type().asStructType();
 
     // alternate present and null structs, with a different number of list elements per row so
@@ -1122,6 +1149,7 @@ public abstract class ReadFormatModelTests<T> {
                         3, "tags", Types.ListType.ofRequired(4, Types.StringType.get()))))
             .build();
     Schema writeSchema = new Schema(idField, nestedField);
+    assumeSupportedTypes(fileFormat, writeSchema);
     Types.StructType nestedType = nestedField.type().asStructType();
 
     List<Record> genericRecords = Lists.newArrayList();
@@ -1158,6 +1186,8 @@ public abstract class ReadFormatModelTests<T> {
             "nested",
             Types.StructType.of(Types.NestedField.required(3, "inner", Types.StringType.get())));
     Schema writeSchema = new Schema(idField, nestedField);
+
+    assumeSupportedTypes(fileFormat, writeSchema);
 
     Record present = GenericRecord.create(writeSchema);
     present.setField("id", 1L);
@@ -1202,6 +1232,326 @@ public abstract class ReadFormatModelTests<T> {
 
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
+  void testStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeStruct =
+        Types.StructType.of(Types.NestedField.optional(3, "inner", Types.IntegerType.get()));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "nested", writeStruct));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record presentNested = GenericRecord.create(writeStruct);
+    presentNested.setField("inner", 10);
+    Record present = GenericRecord.create(writeSchema);
+    present.setField("id", 1L);
+    present.setField("nested", presentNested);
+
+    Record nullNested = GenericRecord.create(writeSchema);
+    nullNested.setField("id", 2L);
+    nullNested.setField("nested", null);
+
+    // a present struct whose only field is null must still read as present
+    Record nullInner = GenericRecord.create(writeStruct);
+    nullInner.setField("inner", null);
+    Record presentWithNullInner = GenericRecord.create(writeSchema);
+    presentWithNullInner.setField("id", 3L);
+    presentWithNullInner.setField("nested", nullInner);
+
+    List<Record> genericRecords = List.of(present, nullNested, presentWithNullInner);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of "nested" was dropped, so the struct projects no fields
+    Types.StructType readStruct = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(idField, Types.NestedField.optional(2, "nested", readStruct));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          if (record.getField("nested") != null) {
+            expected.setField("nested", GenericRecord.create(readStruct));
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testArrayElementStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeElement =
+        Types.StructType.of(Types.NestedField.optional(4, "inner", Types.IntegerType.get()));
+    Schema writeSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("arr")
+                .withId(2)
+                .ofType(Types.ListType.ofOptional(3, writeElement))
+                .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record element = GenericRecord.create(writeElement);
+    element.setField("inner", 10);
+    // a present element whose only field is null must still read as present
+    Record elementWithNullInner = GenericRecord.create(writeElement);
+    elementWithNullInner.setField("inner", null);
+    Record withElements = GenericRecord.create(writeSchema);
+    withElements.setField("id", 1L);
+    withElements.setField("arr", Lists.newArrayList(element, null, elementWithNullInner));
+
+    Record nullArr = GenericRecord.create(writeSchema);
+    nullArr.setField("id", 2L);
+    nullArr.setField("arr", null);
+
+    Record emptyArr = GenericRecord.create(writeSchema);
+    emptyArr.setField("id", 3L);
+    emptyArr.setField("arr", Lists.newArrayList());
+
+    List<Record> genericRecords = List.of(withElements, nullArr, emptyArr);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of the element struct was dropped, so the element projects no fields
+    Types.StructType readElement = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("arr")
+                .withId(2)
+                .ofType(Types.ListType.ofOptional(3, readElement))
+                .build());
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          List<?> arr = (List<?>) record.getField("arr");
+          if (arr != null) {
+            // a present element reads as an empty struct, a null element stays null
+            expected.setField(
+                "arr",
+                arr.stream()
+                    .map(item -> item == null ? null : GenericRecord.create(readElement))
+                    .toList());
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testMapValueStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeValue =
+        Types.StructType.of(Types.NestedField.optional(5, "inner", Types.IntegerType.get()));
+    Schema writeSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("map")
+                .withId(2)
+                .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), writeValue))
+                .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record present = GenericRecord.create(writeValue);
+    present.setField("inner", 10);
+    // a present value whose only field is null must still read as present
+    Record presentWithNullInner = GenericRecord.create(writeValue);
+    presentWithNullInner.setField("inner", null);
+    Map<String, Record> writtenMap = Maps.newLinkedHashMap();
+    writtenMap.put("k1", present);
+    writtenMap.put("k2", null);
+    writtenMap.put("k3", presentWithNullInner);
+    Record row = GenericRecord.create(writeSchema);
+    row.setField("id", 1L);
+    row.setField("map", writtenMap);
+    List<Record> genericRecords = List.of(row);
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of the value struct was dropped, so the value projects no fields
+    Types.StructType readValue = Types.StructType.of();
+    Schema expectedSchema =
+        new Schema(
+            idField,
+            Types.NestedField.optional("map")
+                .withId(2)
+                .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), readValue))
+                .build());
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Map<String, Record> expectedMap = Maps.newLinkedHashMap();
+          // a present value reads as an empty struct, a null value stays null
+          expectedMap.put("k1", GenericRecord.create(readValue));
+          expectedMap.put("k2", null);
+          expectedMap.put("k3", GenericRecord.create(readValue));
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          expected.setField("map", expectedMap);
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testNestedStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeInner =
+        Types.StructType.of(Types.NestedField.optional(5, "a", Types.IntegerType.get()));
+    Types.StructType writeOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", writeInner));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeOuter));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    Record innerWithValue = GenericRecord.create(writeInner);
+    innerWithValue.setField("a", 100);
+    Record innerWithNull = GenericRecord.create(writeInner);
+    innerWithNull.setField("a", null);
+
+    Record withInner = GenericRecord.create(writeOuter);
+    withInner.setField("b", 10);
+    withInner.setField("inner", innerWithValue);
+    Record withNullFieldInner = GenericRecord.create(writeOuter);
+    withNullFieldInner.setField("b", 20);
+    withNullFieldInner.setField("inner", innerWithNull);
+    Record withNullInner = GenericRecord.create(writeOuter);
+    withNullInner.setField("b", 30);
+    withNullInner.setField("inner", null);
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (Record struct : Lists.newArrayList(withInner, withNullFieldInner, withNullInner, null)) {
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the only field of "s.inner" was dropped, so the nested struct projects no fields
+    Types.StructType readInner = Types.StructType.of();
+    Types.StructType readOuter =
+        Types.StructType.of(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(4, "inner", readInner));
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readOuter));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          Record struct = (Record) record.getField("s");
+          if (struct != null) {
+            Record expectedStruct = GenericRecord.create(readOuter);
+            expectedStruct.setField("b", struct.getField("b"));
+            if (struct.getField("inner") != null) {
+              expectedStruct.setField("inner", GenericRecord.create(readInner));
+            }
+
+            expected.setField("s", expectedStruct);
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testStructWithOnlyRepeatedLeafWithoutProjectedFields(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC cannot read a struct without projected fields, see #19137")
+        .isNotEqualTo(FileFormat.ORC);
+
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Types.StructType writeStruct =
+        Types.StructType.of(
+            Types.NestedField.optional(
+                3, "a", Types.ListType.ofOptional(4, Types.IntegerType.get())));
+    Schema writeSchema = new Schema(idField, Types.NestedField.optional(2, "s", writeStruct));
+
+    assumeSupportedTypes(fileFormat, writeSchema);
+
+    // the struct's only leaf is repeated, so reading its presence must consume every element
+    List<List<Integer>> lists = Lists.newArrayList();
+    lists.add(Lists.newArrayList(1, 2, 3));
+    lists.add(Lists.newArrayList());
+    lists.add(null);
+    lists.add(Lists.newArrayList(4, null));
+
+    List<Record> genericRecords = Lists.newArrayList();
+    for (List<Integer> values : lists) {
+      Record struct = GenericRecord.create(writeStruct);
+      struct.setField("a", values);
+      Record row = GenericRecord.create(writeSchema);
+      row.setField("id", genericRecords.size() + 1L);
+      row.setField("s", struct);
+      genericRecords.add(row);
+    }
+
+    Record nullStruct = GenericRecord.create(writeSchema);
+    nullStruct.setField("id", genericRecords.size() + 1L);
+    nullStruct.setField("s", null);
+    genericRecords.add(nullStruct);
+
+    writeGenericRecords(fileFormat, writeSchema, genericRecords);
+
+    // the list was dropped, so the struct projects no fields
+    Types.StructType readStruct = Types.StructType.of();
+    Schema expectedSchema = new Schema(idField, Types.NestedField.optional(2, "s", readStruct));
+
+    readAndAssertEngineRecords(
+        fileFormat,
+        expectedSchema,
+        genericRecords,
+        record -> {
+          Record expected = GenericRecord.create(expectedSchema);
+          expected.setField("id", record.getField("id"));
+          if (record.getField("s") != null) {
+            expected.setField("s", GenericRecord.create(readStruct));
+          }
+
+          return expected;
+        });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
   void testArrayElementDefault(FileFormat fileFormat) throws IOException {
     assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
 
@@ -1216,6 +1566,7 @@ public abstract class ReadFormatModelTests<T> {
                 .ofType(Types.ListType.ofOptional(3, writeElement))
                 .build());
 
+    assumeSupportedTypes(fileFormat, writeSchema);
     Record present = GenericRecord.create(writeElement);
     present.setField("inner", "a");
     Record row = GenericRecord.create(writeSchema);
@@ -1271,6 +1622,7 @@ public abstract class ReadFormatModelTests<T> {
                 .ofType(Types.ListType.ofOptional(3, writeElement))
                 .build());
 
+    assumeSupportedTypes(fileFormat, writeSchema);
     Record nullList = GenericRecord.create(writeSchema);
     nullList.setField("id", 1L);
     nullList.setField("arr", null);
@@ -1324,6 +1676,8 @@ public abstract class ReadFormatModelTests<T> {
                 .withId(2)
                 .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), writeValue))
                 .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
 
     Record present = GenericRecord.create(writeValue);
     present.setField("inner", "a");
@@ -1385,6 +1739,8 @@ public abstract class ReadFormatModelTests<T> {
                 .withId(2)
                 .ofType(Types.MapType.ofOptional(3, 4, Types.StringType.get(), writeValue))
                 .build());
+
+    assumeSupportedTypes(fileFormat, writeSchema);
 
     Record nullMap = GenericRecord.create(writeSchema);
     nullMap.setField("id", 1L);
@@ -1457,7 +1813,7 @@ public abstract class ReadFormatModelTests<T> {
     assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
 
     Schema writeSchema = DataGenerators.PrimitiveDefaults.WRITE_SCHEMA;
-    Schema readSchema = filterUnsupported(DataGenerators.PrimitiveDefaults.READ_SCHEMA);
+    Schema readSchema = filterUnsupported(fileFormat, DataGenerators.PrimitiveDefaults.READ_SCHEMA);
 
     List<Record> sourceRecords = RandomGenericData.generate(writeSchema, 10, 1L);
     writeGenericRecords(fileFormat, writeSchema, sourceRecords);
@@ -1486,7 +1842,7 @@ public abstract class ReadFormatModelTests<T> {
   void testPrimitiveDefaultValuesNotApplied(FileFormat fileFormat) throws IOException {
     assumeSupports(fileFormat, FEATURE_READER_DEFAULT);
 
-    Schema readSchema = filterUnsupported(DataGenerators.PrimitiveDefaults.READ_SCHEMA);
+    Schema readSchema = filterUnsupported(fileFormat, DataGenerators.PrimitiveDefaults.READ_SCHEMA);
 
     List<Record> sourceRecords = RandomGenericData.generate(readSchema, 10, 1L);
     writeGenericRecords(fileFormat, readSchema, sourceRecords);
@@ -1497,7 +1853,9 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testReaderBuilderRecordsPerBatchNotSupported(FileFormat fileFormat) throws IOException {
-    assumeFalse(supportsBatchReads(), engineType().getSimpleName() + " supports batch reads");
+    assumeThat(supportsBatchReads())
+        .as(engineType().getSimpleName() + " supports batch reads")
+        .isFalse();
 
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     Schema schema = dataGenerator.schema();
@@ -1511,6 +1869,35 @@ public abstract class ReadFormatModelTests<T> {
                     .recordsPerBatch(100))
         .hasMessageContaining("Batch reading is not supported")
         .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void testReaderBuilderRecordsPerBatch(FileFormat fileFormat) throws IOException {
+    assumeThat(supportsBatchReads())
+        .as(engineType().getSimpleName() + " does not support batch reads")
+        .isTrue();
+
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    Schema schema = dataGenerator.schema();
+    List<Record> genericRecords = dataGenerator.generateRecords(1000);
+    writeGenericRecords(fileFormat, schema, genericRecords);
+
+    InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
+    List<T> readRecords;
+    try (CloseableIterable<T> reader =
+        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
+            .project(schema)
+            .recordsPerBatch(100)
+            .build()) {
+      readRecords = ImmutableList.copyOf(reader);
+    }
+
+    for (T batch : readRecords) {
+      assertThat(countRows(List.of(batch))).isLessThanOrEqualTo(100);
+    }
+
+    assertThat(countRows(readRecords)).isEqualTo(genericRecords.size());
   }
 
   @ParameterizedTest
@@ -1888,8 +2275,7 @@ public abstract class ReadFormatModelTests<T> {
 
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
-  void testReadMetadataColumnIsDeleted(FileFormat fileFormat) throws IOException {
-
+  protected void testReadMetadataColumnIsDeleted(FileFormat fileFormat) throws IOException {
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     Schema schema = dataGenerator.schema();
     List<Record> genericRecords = dataGenerator.generateRecords();
@@ -1908,8 +2294,7 @@ public abstract class ReadFormatModelTests<T> {
 
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
-  void testReadMetadataColumnRowLineage(FileFormat fileFormat) throws IOException {
-
+  protected void testReadMetadataColumnRowLineage(FileFormat fileFormat) throws IOException {
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     Schema schema = dataGenerator.schema();
     List<Record> genericRecords = dataGenerator.generateRecords();
@@ -1941,8 +2326,8 @@ public abstract class ReadFormatModelTests<T> {
 
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
-  void testReadMetadataColumnRowLineageExistingValues(FileFormat fileFormat) throws IOException {
-
+  protected void testReadMetadataColumnRowLineageExistingValues(FileFormat fileFormat)
+      throws IOException {
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     Schema dataSchema = dataGenerator.schema();
 
@@ -2413,13 +2798,11 @@ public abstract class ReadFormatModelTests<T> {
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
     List<T> readRecords;
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(emptySchema)
-            .build()) {
+        readBuilder(fileFormat, inputFile).project(emptySchema).build()) {
       readRecords = ImmutableList.copyOf(reader);
     }
 
-    assertThat(readRecords).hasSameSizeAs(genericRecords);
+    assertThat(countRows(readRecords)).isEqualTo(genericRecords.size());
   }
 
   @ParameterizedTest
@@ -2438,16 +2821,14 @@ public abstract class ReadFormatModelTests<T> {
     NameMapping nameMapping = MappingUtil.create(icebergSchema);
 
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
+
     try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
+        readBuilder(fileFormat, inputFile)
             .project(icebergSchema)
             .withNameMapping(nameMapping)
             .build()) {
-      readRecords = ImmutableList.copyOf(reader);
+      assertRecordsEqual(icebergSchema, genericRecords, reader);
     }
-
-    assertEquals(icebergSchema, convertToEngineRecords(genericRecords, icebergSchema), readRecords);
   }
 
   protected void readAndAssertGenericRecords(
@@ -2502,7 +2883,7 @@ public abstract class ReadFormatModelTests<T> {
     assumeThat(MISSING_FEATURES.getOrDefault(fileFormat, new String[] {})).doesNotContain(feature);
   }
 
-  private static boolean supportsGenerator(FileFormat fileFormat, DataGenerator generator) {
+  protected static boolean supportsGenerator(FileFormat fileFormat, DataGenerator generator) {
     Schema schema = generator.schema();
     return supportsTypes(fileFormat, schema, VARIANT_TYPE_IDS, FEATURE_VARIANT)
         && supportsTypes(fileFormat, schema, GEOSPATIAL_TYPE_IDS, FEATURE_GEOSPATIAL);
@@ -2916,23 +3297,15 @@ public abstract class ReadFormatModelTests<T> {
       throws IOException {
 
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
-
-    ReadBuilder<T, ?> readerBuilder =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(projectionSchema);
+    ReadBuilder<T, ?> readerBuilder = readBuilder(fileFormat, inputFile).project(projectionSchema);
 
     if (idToConstant != null) {
       readerBuilder.idToConstant(convertConstantsToEngine(projectionSchema, idToConstant));
     }
 
     try (CloseableIterable<T> reader = readerBuilder.build()) {
-      readRecords = ImmutableList.copyOf(reader);
+      assertRecordsEqual(projectionSchema, expectedRecords, reader);
     }
-
-    assertThat(readRecords).hasSize(expectedRecords.size());
-    assertEquals(
-        projectionSchema, convertToEngineRecords(expectedRecords, projectionSchema), readRecords);
   }
 
   private static Record copy(Record source, Schema sourceSchema, Schema targetSchema) {
@@ -2973,16 +3346,10 @@ public abstract class ReadFormatModelTests<T> {
       throws IOException {
     List<Record> expectedGenericRecords = sourceRecords.stream().map(converter).toList();
     InputFile inputFile = encryptedFile.encryptingOutputFile().toInputFile();
-    List<T> readRecords;
-    try (CloseableIterable<T> reader =
-        FormatModelRegistry.readBuilder(fileFormat, engineType(), inputFile)
-            .project(readSchema)
-            .build()) {
-      readRecords = ImmutableList.copyOf(reader);
-    }
 
-    assertThat(readRecords).hasSize(expectedGenericRecords.size());
-    assertEquals(
-        readSchema, convertToEngineRecords(expectedGenericRecords, readSchema), readRecords);
+    try (CloseableIterable<T> reader =
+        readBuilder(fileFormat, inputFile).project(readSchema).build()) {
+      assertRecordsEqual(readSchema, expectedGenericRecords, reader);
+    }
   }
 }

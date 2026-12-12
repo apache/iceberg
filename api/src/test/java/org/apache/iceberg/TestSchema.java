@@ -33,6 +33,7 @@ import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.EdgeAlgorithm;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -180,6 +181,32 @@ public class TestSchema {
         .doesNotThrowAnyException();
   }
 
+  @Test
+  void fileSupport() {
+    // this needs a different schema because a file reserves the six ids that follow it
+    Schema schemaWithFile =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.optional(2, "top", Types.FileType.of(2)),
+            Types.NestedField.optional(
+                9, "arr", Types.ListType.ofOptional(10, Types.FileType.of(10))));
+    int minVersion = MIN_FORMAT_VERSIONS.get(Type.TypeID.FILE);
+
+    for (int version = 1; version < minVersion; version += 1) {
+      int unsupportedVersion = version;
+      assertThatThrownBy(() -> Schema.checkCompatibility(schemaWithFile, unsupportedVersion))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(
+              "Invalid schema for v%s:\n"
+                  + "- Invalid type for top: file is not supported until v%s\n"
+                  + "- Invalid type for arr.element: file is not supported until v%s",
+              unsupportedVersion, minVersion, minVersion);
+    }
+
+    assertThatCode(() -> Schema.checkCompatibility(schemaWithFile, minVersion))
+        .doesNotThrowAnyException();
+  }
+
   @ParameterizedTest
   @MethodSource("supportedTypes")
   public void testTypeSupported(Type type, int supportedVersion) {
@@ -311,5 +338,81 @@ public class TestSchema {
     assertThat(fields.get(4).name()).isEqualTo("age");
     assertThat(fields.get(5).name()).isEqualTo("email");
     assertThat(((Types.StructType) fields.get(2).type()).fields()).hasSize(3);
+  }
+
+  @Test
+  void rejectsASchemaWhereAnotherColumnHoldsADerivedId() {
+    assertThatThrownBy(
+            () ->
+                new Schema(
+                    Types.NestedField.required(1, "id", Types.LongType.get()),
+                    Types.NestedField.optional(2, "photo", Types.FileType.of(2)),
+                    Types.NestedField.optional(3, "data", Types.StringType.get())))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContainingAll("photo.uri", "data");
+  }
+
+  @Test
+  void rejectsASchemaWhereTwoFileColumnsOverlap() {
+    assertThatThrownBy(
+            () ->
+                new Schema(
+                    Types.NestedField.optional(1, "photo", Types.FileType.of(1)),
+                    Types.NestedField.optional(2, "thumbnail", Types.FileType.of(2))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContainingAll("photo.", "thumbnail.");
+  }
+
+  @Test
+  void rejectsASchemaWithUnderivedNestedIds() {
+    assertThatThrownBy(
+            () -> new Schema(Types.NestedField.optional(5, "photo", Types.FileType.of(9))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid file column photo: file base ID 9 does not match field ID 5");
+  }
+
+  @Test
+  void rejectsASchemaWithUnderivedNestedIdsInAMap() {
+    assertThatThrownBy(
+            () ->
+                new Schema(
+                    Types.NestedField.optional(
+                        1,
+                        "byName",
+                        Types.MapType.ofOptional(
+                            2, 3, Types.StringType.get(), Types.FileType.of(9)))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid file column byName.value: file base ID 9 does not match field ID 3");
+  }
+
+  @Test
+  void reassignsAFileColumnWithATypedGetID() {
+    int offset = 10;
+    TypeUtil.GetID moveFiles =
+        new TypeUtil.GetID() {
+          @Override
+          public int get(int oldId) {
+            return oldId;
+          }
+
+          @Override
+          public int get(int oldId, Type type) {
+            return type.isFileType() ? oldId + offset : oldId;
+          }
+        };
+
+    Schema schema =
+        new Schema(
+            List.of(
+                Types.NestedField.optional(1, "photo", Types.FileType.of(1)),
+                Types.NestedField.required(8, "id", Types.LongType.get())),
+            moveFiles);
+
+    Types.StructType expected =
+        Types.StructType.of(
+            Types.NestedField.optional(1 + offset, "photo", Types.FileType.of(1 + offset)),
+            Types.NestedField.required(8, "id", Types.LongType.get()));
+    assertThat(schema.asStruct()).isEqualTo(expected);
+    assertThat(schema.idsToReassigned()).isEqualTo(Map.of(1, 1 + offset));
   }
 }

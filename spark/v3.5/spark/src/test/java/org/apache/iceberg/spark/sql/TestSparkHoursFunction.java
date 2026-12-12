@@ -21,14 +21,11 @@ package org.apache.iceberg.spark.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkHoursFunction extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -36,7 +33,7 @@ public class TestSparkHoursFunction extends TestBaseWithCatalog {
     sql("USE %s", catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testTimestamps() {
     assertThat(scalarSql("SELECT system.hours(TIMESTAMP '2017-12-01 10:12:55.038194 UTC+00:00')"))
         .as("Expected to produce 17501 * 24 + 10")
@@ -50,7 +47,7 @@ public class TestSparkHoursFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.hours(CAST(null AS TIMESTAMP))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampsNtz() {
     assertThat(scalarSql("SELECT system.hours(TIMESTAMP_NTZ '2017-12-01 10:12:55.038194 UTC')"))
         .as("Expected to produce 17501 * 24 + 10")
@@ -64,7 +61,7 @@ public class TestSparkHoursFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.hours(CAST(null AS TIMESTAMP_NTZ))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testWrongNumberOfArguments() {
     assertThatThrownBy(() -> scalarSql("SELECT system.hours()"))
         .isInstanceOf(AnalysisException.class)
@@ -78,7 +75,7 @@ public class TestSparkHoursFunction extends TestBaseWithCatalog {
             "Function 'hours' cannot process input: (date, date): Wrong number of inputs");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidInputTypes() {
     assertThatThrownBy(() -> scalarSql("SELECT system.hours(1)"))
         .isInstanceOf(AnalysisException.class)
