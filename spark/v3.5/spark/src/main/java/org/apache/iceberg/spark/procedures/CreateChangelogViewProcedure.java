@@ -164,7 +164,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
       df = computeUpdateImages(identifierColumns, df);
     } else {
-      df = removeCarryoverRows(df, netChanges);
+      df = removeCarryoverRows(df, netChanges, unorderableColumnNames);
     }
 
     String viewName = viewName(input, tableIdent.name());
@@ -195,7 +195,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return input.asBoolean(COMPUTE_UPDATES_PARAM, defaultValue);
   }
 
-  private Dataset<Row> removeCarryoverRows(Dataset<Row> df, boolean netChanges) {
+  private Dataset<Row> removeCarryoverRows(
+      Dataset<Row> df, boolean netChanges, Set<String> unorderableColumnNames) {
     Predicate<String> columnsToKeep;
     if (netChanges) {
       Set<String> metadataColumn =
@@ -212,6 +213,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Column[] repartitionSpec =
         Arrays.stream(df.columns())
             .filter(columnsToKeep)
+            .filter(column -> !unorderableColumnNames.contains(column))
             .map(CreateChangelogViewProcedure::delimitedName)
             .map(df::col)
             .toArray(Column[]::new);

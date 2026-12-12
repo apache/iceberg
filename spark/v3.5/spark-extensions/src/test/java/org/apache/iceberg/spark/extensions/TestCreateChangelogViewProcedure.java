@@ -716,4 +716,69 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         .hasMessageContaining(
             "Identifier field is required as table contains unorderable columns: [data]");
   }
+
+  @Test
+  public void testUnorderableColumnWithIdentifierField() {
+    sql("CREATE TABLE %s (id INT NOT NULL, m MAP<STRING, STRING>) USING iceberg", tableName);
+    sql("ALTER TABLE %s SET IDENTIFIER FIELDS id", tableName);
+
+    sql("INSERT INTO %s VALUES (1, map('k', 'x')), (2, map('k', 'y'))", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot snap1 = table.currentSnapshot();
+
+    // carry-over row (1, {'k': 'x'}) and updated row (2, {'k': 'y'} -> {'k': 'z'})
+    sql("INSERT OVERWRITE %s VALUES (1, map('k', 'x')), (2, map('k', 'z'))", tableName);
+    table.refresh();
+    Snapshot snap2 = table.currentSnapshot();
+
+    // default create_changelog_view (carry-over removal without compute_updates)
+    List<Object[]> defaultReturns =
+        sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
+    String defaultView = (String) defaultReturns.get(0)[0];
+    assertEquals(
+        "Default changelog view should remove carry-over rows",
+        ImmutableList.of(
+            row(1, "x", INSERT, 0, snap1.snapshotId()),
+            row(2, "y", INSERT, 0, snap1.snapshotId()),
+            row(2, "y", DELETE, 1, snap2.snapshotId()),
+            row(2, "z", INSERT, 1, snap2.snapshotId())),
+        sql(
+            "SELECT id, m['k'], _change_type, _change_ordinal, _commit_snapshot_id "
+                + "FROM %s ORDER BY _change_ordinal, id, _change_type",
+            defaultView));
+
+    // net_changes => true
+    List<Object[]> netReturns =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', net_changes => true)",
+            catalogName, tableName);
+    String netView = (String) netReturns.get(0)[0];
+    assertEquals(
+        "Net changes view should return only final rows",
+        ImmutableList.of(
+            row(1, "x", INSERT, 1, snap2.snapshotId()), row(2, "z", INSERT, 1, snap2.snapshotId())),
+        sql(
+            "SELECT id, m['k'], _change_type, _change_ordinal, _commit_snapshot_id "
+                + "FROM %s ORDER BY id",
+            netView));
+
+    // explicit identifier_columns with compute_updates => false
+    List<Object[]> explicitReturns =
+        sql(
+            "CALL %s.system.create_changelog_view("
+                + "table => '%s', identifier_columns => array('id'), compute_updates => false)",
+            catalogName, tableName);
+    String explicitView = (String) explicitReturns.get(0)[0];
+    assertEquals(
+        "Changelog view with explicit identifier_columns and compute_updates => false should match",
+        ImmutableList.of(
+            row(1, "x", INSERT, 0, snap1.snapshotId()),
+            row(2, "y", INSERT, 0, snap1.snapshotId()),
+            row(2, "y", DELETE, 1, snap2.snapshotId()),
+            row(2, "z", INSERT, 1, snap2.snapshotId())),
+        sql(
+            "SELECT id, m['k'], _change_type, _change_ordinal, _commit_snapshot_id "
+                + "FROM %s ORDER BY _change_ordinal, id, _change_type",
+            explicitView));
+  }
 }
