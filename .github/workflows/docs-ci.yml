@@ -35,6 +35,7 @@ concurrency:
 jobs:
   build-docs:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       max-parallel: 15
       matrix:
