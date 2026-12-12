@@ -36,6 +36,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.util.Pair;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.connector.read.streaming.ReadAllAvailable;
 import org.apache.spark.sql.connector.read.streaming.ReadLimit;
 import org.slf4j.Logger;
@@ -168,6 +169,13 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               table().name(),
               startOffset,
               endOffset);
+
+          // skipped snapshots never enter the queue, so an end offset on a skipped snapshot can
+          // never be reached by polling; the batch is empty when the range holds no valid snapshot
+          if (!hasValidSnapshotInRange(startOffset.snapshotId(), endOffset.snapshotId())) {
+            return new LinkedList<>();
+          }
+
           List<FileScanTask> result = new LinkedList<>();
           Pair<StreamingOffset, FileScanTask> elem;
           StreamingOffset currentOffset;
@@ -281,6 +289,17 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
           lastValidSnapshot = nextValidSnapshot;
         }
       } while (nextValidSnapshot != null);
+
+      // snapshots after the last valid one are all skipped; advance the offset to the latest
+      // snapshot so the checkpoint does not stay on an older snapshot that can expire
+      Snapshot latestSnapshot = table().currentSnapshot();
+      if (lastValidSnapshot.snapshotId() != latestSnapshot.snapshotId()) {
+        return new StreamingOffset(
+            latestSnapshot.snapshotId(),
+            MicroBatchUtils.addedFilesCount(table(), latestSnapshot),
+            false);
+      }
+
       return new StreamingOffset(
           lastValidSnapshot.snapshotId(),
           MicroBatchUtils.addedFilesCount(table(), lastValidSnapshot),
@@ -375,6 +394,39 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
     // if we got here the queue is empty
     LOG.debug("latestOffset no data, returning null");
     return null;
+  }
+
+  /**
+   * Determines whether the snapshot range (startSnapshotId, endSnapshotId] contains a snapshot the
+   * reader would process, by walking the snapshot lineage.
+   */
+  private boolean hasValidSnapshotInRange(long startSnapshotId, long endSnapshotId) {
+    if (startSnapshotId == endSnapshotId) {
+      return false;
+    }
+
+    long currentSnapshotId = startSnapshotId;
+    while (currentSnapshotId != endSnapshotId) {
+      Snapshot next;
+      try {
+        next = SnapshotUtil.snapshotAfter(table(), currentSnapshotId);
+      } catch (RuntimeException e) {
+        LOG.warn(
+            "Cannot walk snapshots from {} to {}, assuming more data for the batch",
+            startSnapshotId,
+            endSnapshotId,
+            e);
+        return true;
+      }
+
+      if (shouldProcess(next)) {
+        return true;
+      }
+
+      currentSnapshotId = next.snapshotId();
+    }
+
+    return false;
   }
 
   // Background task wrapper that traps exceptions

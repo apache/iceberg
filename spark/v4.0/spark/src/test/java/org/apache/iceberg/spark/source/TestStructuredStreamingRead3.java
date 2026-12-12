@@ -920,6 +920,99 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @Test
+  public void checkpointAdvancesPastSkippedReplaceSnapshots() throws Exception {
+    File checkpoint = temp.resolve("checkpoint-replace-skip").toFile();
+    List<SimpleRecord> expected =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    appendData(expected);
+
+    StreamingQuery query = startStreamFromCheckpoint(checkpoint, Collections.emptyMap());
+    awaitRecordsReadByStream(query, expected);
+    query.stop();
+
+    table.refresh();
+    long initialSnapshotId = table.currentSnapshot().snapshotId();
+
+    // a rewrite commits a replace snapshot, which the reader always skips
+    table.rewriteManifests().commit();
+    table.refresh();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+
+    // restarting must succeed and must not reprocess data
+    StreamingQuery restarted = startStreamFromCheckpoint(checkpoint, Collections.emptyMap());
+    awaitRecordsReadByStream(restarted, expected);
+    restarted.stop();
+
+    // the offset must have advanced past the skipped snapshot, so expiring the initial
+    // snapshot must not break the next restart
+    table.expireSnapshots().expireSnapshotId(initialSnapshotId).commit();
+
+    StreamingQuery resumedAfterExpire =
+        startStreamFromCheckpoint(checkpoint, Collections.emptyMap());
+    resumedAfterExpire.processAllAvailable();
+    assertThat(resumedAfterExpire.isActive()).isTrue();
+    assertThat(recordsReadByStream).containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  @Test
+  public void checkpointAdvancesPastDeleteSnapshotsWhenSkippingDeletes() throws Exception {
+    File checkpoint = temp.resolve("checkpoint-delete-skip").toFile();
+    List<SimpleRecord> expected =
+        Lists.newArrayList(new SimpleRecord(1, "one"), new SimpleRecord(2, "two"));
+    appendData(expected);
+
+    Map<String, String> options =
+        ImmutableMap.of(SparkReadOptions.STREAMING_SKIP_DELETE_SNAPSHOTS, "true");
+    StreamingQuery query = startStreamFromCheckpoint(checkpoint, options);
+    awaitRecordsReadByStream(query, expected);
+    query.stop();
+
+    table.refresh();
+    long initialSnapshotId = table.currentSnapshot().snapshotId();
+
+    // a delete snapshot, which the reader skips when deletes are skipped
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 1)).commit();
+    table.refresh();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.DELETE);
+
+    // restarting must succeed and must not reprocess data
+    StreamingQuery restarted = startStreamFromCheckpoint(checkpoint, options);
+    awaitRecordsReadByStream(restarted, expected);
+    restarted.stop();
+
+    // the offset must have advanced past the skipped snapshot, so expiring the initial
+    // snapshot must not break the next restart
+    table.expireSnapshots().expireSnapshotId(initialSnapshotId).commit();
+
+    StreamingQuery resumedAfterExpire = startStreamFromCheckpoint(checkpoint, options);
+    resumedAfterExpire.processAllAvailable();
+    assertThat(resumedAfterExpire.isActive()).isTrue();
+    assertThat(recordsReadByStream).containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  private StreamingQuery startStreamFromCheckpoint(
+      File checkpoint, Map<String, String> options) throws TimeoutException {
+    Map<String, String> allOptions = Maps.newHashMap(options);
+    allOptions.put(SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED, async.toString());
+    if (async) {
+      allOptions.putIfAbsent(SparkReadOptions.STREAMING_SNAPSHOT_POLLING_INTERVAL_MS, "1");
+    }
+
+    return spark
+        .readStream()
+        .options(allOptions)
+        .format("iceberg")
+        .load(tableName)
+        .writeStream()
+        .options(allOptions)
+        .option("checkpointLocation", checkpoint.toString())
+        .format("memory")
+        .queryName(MEMORY_TABLE)
+        .outputMode(OutputMode.Append())
+        .start();
+  }
+
+  @Test
   public void testResumingStreamReadFromCheckpoint() throws Exception {
     File writerCheckpointFolder = temp.resolve("writer-checkpoint-folder").toFile();
     File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
