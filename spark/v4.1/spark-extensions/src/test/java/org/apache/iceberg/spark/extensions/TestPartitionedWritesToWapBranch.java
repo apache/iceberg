@@ -22,6 +22,7 @@ import static org.apache.hadoop.hive.conf.HiveConf.ConfVars.METASTOREURIS;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.InetAddress;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,12 +37,19 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.sql.PartitionedWritesTestBase;
 import org.apache.spark.api.java.JavaSparkContext;
+import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.execution.streaming.runtime.MemoryStream;
 import org.apache.spark.sql.internal.SQLConf;
+import org.apache.spark.sql.streaming.StreamingQuery;
+import org.apache.spark.sql.streaming.Trigger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import scala.Option;
+import scala.collection.JavaConverters;
 
 public class TestPartitionedWritesToWapBranch extends PartitionedWritesTestBase {
 
@@ -119,6 +127,34 @@ public class TestPartitionedWritesToWapBranch extends PartitionedWritesTestBase 
     assertEquals(
         "Data should be written to branch test2",
         ImmutableList.of(row(1L, "a"), row(2L, "b"), row(3L, "c")),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testStreamingWriteToWapBranch(@TempDir Path tempDir) throws Exception {
+    MemoryStream<Integer> inputStream =
+        new MemoryStream<>(1, spark, Option.empty(), Encoders.INT());
+    inputStream.addData(JavaConverters.asScalaBuffer(ImmutableList.of(4, 5)));
+
+    StreamingQuery query =
+        inputStream
+            .toDF()
+            .selectExpr("CAST(value AS BIGINT) AS id", "CAST(value AS STRING) AS data")
+            .writeStream()
+            .option("checkpointLocation", tempDir.toString())
+            .trigger(Trigger.AvailableNow())
+            .toTable(tableName);
+    query.awaitTermination();
+
+    assertEquals(
+        "Streaming write should land on the WAP branch",
+        ImmutableList.of(row(1L, "a"), row(2L, "b"), row(3L, "c"), row(4L, "4"), row(5L, "5")),
+        sql("SELECT * FROM %s VERSION AS OF '%s' ORDER BY id", tableName, BRANCH));
+
+    spark.conf().unset(SparkSQLProperties.WAP_BRANCH);
+    assertEquals(
+        "Main branch should remain unaffected",
+        ImmutableList.of(),
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
