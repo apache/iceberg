@@ -129,6 +129,78 @@ public class TestMetadataTables extends ExtensionsTestBase {
   }
 
   @Test
+  public void testCachedPartitionMetadataAfterEvolution() {
+    sql(
+        "CREATE TABLE %s (id INT, p INT) USING iceberg "
+            + "PARTITIONED BY (p) TBLPROPERTIES ('format-version'='%s')",
+        tableName, formatVersion);
+
+    sql("INSERT INTO %s VALUES (1, 1)", tableName);
+
+    assertThat(sql("SELECT partition.p FROM %s.partitions", tableName)).hasSize(1);
+
+    sql("ALTER TABLE %s ADD PARTITION FIELD bucket(4, id) AS b", tableName);
+    sql("INSERT INTO %s VALUES (2, 1)", tableName);
+
+    assertThat(
+            sql(
+                "SELECT partition.p, partition.b FROM %s.partitions "
+                    + "ORDER BY partition.b NULLS FIRST",
+                tableName))
+        .containsExactly(row(1, null), row(1, 0));
+
+    assertThat(sql("SELECT partition.p FROM %s.partitions WHERE partition.b = 0", tableName))
+        .containsExactly(row(1));
+  }
+
+  @Test
+  public void testCachedPositionDeletesAfterPartitionEvolution() {
+    sql(
+        "CREATE TABLE %s (id INT, p INT) USING iceberg "
+            + "PARTITIONED BY (p) TBLPROPERTIES "
+            + "('format-version'='%s', 'write.delete.mode'='merge-on-read')",
+        tableName, formatVersion);
+
+    sql("INSERT INTO %s VALUES (1, 1), (2, 1)", tableName);
+    sql("DELETE FROM %s WHERE id = 1", tableName);
+
+    assertThat(sql("SELECT partition.p FROM %s.position_deletes", tableName))
+        .containsExactly(row(1));
+
+    sql("ALTER TABLE %s ADD PARTITION FIELD bucket(1, id) AS b", tableName);
+    sql("INSERT INTO %s SELECT /*+ COALESCE(1) */ * " + "FROM VALUES (3, 1), (4, 1)", tableName);
+    sql("DELETE FROM %s WHERE id = 3", tableName);
+
+    assertThat(
+            sql(
+                "SELECT partition.p FROM %s.position_deletes " + "WHERE partition.b IS NOT NULL",
+                tableName))
+        .containsExactly(row(1));
+
+    assertThat(sql("SELECT id FROM %s ORDER BY id", tableName)).containsExactly(row(2), row(4));
+  }
+
+  @Test
+  public void testCachedMetadataAfterAddingFirstPartitionField() {
+    sql(
+        "CREATE TABLE %s (id INT, p INT) USING iceberg " + "TBLPROPERTIES ('format-version'='%s')",
+        tableName, formatVersion);
+
+    sql("INSERT INTO %s VALUES (1, 1)", tableName);
+
+    assertThat(sql("SELECT record_count FROM %s.partitions", tableName)).containsExactly(row(1L));
+
+    sql("ALTER TABLE %s ADD PARTITION FIELD p", tableName);
+    sql("INSERT INTO %s VALUES (2, 2)", tableName);
+
+    assertThat(
+            sql(
+                "SELECT partition.p FROM %s.partitions " + "ORDER BY partition.p NULLS FIRST",
+                tableName))
+        .containsExactly(row((Object) null), row(2));
+  }
+
+  @Test
   public void testUnpartitionedTable() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
