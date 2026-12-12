@@ -39,6 +39,7 @@ import org.apache.iceberg.ManifestContent;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.ManifestReader;
+import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.ReachableFileUtil;
@@ -80,9 +81,11 @@ import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.api.java.function.ReduceFunction;
 import org.apache.spark.broadcast.Broadcast;
+import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
+import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -298,8 +301,12 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     RewriteResult<Snapshot> rewriteVersionResult = rewriteVersionFiles(endMetadata);
     long startSequenceNumber = startMetadata != null ? startMetadata.lastSequenceNumber() : 0;
     Set<Snapshot> startSnapshots = snapshotSet(startMetadata);
-    Set<Long> startSnapshotIds =
-        startSnapshots.stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
+    Set<Long> startSnapshotIds = Sets.newHashSet();
+    startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
+    if (startMetadata != null && startSequenceNumber == 0) {
+      // without sequence numbers, entries whose snapshot expired before the start look new
+      startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshotIds));
+    }
 
     Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
@@ -387,6 +394,40 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     } catch (IOException e) {
       throw new RuntimeIOException(e);
     }
+  }
+
+  private Set<Long> snapshotIdsCommittedBeforeStart(Set<Long> startSnapshotIds) {
+    Set<Long> readableStartSnapshotIds = Sets.newHashSet();
+    for (long snapshotId : startSnapshotIds) {
+      if (table.snapshot(snapshotId) != null) {
+        readableStartSnapshotIds.add(snapshotId);
+      }
+    }
+
+    if (readableStartSnapshotIds.isEmpty()) {
+      return Sets.newHashSet();
+    }
+
+    Dataset<Row> startManifestDF =
+        manifestBeanDS(table, readableStartSnapshotIds)
+            .selectExpr("path AS manifest", "addedSnapshotId AS snapshot_id");
+    Dataset<Row> entryDF =
+        loadMetadataTable(table, MetadataTableType.ALL_ENTRIES)
+            .filter("status < 2") // select only live entries
+            .selectExpr("input_file_name() AS manifest", "snapshot_id");
+    Column joinCond = startManifestDF.col("manifest").equalTo(entryDF.col("manifest"));
+    // rewriting a manifest changes its added snapshot ID, not the snapshot IDs of its entries
+    Dataset<Row> entrySnapshotIds =
+        entryDF.join(startManifestDF, joinCond, "left_semi").select("snapshot_id");
+
+    return Sets.newHashSet(
+        startManifestDF
+            .select("snapshot_id")
+            .union(entrySnapshotIds)
+            .where("snapshot_id IS NOT NULL")
+            .distinct()
+            .as(Encoders.LONG())
+            .collectAsList());
   }
 
   @VisibleForTesting
