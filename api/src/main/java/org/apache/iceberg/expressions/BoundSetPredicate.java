@@ -22,22 +22,28 @@ import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
-public class BoundSetPredicate<T> extends BoundPredicate<T> {
+public class BoundSetPredicate<T> extends BoundPredicate<T>
+    implements UnaryExpression<ValueExpression> {
   private static final Joiner COMMA = Joiner.on(", ");
   private final Set<T> literalSet;
 
-  BoundSetPredicate(Operation op, BoundTerm<T> term, Set<T> lits) {
-    super(op, term);
+  BoundSetPredicate(Operation op, BoundValueExpression<T> child, Set<T> literals) {
+    super(op, child);
     Preconditions.checkArgument(
         op == Operation.IN || op == Operation.NOT_IN,
         "%s predicate does not support a literal set",
         op);
-    this.literalSet = lits;
+    this.literalSet = literals;
   }
 
   @Override
-  public Expression negate() {
-    return new BoundSetPredicate<>(op().negate(), term(), literalSet);
+  public BoundValueExpression<T> child() {
+    return super.child();
+  }
+
+  @Override
+  public BooleanExpression negate() {
+    return new BoundSetPredicate<>(op().negate(), child(), literalSet);
   }
 
   @Override
@@ -82,9 +88,9 @@ public class BoundSetPredicate<T> extends BoundPredicate<T> {
   public String toString() {
     switch (op()) {
       case IN:
-        return term() + " in (" + COMMA.join(literalSet) + ")";
+        return child() + " in (" + COMMA.join(literalSet) + ")";
       case NOT_IN:
-        return term() + " not in (" + COMMA.join(literalSet) + ")";
+        return child() + " not in (" + COMMA.join(literalSet) + ")";
       default:
         return "Invalid unary predicate: operation = " + op();
     }

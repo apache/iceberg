@@ -172,7 +172,7 @@ public class ExpressionUtil {
   }
 
   /**
-   * Returns whether two unbound expressions will accept the same inputs.
+   * Returns whether two unbound expressions will produce the same result for the same inputs.
    *
    * <p>If this returns true, the expressions are guaranteed to return the same evaluation for the
    * same input. However, if this returns false the expressions may return the same evaluation for
@@ -186,8 +186,32 @@ public class ExpressionUtil {
    */
   public static boolean equivalent(
       Expression left, Expression right, Types.StructType struct, boolean caseSensitive) {
-    return Binder.bind(struct, Expressions.rewriteNot(left), caseSensitive)
-        .isEquivalentTo(Binder.bind(struct, Expressions.rewriteNot(right), caseSensitive));
+    return equivalent(left, right, struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  /**
+   * Returns whether two unbound expressions will produce the same result for the same inputs.
+   *
+   * <p>If this returns true, the expressions are guaranteed to return the same evaluation for the
+   * same input. However, if this returns false the expressions may return the same evaluation for
+   * the same input. That is, expressions may be equivalent even if this returns false.
+   *
+   * @param left an unbound expression
+   * @param right an unbound expression
+   * @param schema a schema for binding
+   * @param caseSensitive whether to bind expressions using case-sensitive matching
+   * @param functionBinder a {@link FunctionBinder} for resolving functions
+   * @return true if the expressions are equivalent
+   */
+  public static boolean equivalent(
+      Expression left,
+      Expression right,
+      Schema schema,
+      boolean caseSensitive,
+      FunctionBinder functionBinder) {
+    return Binder.bind(schema, Expressions.rewriteNot(left), caseSensitive, functionBinder)
+        .isEquivalentTo(
+            Binder.bind(schema, Expressions.rewriteNot(right), caseSensitive, functionBinder));
   }
 
   /**

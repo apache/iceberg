@@ -18,38 +18,56 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.List;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 
-public class UnboundExtract<T> implements UnboundTerm<T> {
-  private final NamedReference<?> ref;
+public class UnboundExtract<T> implements UnboundApply<T, BoundTerm<T>>, UnboundTerm<T> {
+  private static final FunctionReference EXTRACT =
+      Expressions.function("iceberg_catalog", "extract");
+  private final UnboundReference<?> ref;
   private final String path;
   private final Type.PrimitiveType type;
+  private final List<Expression> arguments;
 
   public UnboundExtract(NamedReference<?> ref, String path, String type) {
+    this((UnboundReference<?>) ref, path, type);
+  }
+
+  UnboundExtract(UnboundReference<?> ref, String path, String type) {
+    // verify that the path is well-formed
+    PathUtil.parse(path);
     this.ref = ref;
     this.path = path;
     this.type = Types.fromPrimitiveString(type);
-    // verify that the path is well-formed
-    PathUtil.parse(path);
+    this.arguments = ImmutableList.of(ref, Expressions.lit(path), Expressions.lit(type));
+  }
+
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
+  public BoundTerm<T> bind(Types.StructType struct, boolean caseSensitive) {
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
   }
 
   @Override
-  public BoundTerm<T> bind(Types.StructType struct, boolean caseSensitive) {
-    BoundReference<?> boundRef = ref.bind(struct, caseSensitive);
+  public BoundTerm<T> bind(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    BoundReference<?> boundRef =
+        (BoundReference<?>) ref.bind(schema, caseSensitive, functionBinder);
     ValidationException.check(
         Types.VariantType.get().equals(boundRef.type()),
         "Cannot bind extract, not a variant: %s",
         boundRef.name());
     ValidationException.check(
         !type.equals(Types.UnknownType.get()), "Invalid type to extract: unknown");
-    return new BoundExtract<>(boundRef, path, type);
+    return new BoundExtract<>(boundRef, path, type, arguments);
   }
 
   @Override
   public NamedReference<?> ref() {
-    return ref;
+    return ref instanceof NamedReference ? (NamedReference<?>) ref : null;
   }
 
   public String path() {
@@ -58,6 +76,16 @@ public class UnboundExtract<T> implements UnboundTerm<T> {
 
   public Type type() {
     return type;
+  }
+
+  @Override
+  public FunctionReference function() {
+    return EXTRACT;
+  }
+
+  @Override
+  public List<Expression> arguments() {
+    return arguments;
   }
 
   @Override
