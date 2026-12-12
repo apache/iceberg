@@ -1031,9 +1031,8 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
     |------------|----------|--------------------------|------------------|-------------|
     | _required_ | 160      | **`location`**           | `string`         | Location of the column file. |
     | _required_ | 161      | **`field_ids`**          | `list<162: int>` | Live field IDs stored in this column file. |
-    | _required_ | 163      | **`file_format`**        | `string`         | String file format name: `avro`, `orc`, or `parquet`. |
-    | _required_ | 164      | **`file_size_in_bytes`** | `long`           | Total column file size in bytes. |
-    | _optional_ | 165      | **`key_metadata`**       | `binary`         | Key metadata for encryption; specific to the encryption scheme. |
+    | _required_ | 163      | **`file_size_in_bytes`** | `long`           | Total column file size in bytes. |
+    | _optional_ | 164      | **`key_metadata`**       | `binary`         | Key metadata for encryption; specific to the encryption scheme. |
 
     <a id="tracked-file-requirements"></a>
     Tracked files must meet the following requirements:
@@ -1878,7 +1877,7 @@ Manifests hold the same statistics for delete files and data files. For delete f
 
 In v4 and later, a data file or leaf manifest tracked in `tracked_file` may store fields in column files listed in [`column_files`](#column-file-fields). The `tracked_file` is referred to as the _base file_.
 
-A column file can use any supported Iceberg file format and must have the same row count as its base file. Its rows are aligned with the base file's rows by position, including deleted rows.
+A column file must use the same file format and have the same row count as its base file. Its rows are aligned with the base file's rows by position, including deleted rows.
 
 A column file stores fields identified by field ID. Column files must store field IDs, and name mapping does not apply to them. If a field's ID is in a column file's `field_ids`, that column file is _responsible_ for the field and all fields nested in it unless a nested field is in a different `field_ids` list. The base file is responsible for every field that no column file is responsible for. A field ID may be in the `field_ids` of at most one column file. `_row_id` must not be in any column file's `field_ids`. For example, a column file with `field_ids = [3, 5]`, where both fields are primitive, is responsible for fields 3 and 5.
 
