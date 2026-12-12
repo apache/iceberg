@@ -294,6 +294,46 @@ public class TestStrictMetricsEvaluator {
   }
 
   @Test
+  public void testIsNaNWithIncompleteNestedCoverage() {
+    Schema schema =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            optional(
+                2,
+                "parent",
+                Types.StructType.of(
+                    Types.NestedField.required(3, "value", Types.DoubleType.get()))));
+
+    DataFile partialFile =
+        new TestDataFile(
+            "file.avro",
+            Row.of(),
+            2,
+            ImmutableMap.of(3, 1L),
+            ImmutableMap.of(3, 0L),
+            ImmutableMap.of(3, 1L),
+            null,
+            null);
+    assertThat(new StrictMetricsEvaluator(schema, isNaN("parent.value")).eval(partialFile))
+        .as("Should not match: nan count does not cover rows whose parent is null")
+        .isFalse();
+
+    DataFile completeFile =
+        new TestDataFile(
+            "file.avro",
+            Row.of(),
+            2,
+            ImmutableMap.of(3, 2L),
+            ImmutableMap.of(3, 0L),
+            ImmutableMap.of(3, 2L),
+            null,
+            null);
+    assertThat(new StrictMetricsEvaluator(schema, isNaN("parent.value")).eval(completeFile))
+        .as("Should match: every row is nan")
+        .isTrue();
+  }
+
+  @Test
   public void testNotNaN() {
     boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, notNaN("all_nans")).eval(FILE);
     assertThat(shouldRead).as("Should not match: all values are nan").isFalse();
