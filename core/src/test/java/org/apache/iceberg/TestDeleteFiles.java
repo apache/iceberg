@@ -470,6 +470,53 @@ public class TestDeleteFiles extends TestBase {
   }
 
   @Test
+  public void testDeleteByRowFilterKeepsNullPartitionFile() {
+    Schema schema = new Schema(Types.NestedField.required(0, "part", Types.IntegerType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("part").build();
+    Table nullPartTable = TestTables.create(tableDir, "null-part", schema, spec, formatVersion);
+
+    PartitionData nullPartition = new PartitionData(spec.partitionType());
+    nullPartition.set(0, null);
+    PartitionData zeroPartition = new PartitionData(spec.partitionType());
+    zeroPartition.set(0, 0);
+
+    DataFile nullFile =
+        DataFiles.builder(spec)
+            .withPartition(nullPartition)
+            .withPath("/null.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .build();
+
+    DataFile zeroFile =
+        DataFiles.builder(spec)
+            .withPartition(zeroPartition)
+            .withRecordCount(1)
+            .withFileSizeInBytes(100)
+            .withPath("/zero.parquet")
+            .build();
+
+    // append both files in one commit so they share a manifest
+    nullPartTable.newFastAppend().appendFile(nullFile).appendFile(zeroFile).commit();
+
+    List<StructLike> beforeDeletePartitions =
+        Lists.newArrayList(nullPartTable.newScan().planFiles().iterator()).stream()
+            .map(s -> ((PartitionData) s.partition()).copy())
+            .collect(Collectors.toList());
+
+    assertThat(beforeDeletePartitions).containsExactly(nullPartition, zeroPartition);
+
+    nullPartTable.newDelete().deleteFromRowFilter(Expressions.lessThan("part", 2)).commit();
+
+    List<StructLike> afterDeletePartitions =
+        Lists.newArrayList(nullPartTable.newScan().planFiles().iterator()).stream()
+            .map(s -> ((PartitionData) s.partition()).copy())
+            .collect(Collectors.toList());
+
+    assertThat(afterDeletePartitions).containsExactly(nullPartition);
+  }
+
+  @Test
   public void testDeleteValidateFileExistence() {
     Snapshot append = commit(table, table.newFastAppend().appendFile(FILE_B), branch);
     assertThat(append.summary())

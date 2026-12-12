@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.expressions;
 
+import static org.apache.iceberg.expressions.Expressions.rewriteNot;
+
 import java.io.Serializable;
 import java.util.Comparator;
 import java.util.List;
@@ -95,7 +97,12 @@ public class ResidualEvaluator implements Serializable {
 
   private ResidualEvaluator(PartitionSpec spec, Expression expr, boolean caseSensitive) {
     this.spec = spec;
-    this.expr = expr;
+    // Rewrite NOTs the same way ManifestEvaluator and the metrics evaluators do, so that
+    // not(lt) and not(ltEq) do not match NULL partition values. The unpartitioned evaluator
+    // keeps the original expression and returns it as-is.
+    // A null expression is valid here: RESTFileScanTaskParser passes one when a task has no
+    // residual filter, and rewriteNot would throw on it.
+    this.expr = expr == null ? null : rewriteNot(expr);
     this.caseSensitive = caseSensitive;
   }
 
@@ -164,14 +171,18 @@ public class ResidualEvaluator implements Serializable {
 
     @Override
     public <T> Expression lt(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) < 0) ? alwaysTrue() : alwaysFalse();
+      T value = ref.eval(struct);
+      return value != null && lit.comparator().compare(value, lit.value()) < 0
+          ? alwaysTrue()
+          : alwaysFalse();
     }
 
     @Override
     public <T> Expression ltEq(BoundReference<T> ref, Literal<T> lit) {
-      Comparator<T> cmp = lit.comparator();
-      return (cmp.compare(ref.eval(struct), lit.value()) <= 0) ? alwaysTrue() : alwaysFalse();
+      T value = ref.eval(struct);
+      return value != null && lit.comparator().compare(value, lit.value()) <= 0
+          ? alwaysTrue()
+          : alwaysFalse();
     }
 
     @Override
