@@ -167,6 +167,25 @@ public class TestBuildOrcProjection {
   }
 
   @Test
+  void missingStructWithEmptyDefaultIsUnsupported() {
+    Types.NestedField id = required(1, "id", Types.LongType.get());
+    TypeDescription original = ORCSchemaUtil.convert(new Schema(id));
+    Types.StructType point = Types.StructType.of(optional(3, "x", Types.IntegerType.get()));
+    Schema evolved =
+        new Schema(
+            id,
+            Types.NestedField.required("point")
+                .withId(2)
+                .ofType(point)
+                .withInitialDefault(Literal.emptyStruct())
+                .build());
+
+    assertThatThrownBy(() -> ORCSchemaUtil.buildOrcProjection(evolved, original))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("ORC cannot read default value for field point (%s): {}", point);
+  }
+
+  @Test
   public void testRequiredNestedFieldWithDefaultMissingInFile() {
     Schema baseSchema =
         new Schema(

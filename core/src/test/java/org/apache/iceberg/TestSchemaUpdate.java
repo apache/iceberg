@@ -2737,6 +2737,40 @@ public class TestSchemaUpdate {
   }
 
   @Test
+  void rejectEmptyStructWhenRequiredChildHasNoDefault() {
+    Schema schema = new Schema(optional(1, "id", Types.IntegerType.get()));
+    Types.StructType point = Types.StructType.of(required(3, "x", Types.IntegerType.get()));
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(schema, 1)
+                    .addRequiredColumn("point", point, null, Literal.emptyStruct())
+                    .apply())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Missing default for required field: x");
+  }
+
+  @Test
+  void updateColumnDefaultToCurrentEmptyStructIsNoop() {
+    Schema schema =
+        new Schema(
+            optional("point")
+                .withId(1)
+                .ofType(Types.StructType.of(optional(2, "x", Types.IntegerType.get())))
+                .withWriteDefault(Literal.emptyStruct())
+                .build());
+
+    // a column with pending updates cannot be deleted
+    Schema result =
+        new SchemaUpdate(schema, 2)
+            .updateColumnDefault("point", Literal.emptyStruct())
+            .deleteColumn("point")
+            .apply();
+
+    assertThat(result.findField(1)).isNull();
+  }
+
+  @Test
   void cannotAddColumnToFileColumn() {
     assertThatThrownBy(() -> fileUpdate().addColumn("photo", "extra", Types.StringType.get()))
         .isInstanceOf(IllegalArgumentException.class)
