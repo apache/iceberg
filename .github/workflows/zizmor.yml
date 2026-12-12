@@ -24,6 +24,8 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["**"]
+    paths:
+      - '.github/**'
 
 permissions: {}
 
