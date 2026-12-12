@@ -36,11 +36,13 @@ import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -72,6 +74,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableMetadataParser;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestCatalogUtil;
 import org.apache.iceberg.Transaction;
@@ -3947,6 +3950,33 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  @Test
+  void upgradeV1TableWithoutUUID() throws IOException {
+    restCatalog.createNamespace(NS);
+    TableMetadata v1 =
+        TableMetadata.newTableMetadata(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            temp.resolve("legacy-table").toString(),
+            Map.of(TableProperties.FORMAT_VERSION, "1"));
+    ObjectNode json = (ObjectNode) MAPPER.readTree(TableMetadataParser.toJson(v1));
+    json.remove("table-uuid");
+    String metadataLocation = temp.resolve("legacy.metadata.json").toString();
+    try (InMemoryFileIO io = new InMemoryFileIO()) {
+      io.addFile(metadataLocation, json.toString().getBytes(StandardCharsets.UTF_8));
+      backendCatalog.registerTable(TABLE, metadataLocation);
+    }
+
+    Table table = restCatalog.loadTable(TABLE);
+    assertThat(((HasTableOperations) table).operations().current().uuid()).isNull();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "2").commit();
+
+    Table upgraded = backendCatalog.loadTable(TABLE);
+    TableMetadata metadata = ((HasTableOperations) upgraded).operations().current();
+    assertThat(metadata.formatVersion()).isEqualTo(2);
+    assertThat(metadata.uuid()).isEqualTo(table.uuid().toString());
   }
 
   @Test
