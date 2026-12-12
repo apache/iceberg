@@ -207,6 +207,11 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               shouldTerminate = endOffsetPeek || endOffsetSynthetic;
             } else {
               LOG.trace("planFiles hasn't reached {}, waiting", endOffset);
+              Snapshot endSnapshot = table().snapshot(endOffset.snapshotId());
+              if (endSnapshot != null && !shouldProcess(endSnapshot)) {
+                // files of skipped snapshots never enter the queue
+                shouldTerminate = true;
+              }
             }
           } while (!shouldTerminate
               && refreshFailedThrowable == null
@@ -281,6 +286,12 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
           lastValidSnapshot = nextValidSnapshot;
         }
       } while (nextValidSnapshot != null);
+      // the walk stops at the last valid snapshot; when the remaining snapshots are all
+      // skipped the offset still has to advance to the current snapshot so that the
+      // checkpoint moves forward and the stream survives expiry of the offset's snapshot
+      if (lastValidSnapshot.snapshotId() != table().currentSnapshot().snapshotId()) {
+        lastValidSnapshot = table().currentSnapshot();
+      }
       return new StreamingOffset(
           lastValidSnapshot.snapshotId(),
           MicroBatchUtils.addedFilesCount(table(), lastValidSnapshot),

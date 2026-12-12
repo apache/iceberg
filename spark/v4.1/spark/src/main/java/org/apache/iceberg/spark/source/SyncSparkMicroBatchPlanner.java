@@ -216,7 +216,12 @@ class SyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner {
       if (shouldContinueReading) {
         Snapshot nextValid = nextValidSnapshot(curSnapshot);
         if (nextValid == null) {
-          // nextValid implies all the remaining snapshots should be skipped.
+          // all the remaining snapshots should be skipped; the offset still has to advance
+          // to the latest snapshot so that the checkpoint moves forward, otherwise the
+          // stream cannot resume once the offset's snapshot is expired
+          curSnapshot = table().snapshot(latestSnapshotId);
+          curPos = (int) MicroBatchUtils.addedFilesCount(table(), curSnapshot);
+          scanAllFiles = false;
           break;
         }
         // we found the next available snapshot, continue from there.

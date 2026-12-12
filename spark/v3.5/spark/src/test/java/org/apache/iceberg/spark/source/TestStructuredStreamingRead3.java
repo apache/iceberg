@@ -992,6 +992,104 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @Test
+  public void checkpointAdvancesPastSkippedReplaceSnapshots() throws Exception {
+    appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
+    table.refresh();
+    long dataSnapshotId = table.currentSnapshot().snapshotId();
+
+    File writerCheckpointFolder = temp.resolve("replace-checkpoint-folder").toFile();
+    File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
+    File output = temp.resolve("junit-replace").toFile();
+
+    DataStreamWriter querySource =
+        spark
+            .readStream()
+            .options(streamingOptions(Collections.emptyMap()))
+            .format("iceberg")
+            .load(tableName)
+            .writeStream()
+            .option("checkpointLocation", writerCheckpoint.toString())
+            .format("parquet")
+            .queryName("checkpoint_replace_skip_test")
+            .option("path", output.getPath());
+
+    StreamingQuery firstQuery = querySource.start();
+    firstQuery.processAllAvailable();
+    firstQuery.stop();
+
+    table.rewriteManifests().clusterBy(f -> 1).commit();
+    table.refresh();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+
+    // there is nothing new to read, but the checkpoint must still advance past the skipped
+    // snapshot so that the stream can resume after the previous snapshot is expired
+    StreamingQuery secondQuery = querySource.start();
+    secondQuery.processAllAvailable();
+    secondQuery.stop();
+
+    table.expireSnapshots().expireSnapshotId(dataSnapshotId).commit();
+
+    StreamingQuery thirdQuery = querySource.start();
+    thirdQuery.processAllAvailable();
+    thirdQuery.stop();
+
+    List<SimpleRecord> actual =
+        spark.read().load(output.getPath()).as(Encoders.bean(SimpleRecord.class)).collectAsList();
+    assertThat(actual)
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(TEST_DATA_MULTIPLE_SNAPSHOTS));
+  }
+
+  @Test
+  public void checkpointAdvancesPastSkippedDeleteSnapshots() throws Exception {
+    appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
+    table.refresh();
+    long dataSnapshotId = table.currentSnapshot().snapshotId();
+
+    File writerCheckpointFolder = temp.resolve("delete-checkpoint-folder").toFile();
+    File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
+    File output = temp.resolve("junit-delete").toFile();
+
+    DataStreamWriter querySource =
+        spark
+            .readStream()
+            .options(
+                streamingOptions(
+                    ImmutableMap.of(SparkReadOptions.STREAMING_SKIP_DELETE_SNAPSHOTS, "true")))
+            .format("iceberg")
+            .load(tableName)
+            .writeStream()
+            .option("checkpointLocation", writerCheckpoint.toString())
+            .format("parquet")
+            .queryName("checkpoint_delete_skip_test")
+            .option("path", output.getPath());
+
+    StreamingQuery firstQuery = querySource.start();
+    firstQuery.processAllAvailable();
+    firstQuery.stop();
+
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 4)).commit();
+    table.refresh();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.DELETE);
+
+    // there is nothing new to read, but the checkpoint must still advance past the skipped
+    // snapshot so that the stream can resume after the previous snapshot is expired
+    StreamingQuery secondQuery = querySource.start();
+    secondQuery.processAllAvailable();
+    secondQuery.stop();
+
+    table.expireSnapshots().expireSnapshotId(dataSnapshotId).commit();
+
+    StreamingQuery thirdQuery = querySource.start();
+    thirdQuery.processAllAvailable();
+    thirdQuery.stop();
+
+    List<SimpleRecord> actual =
+        spark.read().load(output.getPath()).as(Encoders.bean(SimpleRecord.class)).collectAsList();
+    assertThat(actual)
+        .containsExactlyInAnyOrderElementsOf(Iterables.concat(TEST_DATA_MULTIPLE_SNAPSHOTS));
+  }
+
+  @Test
   public void testParquetOrcAvroDataInOneTable() throws Exception {
     List<SimpleRecord> parquetFileRecords =
         Lists.newArrayList(
@@ -1305,6 +1403,15 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   private StreamingQuery startStream(String key, String value) throws TimeoutException {
     return startStream(
         ImmutableMap.of(key, value, SparkReadOptions.STREAMING_MAX_FILES_PER_MICRO_BATCH, "1"));
+  }
+
+  private Map<String, String> streamingOptions(Map<String, String> extraOptions) {
+    Map<String, String> allOptions = Maps.newHashMap(extraOptions);
+    allOptions.put(SparkReadOptions.ASYNC_MICRO_BATCH_PLANNING_ENABLED, async.toString());
+    if (async) {
+      allOptions.putIfAbsent(SparkReadOptions.STREAMING_SNAPSHOT_POLLING_INTERVAL_MS, "1");
+    }
+    return allOptions;
   }
 
   private void assertMicroBatchRecordSizes(
