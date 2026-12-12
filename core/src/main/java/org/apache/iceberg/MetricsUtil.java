@@ -354,9 +354,20 @@ public class MetricsUtil {
    * @return schema of readable_metrics struct
    */
   public static Schema readableMetricsSchema(Schema dataTableSchema, Schema metadataTableSchema) {
+    return readableMetricsSchema(dataTableSchema, metadataTableSchema.highestFieldId());
+  }
+
+  /**
+   * Calculates a dynamic schema for readable_metrics with field IDs after the given ID.
+   *
+   * @param dataTableSchema schema of data table
+   * @param lastAssignedId highest field ID that readable_metrics must not reuse
+   * @return schema of readable_metrics struct
+   */
+  static Schema readableMetricsSchema(Schema dataTableSchema, int lastAssignedId) {
     List<Types.NestedField> fields = Lists.newArrayList();
     Map<Integer, String> idToName = dataTableSchema.idToName();
-    AtomicInteger nextId = new AtomicInteger(metadataTableSchema.highestFieldId());
+    AtomicInteger nextId = new AtomicInteger(lastAssignedId);
 
     for (int id : idToName.keySet()) {
       Types.NestedField field = dataTableSchema.findField(id);
