@@ -30,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TestManifestInfoStruct {
+  private static final int DV_ORDINAL = ManifestInfo.schema().fields().indexOf(ManifestInfo.DV);
 
   @Test
   void fieldAccess() {
@@ -101,8 +102,10 @@ class TestManifestInfoStruct {
     assertThat(copy.formatVersion()).isEqualTo(4);
 
     // verify deep copy of dv byte array
-    assertThat(copy.manifestDeletionVector().buffer().array())
-        .isNotSameAs(info.manifestDeletionVector().buffer().array());
+    byte[] originalDV = info.get(DV_ORDINAL, ByteBuffer.class).array();
+    assertThat(copy.get(DV_ORDINAL, ByteBuffer.class).array())
+        .isNotSameAs(originalDV)
+        .containsExactly(originalDV);
   }
 
   @Test
