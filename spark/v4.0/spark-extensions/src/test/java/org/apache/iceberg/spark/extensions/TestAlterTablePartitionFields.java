@@ -19,6 +19,7 @@
 package org.apache.iceberg.spark.extensions;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -644,5 +645,25 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
 
     sql("DELETE FROM %s WHERE id >= 1", tableName);
     assertThat(sql("SELECT * FROM %s WHERE id >= 1", tableName)).isEmpty();
+  }
+
+  @Test
+  public void testAddPartitionFieldWithNameDifferingOnlyInCase() {
+    sql("CREATE TABLE %s (id INT, v STRING) USING iceberg", tableName);
+    sql("ALTER TABLE %s ADD PARTITION FIELD id AS K", tableName);
+
+    assertThatThrownBy(() -> sql("ALTER TABLE %s ADD PARTITION FIELD v AS k", tableName))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("differs only in case");
+  }
+
+  @Test
+  public void testAddPartitionFieldWithImplicitNameDifferingOnlyInCase() {
+    sql("CREATE TABLE %s (id INT, v STRING) USING iceberg", tableName);
+    sql("ALTER TABLE %s ADD PARTITION FIELD id AS V", tableName);
+
+    assertThatThrownBy(() -> sql("ALTER TABLE %s ADD PARTITION FIELD v", tableName))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("differs only in case");
   }
 }
