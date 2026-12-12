@@ -295,8 +295,7 @@ public class TestResiduals {
 
   @Test
   public void lessThanWithNullPartition() {
-    Schema schema =
-        new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
 
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
 
@@ -314,8 +313,7 @@ public class TestResiduals {
 
   @Test
   public void notLessThanWithNullPartition() {
-    Schema schema =
-        new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
 
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
 
@@ -336,6 +334,17 @@ public class TestResiduals {
     assertThat(notGtEqEval.residualFor(Row.of((Object) null)))
         .as("not (null >= 20170815) => false")
         .isEqualTo(alwaysFalse());
+  }
+
+  @Test
+  public void nullExpression() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
+
+    // RESTFileScanTaskParser passes a null filter when a task has no residual filter.
+    assertThat(ResidualEvaluator.of(spec, null, true)).isNotNull();
+    assertThat(ResidualEvaluator.unpartitioned(null).residualFor(Row.of(1))).isNull();
   }
 
   @Test
