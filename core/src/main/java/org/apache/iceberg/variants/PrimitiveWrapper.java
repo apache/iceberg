@@ -195,21 +195,23 @@ class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
       case DECIMAL4:
         BigDecimal decimal4 = (BigDecimal) value;
         outBuffer.put(offset, DECIMAL4_HEADER);
-        outBuffer.put(offset + 1, (byte) decimal4.scale());
+        outBuffer.put(offset + 1, decimalScale(decimal4));
         outBuffer.putInt(offset + 2, decimal4.unscaledValue().intValueExact());
         return 6;
       case DECIMAL8:
         BigDecimal decimal8 = (BigDecimal) value;
         outBuffer.put(offset, DECIMAL8_HEADER);
-        outBuffer.put(offset + 1, (byte) decimal8.scale());
+        outBuffer.put(offset + 1, decimalScale(decimal8));
         outBuffer.putLong(offset + 2, decimal8.unscaledValue().longValueExact());
         return 10;
       case DECIMAL16:
         BigDecimal decimal16 = (BigDecimal) value;
         byte padding = (byte) (decimal16.signum() < 0 ? 0xFF : 0x00);
         byte[] bytes = decimal16.unscaledValue().toByteArray();
+        Preconditions.checkState(
+            bytes.length <= 16, "Invalid decimal16 value: %s needs more than 16 bytes", decimal16);
         outBuffer.put(offset, DECIMAL16_HEADER);
-        outBuffer.put(offset + 1, (byte) decimal16.scale());
+        outBuffer.put(offset + 1, decimalScale(decimal16));
         for (int i = 0; i < 16; i += 1) {
           if (i < bytes.length) {
             // copy the big endian value and convert to little endian
@@ -259,6 +261,13 @@ class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
     }
 
     throw new UnsupportedOperationException("Unsupported primitive type: " + type());
+  }
+
+  private static byte decimalScale(BigDecimal decimal) {
+    int scale = decimal.scale();
+    Preconditions.checkState(
+        scale >= 0 && scale <= 38, "Invalid decimal scale: %s (must be between 0 and 38)", scale);
+    return (byte) scale;
   }
 
   @Override

@@ -19,12 +19,14 @@
 package org.apache.iceberg.connect.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -1601,6 +1603,25 @@ public class TestRecordConverter {
     assertThat(variant.metadata().dictionarySize()).isEqualTo(0);
     assertThat(variant.value().type()).isEqualTo(PhysicalType.INT32);
     assertThat(variant.value().asPrimitive().get()).isEqualTo(123);
+  }
+
+  @Test
+  void convertVariantValueStoresNegativeScaleDecimalWithScaleZero() {
+    Variant variant = variantConverter().convertVariantValue(new BigDecimal("1E+3"));
+    ByteBuffer buffer =
+        ByteBuffer.allocate(variant.value().sizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
+    variant.value().writeTo(buffer, 0);
+    VariantValue read = VariantValue.from(variant.metadata(), buffer);
+
+    assertThat(read.type()).isEqualTo(PhysicalType.DECIMAL4);
+    assertThat(read.asPrimitive().get()).isEqualTo(new BigDecimal("1000"));
+  }
+
+  @Test
+  void convertVariantValueRejectsDecimalOver38Digits() {
+    assertThatThrownBy(() -> variantConverter().convertVariantValue(new BigDecimal("1E-39")))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Unsupported decimal precision: 39");
   }
 
   @Test
