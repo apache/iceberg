@@ -44,6 +44,7 @@ public abstract class ManifestWriter<F extends ContentFile<F>> implements FileAp
   private final FileFormat format;
   private final OutputFile file;
   private final EncryptionKeyMetadata keyMetadata;
+  private final PartitionSpec spec;
   private final int specId;
   private final FileAppender<ManifestEntry<F>> writer;
   private final Long snapshotId;
@@ -67,6 +68,7 @@ public abstract class ManifestWriter<F extends ContentFile<F>> implements FileAp
       Long snapshotId,
       Long firstRowId,
       Map<String, String> writerProperties) {
+    this.spec = spec;
     this.format = FileFormat.fromFileName(file.encryptingOutputFile().location());
     this.file = outputFile(file);
     this.specId = spec.specId();
@@ -82,6 +84,7 @@ public abstract class ManifestWriter<F extends ContentFile<F>> implements FileAp
 
   protected abstract ManifestEntry<F> prepare(ManifestEntry<F> entry);
 
+  @SuppressWarnings("checkstyle:HiddenField")
   protected abstract FileAppender<ManifestEntry<F>> newAppender(
       PartitionSpec spec, OutputFile outputFile);
 
@@ -109,30 +112,74 @@ public abstract class ManifestWriter<F extends ContentFile<F>> implements FileAp
   }
 
   void addEntry(ManifestEntry<F> entry) {
-    switch (entry.status()) {
+    ManifestEntry<F> normalizedEntry = normalizeEntry(entry);
+
+    switch (normalizedEntry.status()) {
       case ADDED:
         addedFiles += 1;
-        addedRows += entry.file().recordCount();
+        addedRows += normalizedEntry.file().recordCount();
         break;
       case EXISTING:
         existingFiles += 1;
-        existingRows += entry.file().recordCount();
+        existingRows += normalizedEntry.file().recordCount();
         break;
       case DELETED:
         deletedFiles += 1;
-        deletedRows += entry.file().recordCount();
+        deletedRows += normalizedEntry.file().recordCount();
         break;
     }
 
-    stats.update(entry.file().partition());
+    stats.update(normalizedEntry.file().partition());
 
-    if (entry.isLive()
-        && entry.dataSequenceNumber() != null
-        && (minDataSequenceNumber == null || entry.dataSequenceNumber() < minDataSequenceNumber)) {
-      this.minDataSequenceNumber = entry.dataSequenceNumber();
+    if (normalizedEntry.isLive()
+        && normalizedEntry.dataSequenceNumber() != null
+        && (minDataSequenceNumber == null
+            || normalizedEntry.dataSequenceNumber() < minDataSequenceNumber)) {
+      this.minDataSequenceNumber = normalizedEntry.dataSequenceNumber();
     }
 
-    writer.add(prepare(entry));
+    writer.add(prepare(normalizedEntry));
+  }
+
+  @SuppressWarnings("unchecked")
+  private ManifestEntry<F> normalizeEntry(ManifestEntry<F> entry) {
+    if (entry.file().specId() != specId) {
+      return entry;
+    }
+
+    ContentFile<?> normalizedFile;
+    if (entry.file() instanceof DataFile) {
+      normalizedFile = DataFiles.builder(spec).copy((DataFile) entry.file()).build();
+    } else if (entry.file() instanceof DeleteFile) {
+      DeleteFile deleteFile = (DeleteFile) entry.file();
+      FileMetadata.Builder builder = FileMetadata.deleteFileBuilder(spec);
+      if (deleteFile.content() == FileContent.EQUALITY_DELETES) {
+        builder.ofEqualityDeletes(
+            deleteFile.equalityFieldIds().stream().mapToInt(Integer::intValue).toArray());
+      }
+      normalizedFile = builder.copy(deleteFile).build();
+    } else {
+      return entry;
+    }
+
+    switch (entry.status()) {
+      case ADDED:
+        return reused.wrapAppend(snapshotId, entry.dataSequenceNumber(), (F) normalizedFile);
+      case EXISTING:
+        return reused.wrapExisting(
+            entry.snapshotId(),
+            entry.dataSequenceNumber(),
+            entry.fileSequenceNumber(),
+            (F) normalizedFile);
+      case DELETED:
+        return reused.wrapDelete(
+            entry.snapshotId(),
+            entry.dataSequenceNumber(),
+            entry.fileSequenceNumber(),
+            (F) normalizedFile);
+      default:
+        throw new IllegalArgumentException("Unsupported manifest entry status: " + entry.status());
+    }
   }
 
   /**
@@ -266,6 +313,92 @@ public abstract class ManifestWriter<F extends ContentFile<F>> implements FileAp
   public void close() throws IOException {
     this.closed = true;
     writer.close();
+  }
+
+  static class V4Writer extends ManifestWriter<DataFile> {
+    private final V4Metadata.ManifestEntryWrapper<DataFile> entryWrapper;
+
+    V4Writer(
+        PartitionSpec spec,
+        EncryptedOutputFile file,
+        Long snapshotId,
+        Long firstRowId,
+        Map<String, String> writerProperties) {
+      super(spec, file, snapshotId, firstRowId, writerProperties);
+      this.entryWrapper = new V4Metadata.ManifestEntryWrapper<>(snapshotId, spec.partitionType());
+    }
+
+    @Override
+    protected ManifestEntry<DataFile> prepare(ManifestEntry<DataFile> entry) {
+      return entryWrapper.wrap(entry);
+    }
+
+    @Override
+    protected FileAppender<ManifestEntry<DataFile>> newAppender(
+        PartitionSpec spec, OutputFile file) {
+      Schema manifestSchema = V4Metadata.entrySchema(spec.partitionType());
+      try {
+        return InternalData.write(format(), file)
+            .schema(manifestSchema)
+            .named("manifest_entry")
+            .meta("schema", SchemaParser.toJson(spec.schema()))
+            .meta("partition-spec", PartitionSpecParser.toJsonFields(spec))
+            .meta("partition-spec-id", String.valueOf(spec.specId()))
+            .meta("format-version", "4")
+            .meta("content", "data")
+            .set(writerProperties())
+            .overwrite()
+            .build();
+      } catch (IOException e) {
+        throw new RuntimeIOException(
+            e, "Failed to create manifest writer for path: %s", file.location());
+      }
+    }
+  }
+
+  static class V4DeleteWriter extends ManifestWriter<DeleteFile> {
+    private final V4Metadata.ManifestEntryWrapper<DeleteFile> entryWrapper;
+
+    V4DeleteWriter(
+        PartitionSpec spec,
+        EncryptedOutputFile file,
+        Long snapshotId,
+        Map<String, String> writerProperties) {
+      super(spec, file, snapshotId, null, writerProperties);
+      this.entryWrapper = new V4Metadata.ManifestEntryWrapper<>(snapshotId, spec.partitionType());
+    }
+
+    @Override
+    protected ManifestEntry<DeleteFile> prepare(ManifestEntry<DeleteFile> entry) {
+      return entryWrapper.wrap(entry);
+    }
+
+    @Override
+    protected FileAppender<ManifestEntry<DeleteFile>> newAppender(
+        PartitionSpec spec, OutputFile file) {
+      Schema manifestSchema = V4Metadata.entrySchema(spec.partitionType());
+      try {
+        return InternalData.write(format(), file)
+            .schema(manifestSchema)
+            .named("manifest_entry")
+            .meta("schema", SchemaParser.toJson(spec.schema()))
+            .meta("partition-spec", PartitionSpecParser.toJsonFields(spec))
+            .meta("partition-spec-id", String.valueOf(spec.specId()))
+            .meta("format-version", "4")
+            .meta("content", "deletes")
+            .set(writerProperties())
+            .overwrite()
+            .build();
+      } catch (IOException e) {
+        throw new RuntimeIOException(
+            e, "Failed to create manifest writer for path: %s", file.location());
+      }
+    }
+
+    @Override
+    protected ManifestContent content() {
+      return ManifestContent.DELETES;
+    }
   }
 
   static class V3Writer extends ManifestWriter<DataFile> {
