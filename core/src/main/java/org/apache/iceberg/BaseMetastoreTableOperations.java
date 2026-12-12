@@ -18,12 +18,14 @@
  */
 package org.apache.iceberg;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.apache.iceberg.BaseMetastoreOperations.CommitStatus;
+import org.apache.iceberg.TableMetadata.MetadataLogEntry;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
@@ -309,18 +311,38 @@ public abstract class BaseMetastoreTableOperations extends BaseMetastoreOperatio
    * may indicate the commit has failed but are not proof that this is the case. Past locations must
    * also be searched on the chance that a second committer was able to successfully commit on top
    * of our commit. When the {@code newMetadataLocation} is not found, the method returns {@link
-   * CommitStatus#FAILURE}.
+   * CommitStatus#FAILURE} while the location that {@code metadata} was built on is still current or
+   * in the metadata log, and {@link CommitStatus#UNKNOWN} otherwise, because later commits may have
+   * trimmed the new location from the log.
    *
    * @param newMetadataLocation the path of the new commit file
-   * @param config metadata to use for configuration
+   * @param metadata the metadata being committed
    * @return Commit Status of Success, Failure or Unknown
    */
-  protected CommitStatus checkCommitStatusStrict(String newMetadataLocation, TableMetadata config) {
-    return checkCommitStatusStrict(
-        tableName(),
-        newMetadataLocation,
-        config.properties(),
-        () -> checkCurrentMetadataLocation(newMetadataLocation));
+  protected CommitStatus checkCommitStatusStrict(
+      String newMetadataLocation, TableMetadata metadata) {
+    CommitStatus status =
+        checkCommitStatusStrict(
+            tableName(),
+            newMetadataLocation,
+            metadata.properties(),
+            () -> checkCurrentMetadataLocation(newMetadataLocation));
+    List<MetadataLogEntry> previousFiles = metadata.previousFiles();
+    if (status == CommitStatus.FAILURE && !previousFiles.isEmpty()) {
+      String previousFileLocation = previousFiles.get(previousFiles.size() - 1).file();
+      TableMetadata current = current();
+      if (current == null || !isCurrentOrPreviousLocation(current, previousFileLocation)) {
+        LOG.warn(
+            "Commit status check: Commit to {} of {} unknown, neither it nor its previous "
+                + "metadata file {} is current or in history",
+            tableName(),
+            newMetadataLocation,
+            previousFileLocation);
+        return CommitStatus.UNKNOWN;
+      }
+    }
+
+    return status;
   }
 
   /**
@@ -338,10 +360,12 @@ public abstract class BaseMetastoreTableOperations extends BaseMetastoreOperatio
       return false;
     }
 
-    String currentMetadataFileLocation = metadata.metadataFileLocation();
-    return currentMetadataFileLocation.equals(newMetadataLocation)
-        || metadata.previousFiles().stream()
-            .anyMatch(log -> log.file().equals(newMetadataLocation));
+    return isCurrentOrPreviousLocation(metadata, newMetadataLocation);
+  }
+
+  private static boolean isCurrentOrPreviousLocation(TableMetadata metadata, String location) {
+    return metadata.metadataFileLocation().equals(location)
+        || metadata.previousFiles().stream().anyMatch(log -> log.file().equals(location));
   }
 
   private String newTableMetadataFilePath(TableMetadata meta, int newVersion) {
