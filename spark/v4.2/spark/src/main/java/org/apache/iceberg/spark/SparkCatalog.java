@@ -21,6 +21,7 @@ package org.apache.iceberg.spark;
 import static org.apache.iceberg.TableProperties.GC_ENABLED;
 import static org.apache.iceberg.TableProperties.GC_ENABLED_DEFAULT;
 
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SortField;
 import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.TableProperties;
@@ -64,12 +66,19 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.rest.RESTCatalog;
 import org.apache.iceberg.spark.actions.SparkActions;
+import org.apache.iceberg.spark.source.HasIcebergCatalog;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
+import org.apache.iceberg.spark.source.SparkMaterializedView;
 import org.apache.iceberg.spark.source.SparkTable;
 import org.apache.iceberg.spark.source.SparkView;
 import org.apache.iceberg.spark.source.StagedSparkTable;
 import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.PropertyUtil;
+import org.apache.iceberg.view.RefreshState;
+import org.apache.iceberg.view.RefreshStateParser;
+import org.apache.iceberg.view.SourceState;
+import org.apache.iceberg.view.SourceTableState;
+import org.apache.iceberg.view.SourceViewState;
 import org.apache.iceberg.view.UpdateViewProperties;
 import org.apache.iceberg.view.ViewBuilder;
 import org.apache.iceberg.view.ViewProperties;
@@ -81,6 +90,7 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchViewException;
 import org.apache.spark.sql.catalyst.analysis.TableAlreadyExistsException;
 import org.apache.spark.sql.catalyst.analysis.ViewAlreadyExistsException;
 import org.apache.spark.sql.catalyst.analysis.ViewUtil;
+import org.apache.spark.sql.connector.catalog.CatalogPlugin;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.NamespaceChange;
 import org.apache.spark.sql.connector.catalog.StagedTable;
@@ -684,16 +694,274 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   @Override
   public View loadView(Identifier ident, LoadContext context) throws NoSuchViewException {
     if (null != asViewCatalog) {
-      try {
-        org.apache.iceberg.view.View icebergView =
-            asViewCatalog.loadView(buildIdentifier(ident), context);
-        return SparkView.toView(catalogName, icebergView);
-      } catch (org.apache.iceberg.exceptions.NoSuchViewException e) {
-        throw new NoSuchViewException(ident);
+      org.apache.iceberg.view.View view = findIcebergView(ident, context);
+      if (null != view) {
+        return SparkView.toView(catalogName, view);
       }
+
+      throw new NoSuchViewException(ident);
     }
 
     throw new NoSuchViewException(ident);
+  }
+
+  /** Loads the Iceberg view for an identifier, or returns null when no such view exists. */
+  private org.apache.iceberg.view.View findIcebergView(Identifier ident, LoadContext context) {
+    if (null == asViewCatalog) {
+      return null;
+    }
+
+    try {
+      return asViewCatalog.loadView(buildIdentifier(ident), context);
+    } catch (org.apache.iceberg.exceptions.NoSuchViewException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Returns a materialized view backed by its storage table if the identifier names a fresh
+   * materialized view, or null otherwise.
+   *
+   * <p>A stale materialized view is then reported as missing by {@link #loadTable(Identifier)}, so
+   * {@link BaseCatalog#loadRelation(Identifier)} resolves it as a view, the same way as other
+   * views.
+   *
+   * <p>Time travel is rejected for a materialized view, fresh or stale: the storage table's
+   * snapshots are the results of past refreshes, so a snapshot of it doesn't give the view's result
+   * at that version or time.
+   */
+  private SparkMaterializedView loadFreshMaterializedView(
+      Identifier ident, TimeTravel timeTravel, LoadContext context) {
+    org.apache.iceberg.view.View view = findIcebergView(ident, context);
+    if (null == view || !isMaterializedView(view)) {
+      return null;
+    }
+
+    Preconditions.checkArgument(timeTravel == null, "Can't time travel in materialized view");
+    return loadIfFresh(ident, view, context);
+  }
+
+  private boolean isMaterializedView(org.apache.iceberg.view.View view) {
+    return view.currentVersion().storageTable() != null;
+  }
+
+  private org.apache.iceberg.catalog.TableIdentifier getStorageTableId(
+      org.apache.iceberg.view.View view) {
+    org.apache.iceberg.catalog.TableIdentifier storageTable = view.currentVersion().storageTable();
+    Preconditions.checkState(
+        storageTable != null, "Storage table identifier is not set for materialized view.");
+    return storageTable;
+  }
+
+  /**
+   * Returns the materialized view backed by its storage table if it is fresh, or null if it is
+   * stale.
+   *
+   * <p>The storage table holds the view's own data, so it is loaded with the context that the view
+   * was loaded with. The sources are what the view's query reads, so the freshness check loads them
+   * with the context that the view's expansion would give them.
+   */
+  private SparkMaterializedView loadIfFresh(
+      Identifier ident, org.apache.iceberg.view.View view, LoadContext context) {
+    Table storageTable = loadStorageTable(view, context);
+    if (null == storageTable) {
+      return null;
+    }
+
+    return isFresh(view, storageTable, referencedByContext(ident, context))
+        ? new SparkMaterializedView(catalogName, view, storageTable)
+        : null;
+  }
+
+  /**
+   * Returns the context for loading what a view's query reads: with referenced-by enabled, the view
+   * is appended to the chain that the view was loaded with.
+   */
+  private LoadContext referencedByContext(Identifier ident, LoadContext context) {
+    if (!ViewUtil.referencedByEnabled()) {
+      return context;
+    }
+
+    List<TableIdentifier> referencedBy = Lists.newArrayList(context.referencedBy());
+    referencedBy.add(buildIdentifier(ident));
+    return LoadContext.builder().referencedBy(referencedBy).build();
+  }
+
+  /**
+   * Returns the storage table of a materialized view, or null if it doesn't exist.
+   *
+   * <p>The view's query still gives the view's result without a storage table, so a missing storage
+   * table makes the view stale rather than unreadable.
+   */
+  private Table loadStorageTable(org.apache.iceberg.view.View view, LoadContext context) {
+    org.apache.iceberg.catalog.TableIdentifier storageTableId = getStorageTableId(view);
+    try {
+      Identifier sparkIdent =
+          Identifier.of(storageTableId.namespace().levels(), storageTableId.name());
+      return loadTable(sparkIdent, context);
+    } catch (NoSuchTableException e) {
+      LOG.warn(
+          "Cannot find storage table {} of materialized view {}, treating the view as stale",
+          storageTableId,
+          view.name());
+      return null;
+    }
+  }
+
+  private boolean isFresh(
+      org.apache.iceberg.view.View view, Table sparkStorageTable, LoadContext context) {
+    org.apache.iceberg.Table storageTable = ((SparkTable) sparkStorageTable).table();
+    if (storageTable.currentSnapshot() == null) {
+      return false;
+    }
+
+    String refreshStateJson =
+        storageTable.currentSnapshot().summary().get(RefreshState.REFRESH_STATE_SUMMARY_KEY);
+    if (refreshStateJson == null) {
+      return false;
+    }
+
+    RefreshState refreshState;
+    try {
+      refreshState = RefreshStateParser.fromJson(refreshStateJson);
+    } catch (IllegalArgumentException | UncheckedIOException e) {
+      // A refresh state that this reader can't parse, such as one that a newer writer recorded
+      // with a source type this reader doesn't know, leaves the view's query as the only way to
+      // read the view's current result.
+      LOG.warn(
+          "Cannot parse the refresh state of materialized view {}, treating it as stale",
+          view.name(),
+          e);
+      return false;
+    }
+
+    if (refreshState.viewVersionId() != view.currentVersion().versionId()) {
+      return false;
+    }
+
+    for (SourceState sourceState : refreshState.sourceStates()) {
+      if (sourceState instanceof SourceTableState) {
+        if (!isSourceFresh((SourceTableState) sourceState, context)) {
+          return false;
+        }
+      } else if (sourceState instanceof SourceViewState) {
+        if (!isSourceFresh((SourceViewState) sourceState, context)) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Returns whether a source table still matches the state captured by the last refresh.
+   *
+   * <p>A source is identified by its UUID as well as by its name because a table that was dropped
+   * and recreated, or replaced by an unrelated table with the same name, is not the table that was
+   * read. Snapshot ids alone cannot detect that: a recreated table restarts its history and an
+   * empty table records {@link RefreshState#NO_SNAPSHOT_ID} both before and after.
+   */
+  private boolean isSourceFresh(SourceTableState tableState, LoadContext context) {
+    LoadContext sourceContext = sourceContext(tableState, context);
+    if (null == sourceContext) {
+      return false;
+    }
+
+    try {
+      org.apache.iceberg.Table sourceTable =
+          sourceCatalog(tableState).loadTable(sourceIdentifier(tableState), sourceContext);
+      if (!sourceTable.uuid().toString().equals(tableState.uuid())) {
+        return false;
+      }
+
+      Snapshot snapshot =
+          tableState.ref() == null
+              ? sourceTable.currentSnapshot()
+              : sourceTable.snapshot(tableState.ref());
+      long snapshotId = snapshot == null ? RefreshState.NO_SNAPSHOT_ID : snapshot.snapshotId();
+      return snapshotId == tableState.snapshotId();
+    } catch (org.apache.iceberg.exceptions.NoSuchTableException e) {
+      return false;
+    } catch (Exception e) {
+      LOG.warn(
+          "Cannot load source table {} of a materialized view, treating it as changed",
+          sourceIdentifier(tableState),
+          e);
+      return false;
+    }
+  }
+
+  /**
+   * Returns whether a source view still matches the state captured by the last refresh.
+   *
+   * <p>The UUID check is essential here: view version ids restart at 1, so a view that was dropped
+   * and recreated with an unrelated definition would otherwise report the recorded version.
+   */
+  private boolean isSourceFresh(SourceViewState viewState, LoadContext context) {
+    LoadContext sourceContext = sourceContext(viewState, context);
+    if (null == sourceContext) {
+      return false;
+    }
+
+    try {
+      org.apache.iceberg.view.View sourceView =
+          ((ViewCatalog) sourceCatalog(viewState))
+              .loadView(sourceIdentifier(viewState), sourceContext);
+      return sourceView.uuid().toString().equals(viewState.uuid())
+          && sourceView.currentVersion().versionId() == viewState.versionId();
+    } catch (org.apache.iceberg.exceptions.NoSuchViewException e) {
+      return false;
+    } catch (Exception e) {
+      LOG.warn(
+          "Cannot load source view {} of a materialized view, treating it as changed",
+          sourceIdentifier(viewState),
+          e);
+      return false;
+    }
+  }
+
+  /**
+   * Returns the Iceberg catalog that holds a source object.
+   *
+   * <p>A materialized view may read sources from a catalog other than its own, so a recorded
+   * catalog name is resolved through Spark's catalog manager rather than assumed to be this
+   * catalog. Callers treat a failure to resolve as "not fresh", since a source that cannot be
+   * reached cannot be shown to be unchanged.
+   */
+  private Catalog sourceCatalog(SourceState sourceState) {
+    if (catalogName.equals(sourceState.catalog())) {
+      return icebergCatalog();
+    }
+
+    CatalogPlugin plugin =
+        SparkSession.active().sessionState().catalogManager().catalog(sourceState.catalog());
+    Preconditions.checkArgument(
+        plugin instanceof HasIcebergCatalog,
+        "Cannot resolve source catalog %s: not an Iceberg catalog",
+        sourceState.catalog());
+    return ((HasIcebergCatalog) plugin).icebergCatalog();
+  }
+
+  /**
+   * Returns the context for loading a source of a materialized view, or null if the source can't be
+   * loaded with it.
+   *
+   * <p>A referenced-by chain names views in this catalog, so only sources in this catalog receive
+   * it. With a chain, a source in another catalog counts as changed, and the view's expansion then
+   * rejects the cross-catalog reference, as it does for views.
+   */
+  private LoadContext sourceContext(SourceState sourceState, LoadContext context) {
+    if (catalogName.equals(sourceState.catalog()) || context.referencedBy().isEmpty()) {
+      return context;
+    }
+
+    return null;
+  }
+
+  private TableIdentifier sourceIdentifier(SourceState sourceState) {
+    return TableIdentifier.of(
+        Namespace.of(sourceState.namespace().toArray(new String[0])), sourceState.name());
   }
 
   @Override
@@ -757,6 +1025,8 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
     Map<String, String> props = ViewUtil.createProperties(view);
     TableIdentifier viewIdentifier = buildIdentifier(ident);
 
+    checkNotMaterializedView(viewIdentifier, viewCommit);
+
     try {
       ViewBuilder builder =
           asViewCatalog
@@ -807,6 +1077,28 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
       throw new ViewAlreadyExistsException(ident);
     } catch (org.apache.iceberg.exceptions.NoSuchViewException e) {
       throw new NoSuchViewException(ident);
+    }
+  }
+
+  private void checkNotMaterializedView(TableIdentifier viewIdentifier, ViewCommit viewCommit) {
+    if (viewCommit == ViewCommit.CREATE) {
+      return;
+    }
+
+    org.apache.iceberg.view.View existingView;
+    try {
+      existingView = asViewCatalog.loadView(viewIdentifier);
+    } catch (org.apache.iceberg.exceptions.NoSuchViewException e) {
+      // there is nothing to replace, so the commit is a plain create
+      return;
+    }
+
+    if (existingView.currentVersion().storageTable() != null) {
+      throw new UnsupportedOperationException(
+          String.format(
+              "Cannot replace materialized view %s with a view: "
+                  + "drop the materialized view and create it again",
+              viewIdentifier));
     }
   }
 
@@ -1059,6 +1351,13 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
       return SparkTable.create(table, timeTravel);
 
     } catch (org.apache.iceberg.exceptions.NoSuchTableException e) {
+      // A fresh materialized view is readable as its storage table. It is looked up after the
+      // table, so that reading a table makes a single catalog lookup.
+      SparkMaterializedView freshView = loadFreshMaterializedView(ident, timeTravel, context);
+      if (null != freshView) {
+        return freshView;
+      }
+
       if (ident.namespace().length == 0) {
         throw new NoSuchTableException(ident);
       }
