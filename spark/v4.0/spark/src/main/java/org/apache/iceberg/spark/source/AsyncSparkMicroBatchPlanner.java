@@ -170,13 +170,6 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               startOffset,
               endOffset);
 
-          // skipped snapshots never enter the queue, so an end offset on a skipped snapshot can
-          // never be reached by polling; the batch is empty when the range can no longer deliver
-          // scan tasks through the queue
-          if (!hasValidSnapshotInRange(startOffset, endOffset)) {
-            return new LinkedList<>();
-          }
-
           List<FileScanTask> result = new LinkedList<>();
           Pair<StreamingOffset, FileScanTask> elem;
           StreamingOffset currentOffset;
@@ -216,6 +209,11 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               shouldTerminate = endOffsetPeek || endOffsetSynthetic;
             } else {
               LOG.trace("planFiles hasn't reached {}, waiting", endOffset);
+              // files of skipped snapshots never enter the queue: when the queue is drained and
+              // no snapshot in the batch range can deliver more elements, the batch is complete
+              if (queue.isEmpty() && noMoreElementsInRange(startOffset, endOffset)) {
+                shouldTerminate = true;
+              }
             }
           } while (!shouldTerminate
               && refreshFailedThrowable == null
@@ -398,28 +396,17 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
   }
 
   /**
-   * Determines whether the offset range can still deliver scan tasks through the queue, by checking
-   * the start offset's snapshot for unconsumed files and walking the snapshot lineage up to the end
-   * offset's snapshot.
+   * Determines whether no further scan tasks can enter the queue for the batch's offset range, by
+   * walking the snapshot lineage from the start offset to the end offset. Skipped snapshots never
+   * enter the queue; processed snapshots do, and the queue is filled in lineage order up to the
+   * last queued snapshot.
    */
-  boolean hasValidSnapshotInRange(StreamingOffset startOffset, StreamingOffset endOffset) {
+  boolean noMoreElementsInRange(StreamingOffset startOffset, StreamingOffset endOffset) {
     if (startOffset.snapshotId() == endOffset.snapshotId()) {
-      return true;
+      return false;
     }
 
-    Snapshot startSnapshot = table().snapshot(startOffset.snapshotId());
-    if (startSnapshot == null) {
-      LOG.warn(
-          "Cannot load start snapshot {} of the batch, assuming more data",
-          startOffset.snapshotId());
-      return true;
-    }
-
-    if (shouldProcess(startSnapshot)
-        && startOffset.position() < MicroBatchUtils.addedFilesCount(table(), startSnapshot)) {
-      return true;
-    }
-
+    Snapshot lastQueued = lastQueuedSnapshot;
     long currentSnapshotId = startOffset.snapshotId();
     while (currentSnapshotId != endOffset.snapshotId()) {
       Snapshot next;
@@ -431,14 +418,34 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
             startOffset.snapshotId(),
             endOffset.snapshotId(),
             e);
-        return true;
+        return false;
       }
 
-      if (shouldProcess(next)) {
-        return true;
+      if (shouldProcess(next) && !isQueuedOrBefore(next, lastQueued)) {
+        return false;
       }
 
       currentSnapshotId = next.snapshotId();
+    }
+
+    Snapshot endSnapshot = table().snapshot(endOffset.snapshotId());
+    return endSnapshot == null
+        || !shouldProcess(endSnapshot)
+        || isQueuedOrBefore(endSnapshot, lastQueued);
+  }
+
+  private boolean isQueuedOrBefore(Snapshot snapshot, Snapshot lastQueued) {
+    if (lastQueued == null) {
+      return false;
+    }
+
+    Snapshot current = lastQueued;
+    while (current != null) {
+      if (current.snapshotId() == snapshot.snapshotId()) {
+        return true;
+      }
+
+      current = current.parentId() != null ? table().snapshot(current.parentId()) : null;
     }
 
     return false;
