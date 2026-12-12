@@ -23,13 +23,16 @@ import java.util.Collections;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import javax.annotation.Nullable;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
+import org.apache.flink.metrics.Gauge;
 import org.apache.iceberg.flink.source.ScanContext;
 import org.apache.iceberg.flink.source.assigner.SplitAssigner;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.flink.util.ElapsedTimeGauge;
+import org.apache.iceberg.metrics.ScanMetricsResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -82,10 +85,39 @@ public class ContinuousIcebergEnumerator extends AbstractIcebergEnumerator {
         .metricGroup()
         .gauge("elapsedSecondsSinceLastSplitDiscovery", elapsedSecondsSinceLastSplitDiscovery);
 
+    registerScanMetricGauge(
+        "lastScanDurationMs",
+        metrics -> metrics.totalPlanningDuration().totalDuration().toMillis());
+    registerScanMetricGauge(
+        "lastScanResultDataFiles", metrics -> metrics.resultDataFiles().value());
+    registerScanMetricGauge(
+        "lastScanResultDeleteFiles", metrics -> metrics.resultDeleteFiles().value());
+    registerScanMetricGauge(
+        "lastScanScannedDataManifests", metrics -> metrics.scannedDataManifests().value());
+    registerScanMetricGauge(
+        "lastScanSkippedDataManifests", metrics -> metrics.skippedDataManifests().value());
+    registerScanMetricGauge(
+        "lastScanTotalDataManifests", metrics -> metrics.totalDataManifests().value());
+    registerScanMetricGauge(
+        "lastScanTotalFileSizeInBytes", metrics -> metrics.totalFileSizeInBytes().value());
+    registerScanMetricGauge(
+        "lastScanIndexedDeleteFiles", metrics -> metrics.indexedDeleteFiles().value());
+    registerScanMetricGauge(
+        "lastScanEqualityDeleteFiles", metrics -> metrics.equalityDeleteFiles().value());
+    registerScanMetricGauge(
+        "lastScanPositionalDeleteFiles", metrics -> metrics.positionalDeleteFiles().value());
+    registerScanMetricGauge("lastScanDvs", metrics -> metrics.dvs().value());
+
     if (enumState != null) {
       this.enumeratorPosition.set(enumState.lastEnumeratedPosition());
       this.enumerationHistory.restore(enumState.enumerationSplitCountHistory());
     }
+  }
+
+  private void registerScanMetricGauge(String name, Function<ScanMetricsResult, Long> extractor) {
+    enumeratorContext
+        .metricGroup()
+        .gauge(name, (Gauge<Long>) () -> splitPlanner.lastScanMetrics().map(extractor).orElse(0L));
   }
 
   @Override
