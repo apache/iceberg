@@ -1076,6 +1076,10 @@ public class TableMetadata implements Serializable {
         return this;
       }
 
+      if (formatVersion == 1) {
+        assignUUID();
+      }
+
       this.formatVersion = newFormatVersion;
       changes.add(new MetadataUpdate.UpgradeFormatVersion(newFormatVersion));
 

@@ -19,6 +19,7 @@
 package org.apache.iceberg;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -42,7 +43,7 @@ public class UpdateRequirements {
     Preconditions.checkArgument(null != base, "Invalid table metadata: null");
     Preconditions.checkArgument(null != metadataUpdates, "Invalid metadata updates: null");
     Builder builder = new Builder(base, true);
-    builder.require(new UpdateRequirement.AssertTableUUID(base.uuid()));
+    builder.require(new UpdateRequirement.AssertTableUUID(Objects.toString(base.uuid(), "")));
     metadataUpdates.forEach(builder::update);
     return builder.build();
   }
@@ -52,7 +53,7 @@ public class UpdateRequirements {
     Preconditions.checkArgument(null != base, "Invalid table metadata: null");
     Preconditions.checkArgument(null != metadataUpdates, "Invalid metadata updates: null");
     Builder builder = new Builder(base, false);
-    builder.require(new UpdateRequirement.AssertTableUUID(base.uuid()));
+    builder.require(new UpdateRequirement.AssertTableUUID(Objects.toString(base.uuid(), "")));
     metadataUpdates.forEach(builder::update);
     return builder.build();
   }
