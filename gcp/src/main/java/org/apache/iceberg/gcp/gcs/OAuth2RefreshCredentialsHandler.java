@@ -39,6 +39,7 @@ import org.apache.iceberg.rest.auth.AuthManagers;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
+import org.apache.iceberg.util.LocationUtil;
 
 public class OAuth2RefreshCredentialsHandler
     implements OAuth2CredentialsWithRefresh.OAuth2RefreshHandler, AutoCloseable {
@@ -46,11 +47,12 @@ public class OAuth2RefreshCredentialsHandler
   private final String credentialsEndpoint;
   // will be used to refresh the OAuth2 token
   private final String catalogEndpoint;
+  private final String storagePrefix;
   private volatile HTTPClient client;
   private AuthManager authManager;
   private AuthSession authSession;
 
-  private OAuth2RefreshCredentialsHandler(Map<String, String> properties) {
+  private OAuth2RefreshCredentialsHandler(Map<String, String> properties, String storagePrefix) {
     Preconditions.checkArgument(
         null != properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT),
         "Invalid credentials endpoint: null");
@@ -60,6 +62,7 @@ public class OAuth2RefreshCredentialsHandler
         properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT);
     this.catalogEndpoint = properties.get(CatalogProperties.URI);
     this.properties = properties;
+    this.storagePrefix = storagePrefix;
   }
 
   @SuppressWarnings("JavaUtilDate") // GCP API uses java.util.Date
@@ -73,17 +76,37 @@ public class OAuth2RefreshCredentialsHandler
             .collect(Collectors.toList());
 
     Preconditions.checkState(!gcsCredentials.isEmpty(), "Invalid GCS Credentials: empty");
-    Preconditions.checkState(
-        gcsCredentials.size() == 1,
-        "Invalid GCS Credentials: only one GCS credential should exist");
 
-    Credential gcsCredential = gcsCredentials.get(0);
+    Credential gcsCredential = selectCredential(gcsCredentials);
     checkCredential(gcsCredential, GCPProperties.GCS_OAUTH2_TOKEN);
     checkCredential(gcsCredential, GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT);
     String token = gcsCredential.config().get(GCPProperties.GCS_OAUTH2_TOKEN);
     String expiresAt = gcsCredential.config().get(GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT);
 
     return new AccessToken(token, new Date(Long.parseLong(expiresAt)));
+  }
+
+  private Credential selectCredential(List<Credential> gcsCredentials) {
+    if (gcsCredentials.size() == 1) {
+      return gcsCredentials.get(0);
+    }
+
+    Preconditions.checkState(
+        null != storagePrefix, "Invalid GCS Credentials: only one GCS credential should exist");
+
+    Map<String, Credential> credentialByPrefix =
+        gcsCredentials.stream()
+            .collect(
+                Collectors.toMap(
+                    Credential::prefix, credential -> credential, (first, second) -> first));
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePrefix, credentialByPrefix.keySet());
+    Preconditions.checkState(
+        null != matchingPrefix,
+        "Invalid GCS Credentials: no GCS credential for storage prefix %s",
+        storagePrefix);
+
+    return credentialByPrefix.get(matchingPrefix);
   }
 
   LoadCredentialsResponse fetchCredentials() {
@@ -104,7 +127,12 @@ public class OAuth2RefreshCredentialsHandler
   }
 
   public static OAuth2RefreshCredentialsHandler create(Map<String, String> properties) {
-    return new OAuth2RefreshCredentialsHandler(properties);
+    return create(properties, null);
+  }
+
+  static OAuth2RefreshCredentialsHandler create(
+      Map<String, String> properties, String storagePrefix) {
+    return new OAuth2RefreshCredentialsHandler(properties, storagePrefix);
   }
 
   private RESTClient httpClient() {

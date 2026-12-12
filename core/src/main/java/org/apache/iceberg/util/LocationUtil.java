@@ -39,6 +39,25 @@ public class LocationUtil {
   }
 
   /**
+   * Returns the longest of the given prefixes that the location starts with.
+   *
+   * @param location a storage location
+   * @param prefixes candidate prefixes
+   * @return the longest matching prefix, or null if no prefix matches
+   */
+  public static String longestMatchingPrefix(String location, Iterable<String> prefixes) {
+    String longestPrefix = null;
+    for (String prefix : prefixes) {
+      if (location.startsWith(prefix)
+          && (null == longestPrefix || prefix.length() > longestPrefix.length())) {
+        longestPrefix = prefix;
+      }
+    }
+
+    return longestPrefix;
+  }
+
+  /**
    * Returns a path component derived from the {@code tableIdentifier}, used as part of the table
    * location URI.
    *
