@@ -94,6 +94,38 @@ public class TestMergeOnReadDelete extends TestDelete {
   }
 
   @Test
+  public void testInsertAfterDroppingPartitionSourceColumn() {
+    createAndInitTable("id INT, dep STRING, part INT", "PARTITIONED BY (part)", null);
+    // one delete file for the deletes of all data files of a partition
+    sql(
+        "ALTER TABLE %s SET TBLPROPERTIES ('%s' '%s')",
+        tableName, TableProperties.DELETE_GRANULARITY, DeleteGranularity.PARTITION);
+
+    // two rows per file, so that deleting one row of a file writes a position delete
+    append(
+        tableName,
+        "{ \"id\": 1, \"dep\": \"hr\", \"part\": 10 }\n{ \"id\": 2, \"dep\": \"hr\", \"part\": 10 }");
+    append(
+        tableName,
+        "{ \"id\": 3, \"dep\": \"hr\", \"part\": 10 }\n{ \"id\": 5, \"dep\": \"hr\", \"part\": 10 }");
+    append(tableName, "{ \"id\": 4, \"dep\": \"hr\", \"part\": 20 }");
+    createBranchIfNeeded();
+
+    sql("DELETE FROM %s WHERE id IN (1, 3)", commitTarget());
+
+    sql("ALTER TABLE %s REPLACE PARTITION FIELD part WITH dep", tableName);
+    sql("ALTER TABLE %s DROP COLUMN part", tableName);
+
+    // the append merges the data manifests of the spec whose source column was dropped
+    sql("INSERT INTO %s VALUES (6, 'hr')", commitTarget());
+
+    assertEquals(
+        "Should have expected rows",
+        ImmutableList.of(row(2, "hr"), row(4, "hr"), row(5, "hr"), row(6, "hr")),
+        sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
+  }
+
+  @Test
   public void testDeleteFileGranularity() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
     checkDeleteFileGranularity(DeleteGranularity.FILE);

@@ -223,12 +223,12 @@ public class TestPartitioning {
     table.updateSchema().deleteColumn("data").commit();
 
     // fields with dropped source columns are retained to preserve partition tuple equality;
-    // bucket keeps its fixed result type while the identity result type falls back to unknown
+    // bucket keeps its fixed result type and identity takes the type of data from an older schema
     StructType actualType = Partitioning.unionPartitionTypes(table.specs().values());
     assertThat(actualType)
         .isEqualTo(
             StructType.of(
-                NestedField.optional(1000, "data", Types.UnknownType.get()),
+                NestedField.optional(1000, "data", Types.StringType.get()),
                 NestedField.optional(1001, "category_bucket", Types.IntegerType.get())));
   }
 
@@ -251,12 +251,58 @@ public class TestPartitioning {
     table.updateSpec().removeField("data").commit();
     table.updateSchema().deleteColumn("data").commit();
 
-    // the identity result type cannot be determined without the source column
+    // the identity result type is the type of the source column in an older schema of the table
     assertThat(table.specs().get(0).partitionType())
         .isEqualTo(
             StructType.of(
-                NestedField.optional(1000, "data", Types.UnknownType.get()),
+                NestedField.optional(1000, "data", Types.StringType.get()),
                 NestedField.optional(1001, "category_bucket", Types.IntegerType.get())));
+  }
+
+  @Test
+  public void testPartitionTypeWithDroppedTruncateSourceColumn() {
+    PartitionSpec truncateSpec = PartitionSpec.builderFor(SCHEMA).truncate("data", 4).build();
+    TestTables.TestTable table =
+        TestTables.create(tableDir, "test", SCHEMA, truncateSpec, V2_FORMAT_VERSION);
+
+    table.updateSpec().removeField("data_trunc").addField("category").commit();
+    table.updateSchema().deleteColumn("data").commit();
+
+    // the truncate result type is the type of the source column in an older schema of the table
+    assertThat(table.specs().get(0).partitionType())
+        .isEqualTo(StructType.of(NestedField.optional(1000, "data_trunc", Types.StringType.get())));
+  }
+
+  @Test
+  public void testPartitionTypeWithPromotedAndDroppedSourceColumn() {
+    PartitionSpec byIdSpec = PartitionSpec.builderFor(SCHEMA).identity("id").build();
+    TestTables.TestTable table =
+        TestTables.create(tableDir, "test", SCHEMA, byIdSpec, V2_FORMAT_VERSION);
+
+    table.updateSpec().removeField("id").addField("category").commit();
+    table.updateSchema().updateColumn("id", Types.LongType.get()).commit();
+    table.updateSchema().deleteColumn("id").commit();
+
+    // the type of the source column in the latest schema that has it is used
+    assertThat(table.specs().get(0).partitionType())
+        .isEqualTo(StructType.of(NestedField.optional(1000, "id", Types.LongType.get())));
+  }
+
+  @Test
+  public void testParsedSpecWithDroppedIdentitySourceColumn() {
+    // a spec parsed on its own has only the given schema, so the type of a dropped source column
+    // of an identity field cannot be determined
+    Schema schemaWithoutCategory =
+        new Schema(
+            required(1, "id", Types.IntegerType.get()),
+            required(2, "data", Types.StringType.get()));
+    String specJson =
+        "{\"spec-id\": 1, \"fields\": [{\"name\": \"category\", "
+            + "\"transform\": \"identity\", \"source-id\": 3, \"field-id\": 1000}]}";
+    PartitionSpec spec = PartitionSpecParser.fromJson(schemaWithoutCategory, specJson);
+
+    assertThat(spec.partitionType())
+        .isEqualTo(StructType.of(NestedField.optional(1000, "category", Types.UnknownType.get())));
   }
 
   @Test

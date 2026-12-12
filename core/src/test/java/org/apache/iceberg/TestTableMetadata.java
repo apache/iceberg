@@ -67,6 +67,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Test;
@@ -2396,5 +2397,33 @@ public class TestTableMetadata {
 
     assertThat(replacement.schema().asStruct()).isEqualTo(expected.asStruct());
     assertThat(replacement.lastColumnId()).isEqualTo(expected.highestFieldId());
+  }
+
+  @Test
+  public void testDroppedPartitionSourceTypeAfterJsonRoundTrip() {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.LongType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            schema,
+            PartitionSpec.builderFor(schema).identity("part").build(),
+            "file:/tmp/dropped-source",
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, "2"));
+    TableMetadata evolved =
+        base.updatePartitionSpec(PartitionSpec.builderFor(schema).identity("data").build())
+            .updateSchema(TypeUtil.selectNot(schema, Sets.newHashSet(2)));
+
+    Types.StructType expectedType =
+        Types.StructType.of(Types.NestedField.optional(1000, "part", Types.LongType.get()));
+    assertThat(evolved.spec(0).partitionType()).isEqualTo(expectedType);
+
+    // the type of the dropped source column comes from the older schema in the metadata JSON
+    TableMetadata parsed = TableMetadataParser.fromJson(TableMetadataParser.toJson(evolved));
+    assertThat(parsed.schema().findField(2)).isNull();
+    assertThat(parsed.spec(0).partitionType()).isEqualTo(expectedType);
+    assertThat(parsed.specsById().get(0).partitionType()).isEqualTo(expectedType);
   }
 }

@@ -29,6 +29,7 @@ import static org.apache.iceberg.SnapshotSummary.TOTAL_POS_DELETES_PROP;
 import static org.apache.iceberg.util.SnapshotUtil.latestSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.IOException;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -59,7 +61,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
@@ -2575,6 +2579,76 @@ public class TestRowDelta extends TestBase {
     assertThatThrownBy(() -> table.newRowDelta().addDeletes(dv))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Must not use DVs for position deletes in V2");
+  }
+
+  @Test
+  public void testDeletesAfterDroppingPartitionSourceColumn() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    PartitionSpec byPart = PartitionSpec.builderFor(schema).identity("part").build();
+    String tableName = "dropped-source-" + branch;
+    Table droppedTable =
+        TestTables.create(
+            temp.resolve(tableName).toFile(), tableName, schema, byPart, formatVersion);
+
+    DataFile part10a = newDataFileOf(byPart, "part=10");
+    DataFile part10b = newDataFileOf(byPart, "part=10");
+    DataFile part20 = newDataFileOf(byPart, "part=20");
+    commit(
+        droppedTable,
+        droppedTable.newAppend().appendFile(part10a).appendFile(part10b).appendFile(part20),
+        branch);
+
+    droppedTable.updateSpec().removeField("part").addField("data").commit();
+    droppedTable.updateSchema().deleteColumn("part").commit();
+
+    RowDelta rowDelta = droppedTable.newRowDelta();
+    if (formatVersion >= 3) {
+      rowDelta
+          .addDeletes(FileGenerationUtil.generateDV(droppedTable, part10a))
+          .addDeletes(FileGenerationUtil.generateDV(droppedTable, part10b));
+    } else {
+      // a position delete file for several data files is scoped to their partition
+      rowDelta.addDeletes(
+          FileMetadata.deleteFileBuilder(droppedTable.specs().get(0))
+              .ofPositionDeletes()
+              .withPath("/path/to/delete-" + UUID.randomUUID() + ".parquet")
+              .withFileSizeInBytes(10)
+              .withPartition(part10a.partition())
+              .withRecordCount(2)
+              .build());
+    }
+    commit(droppedTable, rowDelta, branch);
+
+    Map<String, List<Object>> deletePartitionsByDataFile = Maps.newHashMap();
+    try (CloseableIterable<FileScanTask> tasks =
+        droppedTable.newScan().useRef(branch).planFiles()) {
+      for (FileScanTask task : tasks) {
+        deletePartitionsByDataFile.put(
+            task.file().location(),
+            task.deletes().stream()
+                .map(deleteFile -> deleteFile.partition().get(0, Object.class))
+                .collect(Collectors.toList()));
+      }
+    }
+
+    assertThat(deletePartitionsByDataFile)
+        .containsOnly(
+            entry(part10a.location(), List.of(10)),
+            entry(part10b.location(), List.of(10)),
+            entry(part20.location(), List.of()));
+  }
+
+  private static DataFile newDataFileOf(PartitionSpec spec, String partitionPath) {
+    return DataFiles.builder(spec)
+        .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
+        .withFileSizeInBytes(10)
+        .withPartitionPath(partitionPath)
+        .withRecordCount(1)
+        .build();
   }
 
   private List<ScanTask> planFiles() {
