@@ -70,7 +70,7 @@ public class ResolvingFileIO
 
   private final Map<String, DelegateFileIO> ioInstances = Maps.newConcurrentMap();
   private final AtomicBoolean isClosed = new AtomicBoolean(false);
-  private final transient StackTraceElement[] createStack;
+  private transient StackTraceElement[] createStack;
   private SerializableMap<String, String> properties;
   private SerializableSupplier<Configuration> hadoopConf;
   // use modifiable collection for Kryo serde
@@ -81,9 +81,7 @@ public class ResolvingFileIO
    *
    * <p>All fields are initialized by calling {@link ResolvingFileIO#initialize(Map)} later.
    */
-  public ResolvingFileIO() {
-    createStack = Thread.currentThread().getStackTrace();
-  }
+  public ResolvingFileIO() {}
 
   @Override
   public InputFile newInputFile(String location) {
@@ -129,6 +127,10 @@ public class ResolvingFileIO
   public void initialize(Map<String, String> newProperties) {
     close(); // close and discard any existing FileIO instances
     this.properties = SerializableMap.copyOf(newProperties);
+    // only instances that are initialized explicitly are tracked for leak reporting: instances
+    // restored by a serialization framework (e.g. Kryo calls the no-arg constructor) are owned by
+    // the framework and are not closed by readers that borrow the table's FileIO
+    this.createStack = Thread.currentThread().getStackTrace();
     isClosed.set(false);
   }
 
