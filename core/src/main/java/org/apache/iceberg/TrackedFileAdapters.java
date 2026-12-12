@@ -427,6 +427,11 @@ class TrackedFileAdapters {
 
     @Override
     public int partitionSpecId() {
+      // only root entries for pre-v4 manifests in upgraded tables carry a spec ID
+      if (file.specId() != null) {
+        return file.specId();
+      }
+
       throw new UnsupportedOperationException(
           "v4 manifests are not bound to a single partition spec");
     }
@@ -952,7 +957,7 @@ class TrackedFileAdapters {
 
     @Override
     public Long snapshotTimestampMicros() {
-      return null;
+      return entry.snapshotTimestampMicros();
     }
 
     @Override

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -289,6 +290,36 @@ public class TestAppend extends AdaptiveMetadataTestBase {
     assertThat(rootFiles)
         .extracting(file -> file.tracking().firstRowId())
         .containsExactly(firstRowId);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3})
+  void legacyManifestFilesInheritSnapshotTimestampAfterUpgrade(int formatVersion)
+      throws IOException {
+    Table table = create("upgraded_table", SCHEMA, SPEC, formatVersion);
+    table.newAppend().appendFile(FILE_A).commit();
+    long preUpgradeTimestampMicros =
+        TimeUnit.MILLISECONDS.toMicros(table.currentSnapshot().timestampMillis());
+
+    Table upgraded = upgrade("upgraded_table", 4);
+    upgraded.newAppend().appendFile(FILE_B).commit();
+
+    TrackedFile legacyManifest =
+        Iterables.getOnlyElement(
+            Iterables.filter(
+                readRoot(upgraded, upgraded.currentSnapshot()),
+                file -> file.contentType() == FileContent.DATA_MANIFEST));
+
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(legacyManifest);
+    assertThat(manifest.formatVersion()).isZero();
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifest, upgraded.io(), upgraded.specs())) {
+      ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
+      assertThat(entry.file().location()).isEqualTo(FILE_A.location());
+      assertThat(entry.file().lastUpdatedTimestampMicros()).isEqualTo(preUpgradeTimestampMicros);
+      assertThat(entry.snapshotTimestampMicros()).isEqualTo(preUpgradeTimestampMicros);
+    }
   }
 
   @Test
