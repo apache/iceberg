@@ -66,7 +66,7 @@ public class DataTableScan extends BaseTableScan {
     Snapshot snapshot = snapshot();
 
     if (snapshot.rootManifestLocation() != null) {
-      return newFilePlanner(snapshot).planFiles();
+      return stopAfterMinRowsRequested(newFilePlanner(snapshot).planFiles());
     }
 
     FileIO io = table().io();
@@ -93,7 +93,7 @@ public class DataTableScan extends BaseTableScan {
       manifestGroup = manifestGroup.planWith(planExecutor());
     }
 
-    return manifestGroup.planFiles();
+    return stopAfterMinRowsRequested(manifestGroup.planFiles());
   }
 
   private FilePlanner newFilePlanner(Snapshot snapshot) {
