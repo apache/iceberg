@@ -268,7 +268,7 @@ public class RESTSerializers {
   public static class NamespaceDeserializer extends JsonDeserializer<Namespace> {
     @Override
     public Namespace deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
-      String[] levels = JsonUtil.getStringArray(p.getCodec().readTree(p));
+      String[] levels = JsonUtil.getStringArray(p.getCodec().<JsonNode>readTree(p));
       return Namespace.of(levels);
     }
   }
