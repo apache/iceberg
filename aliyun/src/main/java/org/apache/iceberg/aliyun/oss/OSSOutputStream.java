@@ -38,6 +38,7 @@ import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.metrics.Counter;
 import org.apache.iceberg.metrics.MetricsContext;
 import org.apache.iceberg.metrics.MetricsContext.Unit;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.slf4j.Logger;
@@ -54,18 +55,29 @@ public class OSSOutputStream extends PositionOutputStream {
   private final OutputStream stream;
   private long pos = 0;
   private boolean closed = false;
+  private boolean writeFailed = false;
 
   private final Counter writeBytes;
   private final Counter writeOperations;
 
   OSSOutputStream(
       OSS client, OSSURI uri, AliyunProperties aliyunProperties, MetricsContext metrics) {
+    this(client, uri, newStagingFile(aliyunProperties.ossStagingDirectory()), metrics);
+  }
+
+  private OSSOutputStream(OSS client, OSSURI uri, File stagingFile, MetricsContext metrics) {
+    this(client, uri, stagingFile, newStream(stagingFile), metrics);
+  }
+
+  @VisibleForTesting
+  OSSOutputStream(
+      OSS client, OSSURI uri, File stagingFile, OutputStream stream, MetricsContext metrics) {
     this.client = client;
     this.uri = uri;
     this.createStack = Thread.currentThread().getStackTrace();
 
-    this.currentStagingFile = newStagingFile(aliyunProperties.ossStagingDirectory());
-    this.stream = newStream(currentStagingFile);
+    this.currentStagingFile = stagingFile;
+    this.stream = stream;
     this.writeBytes = metrics.counter(FileIOMetricsContext.WRITE_BYTES, Unit.BYTES);
     this.writeOperations = metrics.counter(FileIOMetricsContext.WRITE_OPERATIONS);
   }
@@ -103,13 +115,23 @@ public class OSSOutputStream extends PositionOutputStream {
   @Override
   public void flush() throws IOException {
     Preconditions.checkState(!closed, "Already closed.");
-    stream.flush();
+    try {
+      stream.flush();
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
+    }
   }
 
   @Override
   public void write(int b) throws IOException {
     Preconditions.checkState(!closed, "Already closed.");
-    stream.write(b);
+    try {
+      stream.write(b);
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
+    }
     pos += 1;
     writeBytes.increment();
     writeOperations.increment();
@@ -118,7 +140,12 @@ public class OSSOutputStream extends PositionOutputStream {
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
     Preconditions.checkState(!closed, "Already closed.");
-    stream.write(b, off, len);
+    try {
+      stream.write(b, off, len);
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
+    }
     pos += len;
     writeBytes.increment(len);
     writeOperations.increment();
@@ -126,6 +153,10 @@ public class OSSOutputStream extends PositionOutputStream {
 
   @Override
   public void close() throws IOException {
+    close(!writeFailed);
+  }
+
+  private void close(boolean completeUploads) throws IOException {
     if (closed) {
       return;
     }
@@ -135,7 +166,9 @@ public class OSSOutputStream extends PositionOutputStream {
 
     try {
       stream.close();
-      completeUploads();
+      if (completeUploads) {
+        completeUploads();
+      }
     } finally {
       cleanUpStagingFiles();
     }
@@ -169,7 +202,7 @@ public class OSSOutputStream extends PositionOutputStream {
   protected void finalize() throws Throwable {
     super.finalize();
     if (!closed) {
-      close(); // releasing resources is more important than printing the warning.
+      close(false); // releasing resources is more important than printing the warning.
       String trace = Joiner.on("\n\t").join(Arrays.copyOfRange(createStack, 1, createStack.length));
       LOG.warn("Unclosed output stream created by:\n\t{}", trace);
     }

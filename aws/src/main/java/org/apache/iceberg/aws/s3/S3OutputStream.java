@@ -47,6 +47,7 @@ import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.metrics.Counter;
 import org.apache.iceberg.metrics.MetricsContext;
 import org.apache.iceberg.metrics.MetricsContext.Unit;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Predicates;
@@ -103,6 +104,7 @@ class S3OutputStream extends PositionOutputStream {
 
   private long pos = 0;
   private boolean closed = false;
+  private boolean writeFailed = false;
 
   @SuppressWarnings("StaticAssignmentInConstructor")
   S3OutputStream(
@@ -157,56 +159,71 @@ class S3OutputStream extends PositionOutputStream {
 
   @Override
   public void flush() throws IOException {
-    stream.flush();
+    try {
+      stream.flush();
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
+    }
   }
 
   @Override
   public void write(int b) throws IOException {
-    if (stream.getCount() >= multiPartSize) {
-      newStream();
-      uploadParts();
-    }
+    try {
+      if (stream.getCount() >= multiPartSize) {
+        newStream();
+        uploadParts();
+      }
 
-    stream.write(b);
-    pos += 1;
-    writeBytes.increment();
-    writeOperations.increment();
+      stream.write(b);
+      pos += 1;
+      writeBytes.increment();
+      writeOperations.increment();
 
-    // switch to multipart upload
-    if (multipartUploadId == null && pos >= multiPartThresholdSize) {
-      initializeMultiPartUpload();
-      uploadParts();
+      // switch to multipart upload
+      if (multipartUploadId == null && pos >= multiPartThresholdSize) {
+        initializeMultiPartUpload();
+        uploadParts();
+      }
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
     }
   }
 
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
-    int remaining = len;
-    int relativeOffset = off;
+    try {
+      int remaining = len;
+      int relativeOffset = off;
 
-    // Write the remainder of the part size to the staging file
-    // and continue to write new staging files if the write is
-    // larger than the part size.
-    while (stream.getCount() + remaining > multiPartSize) {
-      int writeSize = multiPartSize - (int) stream.getCount();
+      // Write the remainder of the part size to the staging file
+      // and continue to write new staging files if the write is
+      // larger than the part size.
+      while (stream.getCount() + remaining > multiPartSize) {
+        int writeSize = multiPartSize - (int) stream.getCount();
 
-      stream.write(b, relativeOffset, writeSize);
-      remaining -= writeSize;
-      relativeOffset += writeSize;
+        stream.write(b, relativeOffset, writeSize);
+        remaining -= writeSize;
+        relativeOffset += writeSize;
 
-      newStream();
-      uploadParts();
-    }
+        newStream();
+        uploadParts();
+      }
 
-    stream.write(b, relativeOffset, remaining);
-    pos += len;
-    writeBytes.increment(len);
-    writeOperations.increment();
+      stream.write(b, relativeOffset, remaining);
+      pos += len;
+      writeBytes.increment(len);
+      writeOperations.increment();
 
-    // switch to multipart upload
-    if (multipartUploadId == null && pos >= multiPartThresholdSize) {
-      initializeMultiPartUpload();
-      uploadParts();
+      // switch to multipart upload
+      if (multipartUploadId == null && pos >= multiPartThresholdSize) {
+        initializeMultiPartUpload();
+        uploadParts();
+      }
+    } catch (IOException | RuntimeException e) {
+      writeFailed = true;
+      throw e;
     }
   }
 
@@ -226,7 +243,7 @@ class S3OutputStream extends PositionOutputStream {
     }
 
     stagingFiles.add(new FileAndDigest(currentStagingFile, currentPartMessageDigest));
-    OutputStream outputStream = Files.newOutputStream(currentStagingFile.toPath());
+    OutputStream outputStream = createStagingOutputStream(currentStagingFile);
 
     if (isChecksumEnabled) {
       DigestOutputStream digestOutputStream;
@@ -250,9 +267,14 @@ class S3OutputStream extends PositionOutputStream {
     }
   }
 
+  @VisibleForTesting
+  OutputStream createStagingOutputStream(File stagingFile) throws IOException {
+    return Files.newOutputStream(stagingFile.toPath());
+  }
+
   @Override
   public void close() throws IOException {
-    close(true);
+    close(!writeFailed);
   }
 
   private void close(boolean completeUploads) throws IOException {
@@ -263,12 +285,22 @@ class S3OutputStream extends PositionOutputStream {
     super.close();
     closed = true;
 
+    boolean uploaded = false;
     try {
       stream.close();
       if (completeUploads) {
         completeUploads();
+        uploaded = true;
       }
     } finally {
+      if (!uploaded) {
+        multiPartMap.values().forEach(c -> c.cancel(true));
+        try {
+          abortUpload();
+        } catch (RuntimeException e) {
+          LOG.warn("Failed to abort multipart upload: {}", multipartUploadId, e);
+        }
+      }
       cleanUpStagingFiles();
     }
   }
@@ -388,13 +420,15 @@ class S3OutputStream extends PositionOutputStream {
   }
 
   private void abortUpload() {
-    if (multipartUploadId != null) {
+    String uploadId = multipartUploadId;
+    if (uploadId != null) {
+      multipartUploadId = null;
       try {
         s3.abortMultipartUpload(
             AbortMultipartUploadRequest.builder()
                 .bucket(location.bucket())
                 .key(location.key())
-                .uploadId(multipartUploadId)
+                .uploadId(uploadId)
                 .build());
       } finally {
         cleanUpStagingFiles();

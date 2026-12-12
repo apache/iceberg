@@ -23,12 +23,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.apache.iceberg.DataFile;
@@ -52,7 +54,9 @@ import org.apache.iceberg.io.BufferedFileAppender;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DataWriter;
 import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -721,5 +725,142 @@ public class TestParquetDataWriter {
     }
 
     return dataWriter.toDataFile();
+  }
+
+  /**
+   * Purpose: Verify that ParquetWriter.close() still closes the underlying PositionOutputStream
+   * when an earlier row-group flush failed mid-column (leaving ParquetFileWriter in COLUMN state).
+   * Expected: close() rethrows the flush failure and invokes close() on the underlying output
+   * stream exactly once.
+   */
+  @Test
+  public void testCloseClosesOutputStreamAfterRowGroupFlushFailure() throws IOException {
+    OutputFile delegate = Files.localOutput(createTempFile(temp));
+    AtomicInteger closeCount = new AtomicInteger(0);
+    OutputFile failingFile = failingOutputFile(delegate, 16, closeCount);
+
+    FileAppender<Record> appender =
+        Parquet.write(failingFile)
+            .schema(SCHEMA)
+            .createWriterFunc(GenericParquetWriter::create)
+            .overwrite()
+            .set(TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES, "64")
+            .build();
+
+    GenericRecord record = GenericRecord.create(SCHEMA);
+    assertThatThrownBy(
+            () -> {
+              for (int i = 0; i < 100; i++) {
+                appender.add(record.copy(ImmutableMap.of("id", (long) i, "data", "payload-" + i)));
+              }
+            })
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessageContaining("Failed to flush row group")
+        .hasRootCauseMessage("No space left on device");
+
+    assertThat(closeCount.get()).isEqualTo(0);
+
+    assertThatThrownBy(appender::close)
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessageContaining("Failed to flush row group")
+        .rootCause()
+        .hasMessageContaining("Current state: COLUMN");
+
+    assertThat(closeCount.get()).isEqualTo(1);
+  }
+
+  /**
+   * Purpose: Verify that ParquetWriter.close() closes the underlying PositionOutputStream when the
+   * final flushRowGroup(true) fails during close(). Expected: close() propagates the flush failure
+   * and still closes the underlying output stream exactly once.
+   */
+  @Test
+  public void testCloseClosesOutputStreamWhenCloseFlushFails() throws IOException {
+    OutputFile delegate = Files.localOutput(createTempFile(temp));
+    AtomicInteger closeCount = new AtomicInteger(0);
+    OutputFile failingFile = failingOutputFile(delegate, 16, closeCount);
+
+    FileAppender<Record> appender =
+        Parquet.write(failingFile)
+            .schema(SCHEMA)
+            .createWriterFunc(GenericParquetWriter::create)
+            .overwrite()
+            .build();
+
+    for (Record record : records) {
+      appender.add(record);
+    }
+
+    assertThatThrownBy(appender::close)
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessageContaining("Failed to flush row group")
+        .hasRootCauseMessage("No space left on device");
+
+    assertThat(closeCount.get()).isEqualTo(1);
+  }
+
+  private static OutputFile failingOutputFile(
+      OutputFile delegate, long failAfterBytes, AtomicInteger closeCount) {
+    return new OutputFile() {
+      @Override
+      public PositionOutputStream create() {
+        return wrap(delegate.create());
+      }
+
+      @Override
+      public PositionOutputStream createOrOverwrite() {
+        return wrap(delegate.createOrOverwrite());
+      }
+
+      @Override
+      public String location() {
+        return delegate.location();
+      }
+
+      @Override
+      public InputFile toInputFile() {
+        return delegate.toInputFile();
+      }
+
+      private PositionOutputStream wrap(PositionOutputStream out) {
+        return new PositionOutputStream() {
+          private long written = 0;
+
+          @Override
+          public long getPos() throws IOException {
+            return out.getPos();
+          }
+
+          @Override
+          public void write(int b) throws IOException {
+            if (written >= failAfterBytes) {
+              throw new IOException("No space left on device");
+            }
+            out.write(b);
+            written += 1;
+          }
+
+          @Override
+          public void write(byte[] b, int off, int len) throws IOException {
+            if (written + len > failAfterBytes) {
+              throw new IOException("No space left on device");
+            }
+            out.write(b, off, len);
+            written += len;
+          }
+
+          @Override
+          public void flush() throws IOException {
+            out.flush();
+          }
+
+          @Override
+          public void close() throws IOException {
+            closeCount.incrementAndGet();
+            out.close();
+          }
+        };
+      }
+    };
   }
 }
