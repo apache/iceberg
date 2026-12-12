@@ -1007,9 +1007,13 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .writeStream()
         .options(allOptions)
         .option("checkpointLocation", checkpoint.toString())
-        .format("memory")
-        .queryName(MEMORY_TABLE)
-        .outputMode(OutputMode.Append())
+        .foreachBatch(
+            (VoidFunction2<Dataset<Row>, Long>)
+                (batch, batchId) -> {
+                  List<SimpleRecord> records =
+                      batch.as(Encoders.bean(SimpleRecord.class)).collectAsList();
+                  recordsReadByStream.addAll(records);
+                })
         .start();
   }
 
