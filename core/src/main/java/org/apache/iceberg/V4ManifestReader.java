@@ -171,23 +171,27 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     this.scanMetrics = scanMetrics;
 
     Tracking tracking = mode == Mode.CHANGES ? manifest.tracking() : null;
-    if (tracking != null) {
+    if (tracking == null) {
+      this.isManifestDeleted = false;
+      this.isManifestReplaced = false;
+      this.deletedPositions = null;
+      this.replacedPositions = null;
+    } else {
       Preconditions.checkArgument(
-          tracking.status() != EntryStatus.MODIFIED || tracking.modifiedSnapshotId() != null,
+          !(tracking.status() == EntryStatus.MODIFIED && tracking.modifiedSnapshotId() == null),
           "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
           manifest.path());
       boolean removedInSnapshot = changeSnapshotId.equals(tracking.snapshotId());
       this.isManifestDeleted = removedInSnapshot && tracking.status() == EntryStatus.DELETED;
       this.isManifestReplaced = removedInSnapshot && tracking.status() == EntryStatus.REPLACED;
       // the position bitmaps record the changes made in the reference's modified snapshot
-      boolean bitmapsApply = changeSnapshotId.equals(tracking.modifiedSnapshotId());
-      this.deletedPositions = bitmapsApply ? tracking.deletedPositions() : null;
-      this.replacedPositions = bitmapsApply ? tracking.replacedPositions() : null;
-    } else {
-      this.isManifestDeleted = false;
-      this.isManifestReplaced = false;
-      this.deletedPositions = null;
-      this.replacedPositions = null;
+      if (changeSnapshotId.equals(tracking.modifiedSnapshotId())) {
+        this.deletedPositions = tracking.deletedPositions();
+        this.replacedPositions = tracking.replacedPositions();
+      } else {
+        this.deletedPositions = null;
+        this.replacedPositions = null;
+      }
     }
   }
 
