@@ -46,6 +46,7 @@ public class TestRewriteDataFilesConfig extends OperatorTestBase {
             + org.apache.iceberg.actions.RewriteDataFiles.PARTIAL_PROGRESS_MAX_COMMITS,
         "5");
     input.put(RewriteDataFilesConfig.MAX_BYTES, "1024");
+    input.put(RewriteDataFilesConfig.REMOVE_DANGLING_DELETES_OPTION.key(), "true");
     input.put(RewriteDataFilesConfig.SCHEDULE_ON_COMMIT_COUNT, "10");
     input.put(RewriteDataFilesConfig.SCHEDULE_ON_DATA_FILE_COUNT, "20");
     input.put(RewriteDataFilesConfig.SCHEDULE_ON_DATA_FILE_SIZE, "30");
@@ -64,6 +65,7 @@ public class TestRewriteDataFilesConfig extends OperatorTestBase {
     RewriteDataFilesConfig config = new RewriteDataFilesConfig(table, input, new Configuration());
 
     assertThat(config.partialProgressEnable()).isTrue();
+    assertThat(config.removeDanglingDeletes()).isTrue();
     assertThat(config.partialProgressMaxCommits()).isEqualTo(5);
     assertThat(config.maxRewriteBytes()).isEqualTo(1024L);
     assertThat(config.scheduleOnCommitCount()).isEqualTo(10);
@@ -83,6 +85,7 @@ public class TestRewriteDataFilesConfig extends OperatorTestBase {
         .isEqualTo(
             org.apache.iceberg.actions.RewriteDataFiles.PARTIAL_PROGRESS_MAX_COMMITS_DEFAULT);
     assertThat(config.maxRewriteBytes()).isEqualTo(Long.MAX_VALUE);
+    assertThat(config.removeDanglingDeletes()).isFalse();
     assertThat(config.scheduleOnCommitCount())
         .isEqualTo(RewriteDataFilesConfig.SCHEDULE_ON_COMMIT_COUNT_OPTION.defaultValue());
     assertThat(config.scheduleOnDataFileCount())
@@ -91,6 +94,21 @@ public class TestRewriteDataFilesConfig extends OperatorTestBase {
         .isEqualTo(RewriteDataFilesConfig.SCHEDULE_ON_DATA_FILE_SIZE_OPTION.defaultValue());
     assertThat(config.scheduleOnIntervalSecond())
         .isEqualTo(RewriteDataFilesConfig.SCHEDULE_ON_INTERVAL_SECOND_OPTION.defaultValue());
+  }
+
+  @Test
+  void cleanupConfigPrecedence() {
+    Configuration flinkConfig = new Configuration();
+    flinkConfig.set(RewriteDataFilesConfig.REMOVE_DANGLING_DELETES_OPTION, true);
+    assertThat(new RewriteDataFilesConfig(table, Map.of(), flinkConfig).removeDanglingDeletes())
+        .isTrue();
+    assertThat(
+            new RewriteDataFilesConfig(
+                    table,
+                    Map.of(RewriteDataFilesConfig.REMOVE_DANGLING_DELETES_OPTION.key(), "false"),
+                    flinkConfig)
+                .removeDanglingDeletes())
+        .isFalse();
   }
 
   @Test
