@@ -86,6 +86,61 @@ public class TestTruncate {
   }
 
   @Test
+  public void testNumericTruncateSatisfiesOrder() {
+    Transform<Integer, Integer> truncate5 = Transforms.truncate(Types.IntegerType.get(), 5);
+    Transform<Integer, Integer> truncate10 = Transforms.truncate(Types.IntegerType.get(), 10);
+    Transform<Integer, Integer> truncate3 = Transforms.truncate(Types.IntegerType.get(), 3);
+
+    assertThat(truncate5.satisfiesOrderOf(truncate5)).isTrue();
+    assertThat(truncate5.satisfiesOrderOf(truncate10)).isTrue();
+    assertThat(truncate10.satisfiesOrderOf(truncate5)).isFalse();
+    assertThat(truncate5.satisfiesOrderOf(truncate3)).isFalse();
+    assertThat(truncate3.satisfiesOrderOf(truncate5)).isFalse();
+
+    Transform<Long, Long> longTruncate5 = Transforms.truncate(Types.LongType.get(), 5);
+    Transform<Long, Long> longTruncate10 = Transforms.truncate(Types.LongType.get(), 10);
+    assertThat(longTruncate5.satisfiesOrderOf(longTruncate10)).isTrue();
+    assertThat(longTruncate10.satisfiesOrderOf(longTruncate5)).isFalse();
+
+    Transform<BigDecimal, BigDecimal> decimalTruncate5 =
+        Transforms.truncate(Types.DecimalType.of(9, 2), 5);
+    Transform<BigDecimal, BigDecimal> decimalTruncate10 =
+        Transforms.truncate(Types.DecimalType.of(9, 2), 10);
+    assertThat(decimalTruncate5.satisfiesOrderOf(decimalTruncate10)).isTrue();
+    assertThat(decimalTruncate10.satisfiesOrderOf(decimalTruncate5)).isFalse();
+  }
+
+  @Test
+  public void testUnboundTruncateSatisfiesOrderOnlyForEqualWidths() {
+    // an unbound transform cannot tell whether a wider width is finer (strings, binary) or coarser
+    // (numbers), so it only claims to satisfy the order of a transform of the same width
+    Transform<Integer, Integer> truncate5 = Transforms.truncate(5);
+    Transform<Integer, Integer> truncate10 = Transforms.truncate(10);
+
+    assertThat(truncate5.satisfiesOrderOf(truncate5)).isTrue();
+    assertThat(truncate5.satisfiesOrderOf(Transforms.truncate(5))).isTrue();
+    assertThat(truncate10.satisfiesOrderOf(truncate5)).isFalse();
+    assertThat(truncate5.satisfiesOrderOf(truncate10)).isFalse();
+    assertThat(truncate5.satisfiesOrderOf(Transforms.identity())).isFalse();
+  }
+
+  @Test
+  public void testTypedStringAndBinaryTruncateSatisfyOrderByPrefix() {
+    // strings and binary values are cut to a prefix, so a wider width is finer
+    Transform<CharSequence, CharSequence> string5 = Transforms.truncate(Types.StringType.get(), 5);
+    Transform<CharSequence, CharSequence> string10 =
+        Transforms.truncate(Types.StringType.get(), 10);
+    assertThat(string10.satisfiesOrderOf(string5)).isTrue();
+    assertThat(string5.satisfiesOrderOf(string10)).isFalse();
+
+    Transform<ByteBuffer, ByteBuffer> binary5 = Transforms.truncate(Types.BinaryType.get(), 5);
+    Transform<ByteBuffer, ByteBuffer> binary10 = Transforms.truncate(Types.BinaryType.get(), 10);
+    assertThat(binary10.satisfiesOrderOf(binary5)).isTrue();
+    assertThat(binary5.satisfiesOrderOf(binary10)).isFalse();
+    assertThat(binary5.satisfiesOrderOf(binary5)).isTrue();
+  }
+
+  @Test
   public void testTruncateString() {
     Function<Object, Object> trunc = Truncate.get(5).bind(Types.StringType.get());
     assertThat(trunc.apply("abcdefg"))
