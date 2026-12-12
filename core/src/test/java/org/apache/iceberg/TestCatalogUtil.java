@@ -108,8 +108,8 @@ public class TestCatalogUtil {
                 CatalogUtil.loadCatalog(
                     TestCatalogNoInterface.class.getName(), name, options, hadoopConf))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageStartingWith("Cannot initialize Catalog")
-        .hasMessageContaining("does not implement Catalog");
+        .hasMessageStartingWith("Implementation class")
+        .hasMessageContaining("does not implement " + Catalog.class.getName());
   }
 
   @Test
@@ -214,8 +214,8 @@ public class TestCatalogUtil {
             () ->
                 CatalogUtil.loadFileIO(TestFileIONotImpl.class.getName(), Maps.newHashMap(), null))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageStartingWith("Cannot initialize FileIO")
-        .hasMessageContaining("does not implement FileIO");
+        .hasMessageStartingWith("Implementation class")
+        .hasMessageContaining("does not implement " + FileIO.class.getName());
   }
 
   @Test
@@ -263,7 +263,8 @@ public class TestCatalogUtil {
                         CatalogProperties.METRICS_REPORTER_IMPL,
                         TestFileIONotImpl.class.getName())))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("does not implement MetricsReporter");
+        .hasMessageStartingWith("Implementation class")
+        .hasMessageContaining("does not implement " + MetricsReporter.class.getName());
   }
 
   @Test
