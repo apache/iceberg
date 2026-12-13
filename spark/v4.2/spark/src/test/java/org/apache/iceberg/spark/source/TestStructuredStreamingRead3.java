@@ -674,6 +674,39 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @Test
+  void availableNowIgnoresAppendsAfterStartWhenCurrentSnapshotIsSkipped() {
+    appendData(List.of(new SimpleRecord(1, "one")));
+    table.refresh();
+    Snapshot committed = table.currentSnapshot();
+    table.rewriteManifests().clusterBy(file -> 1).commit();
+    table.refresh();
+    Snapshot replace = table.currentSnapshot();
+    assertThat(replace.operation()).isEqualTo(DataOperations.REPLACE);
+    SparkMicroBatchStream stream =
+        newMicroBatchStream(ImmutableMap.of(), "available-now-skipped-cap");
+
+    try {
+      stream.prepareForTriggerAvailableNow();
+      appendData(List.of(new SimpleRecord(2, "two")));
+      table.refresh();
+      long appendAfterStart = table.currentSnapshot().snapshotId();
+      StreamingOffset committedOffset =
+          new StreamingOffset(
+              committed.snapshotId(), MicroBatchUtils.addedFilesCount(table, committed), false);
+
+      StreamingOffset end =
+          (StreamingOffset) stream.latestOffset(committedOffset, stream.getDefaultReadLimit());
+      assertThat(end == null ? committed.snapshotId() : end.snapshotId())
+          .isNotEqualTo(appendAfterStart);
+      if (end != null) {
+        assertThat(stream.latestOffset(end, stream.getDefaultReadLimit())).isIn(null, end);
+      }
+    } finally {
+      stream.stop();
+    }
+  }
+
+  @Test
   void availableNowIgnoresSnapshotsCommittedAfterStart() {
     appendData(List.of(new SimpleRecord(1, "one")));
     SparkMicroBatchStream stream =
