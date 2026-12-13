@@ -46,6 +46,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
+import org.apache.iceberg.util.DeleteFileSet;
+import org.apache.iceberg.util.ManifestFileUtil;
 import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.PartitionSet;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -847,6 +849,59 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to validate required files exist", e);
     }
+  }
+
+  void validateNoConflictingDVs(
+      TableMetadata base, Snapshot parent, DeleteFileSet replacedDeleteFiles) {
+    if (parent == null || addedDeleteFiles.isEmpty()) {
+      return;
+    }
+
+    Set<String> referencedDataFiles = Sets.newHashSet();
+    PartitionSet partitions = PartitionSet.create(base.specsById());
+    for (DeleteFile file : addedDeleteFiles) {
+      if (ContentFileUtil.isDV(file)) {
+        referencedDataFiles.add(file.referencedDataFile());
+        partitions.add(file.specId(), file.partition());
+      }
+    }
+
+    if (referencedDataFiles.isEmpty()) {
+      return;
+    }
+
+    Iterable<ManifestFile> manifests =
+        Iterables.filter(
+            parent.deleteManifests(ops().io()),
+            manifest ->
+                (manifest.hasAddedFiles() || manifest.hasExistingFiles())
+                    && ManifestFileUtil.canContainAny(manifest, partitions, base.specsById()));
+
+    Tasks.foreach(manifests)
+        .stopOnFailure()
+        .throwFailureWhenFinished()
+        .executeWith(workerPool())
+        .run(
+            manifest -> {
+              try (CloseableIterable<ManifestEntry<DeleteFile>> entries =
+                  ManifestFiles.readDeleteManifest(manifest, ops().io(), base.specsById())
+                      .filterPartitions(partitions)
+                      .liveEntries()) {
+                for (ManifestEntry<DeleteFile> entry : entries) {
+                  DeleteFile file = entry.file();
+                  if (ContentFileUtil.isDV(file)
+                      && referencedDataFiles.contains(file.referencedDataFile())) {
+                    ValidationException.check(
+                        replacedDeleteFiles.contains(file),
+                        "Found conflicting DV for %s: %s",
+                        file.referencedDataFile(),
+                        ContentFileUtil.dvDesc(file));
+                  }
+                }
+              } catch (IOException e) {
+                throw new UncheckedIOException(e);
+              }
+            });
   }
 
   // validates there are no concurrently added DVs for referenced data files
