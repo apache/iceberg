@@ -204,7 +204,7 @@ org.codehaus.woodstox:stax2-api:4.3
 org.conscrypt:conscrypt-openjdk-uber:2.8
 org.json:json:20260719
 org.locationtech.jts:jts-core:1.20
-org.mongodb:bson:5.15
+org.mongodb:bson:5.16
 org.reactivestreams:reactive-streams:1.0
 org.roaringbitmap:RoaringBitmap:1.6
 org.slf4j:slf4j-api:2.0
