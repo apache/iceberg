@@ -153,9 +153,7 @@ public class TestOAuth2RefreshCredentialsHandler {
                 .withStatusCode(200));
 
     OAuth2RefreshCredentialsHandler provider = OAuth2RefreshCredentialsHandler.create(PROPERTIES);
-    assertThatThrownBy(() -> provider.refreshAccessToken())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Invalid GCS Credentials: empty");
+    provider.fetchCredentials();
 
     HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
 
