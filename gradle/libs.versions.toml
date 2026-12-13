@@ -65,7 +65,7 @@ jackson221 = { strictly = "2.21.7"}
 jakarta-servlet-api = "6.1.0"
 jaxb-api = "2.3.1"
 jaxb-runtime = "2.3.9"
-jetty = "12.1.15"
+jetty = "12.1.16"
 joda = "2.15.1"
 junit = "6.1.3"
 junit-pioneer = "2.3.0"
