@@ -30,11 +30,15 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.auth.OAuth2Util.AuthSession;
 import org.apache.iceberg.rest.responses.OAuthTokenResponse;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -250,6 +254,43 @@ public class TestOAuth2Util {
               Mockito.eq(OAuthTokenResponse.class),
               anyMap(),
               any());
+    }
+  }
+
+  @Test
+  void scheduledRefreshRecoversAfterFailedRefresh() throws IOException {
+    AuthSession parent =
+        new AuthSession(
+            Map.of(),
+            AuthConfig.builder()
+                .credential("testClientId:testClientSecret")
+                .oauth2ServerUri("/v1/token")
+                .build());
+    ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+    AuthSession.setTokenRefreshNumRetries(0);
+    try (RESTClient client = Mockito.mock(RESTClient.class)) {
+      // the first refresh fails, including the credential fallback, then the endpoint is back
+      Mockito.when(client.postForm(any(), anyMap(), any(), anyMap(), any()))
+          .thenThrow(
+              new RESTException("token endpoint unavailable"),
+              new RESTException("token endpoint unavailable"))
+          .thenReturn(childTokenResponse("refreshed-token", 3600));
+
+      AuthSession session =
+          AuthSession.fromTokenResponse(
+              client,
+              executor,
+              childTokenResponse("initial-token", 1),
+              System.currentTimeMillis(),
+              parent);
+
+      Awaitility.await()
+          .atMost(10, TimeUnit.SECONDS)
+          .untilAsserted(() -> assertThat(session.token()).isEqualTo("refreshed-token"));
+      assertThat(session.headers()).containsEntry("Authorization", "Bearer refreshed-token");
+    } finally {
+      executor.shutdownNow();
+      AuthSession.setTokenRefreshNumRetries(5);
     }
   }
 
