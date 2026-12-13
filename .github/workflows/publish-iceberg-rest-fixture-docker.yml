@@ -79,3 +79,12 @@ jobs:
         platforms: linux/amd64,linux/arm64
         push: true
         tags: ${{ env.DOCKER_REPOSITORY }}/${{ env.DOCKER_IMAGE_TAG }}:${{ env.DOCKER_IMAGE_VERSION }}
+        labels: |
+          org.opencontainers.image.title=Apache Iceberg REST Fixture
+          org.opencontainers.image.description=Test fixture implementation of the Apache Iceberg REST Catalog
+          org.opencontainers.image.url=https://iceberg.apache.org
+          org.opencontainers.image.documentation=https://github.com/apache/iceberg/blob/main/docker/iceberg-rest-fixture/README.md
+          org.opencontainers.image.source=https://github.com/apache/iceberg
+          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ env.DOCKER_IMAGE_VERSION }}
+          org.opencontainers.image.licenses=Apache-2.0

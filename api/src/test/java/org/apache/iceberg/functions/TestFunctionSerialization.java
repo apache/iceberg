@@ -20,11 +20,17 @@ package org.apache.iceberg.functions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
+import java.util.stream.Stream;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SerializableFunction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class TestFunctionSerialization {
   private static final Type[] TYPES =
@@ -62,11 +68,19 @@ class TestFunctionSerialization {
         IcebergFunctions.sha256QueryLocal()
       };
 
-  @Test
-  void functionsDeserializeToTheSameInstance() throws Exception {
-    for (IcebergFunction<?, ?> function : FUNCTIONS) {
-      assertThat(TestHelpers.roundTripSerialize(function)).isSameAs(function);
-    }
+  private static Stream<Arguments> bindableTypesAndFunctions() {
+    return Arrays.stream(TYPES)
+        .flatMap(
+            type ->
+                Arrays.stream(FUNCTIONS)
+                    .filter(function -> function.canBind(type))
+                    .map(function -> Arguments.of(type, function)));
+  }
+
+  @ParameterizedTest
+  @FieldSource("FUNCTIONS")
+  void functionsDeserializeToTheSameInstance(IcebergFunction<?, ?> function) throws Exception {
+    assertThat(TestHelpers.roundTripSerialize(function)).isSameAs(function);
   }
 
   @Test
@@ -75,17 +89,12 @@ class TestFunctionSerialization {
     assertThat(TestHelpers.roundTripSerialize(unknown)).isEqualTo(unknown);
   }
 
-  @Test
-  void boundFunctionsAreSerializable() throws Exception {
+  @ParameterizedTest
+  @MethodSource("bindableTypesAndFunctions")
+  void boundFunctionsAreSerializable(Type type, IcebergFunction<?, ?> function) throws Exception {
     byte[] salt = new byte[16];
-    for (Type type : TYPES) {
-      for (IcebergFunction<?, ?> function : FUNCTIONS) {
-        if (function.canBind(type)) {
-          SerializableFunction<?, ?> func =
-              function.isSalted() ? function.bind(type, salt) : function.bind(type);
-          assertThat(func).isInstanceOf(TestHelpers.roundTripSerialize(func).getClass());
-        }
-      }
-    }
+    SerializableFunction<?, ?> func =
+        function.isSalted() ? function.bind(type, salt) : function.bind(type);
+    assertThat(func).isInstanceOf(TestHelpers.roundTripSerialize(func).getClass());
   }
 }

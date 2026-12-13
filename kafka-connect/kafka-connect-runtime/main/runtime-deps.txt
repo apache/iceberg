@@ -101,7 +101,7 @@ io.grpc:grpc-core:1.85
 io.grpc:grpc-googleapis:1.85
 io.grpc:grpc-grpclb:1.85
 io.grpc:grpc-inprocess:1.85
-io.grpc:grpc-netty-shaded:1.85
+io.grpc:grpc-netty-shaded:1.86
 io.grpc:grpc-opentelemetry:1.85
 io.grpc:grpc-protobuf-lite:1.85
 io.grpc:grpc-protobuf:1.85

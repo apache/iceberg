@@ -42,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
@@ -50,6 +51,8 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestInclusiveManifestEvaluator {
   private static final Schema SCHEMA =
@@ -271,20 +274,26 @@ public class TestInclusiveManifestEvaluator {
         .hasMessageContaining("Cannot find field 'missing'");
   }
 
-  @Test
-  public void testMissingStats() {
-    Expression[] exprs =
-        new Expression[] {
-          lessThan("id", 5), lessThanOrEqual("id", 30), equal("id", 70),
-          greaterThan("id", 78), greaterThanOrEqual("id", 90), notEqual("id", 101),
-          isNull("id"), notNull("id"), startsWith("all_nulls_missing_nan", "a"),
-          isNaN("float"), notNaN("float"), notStartsWith("all_nulls_missing_nan", "a")
-        };
+  private static final List<Expression> MISSING_STATS_EXPRESSIONS =
+      List.of(
+          lessThan("id", 5),
+          lessThanOrEqual("id", 30),
+          equal("id", 70),
+          greaterThan("id", 78),
+          greaterThanOrEqual("id", 90),
+          notEqual("id", 101),
+          isNull("id"),
+          notNull("id"),
+          startsWith("all_nulls_missing_nan", "a"),
+          isNaN("float"),
+          notNaN("float"),
+          notStartsWith("all_nulls_missing_nan", "a"));
 
-    for (Expression expr : exprs) {
-      boolean shouldRead = ManifestEvaluator.forRowFilter(expr, SPEC, true).eval(NO_STATS);
-      assertThat(shouldRead).as("Should read when missing stats for expr: " + expr).isTrue();
-    }
+  @ParameterizedTest
+  @FieldSource("MISSING_STATS_EXPRESSIONS")
+  public void missingStats(Expression expr) {
+    boolean shouldRead = ManifestEvaluator.forRowFilter(expr, SPEC, true).eval(NO_STATS);
+    assertThat(shouldRead).as("Should read when missing stats for expr: " + expr).isTrue();
   }
 
   @Test

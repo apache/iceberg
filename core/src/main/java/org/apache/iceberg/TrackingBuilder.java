@@ -18,9 +18,7 @@
  */
 package org.apache.iceberg;
 
-import java.nio.ByteBuffer;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.util.ByteBuffers;
 
 class TrackingBuilder {
   /**
@@ -84,8 +82,9 @@ class TrackingBuilder {
   private EntryStatus status;
   private Long dataSequenceNumber;
   private Long modifiedSnapshotId;
-  private byte[] deletedPositions;
-  private byte[] replacedPositions;
+  private ManifestBitmap deletedPositions;
+  private ManifestBitmap replacedPositions;
+  private Long snapshotTimestampMicros;
 
   private TrackingBuilder(Long newSnapshotId) {
     this.status = EntryStatus.ADDED;
@@ -97,6 +96,7 @@ class TrackingBuilder {
     this.modifiedSnapshotId = null;
     this.deletedPositions = null;
     this.replacedPositions = null;
+    this.snapshotTimestampMicros = null;
   }
 
   private TrackingBuilder(long newSnapshotId, long dataSequenceNumber) {
@@ -116,6 +116,7 @@ class TrackingBuilder {
     this.modifiedSnapshotId = source.modifiedSnapshotId();
     this.deletedPositions = null;
     this.replacedPositions = null;
+    this.snapshotTimestampMicros = source.snapshotTimestampMicros();
   }
 
   /** Indicates that the DV has been updated for the new Tracking. */
@@ -145,24 +146,26 @@ class TrackingBuilder {
     // dataSequenceNumber as writers are required to rewrite v2 equality and position deletes to DVs
     // when applying column update.
     this.dataSequenceNumber = null;
+    // Reset to null to inherit from the new snapshot timestamp because the file's data changed.
+    this.snapshotTimestampMicros = null;
     return this;
   }
 
   /** Sets the positions deleted by this commit for a manifest entry. */
-  TrackingBuilder deletedPositions(ByteBuffer positions) {
+  TrackingBuilder deletedPositions(ManifestBitmap positions) {
     Preconditions.checkState(
         status != EntryStatus.ADDED, "Cannot set deleted positions on ADDED entry");
-    this.deletedPositions = ByteBuffers.toByteArray(positions);
+    this.deletedPositions = positions;
     this.modifiedSnapshotId = newSnapshotId;
     this.status = EntryStatus.MODIFIED;
     return this;
   }
 
   /** Sets the positions replaced by this commit for a manifest entry. */
-  TrackingBuilder replacedPositions(ByteBuffer positions) {
+  TrackingBuilder replacedPositions(ManifestBitmap positions) {
     Preconditions.checkState(
         status != EntryStatus.ADDED, "Cannot set replaced positions on ADDED entry");
-    this.replacedPositions = ByteBuffers.toByteArray(positions);
+    this.replacedPositions = positions;
     this.modifiedSnapshotId = newSnapshotId;
     this.status = EntryStatus.MODIFIED;
     return this;
@@ -177,7 +180,8 @@ class TrackingBuilder {
         modifiedSnapshotId,
         firstRowId,
         deletedPositions,
-        replacedPositions);
+        replacedPositions,
+        snapshotTimestampMicros);
   }
 
   private static Tracking terminal(EntryStatus to, Tracking source, long newSnapshotId) {
@@ -191,7 +195,8 @@ class TrackingBuilder {
         source.modifiedSnapshotId(),
         source.firstRowId(),
         null,
-        null);
+        null,
+        source.snapshotTimestampMicros());
   }
 
   private static void validateSource(Tracking source) {

@@ -157,9 +157,8 @@ public class TestLocationProvider extends TestBase {
     assertThatThrownBy(() -> table.locationProvider())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Unable to find a constructor for implementation %s of %s. ",
-                nonExistentImpl, LocationProvider.class))
+            "Unable to find a constructor for implementation %s of %s. ",
+            nonExistentImpl, LocationProvider.class)
         .hasMessageEndingWith(
             "Make sure the implementation is in classpath, and that it either "
                 + "has a public no-arg constructor or a two-arg constructor "
@@ -200,9 +199,8 @@ public class TestLocationProvider extends TestBase {
     assertThatThrownBy(() -> table.locationProvider())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Unable to find a constructor for implementation %s of %s. ",
-                invalidImpl, LocationProvider.class));
+            "Unable to find a constructor for implementation %s of %s. ",
+            invalidImpl, LocationProvider.class);
   }
 
   @Test

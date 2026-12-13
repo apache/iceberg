@@ -412,7 +412,8 @@ class V4Metadata {
           Tracking.MODIFIED_SNAPSHOT_ID,
           Tracking.FIRST_ROW_ID,
           Tracking.DELETED_POSITIONS,
-          Tracking.REPLACED_POSITIONS);
+          Tracking.REPLACED_POSITIONS,
+          Tracking.SNAPSHOT_TIMESTAMP);
 
   private static final Types.StructType LEAF_TRACKING_TYPE =
       Types.StructType.of(
@@ -421,10 +422,11 @@ class V4Metadata {
           Tracking.SEQUENCE_NUMBER,
           Tracking.FILE_SEQUENCE_NUMBER,
           Tracking.MODIFIED_SNAPSHOT_ID,
-          Tracking.FIRST_ROW_ID);
+          Tracking.FIRST_ROW_ID,
+          Tracking.SNAPSHOT_TIMESTAMP);
 
   /** Wrapper used to write {@link Tracking} using the v4 tracking schema. */
-  private static class TrackingWrapper implements StructLike {
+  private abstract static class TrackingWrapper implements StructLike {
     private static final int SIZE = Tracking.schema().fields().size();
 
     private final Long commitSnapshotId;
@@ -468,6 +470,24 @@ class V4Metadata {
       }
     }
 
+    protected void validateSnapshotTimestamp(Tracking tracking) {
+      EntryStatus status = tracking.status();
+
+      switch (status) {
+        case ADDED ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() == null,
+                "Invalid snapshot timestamp for ADDED file: %s",
+                tracking.snapshotTimestampMicros());
+        case MODIFIED -> {} // null if live rows were updated, otherwise the original value
+        default ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() != null,
+                "Invalid snapshot timestamp (null) for %s file",
+                status);
+      }
+    }
+
     protected TrackingWrapper wrapInternal(Tracking tracking, Long firstRowId) {
       this.wrapped = tracking;
       this.assignedFirstRowId = firstRowId;
@@ -486,28 +506,20 @@ class V4Metadata {
 
     @Override
     public <T> T get(int pos, Class<T> javaClass) {
-      return javaClass.cast(get(pos));
+      return javaClass.cast(getInternal(pos));
     }
 
-    private Object get(int pos) {
-      return switch (pos) {
-        case 0 -> wrapped.status().id();
-        case 1 -> wrapped.snapshotId();
-        case 2 -> sequenceNumber(wrapped.dataSequenceNumber());
-        case 3 -> sequenceNumber(wrapped.fileSequenceNumber());
-        case 4 -> wrapped.modifiedSnapshotId();
-        case 5 -> firstRowId();
-        case 6 -> wrapped.deletedPositions();
-        case 7 -> wrapped.replacedPositions();
-        default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
-      };
+    protected abstract Object getInternal(int pos);
+
+    protected Tracking wrapped() {
+      return wrapped;
     }
 
-    private Long sequenceNumber(Long sequenceNumber) {
+    protected Long sequenceNumber(Long sequenceNumber) {
       return sequenceNumber != null ? sequenceNumber : commitSequenceNumber;
     }
 
-    private Long firstRowId() {
+    protected Long firstRowId() {
       return assignedFirstRowId != null ? assignedFirstRowId : wrapped.firstRowId();
     }
   }
@@ -519,7 +531,22 @@ class V4Metadata {
 
     private TrackingWrapper wrap(Tracking tracking) {
       validateSequenceNumbers(tracking);
+      validateSnapshotTimestamp(tracking);
       return wrapInternal(tracking, null /* first row ID is inherited */);
+    }
+
+    @Override
+    protected Object getInternal(int pos) {
+      return switch (pos) {
+        case 0 -> wrapped().status().id();
+        case 1 -> wrapped().snapshotId();
+        case 2 -> sequenceNumber(wrapped().dataSequenceNumber());
+        case 3 -> sequenceNumber(wrapped().fileSequenceNumber());
+        case 4 -> wrapped().modifiedSnapshotId();
+        case 5 -> firstRowId();
+        case 6 -> wrapped().snapshotTimestampMicros();
+        default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
+      };
     }
   }
 
@@ -532,7 +559,24 @@ class V4Metadata {
       Preconditions.checkArgument(
           tracking.snapshotId() != null, "Missing snapshot ID for file: %s", location);
       validateSequenceNumbers(tracking);
+      validateSnapshotTimestamp(tracking);
       return wrapInternal(tracking, firstRowId);
+    }
+
+    @Override
+    protected Object getInternal(int pos) {
+      return switch (pos) {
+        case 0 -> wrapped().status().id();
+        case 1 -> wrapped().snapshotId();
+        case 2 -> sequenceNumber(wrapped().dataSequenceNumber());
+        case 3 -> sequenceNumber(wrapped().fileSequenceNumber());
+        case 4 -> wrapped().modifiedSnapshotId();
+        case 5 -> firstRowId();
+        case 6 -> bitmapBuffer(wrapped().deletedPositions());
+        case 7 -> bitmapBuffer(wrapped().replacedPositions());
+        case 8 -> wrapped().snapshotTimestampMicros();
+        default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
+      };
     }
   }
 
@@ -600,7 +644,7 @@ class V4Metadata {
         case 8 -> wrapped.replacedRowsCount();
         case 9 -> wrapped.modifiedRowsCount();
         case 10 -> minSequenceNumber();
-        case 11 -> mdvBuffer();
+        case 11 -> bitmapBuffer(wrapped.manifestDeletionVector());
         case 12 -> wrapped.formatVersion();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
@@ -612,11 +656,6 @@ class V4Metadata {
       }
 
       return wrapped.minSequenceNumber();
-    }
-
-    private ByteBuffer mdvBuffer() {
-      ManifestBitmap mdv = wrapped.manifestDeletionVector();
-      return mdv != null ? mdv.buffer() : null;
     }
   }
 
@@ -800,5 +839,9 @@ class V4Metadata {
         default -> throw new UnsupportedOperationException("Unsupported stats offset: " + offset);
       };
     }
+  }
+
+  private static ByteBuffer bitmapBuffer(ManifestBitmap bitmap) {
+    return bitmap != null ? bitmap.buffer() : null;
   }
 }

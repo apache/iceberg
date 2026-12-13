@@ -52,10 +52,10 @@ class FieldStatsStruct<T> implements FieldStats<T>, StructLike, Serializable {
       Types.StructType struct,
       T lowerBound,
       T upperBound,
-      long valueCount,
-      long nullValueCount,
-      long nanValueCount,
-      long totalBytes) {
+      Long valueCount,
+      Long nullValueCount,
+      Long nanValueCount,
+      Long totalBytes) {
     this(struct);
     setLowerBound(lowerBound);
     setUpperBound(upperBound);

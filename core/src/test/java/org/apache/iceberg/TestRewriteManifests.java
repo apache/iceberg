@@ -814,9 +814,8 @@ public class TestRewriteManifests extends TestBase {
     assertThatThrownBy(rewriteManifests::commit)
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Deleted manifest %s could not be found in the latest snapshot %d",
-                firstSnapshotManifest.path(), table.currentSnapshot().snapshotId()));
+            "Deleted manifest %s could not be found in the latest snapshot %d",
+            firstSnapshotManifest.path(), table.currentSnapshot().snapshotId());
   }
 
   @Test
@@ -1615,9 +1614,8 @@ public class TestRewriteManifests extends TestBase {
     assertThatThrownBy(rewriteManifests::commit)
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Deleted manifest %s could not be found in the latest snapshot %d",
-                originalDeleteManifest.path(), table.currentSnapshot().snapshotId()));
+            "Deleted manifest %s could not be found in the latest snapshot %d",
+            originalDeleteManifest.path(), table.currentSnapshot().snapshotId());
   }
 
   @Test
