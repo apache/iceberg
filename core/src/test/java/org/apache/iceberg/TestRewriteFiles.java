@@ -27,17 +27,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.mockito.Mockito;
 import org.mockito.internal.util.collections.Sets;
 
 @ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
@@ -913,6 +917,226 @@ public class TestRewriteFiles extends TestBase {
         ids(dvSnapshot.snapshotId()),
         files(dv2),
         statuses(ADDED));
+  }
+
+  @Test
+  public void testAddingDVForDataFileWithExistingDVIsRejected() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    DeleteFile existingDV = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(existingDV).addDeletes(fileBDeletes()), branch);
+
+    DeleteFile newDV = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(fileBDeletes()),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDV)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+  }
+
+  @Test
+  public void testRewriteOfDVInSharedPuffinFileWithLiveDVIsRejected() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    // DV(A) and DV(B) are stored in the same Puffin file
+    DeleteFile dvA = newDV(FILE_A);
+    DeleteFile dvB = newDVInPuffinFile(dvA, FILE_B, dvA.contentOffset() + 100);
+    commit(table, table.newRowDelta().addDeletes(dvA).addDeletes(dvB), branch);
+
+    // deleting DV(B) must not allow a new DV for FILE_A while DV(A) is still live, even though both
+    // DVs share a location
+    DeleteFile newDVA = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(dvB),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDVA)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+
+    // replacing DV(A) itself still commits because its full file identity is deleted
+    commit(
+        table,
+        table
+            .newRewrite()
+            .rewriteFiles(
+                ImmutableSet.of(),
+                ImmutableSet.of(dvA),
+                ImmutableSet.of(),
+                ImmutableSet.of(newDVA)),
+        branch);
+    assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.REPLACE);
+  }
+
+  private DeleteFile newDVInPuffinFile(DeleteFile dv, DataFile dataFile, long offset) {
+    return FileMetadata.deleteFileBuilder(table.specs().get(dataFile.specId()))
+        .ofPositionDeletes()
+        .withPath(dv.location())
+        .withFileSizeInBytes(dv.fileSizeInBytes())
+        .withPartition(dataFile.partition())
+        .withRecordCount(dv.recordCount())
+        .withReferencedDataFile(dataFile.location())
+        .withContentOffset(offset)
+        .withContentSizeInBytes(dv.contentSizeInBytes())
+        .build();
+  }
+
+  @Test
+  public void testRewriteCanRemoveDuplicateExistingDVs() throws IOException {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), SnapshotRef.MAIN_BRANCH);
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(
+        table,
+        table.newRowDelta().addDeletes(dv1).addDeletes(newDV(FILE_B)),
+        SnapshotRef.MAIN_BRANCH);
+    Snapshot dvSnapshot = latestSnapshot(table, SnapshotRef.MAIN_BRANCH);
+
+    DeleteFile dv2 = newDV(FILE_A);
+    ManifestFile originalManifest =
+        Iterables.getOnlyElement(dvSnapshot.deleteManifests(table.io()));
+    ManifestFile duplicateManifest =
+        writeManifest(
+            manifestFormat().addExtension("duplicate-dv-manifest"),
+            manifestEntry(
+                EXISTING,
+                dvSnapshot.snapshotId(),
+                dvSnapshot.sequenceNumber(),
+                dvSnapshot.sequenceNumber(),
+                dv1),
+            manifestEntry(
+                EXISTING,
+                dvSnapshot.snapshotId(),
+                dvSnapshot.sequenceNumber(),
+                dvSnapshot.sequenceNumber(),
+                dv2));
+    table
+        .rewriteManifests()
+        .deleteManifest(originalManifest)
+        .addManifest(duplicateManifest)
+        .commit();
+
+    Snapshot corruptedSnapshot = latestSnapshot(table, SnapshotRef.MAIN_BRANCH);
+    if (!SnapshotRef.MAIN_BRANCH.equals(branch)) {
+      table.manageSnapshots().createBranch(branch, corruptedSnapshot.snapshotId()).commit();
+    }
+
+    DeleteFile replacementDV = newDV(FILE_A);
+
+    // deleting only one duplicate leaves the other live and must still be rejected
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(dv1),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(replacementDV)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+
+    // deleting both duplicates allows the rewrite to repair the table
+    commit(
+        table,
+        table
+            .newRewrite()
+            .rewriteFiles(
+                ImmutableSet.of(),
+                ImmutableSet.of(dv1, dv2),
+                ImmutableSet.of(),
+                ImmutableSet.of(replacementDV)),
+        branch);
+
+    Snapshot repairedSnapshot = latestSnapshot(table, branch);
+    assertThat(repairedSnapshot.operation()).isEqualTo(DataOperations.REPLACE);
+    List<DeleteFile> liveDVs = Lists.newArrayList();
+    for (ManifestFile manifest : repairedSnapshot.deleteManifests(table.io())) {
+      try (CloseableIterable<ManifestEntry<DeleteFile>> entries =
+          ManifestFiles.readDeleteManifest(manifest, table.io(), table.specs()).liveEntries()) {
+        liveDVs.addAll(Lists.transform(Lists.newArrayList(entries), ManifestEntry::file));
+      }
+    }
+    assertThat(liveDVs).hasSize(1);
+    assertThat(liveDVs.get(0).referencedDataFile()).isEqualTo(FILE_A.location());
+    assertThat(liveDVs.get(0).contentOffset()).isEqualTo(replacementDV.contentOffset());
+  }
+
+  @Test
+  public void testDVValidationPrunesUnrelatedManifests() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    TestTables.LocalFileIO spyFileIO = Mockito.spy(new TestTables.LocalFileIO());
+    table =
+        TestTables.create(
+            tableDir,
+            "dv-manifest-pruning",
+            SCHEMA,
+            SPEC,
+            SortOrder.unsorted(),
+            formatVersion,
+            new TestTables.TestTableOperations("dv-manifest-pruning", tableDir, spyFileIO));
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    DeleteFile dvB = newDV(FILE_B);
+    commit(table, table.newRowDelta().addDeletes(dvB), branch);
+    ManifestFile unrelatedManifest =
+        Iterables.getOnlyElement(latestSnapshot(table, branch).deleteManifests(spyFileIO));
+
+    DeleteFile dvA = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dvA), branch);
+    List<ManifestFile> deleteManifests = latestSnapshot(table, branch).deleteManifests(spyFileIO);
+    assertThat(deleteManifests).hasSize(2);
+    ManifestFile relatedManifest =
+        Iterables.getOnlyElement(
+            Iterables.filter(
+                deleteManifests, manifest -> !manifest.path().equals(unrelatedManifest.path())));
+
+    Mockito.clearInvocations(spyFileIO);
+
+    DeleteFile newDVA = newDV(FILE_A);
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newRewrite()
+                        .rewriteFiles(
+                            ImmutableSet.of(),
+                            ImmutableSet.of(dvB),
+                            ImmutableSet.of(),
+                            ImmutableSet.of(newDVA)),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot add a deletion vector for %s", FILE_A.location());
+
+    Mockito.verify(spyFileIO, Mockito.atLeastOnce()).newInputFile(relatedManifest.path());
+    Mockito.verify(spyFileIO, Mockito.never()).newInputFile(unrelatedManifest.path());
   }
 
   @Test

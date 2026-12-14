@@ -46,6 +46,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
+import org.apache.iceberg.util.DeleteFileSet;
+import org.apache.iceberg.util.ManifestFileUtil;
 import org.apache.iceberg.util.PartitionSet;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.Tasks;
@@ -512,6 +514,65 @@ class CommitValidator {
               "Found concurrently added DV for %s: %s",
               file.referencedDataFile(),
               ContentFileUtil.dvDesc(file));
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * Validates that no live deletion vector in the table duplicates a deletion vector added by this
+   * operation, unless the existing deletion vector is deleted in the same commit.
+   *
+   * @param addedDVsByReferencedFile deletion vectors added by this operation, grouped by referenced
+   *     data file
+   * @param deletedDeleteFiles delete files removed by this operation
+   */
+  void assertNoDuplicateDVsFor(
+      Map<String, List<DeleteFile>> addedDVsByReferencedFile, Set<DeleteFile> deletedDeleteFiles) {
+    requireParentSet();
+    if (parent == null || addedDVsByReferencedFile.isEmpty()) {
+      return;
+    }
+
+    DeleteFileSet deletedFiles = DeleteFileSet.of(deletedDeleteFiles);
+    Set<String> referencedDataFiles = addedDVsByReferencedFile.keySet();
+
+    PartitionSet partitions = PartitionSet.create(base.specsById());
+    addedDVsByReferencedFile
+        .values()
+        .forEach(dvs -> dvs.forEach(dv -> partitions.add(dv.specId(), dv.partition())));
+
+    Iterable<ManifestFile> matchingManifests =
+        Iterables.filter(
+            parent.deleteManifests(io),
+            manifest ->
+                manifest.content() == ManifestContent.DELETES
+                    && (manifest.hasAddedFiles() || manifest.hasExistingFiles())
+                    && ManifestFileUtil.canContainAny(manifest, partitions, base.specsById()));
+
+    Tasks.foreach(matchingManifests)
+        .stopOnFailure()
+        .throwFailureWhenFinished()
+        .executeWith(workerPool)
+        .run(manifest -> checkManifestForDuplicateDVs(manifest, referencedDataFiles, deletedFiles));
+  }
+
+  private void checkManifestForDuplicateDVs(
+      ManifestFile manifest, Set<String> referencedDataFiles, DeleteFileSet deletedFiles) {
+    try (CloseableIterable<ManifestEntry<DeleteFile>> entries =
+        ManifestFiles.readDeleteManifest(manifest, io, base.specsById())
+            .caseSensitive(caseSensitive)
+            .liveEntries()) {
+      for (ManifestEntry<DeleteFile> entry : entries) {
+        DeleteFile file = entry.file();
+        if (ContentFileUtil.isDV(file)
+            && referencedDataFiles.contains(file.referencedDataFile())
+            && !deletedFiles.contains(file)) {
+          throw new ValidationException(
+              "Cannot add a deletion vector for %s: table already has %s",
+              file.referencedDataFile(), ContentFileUtil.dvDesc(file));
         }
       }
     } catch (IOException e) {
