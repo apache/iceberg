@@ -29,7 +29,6 @@ import java.util.stream.IntStream;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
@@ -41,10 +40,8 @@ import org.apache.iceberg.spark.data.TestHelpers;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.Encoders;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMergeOnReadMerge extends TestMerge {
 
   @Override
@@ -53,19 +50,19 @@ public class TestMergeOnReadMerge extends TestMerge {
         TableProperties.MERGE_MODE, RowLevelOperationMode.MERGE_ON_READ.modeName());
   }
 
-  @TestTemplate
+  @Test
   public void testMergeDeleteFileGranularity() {
     assumeThat(formatVersion).isEqualTo(2);
     checkMergeDeleteGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeDeletePartitionGranularity() {
     assumeThat(formatVersion).isEqualTo(2);
     checkMergeDeleteGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithDVAndHistoricalPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
     createTableWithDeleteGranularity(
@@ -137,7 +134,7 @@ public class TestMergeOnReadMerge extends TestMerge {
     assertThat(dvs).allMatch(dv -> FileFormat.fromFileName(dv.location()) == FileFormat.PUFFIN);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeSetsSortOrderIdOnNewDataFiles() {
     createAndInitTable(
         "id INT, dep STRING",

@@ -38,9 +38,6 @@ import java.util.stream.Collectors;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -79,11 +76,14 @@ import org.assertj.core.api.AbstractObjectAssert;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}, planningMode = {2}")
+@MethodSource("parameters")
 public class TestFilteredScan {
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
@@ -130,16 +130,15 @@ public class TestFilteredScan {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat fileFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode planningMode;
 
-  @Parameters(name = "format = {0}, vectorized = {1}, planningMode = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, false, LOCAL},
@@ -192,7 +191,7 @@ public class TestFilteredScan {
     table.newAppend().appendFile(file).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedIDFilters() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -212,7 +211,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedCaseInsensitiveIDFilters() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -248,7 +247,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTimestampFilter() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -271,7 +270,7 @@ public class TestFilteredScan {
             "ts < cast('2017-12-22 00:00:00+00:00' as timestamp)"));
   }
 
-  @TestTemplate
+  @Test
   public void limitPushedDownToSparkScan() {
     assumeThat(fileFormat)
         .as("no need to run this across the entire test matrix")
@@ -320,7 +319,7 @@ public class TestFilteredScan {
     scanAssert.extracting("context").extracting("minRowsRequested").isEqualTo(limit);
   }
 
-  @TestTemplate
+  @Test
   public void limitPushedDownToSparkScanForMetadataTable() {
     assumeThat(fileFormat)
         .as("no need to run this across the entire test matrix")
@@ -363,7 +362,7 @@ public class TestFilteredScan {
         .isEqualTo(limit);
   }
 
-  @TestTemplate
+  @Test
   public void testBucketPartitionedIDFilters() {
     Table table = buildPartitionedTable("bucketed_by_id", BUCKET_BY_ID);
     CaseInsensitiveStringMap options =
@@ -394,7 +393,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testDayPartitionedTimestampFilters() {
     Table table = buildPartitionedTable("partitioned_by_day", PARTITION_BY_DAY);
     CaseInsensitiveStringMap options =
@@ -449,7 +448,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testHourPartitionedTimestampFilters() {
     Table table = buildPartitionedTable("partitioned_by_hour", PARTITION_BY_HOUR);
 
@@ -505,7 +504,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testFilterByNonProjectedColumn() {
     {
       Schema actualProjection = SCHEMA.select("id", "data");
@@ -546,7 +545,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByDataStartsWithFilter() {
     Table table = buildPartitionedTable("partitioned_by_data", PARTITION_BY_DATA);
     CaseInsensitiveStringMap options =
@@ -561,7 +560,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByDataNotStartsWithFilter() {
     Table table = buildPartitionedTable("partitioned_by_data", PARTITION_BY_DATA);
     CaseInsensitiveStringMap options =
@@ -576,7 +575,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(9);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByIdStartsWith() {
     Table table = buildPartitionedTable("partitioned_by_id", PARTITION_BY_ID);
 
@@ -592,7 +591,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByIdNotStartsWith() {
     Table table = buildPartitionedTable("partitioned_by_id", PARTITION_BY_ID);
 
@@ -608,7 +607,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(9);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedStartsWith() {
     Dataset<Row> df =
         spark
@@ -623,7 +622,7 @@ public class TestFilteredScan {
     assertThat(matchedData).singleElement().isEqualTo("junction");
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedNotStartsWith() {
     Dataset<Row> df =
         spark

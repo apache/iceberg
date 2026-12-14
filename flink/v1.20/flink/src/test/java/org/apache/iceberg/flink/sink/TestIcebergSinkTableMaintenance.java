@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.runtime.jobgraph.JobVertex;
 import org.apache.flink.streaming.api.datastream.DataStream;
@@ -66,10 +67,12 @@ import org.apache.iceberg.util.ContentFileUtil;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 
+@Timeout(value = 5, unit = TimeUnit.MINUTES)
 class TestIcebergSinkTableMaintenance extends TestFlinkIcebergSinkBase {
   private static final String[] LOCK_TYPES = new String[] {LockConfig.JdbcLockConfig.JDBC, ""};
 
@@ -441,12 +444,28 @@ class TestIcebergSinkTableMaintenance extends TestFlinkIcebergSinkBase {
     }
   }
 
-  // TODO: Also run with the JDBC lock once JdbcLockFactory creates the lock table safely. The
-  // trigger manager and the lock remover both create it on open, and the second CREATE TABLE
-  // fails with "table already exists" when they race.
   @Test
   public void testConvertEqualityDeletesWithRewriteEnabledE2e() throws Exception {
-    setupLockConfig("");
+    checkConvertEqualityDeletesWithRewriteEnabledE2e("");
+  }
+
+  @Test
+  public void testConvertEqualityDeletesWithRewriteEnabledJdbcE2e() throws Exception {
+    checkConvertEqualityDeletesWithRewriteEnabledE2e(LockConfig.JdbcLockConfig.JDBC);
+  }
+
+  private void checkConvertEqualityDeletesWithRewriteEnabledE2e(String lockType) throws Exception {
+    setupLockConfig(lockType);
+    if (LockConfig.JdbcLockConfig.JDBC.equals(lockType)) {
+      // Use a named shared in-memory database so maintenance operators
+      // using separate JDBC connections access the same lock table.
+      flinkConf.put(
+          LockConfig.JdbcLockConfig.JDBC_URI_OPTION.key(),
+          "jdbc:sqlite:file:maintenance-"
+              + UUID.randomUUID().toString().replace("-", "")
+              + "?mode=memory&cache=shared");
+    }
+
     setupCompactionConfig();
     setupConvertEqualityDeletesConfig();
     upgradeToFormatV3();
@@ -486,7 +505,7 @@ class TestIcebergSinkTableMaintenance extends TestFlinkIcebergSinkBase {
                     table, ImmutableList.of(SimpleDataUtil.createRecord(1, "bbb")));
               });
     } finally {
-      jobClient.cancel();
+      jobClient.cancel().get(30, TimeUnit.SECONDS);
     }
   }
 

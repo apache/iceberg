@@ -23,6 +23,7 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClient;
@@ -33,16 +34,34 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.DataTask;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.MetadataTableType;
+import org.apache.iceberg.MetadataTableUtils;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.StructLike;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableMetadataParser;
+import org.apache.iceberg.TableOperations;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.io.ByteStreams;
+import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.SerializableSupplier;
 import org.apache.iceberg.util.SerializationUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -181,6 +200,60 @@ public class TestOSSFileIO extends AliyunOSSTestBase {
     assertThat(oss.getCredentialsProvider().getCredentials().getSecurityToken())
         .as("Should have no security token")
         .isNull();
+  }
+
+  @Test
+  void metadataLogEntriesReturnsNullPropertiesForDeletedHistoricalFile() throws IOException {
+    Schema schema = new Schema(Types.NestedField.required(1, "id", Types.IntegerType.get()));
+    String tableLocation = location("table-" + UUID.randomUUID());
+    String initialMetadataLocation = tableLocation + "/metadata/v1.metadata.json";
+    String currentMetadataLocation = tableLocation + "/metadata/v2.metadata.json";
+
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            schema, PartitionSpec.unpartitioned(), tableLocation, ImmutableMap.of("key", "old"));
+    TableMetadata initial =
+        TableMetadata.buildFrom(base)
+            .discardChanges()
+            .withMetadataLocation(initialMetadataLocation)
+            .build();
+    TableMetadataParser.write(initial, fileIO().newOutputFile(initialMetadataLocation));
+
+    TableMetadata updated =
+        TableMetadata.buildFrom(initial).setProperties(ImmutableMap.of("key", "new")).build();
+    TableMetadata current =
+        TableMetadata.buildFrom(updated)
+            .discardChanges()
+            .withMetadataLocation(currentMetadataLocation)
+            .build();
+    TableMetadataParser.write(current, fileIO().newOutputFile(currentMetadataLocation));
+
+    fileIO().deleteFile(initialMetadataLocation);
+
+    TableOperations operations = mock(TableOperations.class);
+    when(operations.current()).thenReturn(current);
+    when(operations.io()).thenReturn(fileIO());
+    Table metadataTable =
+        MetadataTableUtils.createMetadataTableInstance(
+            new BaseTable(operations, "table"), MetadataTableType.METADATA_LOG_ENTRIES);
+
+    DataTask task;
+    try (CloseableIterable<FileScanTask> tasks =
+        metadataTable.newScan().select("file", "properties").planFiles()) {
+      task = Iterables.getOnlyElement(tasks).asDataTask();
+    }
+
+    List<Pair<String, Object>> results = Lists.newArrayList();
+    try (CloseableIterable<StructLike> rows = task.rows()) {
+      for (StructLike row : rows) {
+        results.add(Pair.of(row.get(0, String.class), row.get(1, Object.class)));
+      }
+    }
+
+    assertThat(results)
+        .containsExactly(
+            Pair.of(initialMetadataLocation, null),
+            Pair.of(currentMetadataLocation, current.properties()));
   }
 
   private FileIO fileIO() {

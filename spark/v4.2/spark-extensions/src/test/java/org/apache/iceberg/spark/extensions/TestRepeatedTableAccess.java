@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
@@ -34,13 +32,10 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRepeatedTableAccess extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -68,7 +63,7 @@ public class TestRepeatedTableAccess extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRepeatedAccessWithExternalWrite() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -103,7 +98,7 @@ public class TestRepeatedTableAccess extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRepeatedAccessWithExternalSchemaChangeAddColumn() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -142,7 +137,7 @@ public class TestRepeatedTableAccess extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRepeatedAccessWithExternalSchemaChangeDropColumn() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT, extra INT) USING iceberg", tableName);
@@ -180,7 +175,7 @@ public class TestRepeatedTableAccess extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRepeatedAccessWithExternalDropAndRecreateTable() {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);

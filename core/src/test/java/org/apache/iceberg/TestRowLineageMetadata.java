@@ -28,15 +28,16 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersion")
 public class TestRowLineageMetadata {
-  @Parameters(name = "formatVersion = {0}")
   private static List<Integer> formatVersion() {
-    return TestHelpers.V3_AND_ABOVE;
+    return List.of(3);
   }
 
   @Parameter private int formatVersion;
@@ -70,45 +71,58 @@ public class TestRowLineageMetadata {
   public void testSnapshotRowIDValidation() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, null, null);
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, null, null, null);
     assertThat(snapshot.firstRowId()).isNull();
     assertThat(snapshot.addedRows()).isNull();
 
     // added-rows will be set to null if first-row-id is null
     snapshot =
-        new BaseSnapshot(0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 10L, null);
+        new BaseSnapshot(
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, null, 10L, null);
     assertThat(snapshot.firstRowId()).isNull();
     assertThat(snapshot.addedRows()).isNull();
 
     // added-rows and first-row-id can be 0
     snapshot =
-        new BaseSnapshot(0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 0L, 0L, null);
+        new BaseSnapshot(
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 0L, 0L, null);
     assertThat(snapshot.firstRowId()).isEqualTo(0);
     assertThat(snapshot.addedRows()).isEqualTo(0);
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 10L, null, null))
+                    0,
+                    1,
+                    null,
+                    0,
+                    DataOperations.APPEND,
+                    null,
+                    1,
+                    "ml.avro",
+                    null,
+                    10L,
+                    null,
+                    null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid added-rows (required when first-row-id is set): null");
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", 0L, -1L, null))
+                    0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, 0L, -1L, null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid added-rows (cannot be negative): -1");
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", -1L, 1L, null))
+                    0, 1, null, 0, DataOperations.APPEND, null, 1, "ml.avro", null, -1L, 1L, null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid first-row-id (cannot be negative): -1");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotAddition() {
     long newRows = 30L;
 
@@ -116,7 +130,18 @@ public class TestRowLineageMetadata {
 
     Snapshot addRows =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "foo", base.nextRowId(), newRows, null);
+            0,
+            1,
+            null,
+            0,
+            DataOperations.APPEND,
+            null,
+            1,
+            "foo",
+            null,
+            base.nextRowId(),
+            newRows,
+            null);
 
     TableMetadata firstAddition = TableMetadata.buildFrom(base).addSnapshot(addRows).build();
 
@@ -132,6 +157,7 @@ public class TestRowLineageMetadata {
             null,
             1,
             "foo",
+            null /* rootManifest */,
             firstAddition.nextRowId(),
             newRows,
             null);
@@ -142,14 +168,15 @@ public class TestRowLineageMetadata {
     assertThat(secondAddition.nextRowId()).isEqualTo(newRows * 2);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidSnapshotAddition() {
     Long newRows = 30L;
 
     TableMetadata base = baseMetadata();
 
     Snapshot invalidLastRow =
-        new BaseSnapshot(0, 1, null, 0, DataOperations.APPEND, null, 1, "foo", null, newRows, null);
+        new BaseSnapshot(
+            0, 1, null, 0, DataOperations.APPEND, null, 1, "foo", null, null, newRows, null);
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(base).addSnapshot(invalidLastRow))
         .isInstanceOf(ValidationException.class)
@@ -158,12 +185,34 @@ public class TestRowLineageMetadata {
     // add rows to check TableMetadata validation; Snapshot rejects negative next-row-id
     Snapshot addRows =
         new BaseSnapshot(
-            0, 1, null, 0, DataOperations.APPEND, null, 1, "foo", base.nextRowId(), newRows, null);
+            0,
+            1,
+            null,
+            0,
+            DataOperations.APPEND,
+            null,
+            1,
+            "foo",
+            null,
+            base.nextRowId(),
+            newRows,
+            null);
     TableMetadata added = TableMetadata.buildFrom(base).addSnapshot(addRows).build();
 
     Snapshot invalidNewRows =
         new BaseSnapshot(
-            1, 2, 1L, 1, DataOperations.APPEND, null, 1, "foo", added.nextRowId() - 1, 10L, null);
+            1,
+            2,
+            1L,
+            1,
+            DataOperations.APPEND,
+            null,
+            1,
+            "foo",
+            null,
+            added.nextRowId() - 1,
+            10L,
+            null);
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(added).addSnapshot(invalidNewRows))
         .isInstanceOf(ValidationException.class)
@@ -171,7 +220,7 @@ public class TestRowLineageMetadata {
             "Cannot add a snapshot, first-row-id is behind table next-row-id: 29 < 30");
   }
 
-  @TestTemplate
+  @Test
   public void testFastAppend() {
     TestTables.TestTable table =
         TestTables.create(
@@ -190,7 +239,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11);
   }
 
-  @TestTemplate
+  @Test
   public void testAppend() {
     TestTables.TestTable table =
         TestTables.create(
@@ -209,7 +258,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11);
   }
 
-  @TestTemplate
+  @Test
   public void testAppendBranch() {
     // Appends to a branch should still change last-row-id even if not on main, these changes
     // should also affect commits to main
@@ -241,7 +290,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30 + 17 + 11 + 21);
   }
 
-  @TestTemplate
+  @Test
   public void testDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -265,7 +314,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -301,7 +350,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletes() {
     TestTables.TestTable table =
         TestTables.create(
@@ -334,7 +383,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testReplace() {
     TestTables.TestTable table =
         TestTables.create(
@@ -362,7 +411,7 @@ public class TestRowLineageMetadata {
     assertThat(table.ops().current().nextRowId()).isEqualTo(120);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataRewrite() {
     TestTables.TestTable table =
         TestTables.create(

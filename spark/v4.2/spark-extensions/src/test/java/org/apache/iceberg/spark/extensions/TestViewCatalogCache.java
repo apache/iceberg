@@ -24,8 +24,6 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import org.apache.iceberg.CachingCatalog;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.catalog.ViewCatalog;
@@ -36,16 +34,13 @@ import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.source.HasIcebergCatalog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestViewCatalogCache extends ExtensionsTestBase {
   private static final Namespace NAMESPACE = Namespace.of("default");
   private static final String TABLE_NAME = "table";
   private final Set<String> viewNames = Sets.newLinkedHashSet();
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -94,7 +89,7 @@ public class TestViewCatalogCache extends ExtensionsTestBase {
     spark.conf().unset("spark.sql.catalog.spark_catalog");
   }
 
-  @TestTemplate
+  @Test
   public void replaceViewRefreshesCatalogCache() {
     String viewName = viewName("replaceView");
     TableIdentifier identifier = TableIdentifier.of(NAMESPACE, viewName);
@@ -108,7 +103,7 @@ public class TestViewCatalogCache extends ExtensionsTestBase {
     assertThat(viewCatalog().loadView(identifier).sqlFor("spark").sql()).isEqualTo(replacementSql);
   }
 
-  @TestTemplate
+  @Test
   public void replaceViewDropsOmittedProperties() {
     String viewName = viewName("replaceProperties");
     TableIdentifier identifier = TableIdentifier.of(NAMESPACE, viewName);
@@ -126,7 +121,7 @@ public class TestViewCatalogCache extends ExtensionsTestBase {
         .doesNotContainKey("drop");
   }
 
-  @TestTemplate
+  @Test
   public void alterViewPropertiesRefreshesCatalogCache() {
     String viewName = viewName("alterProperties");
     TableIdentifier identifier = TableIdentifier.of(NAMESPACE, viewName);
@@ -141,7 +136,7 @@ public class TestViewCatalogCache extends ExtensionsTestBase {
     assertThat(viewCatalog().loadView(identifier).properties()).doesNotContainKey("key");
   }
 
-  @TestTemplate
+  @Test
   public void renameViewRefreshesCatalogCache() {
     String viewName = viewName("renameView");
     String renamedView = viewName("renamedView");

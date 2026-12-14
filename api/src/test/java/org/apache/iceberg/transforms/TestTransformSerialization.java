@@ -20,17 +20,19 @@ package org.apache.iceberg.transforms;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+import java.util.stream.Stream;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SerializableFunction;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestTransformSerialization {
-  @Test
-  public void testFunctionSerialization() throws Exception {
-    Type[] types =
-        new Type[] {
+  private static final List<Type> TYPES =
+      List.of(
           Types.BooleanType.get(),
           Types.IntegerType.get(),
           Types.LongType.get(),
@@ -44,29 +46,31 @@ public class TestTransformSerialization {
           Types.BinaryType.get(),
           Types.FixedType.ofLength(4),
           Types.DecimalType.of(9, 4),
-          Types.UUIDType.get(),
-        };
+          Types.UUIDType.get());
 
-    Transform<?, ?>[] transforms =
-        new Transform<?, ?>[] {
+  private static final List<Transform<?, ?>> TRANSFORMS =
+      List.of(
           Transforms.identity(),
           Transforms.bucket(1024),
           Transforms.year(),
           Transforms.month(),
           Transforms.day(),
           Transforms.hour(),
-          Transforms.truncate(16)
-        };
+          Transforms.truncate(16));
 
-    for (Type type : types) {
-      for (Transform<?, ?> transform : transforms) {
-        assertThat(TestHelpers.roundTripSerialize(transform)).isEqualTo(transform);
+  private static Stream<Arguments> typesAndTransforms() {
+    return TYPES.stream()
+        .flatMap(type -> TRANSFORMS.stream().map(transform -> Arguments.of(type, transform)));
+  }
 
-        if (transform.canTransform(type)) {
-          SerializableFunction<?, ?> func = transform.bind(type);
-          assertThat(func).isInstanceOf(TestHelpers.roundTripSerialize(func).getClass());
-        }
-      }
+  @ParameterizedTest
+  @MethodSource("typesAndTransforms")
+  public void functionSerialization(Type type, Transform<?, ?> transform) throws Exception {
+    assertThat(TestHelpers.roundTripSerialize(transform)).isEqualTo(transform);
+
+    if (transform.canTransform(type)) {
+      SerializableFunction<?, ?> func = transform.bind(type);
+      assertThat(func).isInstanceOf(TestHelpers.roundTripSerialize(func).getClass());
     }
   }
 }

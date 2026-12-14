@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.spark.source.ThreeColumnRecord;
@@ -30,10 +29,8 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
 
   @AfterEach
@@ -41,7 +38,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultLocalSortWithBucketTransforms() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -70,7 +67,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionColumnsArePrependedForRangeDistribution() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -101,7 +98,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSortOrderIncludesPartitionColumns() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -132,7 +129,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testHashDistributionOnBucketedColumn() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -163,7 +160,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDisabledDistributionAndOrdering() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -198,7 +195,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
                 + "and by partition within each spec. Either cluster the incoming records or switch to fanout writers.");
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOnDecimalBucketedColumn() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 DECIMAL(20, 2)) "
@@ -217,7 +214,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOnStringBucketedColumn() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING) "
@@ -232,7 +229,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOnBinaryBucketedColumn() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 Binary) "
@@ -249,7 +246,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOnDecimalTruncatedColumn() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 DECIMAL(20, 2)) "
@@ -265,7 +262,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOnLongTruncatedColumn() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 BIGINT) "
@@ -280,7 +277,7 @@ public class TestRequiredDistributionAndOrdering extends ExtensionsTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithQuotedColumnNames() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (`c.1` INT, c2 STRING, c3 STRING) "

@@ -27,6 +27,8 @@ import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.StaticTableOperations;
 import org.apache.iceberg.Table;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestStaticTable extends HadoopTableTestBase {
 
@@ -64,22 +66,21 @@ public class TestStaticTable extends HadoopTableTestBase {
         .hasMessage("Cannot modify a static table");
   }
 
-  @Test
-  public void testCannotDoIncrementalScanOnMetadataTable() {
+  @ParameterizedTest
+  @EnumSource(MetadataTableType.class)
+  public void cannotDoIncrementalScanOnMetadataTable(MetadataTableType type) {
     table.newAppend().appendFile(FILE_A).commit();
 
-    for (MetadataTableType type : MetadataTableType.values()) {
-      Table staticTable = getStaticTable(type);
+    Table staticTable = getStaticTable(type);
 
-      if (type.equals(MetadataTableType.POSITION_DELETES)) {
-        assertThatThrownBy(staticTable::newScan)
-            .isInstanceOf(UnsupportedOperationException.class)
-            .hasMessage("Cannot create TableScan from table of type POSITION_DELETES");
-      } else {
-        assertThatThrownBy(() -> staticTable.newScan().appendsAfter(1))
-            .isInstanceOf(UnsupportedOperationException.class)
-            .hasMessage("Cannot incrementally scan table of type %s", type);
-      }
+    if (type.equals(MetadataTableType.POSITION_DELETES)) {
+      assertThatThrownBy(staticTable::newScan)
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("Cannot create TableScan from table of type POSITION_DELETES");
+    } else {
+      assertThatThrownBy(() -> staticTable.newScan().appendsAfter(1))
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("Cannot incrementally scan table of type %s", type);
     }
   }
 
@@ -111,13 +112,12 @@ public class TestStaticTable extends HadoopTableTestBase {
         .isEqualTo(originalSnapshot);
   }
 
-  @Test
-  public void testMetadataTables() {
-    for (MetadataTableType type : MetadataTableType.values()) {
-      String enumName = type.name().replace("_", "").toLowerCase(Locale.ROOT);
-      assertThat(getStaticTable(type).getClass().getName().toLowerCase(Locale.ROOT))
-          .as("Should be able to get MetadataTable of type : " + type)
-          .contains(enumName);
-    }
+  @ParameterizedTest
+  @EnumSource(MetadataTableType.class)
+  public void metadataTables(MetadataTableType type) {
+    String enumName = type.name().replace("_", "").toLowerCase(Locale.ROOT);
+    assertThat(getStaticTable(type).getClass().getName().toLowerCase(Locale.ROOT))
+        .as("Should be able to get MetadataTable of type : " + type)
+        .contains(enumName);
   }
 }

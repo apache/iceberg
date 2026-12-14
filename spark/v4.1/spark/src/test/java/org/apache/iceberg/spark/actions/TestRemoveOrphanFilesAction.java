@@ -54,9 +54,6 @@ import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.GenericBlobMetadata;
 import org.apache.iceberg.GenericStatisticsFile;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -94,13 +91,16 @@ import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, usePrefixListing = {1}")
+@MethodSource("parameters")
 public abstract class TestRemoveOrphanFilesAction extends TestBase {
 
   private static final HadoopTables TABLES = new HadoopTables(new Configuration());
@@ -115,14 +115,15 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
   @TempDir private File tableDir = null;
   protected String tableLocation = null;
   protected Map<String, String> properties;
-  @Parameter private int formatVersion;
 
-  @Parameter(index = 1)
+  @Parameter(0)
+  private int formatVersion;
+
+  @Parameter(1)
   private boolean usePrefixListing;
 
-  @Parameters(name = "formatVersion = {0}, usePrefixListing = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .filter(version -> version > 1)
         .flatMap(version -> Stream.of(new Object[] {version, true}, new Object[] {version, false}))
         .collect(Collectors.toList());
@@ -134,7 +135,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     properties = ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
   }
 
-  @TestTemplate
+  @Test
   public void testDryRun() throws IOException {
     Table table = TABLES.create(SCHEMA, PartitionSpec.unpartitioned(), properties, tableLocation);
 
@@ -250,7 +251,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(actualRecords).isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testAllValidFilesAreKept() throws IOException {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
@@ -317,7 +318,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void orphanedFileRemovedWithParallelTasks() {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -383,7 +384,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("Should delete 4 files").isEqualTo(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testWapFilesAreKept() {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -428,7 +429,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("Should not delete any files").isEqualTo(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataFolderIsIntact() {
     // write data directly to the table location
     Map<String, String> props = Maps.newHashMap();
@@ -464,7 +465,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(records);
   }
 
-  @TestTemplate
+  @Test
   public void testOlderThanTimestamp() {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
@@ -498,7 +499,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("Should delete only 2 files").isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveUnreachableMetadataVersionFiles() {
     Map<String, String> props = Maps.newHashMap();
     props.put(TableProperties.WRITE_DATA_LOCATION, tableLocation);
@@ -539,7 +540,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testManyTopLevelPartitions() {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
@@ -570,7 +571,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(resultDF.count()).as("Rows count must match").isEqualTo(records.size());
   }
 
-  @TestTemplate
+  @Test
   public void testManyLeafPartitions() {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
@@ -601,7 +602,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(resultDF.count()).as("Row count must match").isEqualTo(records.size());
   }
 
-  @TestTemplate
+  @Test
   public void testHiddenPartitionPaths() {
     Schema schema =
         new Schema(
@@ -639,7 +640,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("Should delete 2 files").isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testHiddenPartitionPathsWithPartitionEvolution() {
     Schema schema =
         new Schema(
@@ -680,7 +681,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("Should delete 2 files").isEqualTo(2L);
   }
 
-  @TestTemplate
+  @Test
   public void testHiddenPathsStartingWithPartitionNamesAreIgnored() throws IOException {
     Schema schema =
         new Schema(
@@ -732,7 +733,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
         .collectAsList();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithRelativeFilePath() throws IOException {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -792,7 +793,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithHadoopCatalog() throws InterruptedException {
     HadoopCatalog catalog = new HadoopCatalog(new Configuration(), tableLocation);
     String namespaceName = "testDb";
@@ -832,7 +833,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(actualRecords).as("Rows must match").isEqualTo(records);
   }
 
-  @TestTemplate
+  @Test
   public void testHiveCatalogTable() throws IOException {
     TableIdentifier identifier = TableIdentifier.of("default", randomName("hivetestorphan"));
     Table table = catalog.createTable(identifier, SCHEMA, SPEC, tableLocation, properties);
@@ -863,7 +864,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(result.orphanFilesCount()).as("trash file should be removed").isEqualTo(1L);
   }
 
-  @TestTemplate
+  @Test
   public void testGarbageCollectionDisabled() {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -885,7 +886,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
             "Cannot delete orphan files: GC is disabled (deleting files may corrupt other tables)");
   }
 
-  @TestTemplate
+  @Test
   public void testCompareToFileList() throws IOException {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -1028,7 +1029,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     return current;
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFilesWithStatisticFiles() throws Exception {
     assumeThat(usePrefixListing)
         .as("Should not test both prefix listing and Hadoop file listing (redundant)")
@@ -1101,28 +1102,28 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(statsLocation).as("stats file should be deleted").doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testPathsWithExtraSlashes() {
     List<String> validFiles = Lists.newArrayList("file:///dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("file:///dir1/////dir2///file1");
     executeTest(validFiles, actualFiles, Lists.newArrayList());
   }
 
-  @TestTemplate
+  @Test
   public void testPathsWithValidFileHavingNoAuthority() {
     List<String> validFiles = Lists.newArrayList("hdfs:///dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("hdfs://servicename/dir1/dir2/file1");
     executeTest(validFiles, actualFiles, Lists.newArrayList());
   }
 
-  @TestTemplate
+  @Test
   public void testPathsWithActualFileHavingNoAuthority() {
     List<String> validFiles = Lists.newArrayList("hdfs://servicename/dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("hdfs:///dir1/dir2/file1");
     executeTest(validFiles, actualFiles, Lists.newArrayList());
   }
 
-  @TestTemplate
+  @Test
   public void testPathsWithEqualSchemes() {
     List<String> validFiles = Lists.newArrayList("scheme1://bucket1/dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("scheme2://bucket1/dir1/dir2/file1");
@@ -1151,7 +1152,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
         DeleteOrphanFiles.PrefixMismatchMode.ERROR);
   }
 
-  @TestTemplate
+  @Test
   public void testPathsWithEqualAuthorities() {
     List<String> validFiles = Lists.newArrayList("hdfs://servicename1/dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("hdfs://servicename2/dir1/dir2/file1");
@@ -1180,7 +1181,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
         DeleteOrphanFiles.PrefixMismatchMode.ERROR);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveOrphanFileActionWithDeleteMode() {
     List<String> validFiles = Lists.newArrayList("hdfs://servicename1/dir1/dir2/file1");
     List<String> actualFiles = Lists.newArrayList("hdfs://servicename2/dir1/dir2/file1");
@@ -1194,7 +1195,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
         DeleteOrphanFiles.PrefixMismatchMode.DELETE);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultToHadoopListing() {
     assumeThat(usePrefixListing)
         .as(
@@ -1264,7 +1265,7 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     assertThat(orphanFiles).isEqualTo(expectedOrphanFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testStreamResultsDeletion() throws IOException {
     Table table = TABLES.create(SCHEMA, PartitionSpec.unpartitioned(), properties, tableLocation);
 
