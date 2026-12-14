@@ -213,10 +213,10 @@ public class TestIcebergSourceSql extends TestSourceSqlBase {
         TestFixtures.TABLE);
 
     assertThatThrownBy(() -> SqlHelpers.sql(getStreamingTableEnv(), "SELECT * FROM %s", flinkTable))
-        .isInstanceOf(NullPointerException.class)
+        .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Set the table option 'watermark-column' or the session option "
-                + "'connector.iceberg.watermark-column' to use source watermarks.");
+            "Cannot use source watermarks: neither table option 'watermark-column' nor session option "
+                + "'connector.iceberg.watermark-column' is set");
   }
 
   @ParameterizedTest
