@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestEqualityConvertPKIndex {
 
@@ -171,9 +172,10 @@ class TestEqualityConvertPKIndex {
     }
   }
 
-  @ParameterizedTest(name = "deleteSpecs={0} resolvedSpecs={1}")
-  @MethodSource("deleteSpecScopes")
-  void resolvesDeletesScopedBySpec(List<Integer> deleteSpecIds, List<Integer> resolvedSpecIds)
+  @ParameterizedTest(name = "deleteSpecs={0} resolvedSpecs={1} resolveOnArrival={2}")
+  @MethodSource("deleteSpecScopesAndResolveModes")
+  void resolvesDeletesScopedBySpec(
+      List<Integer> deleteSpecIds, List<Integer> resolvedSpecIds, boolean resolveOnArrival)
       throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
@@ -184,7 +186,11 @@ class TestEqualityConvertPKIndex {
       // shard.
       harness.processElement(new StreamRecord<>(addRow("spec0.parquet", 0, 0), 0));
       harness.processElement(new StreamRecord<>(addRow("spec1.parquet", 1, 1), 0));
-      // All deletes fall in one delete phase (ts 1), so their scopes accumulate.
+      if (resolveOnArrival) {
+        harness.watermark(0);
+      }
+
+      // All deletes fall in one delete phase (ts 1), so every scope applies.
       for (int deleteSpecId : deleteSpecIds) {
         harness.processElement(
             new StreamRecord<>(
@@ -211,6 +217,14 @@ class TestEqualityConvertPKIndex {
         Arguments.of(List.of(0, 1), List.of(0, 1)),
         // A global delete scope affects a later partitioned delete in the same phase.
         Arguments.of(List.of(GLOBAL, 0), List.of(0, 1)));
+  }
+
+  private static Stream<Arguments> deleteSpecScopesAndResolveModes() {
+    return deleteSpecScopes()
+        .flatMap(
+            args ->
+                Stream.of(false, true)
+                    .map(onArrival -> Arguments.of(args.get()[0], args.get()[1], onArrival)));
   }
 
   private static IndexCommand removeRow(String filePath, long position) {
@@ -831,8 +845,9 @@ class TestEqualityConvertPKIndex {
     }
   }
 
-  @Test
-  void resolveDeleteSparesReinsertWithHigherSequence() throws Exception {
+  @ParameterizedTest(name = "resolveOnArrival={0}")
+  @ValueSource(booleans = {false, true})
+  void resolveDeleteSparesReinsertWithHigherSequence(boolean resolveOnArrival) throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
         harness = createHarness()) {
@@ -849,6 +864,9 @@ class TestEqualityConvertPKIndex {
               IndexCommand.addDataRow(
                   MAIN_SNAPSHOT, MAIN_SEQ, KEY_1, "new.parquet", 0, 0, EMPTY_PARTITION, 3L, false),
               0));
+      if (resolveOnArrival) {
+        harness.watermark(0);
+      }
 
       // Delete at seq 2 tombstones only the older row; the re-insert (seq 3) survives.
       harness.processElement(
@@ -995,7 +1013,9 @@ class TestEqualityConvertPKIndex {
 
       harness.processElement(new StreamRecord<>(addRow("spec0.parquet", 0, 0), 0));
       // A global delete of an earlier cycle (ts 1) is still pending when a later phase adds a row
-      // and a spec-1 delete (ts 5) arrives.
+      // and a spec-1 delete (ts 5) arrives. Only happens after a restore from an unaligned
+      // checkpoint: watermarks start over, and an input that has not caught up yet holds back the
+      // restored timer.
       harness.processElement(new StreamRecord<>(resolve(GLOBAL), 1));
       harness.processElement(new StreamRecord<>(addRow("spec1.parquet", 1, 1), 2));
       harness.processElement(new StreamRecord<>(resolve(1), 5));
