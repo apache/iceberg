@@ -215,7 +215,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     this.closeables.setSuppressCloseFailure(true);
     try {
       initializeCatalog(name, props);
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | Error e) {
       Exceptions.close(closeables, true);
       throw e;
     }

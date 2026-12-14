@@ -2497,6 +2497,41 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
   }
 
   @Test
+  void preservesInitializationFailureWhenClientCloseFails() throws IOException {
+    RESTClient client = Mockito.mock(RESTClient.class);
+    Mockito.doThrow(new IllegalStateException("Failed to close client")).when(client).close();
+    Iterator<RESTClient> clients =
+        List.of(new RESTCatalogAdapter(backendCatalog), client).iterator();
+    RESTSessionCatalog catalog = new RESTSessionCatalog(config -> clients.next(), null);
+
+    assertThatThrownBy(
+            () ->
+                catalog.initialize("test", ImmutableMap.of(RESTCatalogProperties.PAGE_SIZE, "-1")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid value for %s, must be a positive integer", RESTCatalogProperties.PAGE_SIZE);
+    verify(client).close();
+  }
+
+  @Test
+  void closesClientWhenInitializationThrowsError() throws IOException {
+    RESTClient client = Mockito.mock(RESTClient.class);
+    Iterator<RESTClient> clients =
+        List.of(new RESTCatalogAdapter(backendCatalog), client).iterator();
+    RESTSessionCatalog catalog =
+        new RESTSessionCatalog(
+            config -> clients.next(),
+            (ctx, props) -> {
+              throw new NoClassDefFoundError("Missing FileIO dependency");
+            });
+
+    assertThatThrownBy(() -> catalog.initialize("test", ImmutableMap.of()))
+        .isInstanceOf(NoClassDefFoundError.class)
+        .hasMessage("Missing FileIO dependency");
+    verify(client).close();
+  }
+
+  @Test
   void keepsFileIOOpenUntilCatalogClose() throws IOException {
     InMemoryFileIO io = new InMemoryFileIO();
     try (RESTSessionCatalog catalog =
