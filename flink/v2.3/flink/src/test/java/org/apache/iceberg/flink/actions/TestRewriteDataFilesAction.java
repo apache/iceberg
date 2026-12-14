@@ -51,6 +51,8 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.actions.RewriteDataFilesActionResult;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.data.GenericFileWriterFactory;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
@@ -524,5 +526,38 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
                         row.getFieldAs("sequence_number"), row.getFieldAs("file_sequence_number")))
             .collect(Collectors.toList());
     assertThat(actualSequenceNumbers).hasSameElementsAs(expectedSequenceNumbers);
+  }
+
+  @Test
+  public void testRewriteWithEqualityDeleteOnDroppedColumn() throws IOException {
+    // Flink does not support compaction on row lineage enabled tables (V3+)
+    assumeThat(formatVersion).isLessThan(3);
+
+    Table table = icebergTableUnPartitioned;
+    table.updateSchema().addColumn("extra", Types.StringType.get()).commit();
+
+    GenericAppenderHelper appender = new GenericAppenderHelper(table, format, temp);
+    appender.appendToTable(Lists.newArrayList(SimpleDataUtil.createRecord(1, "hello", "x")));
+    appender.appendToTable(Lists.newArrayList(SimpleDataUtil.createRecord(2, "world", "y")));
+
+    Schema deleteSchema = table.schema().select("extra");
+    Record delete = GenericRecord.create(deleteSchema).copy("extra", "x");
+    DeleteFile eqDelete =
+        FileHelpers.writeDeleteFile(
+            table,
+            Files.localOutput(temp.resolve("eq-delete").toFile()),
+            Lists.newArrayList(delete),
+            deleteSchema);
+    table.newRowDelta().addDeletes(eqDelete).commit();
+
+    table.updateSchema().deleteColumn("extra").commit();
+
+    RewriteDataFilesActionResult result = Actions.forTable(table).rewriteDataFiles().execute();
+
+    assertThat(result.deletedDataFiles()).hasSize(2);
+    assertThat(result.addedDataFiles()).hasSize(1);
+
+    SimpleDataUtil.assertTableRecords(
+        table, Lists.newArrayList(SimpleDataUtil.createRecord(2, "world")));
   }
 }

@@ -80,7 +80,7 @@ class IcebergLookupReader {
 
     RowDataFileScanTaskReader fileReader =
         new RowDataFileScanTaskReader(
-            tableSchema, projectedSchema, nameMapping, caseSensitive, baseFilters);
+            table, tableSchema, projectedSchema, nameMapping, caseSensitive, baseFilters);
 
     TableScan scan =
         table.newScan().caseSensitive(caseSensitive).project(projectedSchema).filter(filter);
