@@ -114,16 +114,29 @@ public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase 
 
   @Test
   public void closeClosesRootHttpClient() {
+    Credential credential =
+        ImmutableCredential.builder()
+            .prefix(CREDENTIAL_PREFIX)
+            .config(
+                ImmutableMap.of(
+                    ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT,
+                    "randomSasToken",
+                    ADLS_SAS_TOKEN_EXPIRES_AT_MS_PREFIX + STORAGE_ACCOUNT,
+                    Long.toString(Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli())))
+            .build();
     mockServer
         .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
         .respond(
             response(
                     LoadCredentialsResponseParser.toJson(
-                        ImmutableLoadCredentialsResponse.builder().build()))
+                        ImmutableLoadCredentialsResponse.builder()
+                            .addCredentials(credential)
+                            .build()))
                 .withStatusCode(200));
 
     VendedAdlsCredentialProvider provider = new VendedAdlsCredentialProvider(PROPERTIES);
-    provider.fetchCredentials();
+    assertThat(provider.credentialForAccount(STORAGE_ACCOUNT).block())
+        .isEqualTo(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT));
 
     HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
 

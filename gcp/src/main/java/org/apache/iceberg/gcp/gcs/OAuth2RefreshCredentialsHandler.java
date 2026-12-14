@@ -113,7 +113,6 @@ public class OAuth2RefreshCredentialsHandler
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("gcs-credentials-refresh", properties);
-          // only the root client owns the connection pool, so it must be closed with the provider
           rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)

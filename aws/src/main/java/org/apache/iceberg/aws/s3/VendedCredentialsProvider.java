@@ -92,7 +92,6 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("s3-credentials-refresh", properties);
-          // only the root client owns the connection pool, so it must be closed with the provider
           rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)

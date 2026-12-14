@@ -153,7 +153,6 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("adls-credentials-refresh", properties);
-          // only the root client owns the connection pool, so it must be closed with the provider
           rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
@@ -168,7 +167,7 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
     return client;
   }
 
-  LoadCredentialsResponse fetchCredentials() {
+  private LoadCredentialsResponse fetchCredentials() {
     return httpClient()
         .get(
             credentialsEndpoint,
