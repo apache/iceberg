@@ -246,7 +246,7 @@ public class EqualityConvertPKIndex
   private void deferResolve(IndexCommand cmd, long ts, ReadOnlyContext ctx) throws Exception {
     deferredResolveNumCounter.inc();
     Long resolveTs = resolveTimestamp.value();
-    // The timer of a pending resolve fires before the commands of a later phase arrive.
+    // A cycle has one delete phase, and the next cycle starts only after this one commits.
     Preconditions.checkState(
         resolveTs == null || resolveTs == ts,
         "Cannot defer a delete of phase %s: a delete of phase %s is still pending",
