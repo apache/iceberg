@@ -523,7 +523,7 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
   }
 
   @Test
-  void rejectsUnalignedCheckpoints() {
+  void testRejectsUnalignedCheckpoints() {
     DataStream<DynamicIcebergDataImpl> input =
         env.fromData(
             Collections.emptyList(), TypeInformation.of(new TypeHint<DynamicIcebergDataImpl>() {}));
@@ -537,7 +537,7 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void acceptsSupportedCheckpointing(boolean checkpointingEnabled) {
+  void testAcceptsSupportedCheckpointing(boolean checkpointingEnabled) {
     DataStream<DynamicIcebergDataImpl> input =
         env.fromData(
             Collections.emptyList(), TypeInformation.of(new TypeHint<DynamicIcebergDataImpl>() {}));

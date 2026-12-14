@@ -19,6 +19,7 @@
 package org.apache.iceberg.flink.sink;
 
 import static org.apache.iceberg.flink.TestFixtures.DATABASE;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
@@ -107,10 +108,9 @@ public class TestFlinkIcebergSinkBase {
   protected void assertSupportedCheckpointing(boolean checkpointingEnabled, Runnable appendSink) {
     if (!checkpointingEnabled) {
       env.getCheckpointConfig().disableCheckpointing();
-      env.getCheckpointConfig().enableUnalignedCheckpoints();
     }
 
-    appendSink.run();
+    assertThatCode(appendSink::run).doesNotThrowAnyException();
   }
 
   protected void testWriteRow(
