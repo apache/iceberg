@@ -233,7 +233,7 @@ A source table record captures the state of a source table (including a source m
 | _optional_  | `snapshot-id` | The snapshot-id of the source table that was read during the refresh operation. Omitted when the source table had no snapshots at refresh time (e.g. a newly created, empty table) |
 | _optional_  | `ref`         | Branch or tag name of the source table being referenced in the view query |
 
-When `ref` is set, the source table is tracked against that branch or tag. When `ref` is not set, the source table is pinned to the recorded `snapshot-id` (e.g. `FOR VERSION AS OF <snapshot-id>`). Writers must record the branch or tag name in `ref` when the source table is read by branch or tag, including the implicit `main` branch when the query does not specify one.
+When `ref` is set, the source table state should be compared with the current snapshot-id of that branch. When `ref` is not set, the source table is pinned to the recorded `snapshot-id` (e.g. `FOR VERSION AS OF <snapshot-id>`). Writers must record the branch or tag name in `ref` when the source table is read by branch or tag, including the implicit `main` branch when the query does not specify one.
 
 ##### Source view state
 
@@ -257,7 +257,7 @@ When processing a `CREATE MATERIALIZED VIEW` statement, query engines should:
 
 The storage table must exist and be accessible before or at the time the materialized view metadata is committed.
 
-When a new view version references a different storage table than the previous version (e.g., a full refresh that writes a new storage table), writers should create the new storage table with the configuration of the previous storage table (table properties, partitioning, sort order, encryption, etc.), unless the user explicitly requests a change (e.g., `CREATE OR REPLACE MATERIALIZED VIEW`).
+When a new view version references a different storage table than the previous version, writers should create the new storage table with the configuration of the previous storage table (table properties, partitioning, sort order, encryption, etc.), unless the user explicitly requests a change (e.g., `CREATE OR REPLACE MATERIALIZED VIEW`).
 
 A storage table that has not yet been refreshed has no snapshots. After a refresh, even if the query result is empty, the storage table will contain a snapshot with the `refresh-state` property in its summary. Readers can use the presence of a snapshot with `refresh-state` to distinguish a never-refreshed storage table from one that was refreshed with an empty result.
 
