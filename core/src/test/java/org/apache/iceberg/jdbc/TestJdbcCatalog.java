@@ -30,18 +30,24 @@ import static org.mockito.Mockito.times;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLRecoverableException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
@@ -65,6 +71,7 @@ import org.apache.iceberg.catalog.CatalogTests;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -1219,6 +1226,92 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
     }
   }
 
+  @Test
+  public void testCommitReadFailureWithRecoverableException() {
+    String jdbcUrl = "jdbc:sqlite:file::memory:?ic" + UUID.randomUUID().toString().replace("-", "");
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(CatalogProperties.URI, jdbcUrl);
+    properties.put(CatalogProperties.WAREHOUSE_LOCATION, tableDir.toAbsolutePath().toString());
+    properties.put(JdbcUtil.SCHEMA_VERSION_PROPERTY, JdbcUtil.SchemaVersion.V1.name());
+
+    ReadFailingPool pool = new ReadFailingPool(jdbcUrl);
+    try (JdbcCatalog jdbcCatalog = new JdbcCatalog(null, props -> pool, true)) {
+      jdbcCatalog.setConf(conf);
+      jdbcCatalog.initialize("test_jdbc_catalog_read_failure", properties);
+
+      TableIdentifier tableIdent = TableIdentifier.of("db", "tbl");
+      BaseTable table = (BaseTable) jdbcCatalog.buildTable(tableIdent, SCHEMA).create();
+      TableOperations ops = table.operations();
+      TableMetadata metadataV1 = ops.current();
+
+      table.updateSchema().addColumn("n", Types.IntegerType.get()).commit();
+      ops.refresh();
+      pool.resetWrites();
+      pool.failReads();
+
+      assertThatThrownBy(() -> ops.commit(ops.current(), metadataV1))
+          .isInstanceOf(UncheckedSQLException.class)
+          .hasMessageStartingWith("Unknown failure")
+          .hasCauseInstanceOf(SQLRecoverableException.class)
+          .hasRootCauseMessage("read failed");
+      assertThat(pool.writes()).isZero();
+    }
+  }
+
+  @Test
+  public void testCommitWriteFailureWithRecoverableException() {
+    TableIdentifier tableIdent = TableIdentifier.of("db", "tbl_write_failure");
+    BaseTable table = (BaseTable) catalog.buildTable(tableIdent, SCHEMA).create();
+    TableOperations ops = table.operations();
+    TableMetadata metadataV1 = ops.current();
+
+    table.updateSchema().addColumn("n", Types.IntegerType.get()).commit();
+    ops.refresh();
+
+    Map<String, String> tableEntry = Maps.newHashMap();
+    tableEntry.put(
+        JdbcTableOperations.METADATA_LOCATION_PROP, ops.current().metadataFileLocation());
+
+    try (MockedStatic<JdbcUtil> mockedStatic = Mockito.mockStatic(JdbcUtil.class)) {
+      mockedStatic
+          .when(() -> JdbcUtil.loadTable(any(), any(), any(), any()))
+          .thenReturn(tableEntry);
+      mockedStatic
+          .when(() -> JdbcUtil.updateTable(any(), any(), any(), any(), anyString(), anyString()))
+          .thenThrow(new SQLRecoverableException("connection lost", "08S01"));
+      mockedStatic.when(() -> JdbcUtil.isConstraintViolation(any())).thenCallRealMethod();
+
+      assertThatThrownBy(() -> ops.commit(ops.current(), metadataV1))
+          .isInstanceOf(CommitStateUnknownException.class)
+          .hasMessageContaining("recoverable database connection error")
+          .hasRootCauseMessage("connection lost");
+    }
+  }
+
+  @Test
+  public void testCreateTableWriteFailureWithRecoverableException() {
+    TableIdentifier existingIdent = TableIdentifier.of("db", "existing_tbl_write_failure");
+    BaseTable existing = (BaseTable) catalog.buildTable(existingIdent, SCHEMA).create();
+    TableMetadata metadata = existing.operations().current();
+
+    TableOperations ops = catalog.newTableOps(TableIdentifier.of("db", "new_tbl_write_failure"));
+
+    try (MockedStatic<JdbcUtil> mockedStatic = Mockito.mockStatic(JdbcUtil.class)) {
+      mockedStatic
+          .when(() -> JdbcUtil.loadTable(any(), any(), any(), any()))
+          .thenReturn(Maps.newHashMap());
+      mockedStatic
+          .when(() -> JdbcUtil.doCommitCreateTable(any(), any(), any(), any(), any(), anyString()))
+          .thenThrow(new SQLRecoverableException("connection lost", "08S01"));
+      mockedStatic.when(() -> JdbcUtil.isConstraintViolation(any())).thenCallRealMethod();
+
+      assertThatThrownBy(() -> ops.commit(null, metadata))
+          .isInstanceOf(CommitStateUnknownException.class)
+          .hasMessageContaining("recoverable database connection error")
+          .hasRootCauseMessage("connection lost");
+    }
+  }
+
   private String createMetadataLocationViaJdbcCatalog(TableIdentifier identifier)
       throws SQLException {
     // temporary connection just to actually create a concrete metadata location
@@ -1337,5 +1430,71 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
     }
 
     return false;
+  }
+
+  private static class ReadFailingPool extends JdbcClientPool {
+    private final AtomicBoolean failReads = new AtomicBoolean(false);
+    private final AtomicInteger writes = new AtomicInteger();
+    private final SQLRecoverableException failure =
+        new SQLRecoverableException("read failed", "08S01");
+
+    ReadFailingPool(String dbUrl) {
+      super(dbUrl, ImmutableMap.of());
+    }
+
+    void failReads() {
+      failReads.set(true);
+    }
+
+    void resetWrites() {
+      writes.set(0);
+    }
+
+    int writes() {
+      return writes.get();
+    }
+
+    @Override
+    protected Connection newClient() {
+      return wrapConnection(super.newClient());
+    }
+
+    private Connection wrapConnection(Connection delegate) {
+      return (Connection)
+          Proxy.newProxyInstance(
+              ReadFailingPool.class.getClassLoader(),
+              new Class<?>[] {Connection.class},
+              (proxy, method, args) -> {
+                try {
+                  if ("prepareStatement".equals(method.getName())) {
+                    PreparedStatement statement = (PreparedStatement) method.invoke(delegate, args);
+                    return wrapStatement(statement);
+                  }
+                  return method.invoke(delegate, args);
+                } catch (InvocationTargetException e) {
+                  throw e.getCause();
+                }
+              });
+    }
+
+    private PreparedStatement wrapStatement(PreparedStatement delegate) {
+      return (PreparedStatement)
+          Proxy.newProxyInstance(
+              ReadFailingPool.class.getClassLoader(),
+              new Class<?>[] {PreparedStatement.class},
+              (proxy, method, args) -> {
+                if (failReads.get() && "executeQuery".equals(method.getName())) {
+                  throw failure;
+                }
+                if ("executeUpdate".equals(method.getName())) {
+                  writes.incrementAndGet();
+                }
+                try {
+                  return method.invoke(delegate, args);
+                } catch (InvocationTargetException e) {
+                  throw e.getCause();
+                }
+              });
+    }
   }
 }

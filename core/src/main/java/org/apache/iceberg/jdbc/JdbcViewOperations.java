@@ -135,9 +135,6 @@ public class JdbcViewOperations extends BaseViewOperations {
       throw new UncheckedSQLException(e, "Database Connection timeout");
     } catch (SQLTransientConnectionException | SQLNonTransientConnectionException e) {
       throw new UncheckedSQLException(e, "Database Connection failed");
-    } catch (SQLRecoverableException e) {
-      throw new CommitStateUnknownException(
-          "Failed to commit: recoverable database connection error", e);
     } catch (DataTruncation e) {
       throw new UncheckedSQLException(e, "Database data truncation error");
     } catch (SQLWarning e) {
@@ -181,9 +178,15 @@ public class JdbcViewOperations extends BaseViewOperations {
 
   private void updateView(String newMetadataLocation, String oldMetadataLocation)
       throws SQLException, InterruptedException {
-    int updatedRecords =
-        JdbcUtil.updateView(
-            connections, catalogName, viewIdentifier, newMetadataLocation, oldMetadataLocation);
+    int updatedRecords;
+    try {
+      updatedRecords =
+          JdbcUtil.updateView(
+              connections, catalogName, viewIdentifier, newMetadataLocation, oldMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (updatedRecords == 1) {
       LOG.debug("Successfully committed to existing view: {}", viewIdentifier);
@@ -210,9 +213,15 @@ public class JdbcViewOperations extends BaseViewOperations {
       throw new AlreadyExistsException("View already exists: %s", viewIdentifier);
     }
 
-    int insertRecord =
-        JdbcUtil.doCommitCreateView(
-            connections, catalogName, namespace, viewIdentifier, newMetadataLocation);
+    int insertRecord;
+    try {
+      insertRecord =
+          JdbcUtil.doCommitCreateView(
+              connections, catalogName, namespace, viewIdentifier, newMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (insertRecord == 1) {
       LOG.debug("Successfully committed to new view: {}", viewIdentifier);

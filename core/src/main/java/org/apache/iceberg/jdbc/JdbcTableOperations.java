@@ -128,9 +128,6 @@ class JdbcTableOperations extends BaseMetastoreTableOperations {
       throw new UncheckedSQLException(e, "Database Connection timeout");
     } catch (SQLTransientConnectionException | SQLNonTransientConnectionException e) {
       throw new UncheckedSQLException(e, "Database Connection failed");
-    } catch (SQLRecoverableException e) {
-      throw new CommitStateUnknownException(
-          "Failed to commit: recoverable database connection error", e);
     } catch (DataTruncation e) {
       throw new UncheckedSQLException(e, "Database data truncation error");
     } catch (SQLWarning e) {
@@ -153,14 +150,20 @@ class JdbcTableOperations extends BaseMetastoreTableOperations {
 
   private void updateTable(String newMetadataLocation, String oldMetadataLocation)
       throws SQLException, InterruptedException {
-    int updatedRecords =
-        JdbcUtil.updateTable(
-            schemaVersion,
-            connections,
-            catalogName,
-            tableIdentifier,
-            newMetadataLocation,
-            oldMetadataLocation);
+    int updatedRecords;
+    try {
+      updatedRecords =
+          JdbcUtil.updateTable(
+              schemaVersion,
+              connections,
+              catalogName,
+              tableIdentifier,
+              newMetadataLocation,
+              oldMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (updatedRecords == 1) {
       LOG.debug("Successfully committed to existing table: {}", tableIdentifier);
@@ -188,14 +191,20 @@ class JdbcTableOperations extends BaseMetastoreTableOperations {
       throw new AlreadyExistsException("Table already exists: %s", tableIdentifier);
     }
 
-    int insertRecord =
-        JdbcUtil.doCommitCreateTable(
-            schemaVersion,
-            connections,
-            catalogName,
-            namespace,
-            tableIdentifier,
-            newMetadataLocation);
+    int insertRecord;
+    try {
+      insertRecord =
+          JdbcUtil.doCommitCreateTable(
+              schemaVersion,
+              connections,
+              catalogName,
+              namespace,
+              tableIdentifier,
+              newMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (insertRecord == 1) {
       LOG.debug("Successfully committed to new table: {}", tableIdentifier);
