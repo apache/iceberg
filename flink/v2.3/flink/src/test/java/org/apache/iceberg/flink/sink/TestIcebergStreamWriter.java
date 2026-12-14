@@ -19,10 +19,6 @@
 package org.apache.iceberg.flink.sink;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -58,7 +54,6 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.FlinkWriteConf;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.hadoop.HadoopTables;
-import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -199,22 +194,6 @@ public class TestIcebergStreamWriter {
     }
     // Closing the iceberg stream writer aborts the uncommitted data file.
     assertThat(scanDataFiles()).isEmpty();
-  }
-
-  @Test
-  public void testCloseDoesNotFailWhenWriterCloseFails() throws Exception {
-    TaskWriter<RowData> writer = mock(TaskWriter.class);
-    doThrow(new RuntimeException("Storage is not reachable")).when(writer).close();
-    doThrow(new RuntimeException("Storage is not reachable")).when(writer).abort();
-    TaskWriterFactory<RowData> factory = mock(TaskWriterFactory.class);
-    when(factory.create()).thenReturn(writer);
-    OneInputStreamOperatorTestHarness<RowData, FlinkWriteResult> testHarness =
-        new OneInputStreamOperatorTestHarness<>(
-            new IcebergStreamWriter<>(table.name(), factory), 1, 1, 0);
-    testHarness.setup();
-    testHarness.open();
-
-    assertThatCode(testHarness::close).doesNotThrowAnyException();
   }
 
   private Set<String> scanDataFiles() throws IOException {

@@ -21,6 +21,7 @@ package org.apache.iceberg.flink.sink.dynamic;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -382,8 +383,16 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     TaskWriter<RowData> writer2 = mock(TaskWriter.class);
     for (TaskWriter<RowData> writer : List.of(writer1, writer2)) {
       doThrow(new RuntimeException("Storage is not reachable")).when(writer).close();
-      doThrow(new RuntimeException("Storage is not reachable")).when(writer).abort();
+      // As BaseTaskWriter: abort closes the writer before it deletes the completed files.
+      doAnswer(
+              invocation -> {
+                writer.close();
+                return null;
+              })
+          .when(writer)
+          .abort();
     }
+
     writers.get().put(new WriteTarget("table1", "main", 0, 0, false, Sets.newHashSet()), writer1);
     writers.get().put(new WriteTarget("table2", "main", 0, 0, false, Sets.newHashSet()), writer2);
 

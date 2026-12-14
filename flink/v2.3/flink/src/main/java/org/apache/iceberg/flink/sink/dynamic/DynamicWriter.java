@@ -157,6 +157,9 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
 
   @Override
   public void close() throws Exception {
+    // Every successful prepareCommit clears the writers, so the writers that are still here belong
+    // to a task that failed or was cancelled: their files are never committed. An exception thrown
+    // while Flink cleans up a failed task is fatal for the whole TaskManager.
     try (Closeable ignored = DynamicSinkUtil.closeable(catalog)) {
       for (Map.Entry<WriteTarget, TaskWriter<RowData>> entry : writers.entrySet()) {
         try {

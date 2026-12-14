@@ -78,6 +78,10 @@ class IcebergStreamWriter<T> extends AbstractStreamOperator<FlinkWriteResult>
   public void close() throws Exception {
     super.close();
     if (writer != null) {
+      // Every flush emits the writer's files and replaces or clears the writer, so a writer that
+      // still holds files here belongs to a task that failed or was cancelled: its files are
+      // never committed. An exception thrown while Flink cleans up a failed task is fatal for the
+      // whole TaskManager.
       try {
         writer.abort();
       } catch (Exception e) {
@@ -89,7 +93,7 @@ class IcebergStreamWriter<T> extends AbstractStreamOperator<FlinkWriteResult>
             attemptId,
             e);
       } finally {
-        writer = null;
+        this.writer = null;
       }
     }
   }
