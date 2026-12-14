@@ -23,8 +23,10 @@ import static org.apache.hadoop.hdfs.web.oauth2.OAuth2Constants.CLIENT_CREDENTIA
 import static org.apache.hadoop.hdfs.web.oauth2.OAuth2Constants.GRANT_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
@@ -33,13 +35,21 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import org.apache.iceberg.exceptions.BadRequestException;
+import org.apache.iceberg.exceptions.ForbiddenException;
+import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.auth.OAuth2Util.AuthSession;
 import org.apache.iceberg.rest.responses.OAuthTokenResponse;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 public class TestOAuth2Util {
@@ -257,15 +267,13 @@ public class TestOAuth2Util {
     }
   }
 
+  @AfterEach
+  void resetTokenRefreshNumRetries() {
+    AuthSession.setTokenRefreshNumRetries(5);
+  }
+
   @Test
   void scheduledRefreshRecoversAfterFailedRefresh() throws IOException {
-    AuthSession parent =
-        new AuthSession(
-            Map.of(),
-            AuthConfig.builder()
-                .credential("testClientId:testClientSecret")
-                .oauth2ServerUri("/v1/token")
-                .build());
     ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
     AuthSession.setTokenRefreshNumRetries(0);
     try (RESTClient client = Mockito.mock(RESTClient.class)) {
@@ -276,13 +284,7 @@ public class TestOAuth2Util {
               new RESTException("token endpoint unavailable"))
           .thenReturn(childTokenResponse("refreshed-token", 3600));
 
-      AuthSession session =
-          AuthSession.fromTokenResponse(
-              client,
-              executor,
-              childTokenResponse("initial-token", 1),
-              System.currentTimeMillis(),
-              parent);
+      AuthSession session = sessionWithShortLivedToken(client, executor);
 
       Awaitility.await()
           .atMost(10, TimeUnit.SECONDS)
@@ -290,8 +292,78 @@ public class TestOAuth2Util {
       assertThat(session.headers()).containsEntry("Authorization", "Bearer refreshed-token");
     } finally {
       executor.shutdownNow();
-      AuthSession.setTokenRefreshNumRetries(5);
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource("clientErrors")
+  void scheduledRefreshDoesNotRetryClientErrors(RuntimeException error) throws IOException {
+    ScheduledExecutorService executor = Mockito.mock(ScheduledExecutorService.class);
+    AuthSession.setTokenRefreshNumRetries(0);
+    try (RESTClient client = Mockito.mock(RESTClient.class)) {
+      Mockito.when(client.postForm(any(), anyMap(), any(), anyMap(), any())).thenThrow(error);
+
+      sessionWithShortLivedToken(client, executor);
+      scheduledRefresh(executor, 1).run();
+
+      Mockito.verify(executor, Mockito.times(1))
+          .schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
+    }
+  }
+
+  @Test
+  void scheduledRefreshStopsRetryingWhenSessionIsClosed() throws IOException {
+    ScheduledExecutorService executor = Mockito.mock(ScheduledExecutorService.class);
+    AuthSession.setTokenRefreshNumRetries(0);
+    try (RESTClient client = Mockito.mock(RESTClient.class)) {
+      Mockito.when(client.postForm(any(), anyMap(), any(), anyMap(), any()))
+          .thenThrow(new RESTException("token endpoint unavailable"));
+
+      AuthSession session = sessionWithShortLivedToken(client, executor);
+      scheduledRefresh(executor, 1).run();
+
+      Mockito.verify(executor, Mockito.times(1))
+          .schedule(any(Runnable.class), eq(1_000L), eq(TimeUnit.MILLISECONDS));
+
+      session.close();
+      Mockito.clearInvocations(client);
+      scheduledRefresh(executor, 2).run();
+
+      Mockito.verifyNoInteractions(client);
+      Mockito.verify(executor, Mockito.times(2))
+          .schedule(any(Runnable.class), anyLong(), any(TimeUnit.class));
+    }
+  }
+
+  private static Stream<RuntimeException> clientErrors() {
+    return Stream.of(
+        new BadRequestException("invalid_grant"),
+        new NotAuthorizedException("invalid_client"),
+        new ForbiddenException("forbidden"));
+  }
+
+  private static AuthSession sessionWithShortLivedToken(
+      RESTClient client, ScheduledExecutorService executor) {
+    AuthSession parent =
+        new AuthSession(
+            Map.of(),
+            AuthConfig.builder()
+                .credential("testClientId:testClientSecret")
+                .oauth2ServerUri("/v1/token")
+                .build());
+    return AuthSession.fromTokenResponse(
+        client,
+        executor,
+        childTokenResponse("initial-token", 1),
+        System.currentTimeMillis(),
+        parent);
+  }
+
+  private static Runnable scheduledRefresh(ScheduledExecutorService executor, int count) {
+    ArgumentCaptor<Runnable> task = ArgumentCaptor.forClass(Runnable.class);
+    Mockito.verify(executor, Mockito.times(count))
+        .schedule(task.capture(), anyLong(), any(TimeUnit.class));
+    return task.getValue();
   }
 
   private static AuthSession parentSession(long expSeconds) {

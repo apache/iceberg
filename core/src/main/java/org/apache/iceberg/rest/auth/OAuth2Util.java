@@ -34,6 +34,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import org.apache.iceberg.exceptions.BadRequestException;
+import org.apache.iceberg.exceptions.ForbiddenException;
+import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
@@ -531,7 +534,8 @@ public class OAuth2Util {
                 .run(holder -> holder.set(refreshCurrentToken(client)));
 
         if (ref.get() == null && failure.get() != null) {
-          throw new RESTException(failure.get(), "Failed to refresh token");
+          throw new RESTException(
+              failure.get(), "Failed to refresh token: %s", failure.get().getMessage());
         }
 
         if (!isSuccessful || ref.get() == null) {
@@ -622,8 +626,20 @@ public class OAuth2Util {
             try {
               expiration = session.refreshOrThrow(client);
             } catch (RuntimeException e) {
-              // keep the session alive through a temporary token endpoint outage
-              LOG.warn("Failed to refresh token, retrying in {} ms", retryWaitMillis, e);
+              if (isClientError(e)) {
+                LOG.warn("Failed to refresh token, not retrying", e);
+                return;
+              }
+
+              if (retryWaitMillis == MIN_REFRESH_RETRY_WAIT_MILLIS) {
+                LOG.warn("Failed to refresh token, retrying in {} ms", retryWaitMillis, e);
+              } else {
+                LOG.warn(
+                    "Failed to refresh token, retrying in {} ms: {}",
+                    retryWaitMillis,
+                    e.getMessage());
+              }
+
               scheduleRefreshAttempt(
                   client,
                   executor,
@@ -643,6 +659,13 @@ public class OAuth2Util {
           },
           delayMillis,
           TimeUnit.MILLISECONDS);
+    }
+
+    private static boolean isClientError(Throwable error) {
+      return error instanceof BadRequestException
+          || error instanceof NotAuthorizedException
+          || error instanceof ForbiddenException
+          || (error.getCause() != null && isClientError(error.getCause()));
     }
 
     public static AuthSession fromAccessToken(
