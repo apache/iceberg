@@ -234,6 +234,11 @@ public class ResolvingFileIO
   }
 
   @VisibleForTesting
+  StackTraceElement[] getCreateStack() {
+    return createStack;
+  }
+
+  @VisibleForTesting
   String implFromLocation(String location) {
     return SCHEME_TO_FILE_IO.getOrDefault(scheme(location), FALLBACK_IMPL);
   }
