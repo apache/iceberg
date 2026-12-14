@@ -26,6 +26,7 @@ import static org.apache.iceberg.V4TestHelpers.dataFile;
 import static org.apache.iceberg.V4TestHelpers.deletionVector;
 import static org.apache.iceberg.V4TestHelpers.manifestRef;
 import static org.apache.iceberg.V4TestHelpers.manifestRefWithStats;
+import static org.apache.iceberg.V4TestHelpers.manifestRefWithTracking;
 import static org.apache.iceberg.V4TestHelpers.writeTrackedFiles;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -162,6 +163,56 @@ class TestFilePlanner {
         .hasSize(3)
         .extracting(task -> task.file().location())
         .containsExactlyInAnyOrder(FILE_A, FILE_C, FILE_D);
+    assertThat(tasks)
+        .extracting(task -> task.file().lastUpdatedTimestampMicros())
+        .containsOnly(root.snapshotTimestampMicros());
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void rootExistingEntriesKeepStoredTimestamp(FileFormat format) throws IOException {
+    ManifestFile leaf =
+        writeManifest(format, EMPTY_PARTITION, ImmutableList.of(unpartitionedDataFile(FILE_A)));
+    long leafManifestTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
+    long directFileTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 2_000L;
+    Tracking existingLeafManifest =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            leafManifestTimestampMicros);
+    Tracking existingDirectFile =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            directFileTimestampMicros);
+    ManifestFile root =
+        writeManifest(
+            format,
+            EMPTY_PARTITION,
+            ImmutableList.of(
+                manifestRefWithTracking(
+                    existingLeafManifest, FileContent.DATA_MANIFEST, leaf.path()),
+                dataFile(existingDirectFile, FILE_B)));
+
+    List<FileScanTask> tasks = plan(root, UNPARTITIONED_SPECS);
+
+    assertThat(tasks)
+        .extracting(
+            task -> task.file().location(), task -> task.file().lastUpdatedTimestampMicros())
+        .containsExactlyInAnyOrder(
+            tuple(FILE_A, leafManifestTimestampMicros), tuple(FILE_B, directFileTimestampMicros));
   }
 
   @ParameterizedTest

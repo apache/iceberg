@@ -470,6 +470,24 @@ class V4Metadata {
       }
     }
 
+    protected void validateSnapshotTimestamp(Tracking tracking) {
+      EntryStatus status = tracking.status();
+
+      switch (status) {
+        case ADDED ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() == null,
+                "Invalid snapshot timestamp for ADDED file: %s",
+                tracking.snapshotTimestampMicros());
+        case MODIFIED -> {} // null if live rows were updated, otherwise the original value
+        default ->
+            Preconditions.checkArgument(
+                tracking.snapshotTimestampMicros() != null,
+                "Invalid snapshot timestamp (null) for %s file",
+                status);
+      }
+    }
+
     protected TrackingWrapper wrapInternal(Tracking tracking, Long firstRowId) {
       this.wrapped = tracking;
       this.assignedFirstRowId = firstRowId;
@@ -513,6 +531,7 @@ class V4Metadata {
 
     private TrackingWrapper wrap(Tracking tracking) {
       validateSequenceNumbers(tracking);
+      validateSnapshotTimestamp(tracking);
       return wrapInternal(tracking, null /* first row ID is inherited */);
     }
 
@@ -540,6 +559,7 @@ class V4Metadata {
       Preconditions.checkArgument(
           tracking.snapshotId() != null, "Missing snapshot ID for file: %s", location);
       validateSequenceNumbers(tracking);
+      validateSnapshotTimestamp(tracking);
       return wrapInternal(tracking, firstRowId);
     }
 

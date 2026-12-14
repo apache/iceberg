@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
 import org.apache.iceberg.expressions.Expression;
@@ -232,10 +233,15 @@ class RootManifestProducer implements ProducerActions {
       if (snapshot == null) {
         return null;
       } else if (snapshot.manifestListLocation() != null) {
+        long snapshotTimestampMicros = TimeUnit.MILLISECONDS.toMicros(snapshot.timestampMillis());
         List<TrackedFile> dataManifests =
-            Lists.transform(snapshot.dataManifests(io), TrackedFileAdapters::asTrackedFile);
+            Lists.transform(
+                snapshot.dataManifests(io),
+                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
         List<TrackedFile> deleteManifests =
-            Lists.transform(snapshot.deleteManifests(io), TrackedFileAdapters::asTrackedFile);
+            Lists.transform(
+                snapshot.deleteManifests(io),
+                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
         return new RootMetadata(ImmutableList.of(), dataManifests, deleteManifests);
       }
 

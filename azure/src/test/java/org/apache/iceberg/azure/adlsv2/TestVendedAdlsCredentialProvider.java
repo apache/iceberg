@@ -34,6 +34,8 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.ErrorHandlers;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
@@ -108,6 +110,49 @@ public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase 
           .isInstanceOf(IllegalStateException.class)
           .hasMessage("Invalid ADLS Credentials for storage-account account1: empty");
     }
+  }
+
+  @Test
+  public void closeClosesRootHttpClient() {
+    Credential credential =
+        ImmutableCredential.builder()
+            .prefix(CREDENTIAL_PREFIX)
+            .config(
+                ImmutableMap.of(
+                    ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT,
+                    "randomSasToken",
+                    ADLS_SAS_TOKEN_EXPIRES_AT_MS_PREFIX + STORAGE_ACCOUNT,
+                    Long.toString(Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli())))
+            .build();
+    mockServer
+        .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder()
+                            .addCredentials(credential)
+                            .build()))
+                .withStatusCode(200));
+
+    VendedAdlsCredentialProvider provider = new VendedAdlsCredentialProvider(PROPERTIES);
+    assertThat(provider.credentialForAccount(STORAGE_ACCOUNT).block())
+        .isEqualTo(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT));
+
+    HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
+
+    provider.close();
+
+    // the child client shares the root client's connection pool, which close must shut down
+    assertThatThrownBy(
+            () ->
+                client.get(
+                    CREDENTIALS_URI,
+                    Map.of(),
+                    LoadCredentialsResponse.class,
+                    Map.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Connection pool shut down");
   }
 
   @Test
