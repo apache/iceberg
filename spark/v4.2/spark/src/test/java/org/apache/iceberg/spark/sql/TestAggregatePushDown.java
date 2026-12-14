@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
@@ -39,6 +40,8 @@ import org.apache.iceberg.avro.Avro;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.DataWriter;
+import org.apache.iceberg.events.Listeners;
+import org.apache.iceberg.events.ScanEvent;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.hive.HiveCatalog;
 import org.apache.iceberg.hive.TestHiveMetastore;
@@ -1204,6 +1207,48 @@ public class TestAggregatePushDown extends CatalogTestBase {
     sql("INSERT INTO %s VALUES (1, named_struct('value', 2)), (2, null)", tableName);
 
     assertGroupedAggregation("SELECT data, count(*) FROM %s GROUP BY data ORDER BY data", false);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "PARTITIONED BY (id)", "PARTITIONED BY (bucket(4, region))"})
+  public void groupByNonIdentityFieldPlanning(String partition) {
+    sql("CREATE TABLE %s (id LONG, region STRING) USING iceberg %s", tableName, partition);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+
+    assertGroupedAggregationPlanning("SELECT region, max(id) FROM %s GROUP BY region");
+  }
+
+  @Test
+  public void groupBySeparatePartitionSpecsPlanning() {
+    sql("CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (id)", tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+    validationCatalog
+        .loadTable(tableIdent)
+        .updateSpec()
+        .removeField("id")
+        .addField("region")
+        .commit();
+    sql("REFRESH TABLE %s", tableName);
+    sql("INSERT INTO %s VALUES (3, 'east'), (4, 'west')", tableName);
+
+    assertGroupedAggregationPlanning("SELECT id, region, count(*) FROM %s GROUP BY id, region");
+    assertGroupedAggregation(
+        "SELECT id, region, count(*) FROM %s GROUP BY id, region ORDER BY id, region", false);
+  }
+
+  private void assertGroupedAggregationPlanning(String query) {
+    AtomicInteger scans = new AtomicInteger();
+    Listeners.register(event -> scans.incrementAndGet(), ScanEvent.class);
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "false"),
+        () -> sql("EXPLAIN " + query, tableName));
+    int expected = scans.getAndSet(0);
+    assertThat(expected).isPositive();
+
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "true"),
+        () -> sql("EXPLAIN " + query, tableName));
+    assertThat(scans.get()).isEqualTo(expected);
   }
 
   @Test

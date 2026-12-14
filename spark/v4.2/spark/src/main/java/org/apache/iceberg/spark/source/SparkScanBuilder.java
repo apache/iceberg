@@ -227,6 +227,13 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       }
     }
 
+    if (table().specs().values().stream()
+        .noneMatch(spec -> spec.identitySourceIds().containsAll(groupByFieldIds))) {
+      LOG.info(
+          "Skipping grouped aggregate pushdown: no spec identity partitions all group by fields");
+      return false;
+    }
+
     GroupedAggregateEvaluator evaluator =
         GroupedAggregateEvaluator.create(schema(), table().specs(), groupByFieldIds, aggregates);
     try (CloseableIterable<FileScanTask> tasks = planFilesWithStats()) {
