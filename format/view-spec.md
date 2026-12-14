@@ -49,8 +49,6 @@ When queried, engines may return the precomputed data for the materialized views
 
 Iceberg materialized views are implemented as a combination of an Iceberg view and an underlying Iceberg table, the _storage table_, which stores the precomputed data.
 Materialized View metadata is a superset of View metadata with an additional pointer to the storage table. The storage table is an Iceberg table with additional `refresh state` metadata which contains information about the relationship between the materialized data in the table and the state of the sources which were used to generate it.
-This addition is backward compatible for readers: a reader that is unaware of materialized views sees the unknown `storage-table` field, ignores it, and evaluates the view query directly.
-Writers must not drop `storage-table` from existing view versions. Implementations that do not support materialized views must not commit changes to a view that has `storage-table` set.
 Refresh metadata contains information about the "source tables", "source views", and "source materialized views", which are the tables/views/materialized views used in the computation of the query results of the materialized view.
 
 ## Specification
@@ -60,11 +58,7 @@ Refresh metadata contains information about the "source tables", "source views",
 * **Schema** -- Names and types of fields in a view.
 * **Version** -- The state of a view at some point in time.
 * **Storage table** -- Iceberg table that stores the precomputed data of a materialized view.
-* **Refresh state** -- A record stored in the storage table's snapshot summary that captures the state of source tables and views at the time of the last refresh operation.
 * **Dependency graph** -- The graph of all source tables, views, and materialized views that a materialized view depends on, including nested dependencies.
-* **Source table** -- A table reference that is used in the computation of the query results of a materialized view.
-* **Source view** -- A view reference that is used in the computation of the query results of a materialized view.
-* **Source materialized view** -- A materialized view reference that is used in the computation of the query results of a materialized view.
 
 ### View Metadata
 
@@ -103,7 +97,7 @@ Each version in `versions` is a struct with the following fields:
 
 When `default-catalog` is `null` or not set, the catalog in which the view is stored must be used as the default catalog.
 
-When `storage-table` is `null` or not set, the entity is a common view, otherwise it is a materialized view. The storage table should be in the same catalog as the materialized view.
+When `storage-table` is `null` or not set, the entity is a common view, otherwise it is a materialized view. The storage table must be in the same catalog as the materialized view.
 
 #### Summary
 
