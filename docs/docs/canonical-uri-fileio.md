@@ -94,7 +94,7 @@ These properties are recognized at `initialize` but are **not** configurable bey
 
 ## Mapping rules
 
-- **Absolute URIs only** — hierarchical URIs such as `scheme://authority/path`. `file:` URIs may omit `//` (for example `file:/data/warehouse/`). Non-`file` schemes require an authority (for example an S3 bucket name). Query strings, fragments, user info (`user@host`), backslashes, and `.` or `..` path segments are rejected.
+- **Absolute URIs only** — hierarchical URIs such as `scheme://authority/path`. `file:` URIs may omit `//` (for example `file:/data/warehouse/`). Non-`file` schemes require an authority (for example an S3 bucket name). Query strings, fragments, backslashes, and `.` or `..` path segments are rejected. User info (`user@host`) is rejected, except for `abfs`, `abfss`, `wasb`, and `wasbs` locations, which may carry a container name before `@` (for example `abfss://container@account.dfs.core.windows.net/`). The container name must not contain `:` or `@`.
 - **Non-overlapping prefixes** — each canonical location matches at most one rule, validation fails on duplicate or overlapping canonical or physical prefixes or cross-overlap between canonical and physical namespaces.
 - **Trailing slash** — strongly recommended on rule prefixes that represent directories or bucket roots.
 

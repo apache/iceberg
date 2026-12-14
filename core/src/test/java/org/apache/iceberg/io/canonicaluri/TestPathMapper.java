@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -156,6 +157,49 @@ class TestPathMapper {
     assertThatThrownBy(() -> mapper.toPhysical(location, false))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Invalid");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abfs", "abfss", "wasb", "wasbs"})
+  void mapsAzureAuthorities(String scheme) {
+    String canonical = scheme + "://container@account.dfs.core.windows.net/warehouse/";
+    PathMapper mapper = mapper(rule("azure", canonical, "ofs://om/s3v/warehouse/"));
+
+    assertThat(mapper.toPhysical(canonical + "t/a.parquet", false).location())
+        .isEqualTo("ofs://om/s3v/warehouse/t/a.parquet");
+    assertThat(mapper.toCanonical("ofs://om/s3v/warehouse/t/a.parquet").location())
+        .isEqualTo(canonical + "t/a.parquet");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abfs", "abfss", "wasb", "wasbs"})
+  void passesUnmatchedAzureLocationsThroughUnchanged(String scheme) {
+    PathMapper mapper = mapper(rule("root", "s3://warehouse/", "ofs://om/s3v/warehouse/"));
+    String location = scheme + "://container@account.dfs.core.windows.net/t/a.parquet";
+
+    assertThat(mapper.toPhysical(location, true).location()).isEqualTo(location);
+    assertThat(mapper.toCanonical(location).location()).isEqualTo(location);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abfs", "abfss", "wasb", "wasbs"})
+  void rejectsAzureUserInfoWithPassword(String scheme) {
+    PathMapper mapper = mapper(rule("root", "s3://warehouse/", "ofs://om/s3v/warehouse/"));
+    List<String> locations =
+        Arrays.asList(
+            scheme + "://user:pass@account.dfs.core.windows.net/warehouse/a.parquet",
+            scheme + "://user@pass@account.dfs.core.windows.net/a");
+
+    for (String location : locations) {
+      assertThatThrownBy(() -> mapper.toPhysical(location, false))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("user info is not allowed")
+          .hasMessageNotContaining("pass");
+      assertThatThrownBy(() -> mapper.toCanonical(location))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("user info is not allowed")
+          .hasMessageNotContaining("pass");
+    }
   }
 
   @Test

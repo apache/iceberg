@@ -23,8 +23,13 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 
 final class ParsedLocation implements Serializable {
+  private static final Set<String> AZURE_SCHEMES =
+      ImmutableSet.of("abfs", "abfss", "wasb", "wasbs");
+
   private final String original;
   private final String scheme;
   private final String authority;
@@ -89,9 +94,17 @@ final class ParsedLocation implements Serializable {
       throw new IllegalArgumentException("Invalid " + description + " URI: authority is required");
     }
 
-    if (uri.getRawUserInfo() != null || (rawAuthority != null && rawAuthority.contains("@"))) {
-      throw new IllegalArgumentException(
-          "Invalid " + description + " URI: user info is not allowed");
+    if (rawAuthority != null && rawAuthority.contains("@")) {
+      String userInfo = rawAuthority.substring(0, rawAuthority.lastIndexOf('@'));
+      boolean containerOnly =
+          AZURE_SCHEMES.contains(normalizedScheme)
+              && !userInfo.isEmpty()
+              && userInfo.indexOf(':') < 0
+              && userInfo.indexOf('@') < 0;
+      if (!containerOnly) {
+        throw new IllegalArgumentException(
+            "Invalid " + description + " URI: user info is not allowed");
+      }
     }
   }
 
