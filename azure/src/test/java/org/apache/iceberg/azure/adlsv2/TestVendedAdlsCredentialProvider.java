@@ -27,6 +27,7 @@ import static org.mockserver.model.HttpResponse.response;
 
 import com.azure.core.http.HttpMethod;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
@@ -48,6 +49,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.verify.VerificationTimes;
+import reactor.test.StepVerifier;
 
 public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase {
   private static final String CREDENTIALS_URI = String.format("%s%s", baseUri, "/v1/credentials");
@@ -237,9 +239,10 @@ public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase 
           .isEqualTo(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT));
 
       // resolving credentials multiple times should hit the credentials endpoint again
-      String refreshedAzureSasCredential = provider.credentialForAccount(STORAGE_ACCOUNT).block();
-      assertThat(refreshedAzureSasCredential)
-          .isEqualTo(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT));
+      StepVerifier.withVirtualTime(() -> provider.credentialForAccount(STORAGE_ACCOUNT))
+          .thenAwait(Duration.ofMinutes(2))
+          .expectNext(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT))
+          .verifyComplete();
     }
 
     mockServer.verify(mockRequest, VerificationTimes.exactly(2));
@@ -527,9 +530,10 @@ public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase 
 
       // resolving credentials multiple times should hit the credentials endpoint again and send the
       // planId again
-      String refreshedAzureSasCredential = provider.credentialForAccount(STORAGE_ACCOUNT).block();
-      assertThat(refreshedAzureSasCredential)
-          .isEqualTo(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT));
+      StepVerifier.withVirtualTime(() -> provider.credentialForAccount(STORAGE_ACCOUNT))
+          .thenAwait(Duration.ofMinutes(2))
+          .expectNext(credential.config().get(ADLS_SAS_TOKEN_PREFIX + STORAGE_ACCOUNT))
+          .verifyComplete();
     }
 
     mockServer.verify(mockRequest, VerificationTimes.exactly(2));
