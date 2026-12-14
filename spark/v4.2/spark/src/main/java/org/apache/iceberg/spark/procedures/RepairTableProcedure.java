@@ -19,6 +19,8 @@
 package org.apache.iceberg.spark.procedures;
 
 import java.util.Iterator;
+import java.util.function.Function;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.RepairTable;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.spark.actions.RepairTableSparkAction;
@@ -86,10 +88,9 @@ class RepairTableProcedure extends BaseProcedure {
     boolean dryRun = input.asBoolean(DRY_RUN_PARAM, false);
     Boolean repairColumnMetrics = input.asBoolean(REPAIR_COLUMN_METRICS_PARAM, null);
 
-    return modifyIcebergTable(
-        tableIdent,
+    Function<Table, Iterator<Scan>> repair =
         table -> {
-          // bad stats usually come from another engine, and a cached table can miss its commits
+          // bad metrics usually come from another engine, and a cached table can miss its commits
           table.refresh();
           RepairTableSparkAction action = actions().repairTable(table).repairFileMetrics();
 
@@ -105,7 +106,9 @@ class RepairTableProcedure extends BaseProcedure {
           RepairTable.Result result = action.execute();
 
           return asScanIterator(OUTPUT_TYPE, toOutputRow(result));
-        });
+        };
+
+    return dryRun ? withIcebergTable(tableIdent, repair) : modifyIcebergTable(tableIdent, repair);
   }
 
   private InternalRow toOutputRow(RepairTable.Result result) {

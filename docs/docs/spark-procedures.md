@@ -379,27 +379,30 @@ CALL catalog_name.system.remove_orphan_files(table => 'db.sample', prefix_listin
 
 ### `repair_table`
 
-Repair the stats of manifest entries that disagree with the files they describe, such as a wrong record count or file size written by a faulty writer. The data and delete files are not changed. Only the manifests that contain an incorrect entry are rewritten, and the repaired entries keep their snapshot IDs and sequence numbers.
+Repair manifest entries whose record count or file size disagrees with the file they describe, for example because a faulty writer recorded the wrong values. With `repair_column_metrics`, it also repairs the entries' column-level metrics. The data and delete files are not changed. Only the manifests that contain an incorrect entry are rewritten, and the repaired entries keep their snapshot IDs and sequence numbers.
 
-This procedure runs in parallel using a Spark job that checks every live data and delete file in the current snapshot. Deletion vectors are not checked, and files that can't be read are skipped with a warning in the log. Their entries keep the stats they have.
+This procedure runs in parallel using a Spark job that checks every live data and delete file in the current snapshot. Deletion vectors are not checked, and files that can't be read are skipped with a warning in the log. Their entries are left as they are.
 
 !!! info
-    This procedure invalidates all cached Spark plans that reference the affected table.
+    This procedure invalidates all cached Spark plans that reference the affected table, except in a dry run.
 
 #### Usage
 
-| Argument Name | Required? | Type | Description |
-|---------------|-----------|------|-------------|
-| `table`       | ✔️  | string | Name of the table to repair |
-| `dry_run`     |    | boolean | When true, report what would be repaired without changing the table (defaults to false) |
-| `repair_column_metrics` |    | boolean | When true, also repair column sizes, value and null counts, and lower and upper bounds (defaults to false). If the table's metrics config changed after a data or equality delete file was written, that file's correct column metrics are replaced with ones that follow the current config. NaN counts, the bounds of float, double, geometry and geography columns, and the column metrics of Avro files are preserved. |
+| Argument Name | Required? | Default | Type | Description |
+|---------------|-----------|---------|------|-------------|
+| `table`       | ✔️  |  | string | Name of the table to repair |
+| `dry_run`     |    | false | boolean | When true, report what would be repaired without changing the table |
+| `repair_column_metrics` |    | false | boolean | When true, also repair column-level metrics: column sizes, value and null counts, and lower and upper bounds |
+
+!!! warning
+    Column-level metrics are recomputed with the table's current metrics config, so if that config changed after a data or equality delete file was written, `repair_column_metrics` replaces the file's metrics even when they match the config it was written with. NaN counts, the bounds of float, double, geometry and geography columns, and the column metrics of Avro files are not repaired.
 
 #### Output
 
 | Output Name | Type | Description |
 | ------------|------|-------------|
-| `repaired_manifests_count` | int | Number of manifests replaced by repaired copies, or that would be in a dry run |
-| `repaired_entries_count` | long | Number of manifest entries repaired, or that would be in a dry run |
+| `repaired_manifests_count` | int | Number of manifests which were repaired by this command |
+| `repaired_entries_count` | long | Number of manifest entries which were repaired by this command |
 
 #### Examples
 

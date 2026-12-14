@@ -64,13 +64,17 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void repairSkipsColumnMetricsByDefault() {
+    commitCorruptCopies(copy -> copy.withMetrics(new Metrics(1L)));
+
+    List<Object[]> output = sql("CALL %s.system.repair_table('%s')", catalogName, tableIdent);
+
+    assertEquals("Procedure output must match", ImmutableList.of(row(0, 0L)), output);
+  }
+
+  @Test
   void repairColumnMetricsWhenEnabled() {
     List<DataFile> files = commitCorruptCopies(copy -> copy.withMetrics(new Metrics(1L)));
-
-    assertEquals(
-        "Column metrics must not be repaired by default",
-        ImmutableList.of(row(0, 0L)),
-        sql("CALL %s.system.repair_table('%s')", catalogName, tableIdent));
 
     List<Object[]> output =
         sql(
