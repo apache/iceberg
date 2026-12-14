@@ -171,60 +171,68 @@ class S3OutputStream extends PositionOutputStream implements AbortableOutputStre
   @Override
   public void write(int b) throws IOException {
     try {
-      if (stream.getCount() >= multiPartSize) {
-        newStream();
-        uploadParts();
-      }
-
-      stream.write(b);
-      pos += 1;
-      writeBytes.increment();
-      writeOperations.increment();
-
-      // switch to multipart upload
-      if (multipartUploadId == null && pos >= multiPartThresholdSize) {
-        initializeMultiPartUpload();
-        uploadParts();
-      }
+      writeByte(b);
     } catch (IOException | RuntimeException e) {
       writeFailed = true;
       throw e;
     }
   }
 
+  private void writeByte(int value) throws IOException {
+    if (stream.getCount() >= multiPartSize) {
+      newStream();
+      uploadParts();
+    }
+
+    stream.write(value);
+    pos += 1;
+    writeBytes.increment();
+    writeOperations.increment();
+
+    // switch to multipart upload
+    if (multipartUploadId == null && pos >= multiPartThresholdSize) {
+      initializeMultiPartUpload();
+      uploadParts();
+    }
+  }
+
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
     try {
-      int remaining = len;
-      int relativeOffset = off;
-
-      // Write the remainder of the part size to the staging file
-      // and continue to write new staging files if the write is
-      // larger than the part size.
-      while (stream.getCount() + remaining > multiPartSize) {
-        int writeSize = multiPartSize - (int) stream.getCount();
-
-        stream.write(b, relativeOffset, writeSize);
-        remaining -= writeSize;
-        relativeOffset += writeSize;
-
-        newStream();
-        uploadParts();
-      }
-
-      stream.write(b, relativeOffset, remaining);
-      pos += len;
-      writeBytes.increment(len);
-      writeOperations.increment();
-
-      // switch to multipart upload
-      if (multipartUploadId == null && pos >= multiPartThresholdSize) {
-        initializeMultiPartUpload();
-        uploadParts();
-      }
+      writeArray(b, off, len);
     } catch (IOException | RuntimeException e) {
       writeFailed = true;
       throw e;
+    }
+  }
+
+  private void writeArray(byte[] bytes, int off, int len) throws IOException {
+    int remaining = len;
+    int relativeOffset = off;
+
+    // Write the remainder of the part size to the staging file
+    // and continue to write new staging files if the write is
+    // larger than the part size.
+    while (stream.getCount() + remaining > multiPartSize) {
+      int writeSize = multiPartSize - (int) stream.getCount();
+
+      stream.write(bytes, relativeOffset, writeSize);
+      remaining -= writeSize;
+      relativeOffset += writeSize;
+
+      newStream();
+      uploadParts();
+    }
+
+    stream.write(bytes, relativeOffset, remaining);
+    pos += len;
+    writeBytes.increment(len);
+    writeOperations.increment();
+
+    // switch to multipart upload
+    if (multipartUploadId == null && pos >= multiPartThresholdSize) {
+      initializeMultiPartUpload();
+      uploadParts();
     }
   }
 
