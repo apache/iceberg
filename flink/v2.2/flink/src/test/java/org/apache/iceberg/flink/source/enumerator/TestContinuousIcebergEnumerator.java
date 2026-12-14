@@ -26,9 +26,19 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.connector.testutils.source.reader.TestingSplitEnumeratorContext;
+import org.apache.flink.metrics.Gauge;
+import org.apache.flink.metrics.groups.SplitEnumeratorMetricGroup;
+import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.data.GenericAppenderHelper;
+import org.apache.iceberg.data.RandomGenericData;
+import org.apache.iceberg.flink.HadoopTableExtension;
+import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.source.ScanContext;
 import org.apache.iceberg.flink.source.SplitHelpers;
 import org.apache.iceberg.flink.source.StreamingStartingStrategy;
@@ -37,11 +47,32 @@ import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitState;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitStatus;
 import org.apache.iceberg.flink.source.split.SplitRequestEvent;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 
 public class TestContinuousIcebergEnumerator {
+  private static final ImmutableList<String> SCAN_METRIC_GAUGES =
+      ImmutableList.of(
+          "lastScanDurationMs",
+          "lastScanResultDataFiles",
+          "lastScanResultDeleteFiles",
+          "lastScanScannedDataManifests",
+          "lastScanSkippedDataManifests",
+          "lastScanTotalDataManifests",
+          "lastScanTotalFileSizeInBytes",
+          "lastScanIndexedDeleteFiles",
+          "lastScanEqualityDeleteFiles",
+          "lastScanPositionalDeleteFiles",
+          "lastScanDvs");
+
   @TempDir protected Path temporaryFolder;
+
+  @RegisterExtension
+  private static final HadoopTableExtension TABLE_RESOURCE =
+      new HadoopTableExtension(TestFixtures.DATABASE, TestFixtures.TABLE, TestFixtures.SCHEMA);
 
   @Test
   public void testDiscoverSplitWhenNoReaderRegistered() throws Exception {
@@ -332,6 +363,106 @@ public class TestContinuousIcebergEnumerator {
     IcebergSourceSplitState pendingSplit = pendingSplits.iterator().next();
     assertThat(pendingSplit.split().splitId()).isEqualTo(splits.get(0).splitId());
     assertThat(pendingSplit.status()).isEqualTo(IcebergSourceSplitStatus.UNASSIGNED);
+  }
+
+  @Test
+  public void testScanMetricsGauges() throws Exception {
+    GenericAppenderHelper dataAppender =
+        new GenericAppenderHelper(TABLE_RESOURCE.table(), FileFormat.PARQUET, temporaryFolder);
+    DataFile dataFile1 =
+        dataAppender.writeFile(null, RandomGenericData.generate(TestFixtures.SCHEMA, 2, 0L));
+    dataAppender.appendToTable(dataFile1);
+    DataFile dataFile2 =
+        dataAppender.writeFile(null, RandomGenericData.generate(TestFixtures.SCHEMA, 2, 1L));
+    dataAppender.appendToTable(dataFile2);
+
+    ScanContext scanContext =
+        ScanContext.builder()
+            .streaming(true)
+            .startingStrategy(StreamingStartingStrategy.TABLE_SCAN_THEN_INCREMENTAL)
+            .build();
+    TestingMetricGroup metricGroup = new TestingMetricGroup();
+    TestingSplitEnumeratorContext<IcebergSourceSplit> enumeratorContext =
+        new TestingSplitEnumeratorContext<IcebergSourceSplit>(4) {
+          @Override
+          public SplitEnumeratorMetricGroup metricGroup() {
+            return metricGroup;
+          }
+        };
+    ContinuousSplitPlannerImpl splitPlanner =
+        new ContinuousSplitPlannerImpl(TABLE_RESOURCE.tableLoader().clone(), scanContext, null);
+    ContinuousIcebergEnumerator enumerator =
+        createEnumerator(enumeratorContext, scanContext, splitPlanner);
+
+    try {
+      assertThat(metricGroup.gauges()).containsKeys(SCAN_METRIC_GAUGES.toArray(new String[0]));
+      for (String gaugeName : SCAN_METRIC_GAUGES) {
+        assertThat(metricGroup.gaugeValue(gaugeName))
+            .as("Gauge %s before any scan", gaugeName)
+            .isEqualTo(0L);
+      }
+
+      // initial batch table scan
+      enumeratorContext.triggerAllActions();
+      assertThat(metricGroup.gaugeValue("lastScanDurationMs")).isGreaterThanOrEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanResultDataFiles")).isEqualTo(2L);
+      assertThat(metricGroup.gaugeValue("lastScanResultDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanScannedDataManifests")).isEqualTo(2L);
+      assertThat(metricGroup.gaugeValue("lastScanSkippedDataManifests")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanTotalDataManifests")).isEqualTo(2L);
+      assertThat(metricGroup.gaugeValue("lastScanTotalFileSizeInBytes"))
+          .isEqualTo(dataFile1.fileSizeInBytes() + dataFile2.fileSizeInBytes());
+      assertThat(metricGroup.gaugeValue("lastScanIndexedDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanEqualityDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanPositionalDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanDvs")).isEqualTo(0L);
+
+      // incremental scan
+      DataFile dataFile3 =
+          dataAppender.writeFile(null, RandomGenericData.generate(TestFixtures.SCHEMA, 2, 2L));
+      dataAppender.appendToTable(dataFile3);
+      enumeratorContext.triggerAllActions();
+      assertThat(metricGroup.gaugeValue("lastScanDurationMs")).isGreaterThanOrEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanResultDataFiles")).isEqualTo(1L);
+      assertThat(metricGroup.gaugeValue("lastScanResultDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanScannedDataManifests")).isEqualTo(1L);
+      assertThat(metricGroup.gaugeValue("lastScanSkippedDataManifests")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanTotalDataManifests")).isEqualTo(1L);
+      assertThat(metricGroup.gaugeValue("lastScanTotalFileSizeInBytes"))
+          .isEqualTo(dataFile3.fileSizeInBytes());
+      assertThat(metricGroup.gaugeValue("lastScanIndexedDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanEqualityDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanPositionalDeleteFiles")).isEqualTo(0L);
+      assertThat(metricGroup.gaugeValue("lastScanDvs")).isEqualTo(0L);
+    } finally {
+      enumerator.close();
+    }
+  }
+
+  private static class TestingMetricGroup extends UnregisteredMetricsGroup
+      implements SplitEnumeratorMetricGroup {
+    private final Map<String, Gauge<?>> gauges = Maps.newHashMap();
+
+    @Override
+    public <T, G extends Gauge<T>> G gauge(String name, G gauge) {
+      gauges.put(name, gauge);
+      return gauge;
+    }
+
+    @Override
+    public <G extends Gauge<Long>> G setUnassignedSplitsGauge(G gauge) {
+      return gauge;
+    }
+
+    private Map<String, Gauge<?>> gauges() {
+      return gauges;
+    }
+
+    private long gaugeValue(String name) {
+      Gauge<?> gauge = gauges.get(name);
+      assertThat(gauge).as("Gauge %s should be registered", name).isNotNull();
+      return ((Number) gauge.getValue()).longValue();
+    }
   }
 
   private static ContinuousIcebergEnumerator createEnumerator(
