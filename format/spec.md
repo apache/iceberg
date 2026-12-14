@@ -1263,14 +1263,12 @@ Inheritance does not apply to v1, which does not have inherited fields like sequ
 
 The `snapshot_timestamp` tracking field records the `timestamp-ms` of the snapshot that added or last modified a file's data, converted to microseconds. It is used to assign `_last_updated_timestamp` for [row lineage](#row-lineage).
 
-When writing a manifest, writers must set `snapshot_timestamp` as follows:
+When writing a manifest or a leaf manifest's column files, writers must set `snapshot_timestamp` as follows:
 
 * ADDED entries must set the value to `null` (inherit).
 * MODIFIED entries must set the value to `null` when data in live rows is updated (e.g. adding a column file).
 * MODIFIED entries must preserve the original non-null value if data in live rows is not changed (e.g. updating the file's DV).
 * Any other entry written to a new manifest must have a non-null `snapshot_timestamp` (inherited or previously persisted).
-
-When a leaf manifest's column file replaces the `column_files` of tracked data files, the same column file must also store `tracking.snapshot_timestamp` for the leaf manifest's entries: it must be `null` for each entry whose rows are modified, and the existing non-null value must be copied for every other live entry.
 
 When reading, `snapshot_timestamp` is inherited by replacing `null` with the value from the entry's parent: entries in the root manifest inherit the snapshot's `timestamp-ms` converted to microseconds, and entries in a leaf manifest inherit the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. Existing files can only have a null value in manifests written before v4, so this ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
 
