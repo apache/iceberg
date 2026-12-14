@@ -397,11 +397,11 @@ public class TestCachingCatalog extends HadoopTableTestBase {
             });
       }
     }
+    executor.shutdown();
     executor.awaitTermination(2, TimeUnit.SECONDS);
     assertThat(cacheGetCount).hasValue(numThreads / 2);
     assertThat(cacheCleanupCount).hasValue(numThreads / 2);
 
-    executor.shutdown();
     createdTables.forEach(table -> catalog.dropTable(table, true));
   }
 
