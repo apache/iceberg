@@ -42,6 +42,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.stream.Collectors;
+import org.apache.iceberg.io.AbortableOutputStream;
 import org.apache.iceberg.io.FileIOMetricsContext;
 import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.metrics.Counter;
@@ -75,7 +76,7 @@ import software.amazon.awssdk.services.s3.model.UploadPartRequest;
 import software.amazon.awssdk.services.s3.model.UploadPartResponse;
 import software.amazon.awssdk.utils.BinaryUtils;
 
-class S3OutputStream extends PositionOutputStream {
+class S3OutputStream extends PositionOutputStream implements AbortableOutputStream {
   private static final Logger LOG = LoggerFactory.getLogger(S3OutputStream.class);
   private static final String DIGEST_ALGORITHM = "MD5";
 
@@ -275,6 +276,11 @@ class S3OutputStream extends PositionOutputStream {
   @Override
   public void close() throws IOException {
     close(!writeFailed);
+  }
+
+  @Override
+  public void abort() throws IOException {
+    close(false);
   }
 
   private void close(boolean completeUploads) throws IOException {

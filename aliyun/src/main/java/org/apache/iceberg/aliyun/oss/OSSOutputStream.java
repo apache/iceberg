@@ -33,6 +33,7 @@ import java.io.UncheckedIOException;
 import java.util.Arrays;
 import org.apache.iceberg.aliyun.AliyunProperties;
 import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.iceberg.io.AbortableOutputStream;
 import org.apache.iceberg.io.FileIOMetricsContext;
 import org.apache.iceberg.io.PositionOutputStream;
 import org.apache.iceberg.metrics.Counter;
@@ -44,7 +45,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class OSSOutputStream extends PositionOutputStream {
+public class OSSOutputStream extends PositionOutputStream implements AbortableOutputStream {
   private static final Logger LOG = LoggerFactory.getLogger(OSSOutputStream.class);
   private final StackTraceElement[] createStack;
 
@@ -154,6 +155,11 @@ public class OSSOutputStream extends PositionOutputStream {
   @Override
   public void close() throws IOException {
     close(!writeFailed);
+  }
+
+  @Override
+  public void abort() throws IOException {
+    close(false);
   }
 
   private void close(boolean completeUploads) throws IOException {

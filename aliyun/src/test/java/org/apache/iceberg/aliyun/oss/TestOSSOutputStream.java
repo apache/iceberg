@@ -119,6 +119,19 @@ public class TestOSSOutputStream extends AliyunOSSTestBase {
         .isEqualTo(0);
   }
 
+  /** Aborting healthy staged data must prevent a later close from uploading it. */
+  @Test
+  void abortDiscardsStagedData() throws IOException {
+    OSSOutputStream stream =
+        new OSSOutputStream(ossMock, randomURI(), props, MetricsContext.nullMetrics());
+    stream.write(data256());
+    stream.abort();
+    stream.abort();
+    stream.close();
+    verify(ossMock, never()).putObject(any());
+    assertThat(tmpDir.toFile()).isEmptyDirectory();
+  }
+
   /** A failed flush must prevent upload even if a later close flushes successfully. */
   @Test
   void flushFailureDiscardsStagedData() throws IOException {
