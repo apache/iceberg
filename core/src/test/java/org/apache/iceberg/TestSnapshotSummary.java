@@ -26,13 +26,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.expressions.Expressions;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotSummary extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummary() {
     assertThat(listManifestFiles()).hasSize(0);
 
@@ -73,7 +71,7 @@ public class TestSnapshotSummary extends TestBase {
         .doesNotContainKey(SnapshotSummary.ADDED_FILE_SIZE_PROP);
   }
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummaryWithDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -86,14 +84,14 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.ADD_POS_DELETE_FILES_PROP, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testIcebergVersionInSummary() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Map<String, String> summary = table.currentSnapshot().summary();
     assertThat(summary).containsKey("iceberg-version");
   }
 
-  @TestTemplate
+  @Test
   public void fastAppendWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -121,7 +119,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void mergeAppendWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -149,7 +147,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void overwriteWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -184,7 +182,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void deleteWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
     table.newFastAppend().appendFile(FILE_C).appendFile(FILE_D).commit();
@@ -216,7 +214,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void deleteDuplicateFilesWithConcurrentDeleteRetry() throws Exception {
     String tableName = "retry-duplicate-delete";
     File retryTableDir = temp.resolve(tableName).toFile();
@@ -259,7 +257,7 @@ public class TestSnapshotSummary extends TestBase {
         .doesNotContainKey(SnapshotSummary.DELETED_FILES_PROP);
   }
 
-  @TestTemplate
+  @Test
   public void replacePartitionsWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -288,7 +286,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rowDeltaWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -316,7 +314,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rowDeltaWithDeletesAndDuplicates() {
     assumeThat(formatVersion).isEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -351,7 +349,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteWithDuplicateFiles() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -387,7 +385,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteWithDeletesAndDuplicates() {
     assumeThat(formatVersion).isEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -426,7 +424,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummaryWithDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -504,7 +502,7 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "2");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteManifestsWithDuplicateFiles() {
     assertThat(listManifestFiles()).isEmpty();
 

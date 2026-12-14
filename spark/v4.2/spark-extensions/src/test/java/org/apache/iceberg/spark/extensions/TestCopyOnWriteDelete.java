@@ -27,7 +27,6 @@ import java.util.Map;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -43,10 +42,8 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.internal.SQLConf;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCopyOnWriteDelete extends TestDelete {
 
   @Override
@@ -55,7 +52,7 @@ public class TestCopyOnWriteDelete extends TestDelete {
         TableProperties.DELETE_MODE, RowLevelOperationMode.COPY_ON_WRITE.modeName());
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteSetsSortOrderIdOnRewrittenDataFiles() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -74,7 +71,7 @@ public class TestCopyOnWriteDelete extends TestDelete {
         .containsOnly(table.sortOrder().orderId());
   }
 
-  @TestTemplate
+  @Test
   public void testRuntimeFilteringWithPreservedDataGrouping() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -103,7 +100,7 @@ public class TestCopyOnWriteDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletePreservation() throws NoSuchTableException, IOException {
     createAndInitPartitionedTable();
     append(tableName, new Employee(1, "hr"), new Employee(2, "hr"), new Employee(3, "hr"));

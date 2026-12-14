@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.EnvironmentContext;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -35,10 +34,8 @@ import org.apache.iceberg.spark.data.TestHelpers;
 import org.apache.iceberg.spark.source.SimpleRecord;
 import org.apache.spark.sql.Encoders;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase {
 
   private void createTable() throws Exception {
@@ -84,7 +81,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireDeleteFilesAll() throws Exception {
     createTable();
 
@@ -117,7 +114,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
     assertThat(TestHelpers.deleteFiles(table)).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireDeleteFilesNoOption() throws Exception {
     createTable();
 
@@ -148,7 +145,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
         output);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireDeleteFilesFilter() throws Exception {
     createTable(true);
 
@@ -187,7 +184,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
     assertThat(TestHelpers.deleteFiles(table)).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidOption() throws Exception {
     createTable();
 
@@ -204,7 +201,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
             "Cannot use options [foo], they are not supported by the action or the rewriter BIN-PACK");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteWithUntranslatedOrUnconvertedFilter() throws Exception {
     createTable();
     assertThatThrownBy(
@@ -224,7 +221,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
         .hasMessageContaining("Cannot convert Spark filter");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSummary() throws Exception {
     createTable();
     sql("DELETE FROM %s WHERE id=1", tableName);
@@ -245,7 +242,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
             EnvironmentContext.ENGINE_VERSION, v -> assertThat(v).startsWith("4.1"));
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePositionDeletesWithArrayColumns() throws Exception {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, items ARRAY<STRUCT<value:BIGINT, count:INT>>) "
@@ -276,7 +273,7 @@ public class TestRewritePositionDeleteFilesProcedure extends ExtensionsTestBase 
         catalogName, tableIdent);
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePositionDeletesWithMapColumns() throws Exception {
     sql(
         "CREATE TABLE %s (id BIGINT, data STRING, props MAP<STRING, BIGINT>) "

@@ -22,10 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestBaseIncrementalAppendScan
     extends ScanTestBase<IncrementalAppendScan, FileScanTask, CombinedScanTask> {
 
@@ -34,7 +32,7 @@ public class TestBaseIncrementalAppendScan
     return table.newIncrementalAppendScan();
   }
 
-  @TestTemplate
+  @Test
   public void testFromSnapshotInclusive() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -50,14 +48,14 @@ public class TestBaseIncrementalAppendScan
     assertThat(scanWithToSnapshot.planFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void fromSnapshotInclusiveWithNonExistingRef() {
     assertThatThrownBy(() -> newScan().fromSnapshotInclusive("nonExistingRef"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find ref: nonExistingRef");
   }
 
-  @TestTemplate
+  @Test
   public void fromSnapshotInclusiveWithTag() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -83,7 +81,7 @@ public class TestBaseIncrementalAppendScan
     assertThat(scanWithToSnapshot.planFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void fromSnapshotInclusiveWithBranchShouldFail() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -99,7 +97,7 @@ public class TestBaseIncrementalAppendScan
         .hasMessage("Ref %s is not a tag", branchName);
   }
 
-  @TestTemplate
+  @Test
   public void testUseBranch() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -156,7 +154,7 @@ public class TestBaseIncrementalAppendScan
     assertThat(scan5.planFiles()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testUseBranchWithTagShouldFail() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -169,7 +167,7 @@ public class TestBaseIncrementalAppendScan
         .hasMessage("Ref %s is not a branch", tagSnapshotAName);
   }
 
-  @TestTemplate
+  @Test
   public void testUseBranchWithInvalidSnapshotShouldFail() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -205,14 +203,14 @@ public class TestBaseIncrementalAppendScan
             snapshotMainBId, snapshotBranchBId);
   }
 
-  @TestTemplate
+  @Test
   public void testUseBranchWithNonExistingRef() {
     assertThatThrownBy(() -> newScan().useBranch("nonExistingRef"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find ref: nonExistingRef");
   }
 
-  @TestTemplate
+  @Test
   public void testFromSnapshotExclusive() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -228,7 +226,7 @@ public class TestBaseIncrementalAppendScan
     assertThat(scanWithToSnapshot.planFiles()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testFromSnapshotExclusiveForExpiredParent() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -247,14 +245,14 @@ public class TestBaseIncrementalAppendScan
     assertThat(scanWithToSnapshot.planFiles()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void fromSnapshotExclusiveWithNonExistingRef() {
     assertThatThrownBy(() -> newScan().fromSnapshotExclusive("nonExistingRef"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find ref: nonExistingRef");
   }
 
-  @TestTemplate
+  @Test
   public void testFromSnapshotExclusiveWithTag() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -280,7 +278,7 @@ public class TestBaseIncrementalAppendScan
     assertThat(scanWithToSnapshot.planFiles()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void fromSnapshotExclusiveWithBranchShouldFail() {
     table.newFastAppend().appendFile(FILE_A).commit();
     long snapshotAId = table.currentSnapshot().snapshotId();
@@ -292,7 +290,7 @@ public class TestBaseIncrementalAppendScan
         .hasMessage("Ref %s is not a tag", branchName);
   }
 
-  @TestTemplate
+  @Test
   public void testToSnapshot() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
@@ -303,7 +301,7 @@ public class TestBaseIncrementalAppendScan
     assertThat(scan.planFiles()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testToSnapshotWithTag() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
@@ -337,14 +335,14 @@ public class TestBaseIncrementalAppendScan
     assertThat(scan2.planFiles()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testToSnapshotWithNonExistingRef() {
     assertThatThrownBy(() -> newScan().toSnapshot("nonExistingRef"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find ref: nonExistingRef");
   }
 
-  @TestTemplate
+  @Test
   public void testToSnapshotWithBranchShouldFail() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();
@@ -358,7 +356,7 @@ public class TestBaseIncrementalAppendScan
         .hasMessage("Ref %s is not a tag", branchName);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleRootSnapshots() throws Exception {
     table.newFastAppend().appendFile(FILE_A).commit();
     long expireTimestampSnapshotA =

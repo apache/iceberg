@@ -21,15 +21,12 @@ package org.apache.iceberg.spark.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.spark.functions.YearsFunction;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkYearsFunction extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -37,7 +34,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
     sql("USE %s", catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testDates() {
     assertThat(scalarSql("SELECT system.years(date('2017-12-01'))"))
         .as("Expected to produce 2017 - 1970 = 47")
@@ -51,7 +48,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.years(CAST(null AS DATE))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestamps() {
     assertThat(scalarSql("SELECT system.years(TIMESTAMP '2017-12-01 10:12:55.038194 UTC+00:00')"))
         .as("Expected to produce 2017 - 1970 = 47")
@@ -65,7 +62,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.years(CAST(null AS TIMESTAMP))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampNtz() {
     assertThat(scalarSql("SELECT system.years(TIMESTAMP_NTZ '2017-12-01 10:12:55.038194 UTC')"))
         .as("Expected to produce 2017 - 1970 = 47")
@@ -79,7 +76,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.years(CAST(null AS TIMESTAMP_NTZ))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testWrongNumberOfArguments() {
     assertThatThrownBy(() -> scalarSql("SELECT system.years()"))
         .isInstanceOf(AnalysisException.class)
@@ -93,7 +90,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
             "Function 'years' cannot process input: (date, date): Wrong number of inputs");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidInputTypes() {
     assertThatThrownBy(() -> scalarSql("SELECT system.years(1)"))
         .isInstanceOf(AnalysisException.class)
@@ -106,7 +103,7 @@ public class TestSparkYearsFunction extends TestBaseWithCatalog {
             "Function 'years' cannot process input: (bigint): Expected value to be date or timestamp");
   }
 
-  @TestTemplate
+  @Test
   public void testThatMagicFunctionsAreInvoked() {
     String dateValue = "date('2017-12-01')";
     String dateTransformClass = YearsFunction.DateToYearsFunction.class.getName();

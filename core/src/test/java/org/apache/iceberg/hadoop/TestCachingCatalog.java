@@ -51,6 +51,8 @@ import org.apache.iceberg.util.FakeTicker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestCachingCatalog extends HadoopTableTestBase {
 
@@ -103,8 +105,10 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     assertThat(manifestsMetaTable2.currentSnapshot()).isEqualTo(table.currentSnapshot());
   }
 
-  @Test
-  public void testInvalidateMetadataTablesIfBaseTableIsDropped() throws IOException {
+  @ParameterizedTest
+  @EnumSource(MetadataTableType.class)
+  public void invalidateMetadataTablesIfBaseTableIsDropped(MetadataTableType type)
+      throws IOException {
     Catalog catalog = CachingCatalog.wrap(hadoopCatalog());
 
     // create the original table
@@ -116,12 +120,10 @@ public class TestCachingCatalog extends HadoopTableTestBase {
     // remember the original snapshot
     Snapshot oldSnapshot = table.currentSnapshot();
 
-    // populate the cache with metadata tables
-    for (MetadataTableType type : MetadataTableType.values()) {
-      catalog.loadTable(TableIdentifier.parse(tableIdent + "." + type.name()));
-      catalog.loadTable(
-          TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT)));
-    }
+    // populate the cache with the metadata table
+    catalog.loadTable(TableIdentifier.parse(tableIdent + "." + type.name()));
+    catalog.loadTable(
+        TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT)));
 
     // drop the original table
     catalog.dropTable(tableIdent);
@@ -136,21 +138,15 @@ public class TestCachingCatalog extends HadoopTableTestBase {
 
     assertThat(newSnapshot).as("Snapshots must be different").isNotEqualTo(oldSnapshot);
 
-    // validate metadata tables were correctly invalidated
-    for (MetadataTableType type : MetadataTableType.values()) {
-      TableIdentifier metadataIdent1 = TableIdentifier.parse(tableIdent + "." + type.name());
-      Table metadataTable1 = catalog.loadTable(metadataIdent1);
-      assertThat(metadataTable1.currentSnapshot())
-          .as("Snapshot must be new")
-          .isEqualTo(newSnapshot);
+    // validate the metadata table was correctly invalidated
+    TableIdentifier metadataIdent1 = TableIdentifier.parse(tableIdent + "." + type.name());
+    Table metadataTable1 = catalog.loadTable(metadataIdent1);
+    assertThat(metadataTable1.currentSnapshot()).as("Snapshot must be new").isEqualTo(newSnapshot);
 
-      TableIdentifier metadataIdent2 =
-          TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT));
-      Table metadataTable2 = catalog.loadTable(metadataIdent2);
-      assertThat(metadataTable2.currentSnapshot())
-          .as("Snapshot must be new")
-          .isEqualTo(newSnapshot);
-    }
+    TableIdentifier metadataIdent2 =
+        TableIdentifier.parse(tableIdent + "." + type.name().toLowerCase(Locale.ROOT));
+    Table metadataTable2 = catalog.loadTable(metadataIdent2);
+    assertThat(metadataTable2.currentSnapshot()).as("Snapshot must be new").isEqualTo(newSnapshot);
   }
 
   @Test

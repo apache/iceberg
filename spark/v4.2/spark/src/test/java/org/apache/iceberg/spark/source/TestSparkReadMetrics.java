@@ -32,7 +32,6 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
@@ -53,11 +52,9 @@ import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.execution.metric.SQLMetric;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import scala.collection.JavaConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkReadMetrics extends TestBaseWithCatalog {
 
   @AfterEach
@@ -66,7 +63,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS dim");
   }
 
-  @TestTemplate
+  @Test
   void effectiveSplitTargetSize() throws NoSuchTableException, IOException {
     long tableSplitSize = 128L * 1024 * 1024;
     long optionSplitSize = 32L * 1024 * 1024;
@@ -134,7 +131,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   void effectiveSplitTargetSizeWithoutData() throws NoSuchTableException {
     sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
 
@@ -159,7 +156,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
     assertThat(scan.metrics().get("effectiveSplitTargetSize").get().value()).isZero();
   }
 
-  @TestTemplate
+  @Test
   void effectiveSplitTargetSizeWithRuntimeFilter() throws NoSuchTableException, IOException {
     long tableSplitSize = 128L * 1024 * 1024;
     // pruned files whose total, spread over the parallelism, exceeds the 16 MB minimum target
@@ -264,7 +261,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testReadMetricsForV1Table() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('format-version'='1')",
@@ -343,7 +340,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
             "skippedDeleteFiles", sqlMetric -> assertThat(sqlMetric.value()).isEqualTo(0));
   }
 
-  @TestTemplate
+  @Test
   public void testReadMetricsForV2Table() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('format-version'='2')",
@@ -422,7 +419,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
             "skippedDeleteFiles", sqlMetric -> assertThat(sqlMetric.value()).isEqualTo(0));
   }
 
-  @TestTemplate
+  @Test
   public void scanDurationAggregatedAcrossTasks() throws NoSuchTableException {
     sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
 
@@ -451,7 +448,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
                 + "\\d+(\\.\\d+)? (ns|us|ms|s)\\)");
   }
 
-  @TestTemplate
+  @Test
   public void scanDurationForNonVectorizedRead() throws NoSuchTableException {
     // the other tests read through BatchDataReader, disable vectorization to cover RowDataReader
     sql(
@@ -475,7 +472,7 @@ public class TestSparkReadMetrics extends TestBaseWithCatalog {
             "scanDuration", sqlMetric -> assertThat(sqlMetric.value()).isGreaterThan(0));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteMetrics() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT)"

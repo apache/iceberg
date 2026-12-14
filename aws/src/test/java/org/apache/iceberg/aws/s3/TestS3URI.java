@@ -24,8 +24,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Map;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestS3URI {
   private static final String S3_DIRECTORY_BUCKET = "directory-bucket-usw2-az1--x-s3";
@@ -78,13 +79,12 @@ public class TestS3URI {
     assertThat(uri1.toString()).isEqualTo(p1);
   }
 
-  @Test
-  public void testValidSchemes() {
-    for (String scheme : Lists.newArrayList("https", "s3", "s3a", "s3n", "gs")) {
-      S3URI uri = new S3URI(scheme + "://bucket/path/to/file");
-      assertThat(uri.bucket()).isEqualTo("bucket");
-      assertThat(uri.key()).isEqualTo("path/to/file");
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"https", "s3", "s3a", "s3n", "gs"})
+  public void validSchemes(String scheme) {
+    S3URI uri = new S3URI(scheme + "://bucket/path/to/file");
+    assertThat(uri.bucket()).isEqualTo("bucket");
+    assertThat(uri.key()).isEqualTo("path/to/file");
   }
 
   @Test

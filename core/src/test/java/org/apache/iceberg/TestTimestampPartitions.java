@@ -24,13 +24,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTimestampPartitions extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testPartitionAppend() throws IOException {
     Schema dateSchema =
         new Schema(

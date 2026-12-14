@@ -314,6 +314,37 @@ public class TestHiveCommitLocks {
   }
 
   @Test
+  public void testLockFailureWithShowLocksResponseWithoutLocks() throws TException {
+    Configuration conf = new Configuration(overriddenHiveConf);
+    conf.setLong("iceberg.hive.lock-creation-timeout-ms", 500);
+    conf.setLong("iceberg.hive.lock-creation-min-wait-ms", 10);
+    conf.setLong("iceberg.hive.lock-creation-max-wait-ms", 50);
+    HiveTableOperations shortTimeoutOps =
+        new HiveTableOperations(
+            conf,
+            spyCachedClientPool,
+            ops.io(),
+            null,
+            catalog.name(),
+            TABLE_IDENTIFIER.namespace().level(0),
+            TABLE_IDENTIFIER.name());
+
+    // Some metastores return a ShowLocksResponse without the optional locks field set
+    doReturn(new ShowLocksResponse()).when(spyClient).showLocks(any());
+    doThrow(new TException("Failed to connect to HMS")).when(spyClient).lock(any());
+
+    assertThatThrownBy(() -> shortTimeoutOps.doCommit(metadataV2, metadataV1))
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessage(
+            "org.apache.iceberg.hive.LockException: Failed to find lock for table hivedb.tbl")
+        .rootCause()
+        .isInstanceOf(TException.class)
+        .hasMessage("Failed to connect to HMS");
+
+    verify(spyClient, atLeastOnce()).showLocks(any());
+  }
+
+  @Test
   public void testUnLock() throws TException {
     doReturn(waitLockResponse).when(spyClient).lock(any());
     doReturn(acquiredLockResponse).when(spyClient).checkLock(eq(dummyLockId));

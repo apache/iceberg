@@ -32,10 +32,12 @@ import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.services.glue.model.Column;
 import software.amazon.awssdk.services.glue.model.DatabaseInput;
 import software.amazon.awssdk.services.glue.model.StorageDescriptor;
@@ -43,6 +45,14 @@ import software.amazon.awssdk.services.glue.model.Table;
 import software.amazon.awssdk.services.glue.model.TableInput;
 
 public class TestIcebergToGlueConverter {
+
+  private static final List<Namespace> INVALID_NAMESPACES =
+      ImmutableList.of(
+          Namespace.of("db", "a"),
+          Namespace.of("db-1"),
+          Namespace.empty(),
+          Namespace.of(""),
+          Namespace.of(new String(new char[600]).replace("\0", "a")));
 
   private final Map<String, String> tableLocationProperties =
       ImmutableMap.of(
@@ -55,46 +65,29 @@ public class TestIcebergToGlueConverter {
     assertThat(IcebergToGlueConverter.toDatabaseName(Namespace.of("db"), false)).isEqualTo("db");
   }
 
-  @Test
-  public void testToDatabaseNameFailure() {
-    List<Namespace> badNames =
-        Lists.newArrayList(
-            Namespace.of("db", "a"),
-            Namespace.of("db-1"),
-            Namespace.empty(),
-            Namespace.of(""),
-            Namespace.of(new String(new char[600]).replace("\0", "a")));
-    for (Namespace name : badNames) {
-
-      assertThatThrownBy(() -> IcebergToGlueConverter.toDatabaseName(name, false))
-          .isInstanceOf(ValidationException.class)
-          .hasMessageStartingWith("Cannot convert namespace")
-          .hasMessageEndingWith(
-              "to Glue database name, "
-                  + "because it must be 1-252 chars of lowercase letters, numbers, underscore");
-    }
+  @ParameterizedTest
+  @FieldSource("INVALID_NAMESPACES")
+  public void toDatabaseNameFailure(Namespace name) {
+    assertThatThrownBy(() -> IcebergToGlueConverter.toDatabaseName(name, false))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot convert namespace")
+        .hasMessageEndingWith(
+            "to Glue database name, "
+                + "because it must be 1-252 chars of lowercase letters, numbers, underscore");
   }
 
-  @Test
-  public void testSkipNamespaceValidation() {
-    List<Namespace> acceptableNames =
-        Lists.newArrayList(Namespace.of("db-1"), Namespace.of("db-1-1-1"));
-    for (Namespace name : acceptableNames) {
-      assertThat(IcebergToGlueConverter.toDatabaseName(name, true)).isEqualTo(name.toString());
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"db-1", "db-1-1-1"})
+  public void skipNamespaceValidation(String level) {
+    Namespace name = Namespace.of(level);
+    assertThat(IcebergToGlueConverter.toDatabaseName(name, true)).isEqualTo(name.toString());
   }
 
-  @Test
-  public void testSkipTableNameValidation() {
-    List<TableIdentifier> acceptableIdentifiers =
-        Lists.newArrayList(
-            TableIdentifier.parse("db.a-1"),
-            TableIdentifier.parse("db.a-1-1"),
-            TableIdentifier.parse("db.a#1"));
-    for (TableIdentifier identifier : acceptableIdentifiers) {
-      assertThat(IcebergToGlueConverter.getTableName(identifier, true))
-          .isEqualTo(identifier.name());
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"db.a-1", "db.a-1-1", "db.a#1"})
+  public void skipTableNameValidation(String tableName) {
+    TableIdentifier identifier = TableIdentifier.parse(tableName);
+    assertThat(IcebergToGlueConverter.getTableName(identifier, true)).isEqualTo(identifier.name());
   }
 
   @Test

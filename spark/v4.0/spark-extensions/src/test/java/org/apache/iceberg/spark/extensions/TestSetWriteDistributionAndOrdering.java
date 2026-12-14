@@ -23,17 +23,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.NullOrder;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
 
   @AfterEach
@@ -41,7 +38,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteOrderByColumn() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -65,7 +62,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Should have expected order").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteOrderWithCaseSensitiveColumnNames() {
     sql(
         "CREATE TABLE %s (Id bigint NOT NULL, Category string, ts timestamp, data string) USING iceberg",
@@ -88,7 +85,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Should have expected order").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteOrderByColumnWithDirection() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -111,7 +108,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Should have expected order").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteOrderByColumnWithDirectionAndNullOrder() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -134,7 +131,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Should have expected order").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteOrderByTransform() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -158,7 +155,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Should have expected order").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteUnordered() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -183,7 +180,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("New sort order must match").isEqualTo(SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteLocallyOrdered() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string, ts timestamp, data string) USING iceberg",
@@ -207,7 +204,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteLocallyOrderedToPartitionedTable() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (id)",
@@ -226,7 +223,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedByWithSort() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",
@@ -244,7 +241,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedByWithLocalSort() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",
@@ -268,7 +265,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.properties()).containsEntry(TableProperties.WRITE_DISTRIBUTION_MODE, "hash");
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedByAndUnordered() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",
@@ -285,7 +282,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedByOnly() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",
@@ -302,7 +299,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedAndUnorderedInverted() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",
@@ -319,7 +316,7 @@ public class TestSetWriteDistributionAndOrdering extends ExtensionsTestBase {
     assertThat(table.sortOrder()).as("Sort order must match").isEqualTo(SortOrder.unsorted());
   }
 
-  @TestTemplate
+  @Test
   public void testSetWriteDistributedAndLocallyOrderedInverted() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, category string) USING iceberg PARTITIONED BY (category)",

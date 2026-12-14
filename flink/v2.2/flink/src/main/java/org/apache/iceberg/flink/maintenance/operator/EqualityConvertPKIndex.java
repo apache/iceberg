@@ -162,7 +162,7 @@ public class EqualityConvertPKIndex
           return;
         }
 
-        LOG.info(
+        LOG.debug(
             "Index generation changed from {} to {} (snapshot {}), clearing state",
             storedGeneration,
             cmd.indexGeneration(),

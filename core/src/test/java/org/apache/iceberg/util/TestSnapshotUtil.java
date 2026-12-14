@@ -156,6 +156,19 @@ public class TestSnapshotUtil {
   }
 
   @Test
+  public void oldestAncestorAfterOnBranch() {
+    long branchTimestamp = table.snapshot(snapshotBranchId).timestampMillis();
+    assertThat(SnapshotUtil.oldestAncestorAfter(table, "b1", branchTimestamp))
+        .extracting(Snapshot::snapshotId)
+        .isEqualTo(snapshotBranchId);
+  }
+
+  @Test
+  public void oldestAncestorAfterOnMissingBranch() {
+    assertThat(SnapshotUtil.oldestAncestorAfter(table, "missing", snapshotBaseTimestamp)).isNull();
+  }
+
+  @Test
   public void snapshotsBetween() {
     List<Long> snapshotIdsBetween =
         SnapshotUtil.snapshotIdsBetween(table, snapshotBaseId, snapshotMain2Id);
@@ -183,6 +196,15 @@ public class TestSnapshotUtil {
 
     // Once snapshot iterator has been exhausted, call hasNext again to make sure it is stable.
     assertThat(snapshotIter).isExhausted();
+  }
+
+  @Test
+  void snapshotAfterNonAncestor() {
+    assertThatThrownBy(() -> SnapshotUtil.snapshotAfter(table, snapshotBranchId))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(
+            "Cannot find snapshot after %s: not an ancestor of table's current snapshot",
+            snapshotBranchId);
   }
 
   private void expectedSnapshots(long[] snapshotIdExpected, Iterable<Snapshot> snapshotsActual) {

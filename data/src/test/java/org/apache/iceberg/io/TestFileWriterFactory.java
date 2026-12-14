@@ -31,9 +31,6 @@ import java.util.List;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
@@ -56,12 +53,11 @@ import org.apache.iceberg.util.SerializationUtil;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}, Partitioned = {2}")
 public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}, Partitioned = {2}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {2, FileFormat.AVRO, false},
@@ -74,10 +70,10 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
 
   private static final String PARTITION_VALUE = "aaa";
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat fileFormat;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean partitioned;
 
   private StructLike partition = null;
@@ -110,7 +106,7 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
             toRow(1, "aaa"), toRow(2, "aaa"), toRow(3, "aaa"), toRow(4, "aaa"), toRow(5, "aaa"));
   }
 
-  @TestTemplate
+  @Test
   public void testDataWriter() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -121,7 +117,7 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(dataRows));
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWriter() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -155,7 +151,7 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWriterWithMultipleSpecs() throws IOException {
     assumeThat(partitioned).isFalse();
 
@@ -211,7 +207,7 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeleteWriter() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -272,7 +268,7 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeleteWriterMultipleDataFiles() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
 
@@ -330,6 +326,11 @@ public abstract class TestFileWriterFactory<T> extends WriterTestBase<T> {
 
   @Test
   void testSerialization() {
+    assumeThat(fileFormat)
+        .as("Serialization does not depend on the file format")
+        .isEqualTo(FileFormat.AVRO);
+    assumeThat(partitioned).as("Serialization does not depend on partitioning").isFalse();
+
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     assertThatNoException().isThrownBy(() -> SerializationUtil.serializeToBytes(writerFactory));
 

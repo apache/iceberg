@@ -48,6 +48,8 @@ import org.apache.iceberg.view.ImmutableViewVersion;
 import org.apache.iceberg.view.ViewVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestMetadataUpdateParser {
 
@@ -58,16 +60,12 @@ public class TestMetadataUpdateParser {
           Types.NestedField.required(1, "id", Types.IntegerType.get()),
           Types.NestedField.optional(2, "data", Types.StringType.get()));
 
-  @Test
-  public void testMetadataUpdateWithoutActionCannotDeserialize() {
-    List<String> invalidJson =
-        ImmutableList.of("{\"action\":null,\"format-version\":2}", "{\"format-version\":2}");
-
-    for (String json : invalidJson) {
-      assertThatThrownBy(() -> MetadataUpdateParser.fromJson(json))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("Cannot parse metadata update. Missing field: action");
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"{\"action\":null,\"format-version\":2}", "{\"format-version\":2}"})
+  public void metadataUpdateWithoutActionCannotDeserialize(String json) {
+    assertThatThrownBy(() -> MetadataUpdateParser.fromJson(json))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot parse metadata update. Missing field: action");
   }
 
   /** AssignUUID * */

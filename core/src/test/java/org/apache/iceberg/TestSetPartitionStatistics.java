@@ -20,13 +20,11 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSetPartitionStatistics extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testEmptyUpdateStatistics() {
     assertTableMetadataVersion(0);
     TableMetadata base = readMetadata();
@@ -37,7 +35,7 @@ public class TestSetPartitionStatistics extends TestBase {
     assertTableMetadataVersion(1);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTransactionalUpdateStatistics() {
     assertTableMetadataVersion(0);
     TableMetadata base = readMetadata();
@@ -50,7 +48,7 @@ public class TestSetPartitionStatistics extends TestBase {
     assertTableMetadataVersion(0);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateStatistics() {
     // Create a snapshot
     table.newFastAppend().commit();
@@ -73,7 +71,7 @@ public class TestSetPartitionStatistics extends TestBase {
     assertThat(metadata.partitionStatisticsFiles()).containsExactly(partitionStatisticsFile);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveStatistics() {
     // Create a snapshot
     table.newFastAppend().commit();

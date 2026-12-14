@@ -35,17 +35,12 @@ import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestInternalData {
 
-  @Parameter(index = 0)
-  private FileFormat format;
-
-  @Parameters(name = " format = {0}")
   protected static List<FileFormat> parameters() {
     return Arrays.asList(FileFormat.AVRO, FileFormat.PARQUET);
   }
@@ -69,8 +64,9 @@ public class TestInternalData {
 
   private final FileIO fileIO = new TestTables.LocalFileIO();
 
-  @TestTemplate
-  public void testCustomRootType() throws IOException {
+  @ParameterizedTest(name = "format = {0}")
+  @MethodSource("parameters")
+  public void testCustomRootType(FileFormat format) throws IOException {
     OutputFile outputFile = fileIO.newOutputFile(tempDir.resolve("test." + format).toString());
 
     List<Record> testData = RandomInternalData.generate(SIMPLE_SCHEMA, 1000, 1L);
@@ -104,8 +100,9 @@ public class TestInternalData {
     }
   }
 
-  @TestTemplate
-  public void testCustomTypeForNestedField() throws IOException {
+  @ParameterizedTest(name = "format = {0}")
+  @MethodSource("parameters")
+  public void testCustomTypeForNestedField(FileFormat format) throws IOException {
     OutputFile outputFile = fileIO.newOutputFile(tempDir.resolve("test." + format).toString());
 
     List<Record> testData = RandomInternalData.generate(NESTED_SCHEMA, 1000, 1L);
@@ -174,10 +171,31 @@ public class TestInternalData {
     assertThatNoException().isThrownBy(() -> register(ThrowsInitErrorOnInvoke.class.getName()));
   }
 
+  @Test
+  public void registerUsesIcebergClassLoader() throws Exception {
+    ClassLoader original = Thread.currentThread().getContextClassLoader();
+    Thread.currentThread().setContextClassLoader(null);
+    try {
+      Registrar.registered = false;
+      register(Registrar.class.getName());
+      assertThat(Registrar.registered).isTrue();
+    } finally {
+      Thread.currentThread().setContextClassLoader(original);
+    }
+  }
+
   private static void register(String className) throws ReflectiveOperationException {
     Method register = InternalData.class.getDeclaredMethod("register", String.class);
     register.setAccessible(true);
     register.invoke(null, className);
+  }
+
+  public static class Registrar {
+    private static boolean registered;
+
+    public static void register() {
+      registered = true;
+    }
   }
 
   public static class ThrowsOnInvoke {

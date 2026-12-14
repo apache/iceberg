@@ -22,11 +22,11 @@ import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
-import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
+import org.apache.iceberg.util.StructLikeUtil;
 
 class FieldStatsStruct<T> implements FieldStats<T>, StructLike, Serializable {
   private final Types.StructType struct;
@@ -52,10 +52,10 @@ class FieldStatsStruct<T> implements FieldStats<T>, StructLike, Serializable {
       Types.StructType struct,
       T lowerBound,
       T upperBound,
-      long valueCount,
-      long nullValueCount,
-      long nanValueCount,
-      long totalBytes) {
+      Long valueCount,
+      Long nullValueCount,
+      Long nanValueCount,
+      Long totalBytes) {
     this(struct);
     setLowerBound(lowerBound);
     setUpperBound(upperBound);
@@ -224,9 +224,8 @@ class FieldStatsStruct<T> implements FieldStats<T>, StructLike, Serializable {
   private static Object copyBound(Object bound) {
     if (bound instanceof byte[] bytes) {
       return copyOf(bytes);
-    } else if (bound instanceof GeospatialBound geo) {
-      // readers reuse one bound instance
-      return geo.copy();
+    } else if (bound instanceof StructLike struct) {
+      return StructLikeUtil.copy(struct);
     }
 
     return bound;
