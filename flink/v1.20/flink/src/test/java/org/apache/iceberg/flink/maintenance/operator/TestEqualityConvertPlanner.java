@@ -305,6 +305,40 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
   }
 
   @Test
+  void attachesWriterDVToItsStagingDataFile() throws Exception {
+    Table table = createTableWithDelete(3);
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    // The writer upserts id=1 twice within one checkpoint and deletes the first row with a DV.
+    DataFile deletedByWriter = writeDataFile(table, createRecord(1, "a"));
+    DataFile live = writeDataFile(table, createRecord(1, "a"));
+    DeleteFile writerDV = writeStagingDV(table, deletedByWriter.location(), 0L);
+    table
+        .newRowDelta()
+        .addRows(deletedByWriter)
+        .addRows(live)
+        .addDeletes(writerDV)
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+
+    try (OneInputStreamOperatorTestHarness<Trigger, ReadCommand> harness =
+        createHarness(STAGING_BRANCH)) {
+      harness.open();
+      sendTrigger(harness);
+
+      assertThat(harness.extractOutputValues())
+          .filteredOn(cmd -> cmd.type() == ReadCommand.Type.STAGING_DATA_FILE)
+          .extracting(
+              TestEqualityConvertPlanner::filePath, TestEqualityConvertPlanner::deleteFileLocations)
+          .containsExactlyInAnyOrder(
+              tuple(deletedByWriter.location(), List.of(writerDV.location())),
+              tuple(live.location(), List.of()));
+    }
+  }
+
+  @Test
   void findsIntersectionWhenMainAdvancedAfterStagingFork() throws Exception {
     Table table = createTableWithDelete(3);
     // Pre-fork main: two snapshots.
@@ -2110,6 +2144,11 @@ class TestEqualityConvertPlanner extends OperatorTestBase {
 
   private static String filePath(ReadCommand cmd) {
     return cmd.task().file().location();
+  }
+
+  private static List<String> deleteFileLocations(ReadCommand cmd) {
+    return ((FileScanTask) cmd.task())
+        .deletes().stream().map(DeleteFile::location).collect(Collectors.toList());
   }
 
   private static Set<String> liveDataFiles(Table table) throws IOException {

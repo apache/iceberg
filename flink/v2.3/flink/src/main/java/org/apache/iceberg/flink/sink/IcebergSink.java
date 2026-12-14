@@ -611,7 +611,7 @@ public class IcebergSink
      * with a suffix like "Sink Committer: $uidSuffix".
      *
      * <p>Flink auto generates operator uid if not set explicitly. It is a recommended <a
-     * href="https://ci.apache.org/projects/flink/flink-docs-master/docs/ops/production_ready/">
+     * href="https://nightlies.apache.org/flink/flink-docs-master/docs/ops/production_ready/">
      * best-practice to set uid for all operators</a> before deploying to production. Flink has an
      * option to {@code pipeline.auto-generate-uid=false} to disable auto-generation and force
      * explicit setting of all operator uid.
@@ -910,6 +910,7 @@ public class IcebergSink
       IcebergSink sink = build();
       String suffix = defaultSuffix(sink.uidSuffix, table.name());
       DataStream<RowData> rowDataInput = inputCreator.apply(suffix);
+      SinkUtil.validateCheckpointing(rowDataInput.getExecutionEnvironment().getCheckpointConfig());
       // Please note that V2 sink framework will apply the uid here to the framework created
       // operators like writer,
       // committer. E.g. "Sink writer: <uidSuffix>

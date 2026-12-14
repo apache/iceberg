@@ -28,26 +28,26 @@ import org.apache.flink.table.catalog.exceptions.TableNotExistException;
 import org.apache.flink.table.catalog.exceptions.TableNotPartitionedException;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}, format={2}, cacheEnabled={3}")
 public class TestFlinkCatalogTablePartitions extends CatalogTestBase {
 
   private final String tableName = "test_table";
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private FileFormat format;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private Boolean cacheEnabled;
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}, format={2}, cacheEnabled={3}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
@@ -80,7 +80,7 @@ public class TestFlinkCatalogTablePartitions extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testListPartitionsWithUnpartitionedTable() {
     sql(
         "CREATE TABLE %s (id INT, data VARCHAR) with ('write.format.default'='%s')",
@@ -95,7 +95,7 @@ public class TestFlinkCatalogTablePartitions extends CatalogTestBase {
         .hasMessageEndingWith("is not partitioned.");
   }
 
-  @TestTemplate
+  @Test
   public void testListPartitionsWithPartitionedTable()
       throws TableNotExistException, TableNotPartitionedException {
     sql(

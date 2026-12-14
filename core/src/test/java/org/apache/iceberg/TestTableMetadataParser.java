@@ -38,23 +38,25 @@ import org.apache.iceberg.TableMetadataParser.Codec;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types.BooleanType;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "codecName = {0}")
+@MethodSource("parameters")
 public class TestTableMetadataParser {
 
   private static final Schema SCHEMA = new Schema(optional(1, "b", BooleanType.get()));
 
-  @Parameters(name = "codecName = {0}")
   private static List<Object> parameters() {
     return Arrays.asList("none", "gzip");
   }
 
   @Parameter private String codecName;
 
-  @TestTemplate
+  @Test
   public void testGzipCompressionProperty(@TempDir Path tempDir) throws IOException {
     Codec codec = Codec.fromName(codecName);
     String fileExtension = getFileExtension(codec);

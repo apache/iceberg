@@ -24,12 +24,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.flink.FlinkReadOptions;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFlinkSourceConfig extends TableSourceTestBase {
   private static final String TABLE = "test_table";
 
-  @TestTemplate
+  @Test
   public void testFlinkSessionConfig() {
     getTableEnv().getConfig().set(FlinkReadOptions.STREAMING_OPTION, true);
     assertThatThrownBy(() -> sql("SELECT * FROM %s /*+ OPTIONS('as-of-timestamp'='1')*/", TABLE))
@@ -37,7 +37,7 @@ public class TestFlinkSourceConfig extends TableSourceTestBase {
         .hasMessage("Cannot set as-of-timestamp option for streaming reader");
   }
 
-  @TestTemplate
+  @Test
   public void testFlinkHintConfig() {
     List<Row> result =
         sql(
@@ -46,7 +46,7 @@ public class TestFlinkSourceConfig extends TableSourceTestBase {
     assertThat(result).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testReadOptionHierarchy() {
     getTableEnv().getConfig().set(FlinkReadOptions.LIMIT_OPTION, 1L);
     List<Row> result = sql("SELECT * FROM %s", TABLE);

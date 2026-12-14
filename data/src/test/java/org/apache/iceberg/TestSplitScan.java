@@ -37,11 +37,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public class TestSplitScan {
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
@@ -55,7 +58,6 @@ public class TestSplitScan {
   @TempDir private File tableLocation;
   private List<Record> expectedRecords;
 
-  @Parameters(name = "fileFormat = {0}")
   public static List<Object> parameters() {
     return Arrays.asList(FileFormat.PARQUET, FileFormat.AVRO);
   }
@@ -67,7 +69,7 @@ public class TestSplitScan {
     setupTable();
   }
 
-  @TestTemplate
+  @Test
   public void test() {
     assertThat(Lists.newArrayList(table.newScan().planTasks()))
         .as(

@@ -38,9 +38,6 @@ import java.util.List;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataTableType;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
@@ -59,13 +56,14 @@ import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalog = {0}, impl = {1}, conf = {2}, fileFormat = {3}, formatVersion = {4}")
 public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
 
-  @Parameters(name = "catalog = {0}, impl = {1}, conf = {2}, fileFormat = {3}, formatVersion = {4}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -119,10 +117,10 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private FileFormat fileFormat;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private int formatVersion;
 
   @AfterEach
@@ -130,7 +128,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testFilesMetadataTable() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -192,7 +190,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testFilesMetadataTableFilter() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
     sql("ALTER TABLE %s SET TBLPROPERTIES ('%s' 'false')", tableName, MANIFEST_MERGE_ENABLED);
@@ -284,7 +282,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testEntriesMetadataTable() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -345,7 +343,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionsTableAddRemoveFields() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
     sql("INSERT INTO TABLE %s VALUES (1, 'c1', 'd1')", tableName);
@@ -401,7 +399,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
         PARTITIONS);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionsTableRenameFields() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -428,7 +426,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
         PARTITIONS);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionsTableSwitchFields() throws Exception {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -490,7 +488,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionTableFilterAddRemoveFields() throws ParseException {
     // Create un-partitioned table
     createTable("id bigint NOT NULL, category string, data string");
@@ -544,7 +542,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
         "partition.category = 'c2'");
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionTableFilterSwitchFields() throws Exception {
     // Re-added partition fields currently not re-associated:
     // https://github.com/apache/iceberg/issues/4292
@@ -590,7 +588,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
         "partition.data = 'd1'");
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionsTableFilterRenameFields() throws ParseException {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -613,7 +611,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
         "partition.category_another_name = 'c1'");
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataTablesWithUnknownTransforms() {
     createTable("id bigint NOT NULL, category string, data string");
 
@@ -642,7 +640,7 @@ public class TestMetadataTablesWithPartitionEvolution extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionColumnNamedPartition() {
     sql(
         "CREATE TABLE %s (id int, partition int) USING iceberg PARTITIONED BY (partition)",

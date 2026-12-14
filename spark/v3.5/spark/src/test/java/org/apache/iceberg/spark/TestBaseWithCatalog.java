@@ -31,9 +31,6 @@ import java.util.Map;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Catalog;
@@ -49,11 +46,14 @@ import org.apache.iceberg.util.PropertyUtil;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}")
+@MethodSource("parameters")
 public abstract class TestBaseWithCatalog extends TestBase {
   protected static File warehouse = null;
 
@@ -77,7 +77,6 @@ public abstract class TestBaseWithCatalog extends TestBase {
 
   protected static RESTCatalog restCatalog;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -106,13 +105,13 @@ public abstract class TestBaseWithCatalog extends TestBase {
 
   @TempDir protected java.nio.file.Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected String catalogName;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected String implementation;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   protected Map<String, String> catalogConfig;
 
   protected Catalog validationCatalog;

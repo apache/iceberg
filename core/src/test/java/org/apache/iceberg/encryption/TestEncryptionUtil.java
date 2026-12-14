@@ -69,6 +69,16 @@ public class TestEncryptionUtil {
             "Cannot set both KMS type (aws) and KMS impl (org.apache.iceberg.aws.AwsKeyManagementClient)");
   }
 
+  @Test
+  void unsupportedKmsType() {
+    assertThatThrownBy(
+            () ->
+                EncryptionUtil.createKmsClient(
+                    Map.of(CatalogProperties.ENCRYPTION_KMS_TYPE, "unknown")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported KMS type: unknown");
+  }
+
   static class UnitTestCustomClassLoader extends ClassLoader {
 
     @Override
