@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -30,8 +31,6 @@ import static org.mockito.Mockito.verify;
 
 import com.aliyun.oss.OSS;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -124,70 +123,39 @@ public class TestOSSOutputStream extends AliyunOSSTestBase {
   void flushFailureDiscardsStagedData() throws IOException {
     File file = File.createTempFile("oss-file-io-", ".tmp", tmpDir.toFile());
     OutputStream staging =
-        new FilterOutputStream(Files.newOutputStream(file.toPath())) {
-          private boolean failed;
-
-          @Override
-          public void flush() throws IOException {
-            super.flush();
-            if (!failed) {
-              failed = true;
-              throw new IOException("Failed to flush staging file");
-            }
-          }
-        };
+        mock(OutputStream.class, delegatesTo(Files.newOutputStream(file.toPath())));
+    doThrow(new IOException("Flush failed")).doNothing().when(staging).flush();
     OSSOutputStream stream =
         new OSSOutputStream(ossMock, randomURI(), file, staging, MetricsContext.nullMetrics());
     stream.write(1);
-    assertThatThrownBy(stream::flush)
-        .isInstanceOf(IOException.class)
-        .hasMessage("Failed to flush staging file");
+    assertThatThrownBy(stream::flush).isInstanceOf(IOException.class).hasMessage("Flush failed");
     stream.close();
     stream.close();
-
     verify(ossMock, never()).putObject(any());
     assertThat(tmpDir.toFile()).isEmptyDirectory();
   }
 
-  /**
-   * Purpose: Verify that OSSOutputStream skips uploading partial/corrupt staged data and deletes
-   * the local staging file when closed after a write failure (e.g., ENOSPC). Expected: putObject is
-   * never called, the OSS object does not exist, and the staging file is deleted.
-   */
+  /** A failed write must delete the nonempty staging file without publishing an OSS object. */
   @Test
-  public void testCloseSkipsUploadAndDeletesStagingFileAfterWriteFailure() throws IOException {
+  void writeFailureDiscardsStagedData() throws IOException {
     OSSURI uri = randomURI();
-    File stagingFile = File.createTempFile("oss-file-io-", ".tmp", tmpDir.toFile());
-    OutputStream failingStream =
-        new FilterOutputStream(new FileOutputStream(stagingFile)) {
-          private boolean shouldFail = false;
-
-          @Override
-          public void write(byte[] b, int off, int len) throws IOException {
-            if (shouldFail) {
-              throw new IOException("No space left on device");
-            }
-            out.write(b, off, len);
-            out.flush();
-            shouldFail = true;
-          }
-        };
-
-    OSSOutputStream out =
-        new OSSOutputStream(ossMock, uri, stagingFile, failingStream, MetricsContext.nullMetrics());
-    out.write(data256());
-    assertThat(stagingFile.length()).isGreaterThan(0);
-
-    assertThatThrownBy(() -> out.write(data256()))
+    File file = File.createTempFile("oss-file-io-", ".tmp", tmpDir.toFile());
+    OutputStream staging =
+        mock(OutputStream.class, delegatesTo(Files.newOutputStream(file.toPath())));
+    OSSOutputStream stream =
+        new OSSOutputStream(ossMock, uri, file, staging, MetricsContext.nullMetrics());
+    byte[] data = data256();
+    stream.write(data);
+    assertThat(file.length()).isPositive();
+    doThrow(new IOException("No space left on device")).when(staging).write(data, 0, data.length);
+    assertThatThrownBy(() -> stream.write(data))
         .isInstanceOf(IOException.class)
         .hasMessage("No space left on device");
-
-    out.close();
+    stream.close();
 
     verify(ossMock, never()).putObject(any());
     assertThat(ossClient.doesObjectExist(uri.bucket(), uri.key())).isFalse();
-    assertThat(stagingFile).doesNotExist();
-    assertThat(Files.list(tmpDir).count()).isEqualTo(0);
+    assertThat(tmpDir.toFile()).isEmptyDirectory();
   }
 
   private OSSURI randomURI() {
