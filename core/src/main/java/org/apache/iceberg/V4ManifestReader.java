@@ -141,7 +141,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   private final Long changeSnapshotId;
   private final ScanMetrics scanMetrics;
   private final boolean isManifestDeleted;
-  private final boolean isManifestReplaced;
   private final ManifestBitmap deletedPositions;
   private final ManifestBitmap replacedPositions;
 
@@ -170,20 +169,20 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     this.changeSnapshotId = changeSnapshotId;
     this.scanMetrics = scanMetrics;
 
-    Tracking tracking = mode == Mode.CHANGES ? manifest.tracking() : null;
-    if (tracking == null) {
-      this.isManifestDeleted = false;
-      this.isManifestReplaced = false;
-      this.deletedPositions = null;
-      this.replacedPositions = null;
-    } else {
+    Tracking tracking = manifest.tracking();
+    if (mode == Mode.CHANGES && tracking != null) {
       Preconditions.checkArgument(
           !(tracking.status() == EntryStatus.MODIFIED && tracking.modifiedSnapshotId() == null),
           "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
           manifest.path());
-      boolean removedInSnapshot = changeSnapshotId.equals(tracking.snapshotId());
-      this.isManifestDeleted = removedInSnapshot && tracking.status() == EntryStatus.DELETED;
-      this.isManifestReplaced = removedInSnapshot && tracking.status() == EntryStatus.REPLACED;
+      if (tracking.status() == EntryStatus.REPLACED) {
+        throw new UnsupportedOperationException(
+            "Cannot read changes from a replaced manifest: " + manifest.path());
+      }
+
+      this.isManifestDeleted =
+          tracking.status() == EntryStatus.DELETED
+              && changeSnapshotId.equals(tracking.snapshotId());
       // the position bitmaps record the changes made in the reference's modified snapshot
       if (changeSnapshotId.equals(tracking.modifiedSnapshotId())) {
         this.deletedPositions = tracking.deletedPositions();
@@ -192,6 +191,10 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         this.deletedPositions = null;
         this.replacedPositions = null;
       }
+    } else {
+      this.isManifestDeleted = false;
+      this.deletedPositions = null;
+      this.replacedPositions = null;
     }
   }
 
@@ -307,8 +310,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   }
 
   private boolean isChange(TrackedFile file) {
-    if (isManifestDeleted || isManifestReplaced) {
-      // removing a manifest removes each of its live entries
+    if (isManifestDeleted) {
+      // deleting a manifest deletes each of its live entries
       return isLive(file);
     }
 
@@ -354,7 +357,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     int pos = Math.toIntExact(tracking.manifestPos());
     if (isManifestDeleted || isMarkedDeleted(pos)) {
       tracking.markDeleted(changeSnapshotId);
-    } else if (isManifestReplaced || isMarkedReplaced(pos)) {
+    } else if (isMarkedReplaced(pos)) {
       tracking.markReplaced(changeSnapshotId);
     }
 

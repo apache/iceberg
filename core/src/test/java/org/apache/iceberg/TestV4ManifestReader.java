@@ -159,14 +159,6 @@ class TestV4ManifestReader {
   private static final List<FileFormat> MANIFEST_FORMATS =
       ImmutableList.of(FileFormat.AVRO, FileFormat.PARQUET);
 
-  // each manifest format with each status that removes a manifest reference
-  private static final List<Arguments> FORMATS_AND_REMOVED_STATUSES =
-      ImmutableList.of(
-          Arguments.of(FileFormat.AVRO, EntryStatus.DELETED),
-          Arguments.of(FileFormat.AVRO, EntryStatus.REPLACED),
-          Arguments.of(FileFormat.PARQUET, EntryStatus.DELETED),
-          Arguments.of(FileFormat.PARQUET, EntryStatus.REPLACED));
-
   // each manifest format with no row filter and with a filter a file without stats may match
   private static final List<Arguments> FORMATS_AND_FILTERS =
       ImmutableList.of(
@@ -905,13 +897,12 @@ class TestV4ManifestReader {
   }
 
   @ParameterizedTest
-  @FieldSource("FORMATS_AND_REMOVED_STATUSES")
-  public void changesEmitsLiveEntriesOfRemovedReference(FileFormat format, EntryStatus status)
-      throws IOException {
-    long removalSnapshotId = 99L;
+  @FieldSource("MANIFEST_FORMATS")
+  public void changesEmitsLiveEntriesOfDeletedReference(FileFormat format) throws IOException {
+    long deletionSnapshotId = 99L;
     List<TrackedFile> files =
         List.of(
-            // position 0: live and not removed by the manifest DV, so removed with the manifest
+            // position 0: live and not removed by the manifest DV, so deleted with the manifest
             dataFile(
                 new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
                 "s3://bucket/live-a.parquet"),
@@ -925,11 +916,11 @@ class TestV4ManifestReader {
                 new TrackingStruct(
                     EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null, null),
                 "s3://bucket/deleted-earlier.parquet"),
-            // position 3: live and not removed by the manifest DV, so removed with the manifest
+            // position 3: live and not removed by the manifest DV, so deleted with the manifest
             dataFile(
                 new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null, null),
                 "s3://bucket/live-b.parquet"),
-            // position 4: a modified file with a row-level DV, live and not removed, so removed
+            // position 4: a modified file with a row-level DV, live and not removed, so deleted
             // with the manifest while keeping its modification snapshot and deletion vector
             dataFileWithDV(
                 new TrackingStruct(
@@ -939,12 +930,12 @@ class TestV4ManifestReader {
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
     when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotId()).thenReturn(removalSnapshotId);
+    when(manifest.snapshotId()).thenReturn(deletionSnapshotId);
     when(manifest.tracking())
         .thenReturn(
             new TrackingStruct(
-                status,
-                removalSnapshotId,
+                EntryStatus.DELETED,
+                deletionSnapshotId,
                 MANIFEST_SEQ,
                 MANIFEST_SEQ,
                 null,
@@ -959,33 +950,48 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    status, removalSnapshotId, 5L, 5L, null, 5_000L, null, null, null),
+                    EntryStatus.DELETED,
+                    deletionSnapshotId,
+                    5L,
+                    5L,
+                    null,
+                    5_000L,
+                    null,
+                    null,
+                    null),
                 "s3://bucket/live-a.parquet"),
             dataFile(
                 new TrackingStruct(
-                    status, removalSnapshotId, 7L, 7L, null, 7_000L, null, null, null),
+                    EntryStatus.DELETED,
+                    deletionSnapshotId,
+                    7L,
+                    7L,
+                    null,
+                    7_000L,
+                    null,
+                    null,
+                    null),
                 "s3://bucket/live-b.parquet"),
             dataFileWithDV(
                 new TrackingStruct(
-                    status, removalSnapshotId, 8L, 8L, 41L, 8_000L, null, null, null),
+                    EntryStatus.DELETED, deletionSnapshotId, 8L, 8L, 41L, 8_000L, null, null, null),
                 "s3://bucket/modified-with-dv.parquet",
                 DV));
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.changes(
-            manifest, removalSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
+            manifest, deletionSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
 
     assertThat(read(builder))
-        .as("every surviving entry takes the reference's status, ignoring stale change bitmaps")
+        .as("every surviving entry is deleted, ignoring stale change bitmaps")
         .usingComparatorForType(FILE_AND_TRACKING_COMPARATOR, TrackedFile.class)
         .containsExactly(expected.get(0), expected.get(1), expected.get(2));
   }
 
   @ParameterizedTest
-  @FieldSource("FORMATS_AND_REMOVED_STATUSES")
-  public void changesEmitsAllLiveEntriesWithoutManifestDV(FileFormat format, EntryStatus status)
-      throws IOException {
-    long removalSnapshotId = 77L;
+  @FieldSource("MANIFEST_FORMATS")
+  public void changesEmitsAllLiveEntriesWithoutManifestDV(FileFormat format) throws IOException {
+    long deletionSnapshotId = 77L;
     List<TrackedFile> files =
         List.of(
             dataFile(
@@ -998,12 +1004,12 @@ class TestV4ManifestReader {
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
     when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotId()).thenReturn(removalSnapshotId);
+    when(manifest.snapshotId()).thenReturn(deletionSnapshotId);
     when(manifest.tracking())
         .thenReturn(
             new TrackingStruct(
-                status,
-                removalSnapshotId,
+                EntryStatus.DELETED,
+                deletionSnapshotId,
                 MANIFEST_SEQ,
                 MANIFEST_SEQ,
                 null,
@@ -1014,15 +1020,16 @@ class TestV4ManifestReader {
 
     TrackedFile expected =
         dataFile(
-            new TrackingStruct(status, removalSnapshotId, 5L, 5L, null, 5_000L, null, null, null),
+            new TrackingStruct(
+                EntryStatus.DELETED, deletionSnapshotId, 5L, 5L, null, 5_000L, null, null, null),
             "s3://bucket/live.parquet");
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.changes(
-            manifest, removalSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
+            manifest, deletionSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
 
     assertThat(read(builder))
-        .as("every live entry takes the reference's status when there is no manifest DV")
+        .as("every live entry is deleted when there is no manifest DV")
         .usingComparatorForType(FILE_AND_TRACKING_COMPARATOR, TrackedFile.class)
         .containsExactly(expected);
   }
@@ -1122,9 +1129,8 @@ class TestV4ManifestReader {
   }
 
   @ParameterizedTest
-  @FieldSource("FORMATS_AND_REMOVED_STATUSES")
-  public void changesIgnoresReferenceRemovedInOtherSnapshot(FileFormat format, EntryStatus status)
-      throws IOException {
+  @FieldSource("MANIFEST_FORMATS")
+  public void changesIgnoresReferenceDeletedInOtherSnapshot(FileFormat format) throws IOException {
     ManifestFile manifest =
         writeManifest(
             format,
@@ -1139,13 +1145,21 @@ class TestV4ManifestReader {
     when(manifest.tracking())
         .thenReturn(
             new TrackingStruct(
-                status, 98L, MANIFEST_SEQ, MANIFEST_SEQ, null, null, null, null, null));
+                EntryStatus.DELETED,
+                98L,
+                MANIFEST_SEQ,
+                MANIFEST_SEQ,
+                null,
+                null,
+                null,
+                null,
+                null));
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.changes(manifest, 99L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
 
     assertThat(read(builder))
-        .as("a reference removed in an earlier snapshot records no changes in this snapshot")
+        .as("a reference deleted in an earlier snapshot records no changes in this snapshot")
         .isEmpty();
   }
 
@@ -1164,6 +1178,21 @@ class TestV4ManifestReader {
         .hasMessage(
             "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
             manifest.path());
+  }
+
+  @Test
+  public void changesRejectsReplacedReference() {
+    ManifestFile manifest = v4Manifest(FileFormat.PARQUET.addExtension("s3://bucket/leaf"));
+    when(manifest.tracking())
+        .thenReturn(
+            new TrackingStruct(EntryStatus.REPLACED, 11L, 1L, 1L, 10L, 1_000L, null, null, null));
+
+    assertThatThrownBy(
+            () ->
+                V4ManifestReader.changes(manifest, 11L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
+                    .build())
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot read changes from a replaced manifest: %s", manifest.path());
   }
 
   @ParameterizedTest
