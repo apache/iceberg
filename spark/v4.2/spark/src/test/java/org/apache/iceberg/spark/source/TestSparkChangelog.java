@@ -34,8 +34,16 @@ import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
+import org.apache.spark.sql.connector.expressions.Expression;
+import org.apache.spark.sql.connector.expressions.Expressions;
+import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
+import org.apache.spark.sql.connector.read.ScanBuilder;
+import org.apache.spark.sql.connector.read.SupportsPushDownLimit;
+import org.apache.spark.sql.connector.read.SupportsPushDownRequiredColumns;
+import org.apache.spark.sql.connector.read.SupportsPushDownV2Filters;
 import org.apache.spark.sql.connector.read.SupportsReportStatistics;
+import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,8 +74,10 @@ class TestSparkChangelog extends TestBaseWithCatalog {
 
   @Test
   void exposesNativeScanSchema() {
-    Scan scan =
-        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
+    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
+    ScanBuilder builder = changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+    ((SupportsPushDownRequiredColumns) builder).pruneColumns(new StructType());
+    Scan scan = builder.build();
     assertThat(scan.readSchema().fieldNames())
         .containsExactly(
             "id",
@@ -76,6 +86,27 @@ class TestSparkChangelog extends TestBaseWithCatalog {
             "_change_type",
             "_commit_version",
             "_commit_timestamp");
+  }
+
+  @Test
+  void leavesNativePredicatesForSpark() {
+    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
+    SupportsPushDownV2Filters builder =
+        (SupportsPushDownV2Filters) changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+    Predicate predicate =
+        new Predicate("=", new Expression[] {Expressions.column("id"), Expressions.literal(1L)});
+
+    assertThat(builder.pushPredicates(new Predicate[] {predicate})).containsExactly(predicate);
+    assertThat(builder.pushedPredicates()).isEmpty();
+  }
+
+  @Test
+  void leavesNativeLimitForSpark() {
+    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
+    SupportsPushDownLimit builder =
+        (SupportsPushDownLimit) changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+
+    assertThat(builder.pushLimit(1)).isFalse();
   }
 
   @ParameterizedTest
@@ -166,5 +197,11 @@ class TestSparkChangelog extends TestBaseWithCatalog {
     SparkChangelog changelog =
         new SparkChangelog(table, new ChangelogContext(range, DeduplicationMode.NONE, false));
     return changelog.newScanBuilder(CaseInsensitiveStringMap.empty()).build();
+  }
+
+  private SparkChangelog rawChangelog(ChangelogRange range) {
+    return new SparkChangelog(
+        validationCatalog.loadTable(tableIdent),
+        new ChangelogContext(range, DeduplicationMode.NONE, false));
   }
 }
