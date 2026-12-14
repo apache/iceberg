@@ -74,6 +74,7 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.deletes.BaseDVFileWriter;
 import org.apache.iceberg.deletes.DVFileWriter;
 import org.apache.iceberg.exceptions.NotFoundException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
@@ -849,10 +850,93 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
-  void targetTableResumesFromItsCurrentVersion() throws Exception {
-    Table targetTable = copyToTarget(table, targetTableLocation());
-    String targetVersion = fileName(currentMetadata(targetTable).metadataFileLocation());
+  void targetTableRecordsTargetLengthOfManifestsFromEarlierCopy() throws Exception {
+    String longerTargetLocation = targetTableLocation() + "a/target/prefix/longer/than/the/source";
+    Table targetTable = copyToTarget(table, longerTargetLocation);
     appendDataFile(table, "c.parquet", 3);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), longerTargetLocation)
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(longerTargetLocation));
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(table.location(), "c1"),
+        rowsSorted(longerTargetLocation, "c1"));
+  }
+
+  @Test
+  void targetTableRecordsOnDiskLengthOfManifestWithConflictingRecordedLengths() throws Exception {
+    String longerTargetLocation = targetTableLocation() + "a/target/prefix/longer/than/the/source";
+    copyToTarget(table, longerTargetLocation);
+    String copiedVersion = fileName(currentMetadata(table).metadataFileLocation());
+    appendDataFile(table, "c.parquet", 3);
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), longerTargetLocation)
+            .startVersion(copiedVersion)
+            .stagingLocation(stagingLocation())
+            .execute());
+    Table targetTable = TABLES.load(longerTargetLocation);
+    long currentSnapshotId = targetTable.currentSnapshot().snapshotId();
+    ManifestFile carriedOver =
+        targetTable.currentSnapshot().allManifests(targetTable.io()).stream()
+            .filter(manifest -> manifest.snapshotId() != currentSnapshotId)
+            .findFirst()
+            .orElseThrow();
+    assertThat(carriedOver.length())
+        .as("the copy from a start version should have recorded the source length")
+        .isNotEqualTo(targetTable.io().newInputFile(carriedOver.path()).getLength());
+    appendDataFile(table, "d.parquet", 4);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), longerTargetLocation)
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    Table resumed = TABLES.load(longerTargetLocation);
+    for (ManifestFile manifest : resumed.currentSnapshot().allManifests(resumed.io())) {
+      assertThat(manifest.length())
+          .as("manifest_length of %s must match its size at the target", manifest.path())
+          .isEqualTo(resumed.io().newInputFile(manifest.path()).getLength());
+    }
+
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(table.location(), "c1"),
+        rowsSorted(longerTargetLocation, "c1"));
+  }
+
+  @Test
+  void targetTableResumesAfterItsVersionLeftSourceMetadataLog() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    table.updateProperties().set(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, "1").commit();
+    appendDataFile(table, "c.parquet", 3);
+    assertThat(currentMetadata(table).previousFiles())
+        .as("the target table's version should have left the source metadata log")
+        .extracting(entry -> fileName(entry.file()))
+        .doesNotContain(fileName(currentMetadata(targetTable).metadataFileLocation()));
 
     RewriteTablePath.Result result =
         actions()
@@ -861,60 +945,24 @@ public class TestRewriteTablePathsAction extends TestBase {
             .targetTable(targetTable)
             .execute();
 
-    RewriteTablePath.Result startVersionResult =
-        actions()
-            .rewriteTablePath(table)
-            .rewriteLocationPrefix(table.location(), targetTableLocation())
-            .startVersion(targetVersion)
-            .execute();
-    List<String> startVersionTargets =
-        readPathPairList(startVersionResult.fileListLocation()).stream()
-            .map(Tuple2::_2)
-            .collect(Collectors.toList());
-    assertThat(readPathPairList(result.fileListLocation()))
-        .extracting(Tuple2::_2)
-        .as("The target table's current version is the start version")
-        .containsExactlyInAnyOrderElementsOf(startVersionTargets);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(table.location(), "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
   }
 
   @Test
-  void targetTableRecordsTargetLengthOfManifestsFromEarlierCopy() throws Exception {
-    String longerTargetLocation = targetTableLocation() + "a/target/prefix/longer/than/the/source";
-    Table targetTable = copyToTarget(table, longerTargetLocation);
-    appendDataFile(table, "c.parquet", 3);
-
-    copyTableFiles(
-        actions()
-            .rewriteTablePath(table)
-            .rewriteLocationPrefix(table.location(), longerTargetLocation)
-            .targetTable(targetTable)
-            .execute());
-
-    assertManifestLengthsMatchOnDisk(TABLES.load(longerTargetLocation));
-  }
-
-  @Test
-  void targetTableVersionMissingFromSourceMetadataLogIsRejected() throws Exception {
-    Table targetTable = copyToTarget(table, targetTableLocation());
-    targetTable.updateProperties().set("written-at-target", "true").commit();
-    String targetVersion = fileName(currentMetadata(targetTable).metadataFileLocation());
-
-    assertThatThrownBy(
-            () ->
-                actions()
-                    .rewriteTablePath(table)
-                    .rewriteLocationPrefix(table.location(), targetTableLocation())
-                    .targetTable(targetTable)
-                    .execute())
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Cannot find provided version file %s in metadata log.", targetVersion);
-  }
-
-  @Test
-  void targetTableVersionWithDifferentCurrentSnapshotIsRejected() throws Exception {
-    Table targetTable = copyToTarget(table, targetTableLocation());
-    appendDataFile(table, "c.parquet", 3);
-    appendDataFile(targetTable, "d.parquet", 4);
+  void targetTableCopiedFromAnotherTableIsRejected() throws Exception {
+    Table otherTable = createATableWith2Snapshots(newTableLocation());
+    Table targetTable = copyToTarget(otherTable, targetTableLocation());
 
     assertThatThrownBy(
             () ->
@@ -925,12 +973,8 @@ public class TestRewriteTablePathsAction extends TestBase {
                     .execute())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Cannot resume from version %s of target table %s: current snapshot %s does not match %s"
-                + " in the source table version",
-            fileName(currentMetadata(targetTable).metadataFileLocation()),
-            targetTable.name(),
-            targetTable.currentSnapshot().snapshotId(),
-            table.currentSnapshot().snapshotId());
+            "Cannot resume from target table %s: UUID %s does not match the source table UUID %s",
+            targetTable.name(), targetTable.uuid(), table.uuid());
   }
 
   @Test
@@ -954,22 +998,31 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   void targetTableMissingManifestFromEarlierCopyIsRejected() throws Exception {
-    Table targetTable = copyToTarget(table, targetTableLocation());
-    ManifestFile copiedManifest = table.currentSnapshot().allManifests(table.io()).get(0);
-    appendDataFile(table, "c.parquet", 3);
-    String missingManifest = targetPath(table, copiedManifest.path());
-    targetTable.io().deleteFile(missingManifest);
+    assumeThat(formatVersion)
+        .as("v1 rewrites the manifests of snapshots the target expired")
+        .isGreaterThanOrEqualTo(2);
+    Table sourceTable = createTableWithSnapshots(newTableLocation(), 1);
+    Table targetTable = copyToTarget(sourceTable, targetTableLocation());
+    ManifestFile copiedManifest =
+        Iterables.getOnlyElement(sourceTable.currentSnapshot().allManifests(sourceTable.io()));
+    targetTable.newDelete().deleteFromRowFilter(Expressions.alwaysTrue()).commit();
+    targetTable
+        .expireSnapshots()
+        .expireOlderThan(targetTable.currentSnapshot().timestampMillis() + 1)
+        .commit();
+    appendDataFile(sourceTable, "c.parquet", 3);
 
     assertThatThrownBy(
             () ->
                 actions()
-                    .rewriteTablePath(table)
-                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .rewriteTablePath(sourceTable)
+                    .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
                     .targetTable(targetTable)
                     .execute())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Cannot find manifest %s in target table %s", missingManifest, targetTable.name());
+            "Cannot resume from target table %s: missing manifest %s",
+            targetTable.name(), targetPath(sourceTable, copiedManifest.path()));
   }
 
   @Test
@@ -989,7 +1042,25 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
-  void targetTableAtCurrentVersionCopiesNoSnapshots() throws Exception {
+  void targetTableWithoutCommittedVersionIsRejected() throws IOException {
+    Table uncommittedTable =
+        TABLES.buildTable(targetTableLocation(), SCHEMA).createTransaction().table();
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .targetTable(uncommittedTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot resume from target table %s: no committed metadata version",
+            uncommittedTable.name());
+  }
+
+  @Test
+  void targetTableAtCurrentVersionCopiesNothing() throws Exception {
     Table targetTable = copyToTarget(table, targetTableLocation());
 
     RewriteTablePath.Result result =
@@ -999,7 +1070,19 @@ public class TestRewriteTablePathsAction extends TestBase {
             .targetTable(targetTable)
             .execute();
 
-    assertThat(result).hasManifestLists(0).hasManifests(0).hasContentFiles(0);
+    assertThat(result).hasVersionFiles(0).hasNoOtherFiles();
+  }
+
+  @Test
+  void startVersionAtCurrentVersionCopiesNothing() throws IOException {
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .rewriteLocationPrefix(table.location(), targetTableLocation())
+            .startVersion(fileName(currentMetadata(table).metadataFileLocation()))
+            .execute();
+
+    assertThat(result).hasVersionFiles(0).hasNoOtherFiles();
   }
 
   @Test
@@ -1021,6 +1104,12 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasManifests(1)
         .hasContentFiles(1)
         .hasNoOtherFiles();
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(sourceTable.location(), "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
   }
 
   private Table copyToTarget(Table sourceTable, String targetLocation) throws Exception {
@@ -1031,6 +1120,19 @@ public class TestRewriteTablePathsAction extends TestBase {
             .stagingLocation(stagingLocation())
             .execute());
     return TABLES.load(targetLocation);
+  }
+
+  private Table copyMetastoreTableToTarget(Table sourceTable, String sourceLocation)
+      throws Exception {
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceLocation, targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    return newStaticTable(
+        targetPath(sourceTable, currentMetadata(sourceTable).metadataFileLocation()),
+        sourceTable.io());
   }
 
   private DataFile appendDataFile(Table tbl, String fileName, int value) throws IOException {
@@ -2266,6 +2368,65 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasManifestLists(1)
         .hasManifests(1)
         .hasContentFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void targetTableSkipsStatisticsFilesAlreadyAtTarget() throws Exception {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithtargetstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+    Table targetTable = copyMetastoreTableToTarget(sourceTable, sourceTableLocation);
+
+    sql("insert into hive.default.%s values (1, 'AAAAAAAAAA', 'AAAA')", tableName);
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void targetTableIncludesNewStatisticsFilesOfExistingSnapshot() throws Exception {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithnewtargetstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    Table targetTable = copyMetastoreTableToTarget(sourceTable, sourceTableLocation);
+
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasStatisticsFiles(1)
+        .hasPartitionStatisticsFiles(1)
         .hasNoOtherFiles();
   }
 

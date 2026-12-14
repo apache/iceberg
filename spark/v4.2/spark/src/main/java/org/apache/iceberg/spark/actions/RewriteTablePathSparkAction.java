@@ -25,7 +25,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -71,6 +70,7 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -242,46 +242,54 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     TableMetadata tableMetadata = ((HasTableOperations) table).operations().current();
 
     if (targetTable != null) {
-      Preconditions.checkArgument(
-          startVersionName == null,
-          "Cannot set both start version (%s) and target table (%s)",
-          startVersionName,
-          targetTable.name());
-      String targetVersion =
-          RewriteTablePathUtil.fileName(TableUtil.metadataFileLocation(targetTable));
-      this.startVersionName = validateVersion(tableMetadata, targetVersion);
-      Table startTable = newStaticTable(startVersionName, table.io());
-      Long sourceSnapshotId = currentSnapshotId(startTable);
-      Long targetSnapshotId = currentSnapshotId(targetTable);
-      Preconditions.checkArgument(
-          Objects.equals(sourceSnapshotId, targetSnapshotId),
-          "Cannot resume from version %s of target table %s: current snapshot %s does not match %s"
-              + " in the source table version",
-          targetVersion,
-          targetTable.name(),
-          targetSnapshotId,
-          sourceSnapshotId);
-      String rewrittenLocation =
-          RewriteTablePathUtil.newPath(startTable.location(), sourcePrefix, targetPrefix);
-      Preconditions.checkArgument(
-          RewriteTablePathUtil.maybeAppendFileSeparator(rewrittenLocation)
-              .equals(RewriteTablePathUtil.maybeAppendFileSeparator(targetTable.location())),
-          "Cannot resume from target table %s: location %s does not match the rewritten source"
-              + " location %s",
-          targetTable.name(),
-          targetTable.location(),
-          rewrittenLocation);
+      this.startVersionName = validateTargetTable(tableMetadata);
     } else if (startVersionName != null) {
       this.startVersionName = validateVersion(tableMetadata, startVersionName);
     }
   }
 
-  private static Long currentSnapshotId(Table tbl) {
-    Snapshot snapshot = tbl.currentSnapshot();
-    return snapshot != null ? snapshot.snapshotId() : null;
+  private String validateTargetTable(TableMetadata tableMetadata) {
+    Preconditions.checkArgument(
+        startVersionName == null,
+        "Cannot set both start version (%s) and target table (%s)",
+        startVersionName,
+        targetTable.name());
+    String targetMetadataLocation = TableUtil.metadataFileLocation(targetTable);
+    Preconditions.checkArgument(
+        targetMetadataLocation != null,
+        "Cannot resume from target table %s: no committed metadata version",
+        targetTable.name());
+    Preconditions.checkArgument(
+        targetTable.uuid().equals(table.uuid()),
+        "Cannot resume from target table %s: UUID %s does not match the source table UUID %s",
+        targetTable.name(),
+        targetTable.uuid(),
+        table.uuid());
+    String rewrittenLocation =
+        RewriteTablePathUtil.newPath(tableMetadata.location(), sourcePrefix, targetPrefix);
+    Preconditions.checkArgument(
+        RewriteTablePathUtil.maybeAppendFileSeparator(rewrittenLocation)
+            .equals(RewriteTablePathUtil.maybeAppendFileSeparator(targetTable.location())),
+        "Cannot resume from target table %s: location %s does not match the rewritten source"
+            + " location %s",
+        targetTable.name(),
+        targetTable.location(),
+        rewrittenLocation);
+    return findVersion(tableMetadata, RewriteTablePathUtil.fileName(targetMetadataLocation));
   }
 
   private String validateVersion(TableMetadata tableMetadata, String versionFileName) {
+    String versionFile = findVersion(tableMetadata, versionFileName);
+    Preconditions.checkArgument(
+        versionFile != null,
+        "Cannot find provided version file %s in metadata log.",
+        versionFileName);
+    Preconditions.checkArgument(
+        fileExist(versionFile), "Version file %s does not exist.", versionFile);
+    return versionFile;
+  }
+
+  private String findVersion(TableMetadata tableMetadata, String versionFileName) {
     String versionFile = null;
     if (versionInFilePath(tableMetadata.metadataFileLocation(), versionFileName)) {
       versionFile = tableMetadata.metadataFileLocation();
@@ -293,12 +301,6 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       }
     }
 
-    Preconditions.checkArgument(
-        versionFile != null,
-        "Cannot find provided version file %s in metadata log.",
-        versionFileName);
-    Preconditions.checkArgument(
-        fileExist(versionFile), "Version file %s does not exist.", versionFile);
     return versionFile;
   }
 
@@ -333,27 +335,26 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
    * </ul>
    */
   private Result rebuildMetadata() {
-    TableMetadata startMetadata =
-        startVersionName != null
-            ? ((HasTableOperations) newStaticTable(startVersionName, table.io()))
-                .operations()
-                .current()
-            : null;
+    TableMetadata startMetadata = startMetadata();
     TableMetadata endMetadata =
         ((HasTableOperations) newStaticTable(endVersionName, table.io())).operations().current();
 
     // rebuild version files
     RewriteResult<Snapshot> rewriteVersionResult = rewriteVersionFiles(endMetadata);
     long startSequenceNumber = startMetadata != null ? startMetadata.lastSequenceNumber() : 0;
-    Set<Snapshot> startSnapshots = snapshotSet(startMetadata);
     Set<Long> startSnapshotIds = Sets.newHashSet();
-    startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
+    if (startMetadata != null) {
+      startMetadata.snapshots().forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
+    }
+
+    Set<Snapshot> validSnapshots =
+        endMetadata.snapshots().stream()
+            .filter(snapshot -> !startSnapshotIds.contains(snapshot.snapshotId()))
+            .collect(Collectors.toSet());
     if (startMetadata != null && startSequenceNumber == 0) {
       // without sequence numbers, entries whose snapshot expired before the start look new
       startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshotIds));
     }
-
-    Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
     // read the manifest lists of all valid snapshots
     Set<ManifestFile> manifestFiles = Sets.newConcurrentHashSet();
@@ -428,6 +429,20 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     return builder.fileListLocation(fileListLocation).build();
   }
 
+  private TableMetadata startMetadata() {
+    if (targetTable != null) {
+      return new StaticTableOperations(
+              TableUtil.metadataFileLocation(targetTable), targetTable.io())
+          .current();
+    } else if (startVersionName != null) {
+      return ((HasTableOperations) newStaticTable(startVersionName, table.io()))
+          .operations()
+          .current();
+    } else {
+      return null;
+    }
+  }
+
   private String saveFileList(Set<Pair<String, String>> filesToMove) {
     String fileListPath = stagingDir + RESULT_LOCATION;
     OutputFile fileList = table.io().newOutputFile(fileListPath);
@@ -495,6 +510,10 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
 
   private RewriteResult<Snapshot> rewriteVersionFiles(TableMetadata endMetadata) {
     RewriteResult<Snapshot> result = new RewriteResult<>();
+    if (endVersionName.equals(startVersionName)) {
+      return result;
+    }
+
     result.copyPlan().addAll(rewriteVersionFile(endMetadata, endVersionName));
 
     List<MetadataLogEntry> versions = endMetadata.previousFiles();
@@ -559,7 +578,10 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
           Sets.newHashSet(
               ReachableFileUtil.statisticsFilesLocations(
                   newStaticTable(startMetadata, table.io())));
-      result.removeIf(pair -> startStatisticsFiles.contains(pair.first()));
+      // a target table lists its statistics files by their target paths
+      result.removeIf(
+          pair ->
+              startStatisticsFiles.contains(targetTable != null ? pair.second() : pair.first()));
     }
 
     return result;
@@ -657,24 +679,47 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
             .map(ManifestFile::path)
             .filter(path -> !rewritten.contains(path))
             .collect(Collectors.toSet());
+    if (notRewritten.isEmpty()) {
+      return Collections.emptyMap();
+    }
 
-    Map<String, Long> lengths = Maps.newConcurrentMap();
-    Tasks.foreach(notRewritten)
+    Map<String, Set<Long>> recordedLengths = recordedTargetManifestLengths();
+    Map<String, Long> lengths = Maps.newHashMap();
+    for (String path : notRewritten) {
+      String targetPath = RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix);
+      Set<Long> recorded = recordedLengths.get(targetPath);
+      Preconditions.checkArgument(
+          recorded != null,
+          "Cannot resume from target table %s: missing manifest %s",
+          targetTable.name(),
+          targetPath);
+      if (recorded.size() == 1) {
+        lengths.put(path, Iterables.getOnlyElement(recorded));
+      } else {
+        // an earlier copy from a start version recorded the source length in some manifest lists
+        lengths.put(path, targetTable.io().newInputFile(targetPath).getLength());
+      }
+    }
+
+    return lengths;
+  }
+
+  private Map<String, Set<Long>> recordedTargetManifestLengths() {
+    Map<String, Set<Long>> lengths = Maps.newConcurrentMap();
+    Tasks.foreach(targetTable.snapshots())
         .noRetry()
         .throwFailureWhenFinished()
         .executeWith(executorService)
         .run(
-            path -> {
-              String targetPath = RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix);
-              InputFile manifest = targetTable.io().newInputFile(targetPath);
-              Preconditions.checkArgument(
-                  manifest.exists(),
-                  "Cannot find manifest %s in target table %s",
-                  targetPath,
-                  targetTable.name());
-              lengths.put(path, manifest.getLength());
-            });
-
+            snapshot ->
+                snapshot
+                    .allManifests(targetTable.io())
+                    .forEach(
+                        manifest ->
+                            lengths
+                                .computeIfAbsent(
+                                    manifest.path(), path -> Sets.newConcurrentHashSet())
+                                .add(manifest.length())));
     return lengths;
   }
 
@@ -983,14 +1028,6 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         .partition(partition)
         .spec(spec)
         .build();
-  }
-
-  private Set<Snapshot> snapshotSet(TableMetadata metadata) {
-    if (metadata == null) {
-      return Sets.newHashSet();
-    } else {
-      return Sets.newHashSet(metadata.snapshots());
-    }
   }
 
   private boolean fileExist(String path) {
