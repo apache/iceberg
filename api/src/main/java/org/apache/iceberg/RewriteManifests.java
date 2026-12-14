@@ -88,21 +88,21 @@ public interface RewriteManifests extends SnapshotUpdate<RewriteManifests> {
   RewriteManifests addManifest(ManifestFile manifest);
 
   /**
-   * Adds a delta to one of the table totals in the snapshot summary.
+   * Sets whether the table totals in the snapshot summary are adjusted for stats that differ
+   * between the manifests passed to {@link #deleteManifest(ManifestFile)} and {@link
+   * #addManifest(ManifestFile)}.
    *
-   * <p>Use this when the added manifests correct the stats of the files they replace, such as their
-   * record counts or file sizes, so that the totals match the corrected files. Only {@code
-   * total-records}, {@code total-files-size}, {@code total-position-deletes} and {@code
-   * total-equality-deletes} can be adjusted. Deltas for the same total are summed and added to the
-   * totals of the snapshot this update is committed on, so they stay correct when the commit is
-   * retried on a newer snapshot.
+   * <p>By default, the totals carry over from the parent snapshot, which is correct when the added
+   * manifests hold the same files with the same stats as the deleted ones. Enable this when the
+   * added manifests correct the stats of their files, such as record counts or file sizes. The
+   * record count and file size totals are then adjusted by the difference, which requires reading
+   * every deleted and added manifest.
    *
-   * @param totalProperty the summary property of the total
-   * @param delta the amount to add to the total, which can be negative
+   * @param adjustTotals whether to adjust the totals
    * @return this for method chaining
    */
-  default RewriteManifests adjustTotal(String totalProperty, long delta) {
+  default RewriteManifests adjustTotals(boolean adjustTotals) {
     throw new UnsupportedOperationException(
-        getClass().getName() + " does not implement adjustTotal");
+        getClass().getName() + " does not implement adjustTotals");
   }
 }

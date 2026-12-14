@@ -726,33 +726,41 @@ public class TestRewriteManifests extends TestBase {
 
   @Test
   public void testManifestReplacementAdjustsTotals() throws IOException {
-    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
-    Snapshot snapshot = table.currentSnapshot();
+    table.newFastAppend().appendFile(FILE_A).commit();
+    Snapshot snapshotA = table.currentSnapshot();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    Snapshot snapshotB = table.currentSnapshot();
     DataFile correctedA =
         DataFiles.builder(SPEC).copy(FILE_A).withRecordCount(3).withFileSizeInBytes(4).build();
     DataFile correctedB =
         DataFiles.builder(SPEC).copy(FILE_B).withRecordCount(2).withFileSizeInBytes(12).build();
-    ManifestFile newManifest =
-        writeManifest(
-            manifestFormat().addExtension("manifest-file-1"),
-            manifestEntry(ManifestEntry.Status.EXISTING, snapshot.snapshotId(), correctedA),
-            manifestEntry(ManifestEntry.Status.EXISTING, snapshot.snapshotId(), correctedB));
 
     RewriteManifests rewriteManifests =
         table
             .rewriteManifests()
-            .deleteManifest(Iterables.getOnlyElement(snapshot.allManifests(table.io())))
-            .addManifest(newManifest)
-            .adjustTotal(SnapshotSummary.TOTAL_RECORDS_PROP, 2)
-            .adjustTotal(SnapshotSummary.TOTAL_FILE_SIZE_PROP, -6)
-            .adjustTotal(SnapshotSummary.TOTAL_RECORDS_PROP, 1)
-            .adjustTotal(SnapshotSummary.TOTAL_FILE_SIZE_PROP, 2);
+            .adjustTotals(true)
+            .deleteManifest(Iterables.getOnlyElement(snapshotA.allManifests(table.io())))
+            .addManifest(
+                writeManifest(
+                    manifestFormat().addExtension("manifest-file-1"),
+                    manifestEntry(
+                        ManifestEntry.Status.EXISTING, snapshotA.snapshotId(), correctedA)));
 
     assertThat(rewriteManifests.apply().summary())
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "5")
-        .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "16")
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "4")
+        .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "14")
         .containsEntry(SnapshotSummary.TOTAL_DATA_FILES_PROP, "2");
 
+    rewriteManifests
+        .deleteManifest(
+            Iterables.getOnlyElement(
+                Iterables.filter(
+                    snapshotB.allManifests(table.io()),
+                    manifest -> manifest.snapshotId() == snapshotB.snapshotId())))
+        .addManifest(
+            writeManifest(
+                manifestFormat().addExtension("manifest-file-2"),
+                manifestEntry(ManifestEntry.Status.EXISTING, snapshotB.snapshotId(), correctedB)));
     table.newFastAppend().appendFile(FILE_C).commit();
     rewriteManifests.commit();
 
@@ -763,12 +771,69 @@ public class TestRewriteManifests extends TestBase {
   }
 
   @Test
-  public void testAdjustTotalRejectsFileCounts() {
-    assertThatThrownBy(
-            () -> table.rewriteManifests().adjustTotal(SnapshotSummary.TOTAL_DATA_FILES_PROP, 1))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Cannot adjust total-data-files: only record count and file size totals can change");
+  public void testManifestReplacementKeepsTotalsByDefault() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    Snapshot snapshot = table.currentSnapshot();
+    DataFile correctedA =
+        DataFiles.builder(SPEC).copy(FILE_A).withRecordCount(3).withFileSizeInBytes(4).build();
+
+    table
+        .rewriteManifests()
+        .deleteManifest(Iterables.getOnlyElement(snapshot.allManifests(table.io())))
+        .addManifest(
+            writeManifest(
+                manifestFormat().addExtension("manifest-file-1"),
+                manifestEntry(ManifestEntry.Status.EXISTING, snapshot.snapshotId(), correctedA)))
+        .commit();
+
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10");
+  }
+
+  @Test
+  public void testDeleteManifestReplacementAdjustsTotals() throws IOException {
+    assumeThat(formatVersion).isGreaterThan(1);
+
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newRowDelta().addDeletes(fileADeletes()).addDeletes(FILE_A2_DELETES).commit();
+    Snapshot snapshot = table.currentSnapshot();
+    long sizeBefore = Long.parseLong(snapshot.summary().get(SnapshotSummary.TOTAL_FILE_SIZE_PROP));
+    DeleteFile correctedPosDeletes =
+        FileMetadata.deleteFileBuilder(SPEC).copy(fileADeletes()).withRecordCount(3).build();
+    DeleteFile correctedEqDeletes =
+        FileMetadata.deleteFileBuilder(SPEC)
+            .copy(FILE_A2_DELETES)
+            .withRecordCount(4)
+            .withFileSizeInBytes(7)
+            .build();
+
+    table
+        .rewriteManifests()
+        .deleteManifest(Iterables.getOnlyElement(snapshot.deleteManifests(table.io())))
+        .addManifest(
+            writeManifest(
+                manifestFormat().addExtension("delete-manifest-file-1"),
+                manifestEntry(
+                    ManifestEntry.Status.EXISTING,
+                    snapshot.snapshotId(),
+                    snapshot.sequenceNumber(),
+                    snapshot.sequenceNumber(),
+                    correctedPosDeletes),
+                manifestEntry(
+                    ManifestEntry.Status.EXISTING,
+                    snapshot.snapshotId(),
+                    snapshot.sequenceNumber(),
+                    snapshot.sequenceNumber(),
+                    correctedEqDeletes)))
+        .adjustTotals(true)
+        .commit();
+
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "3")
+        .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "4")
+        .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, String.valueOf(sizeBefore - 3));
   }
 
   @Test

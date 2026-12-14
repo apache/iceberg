@@ -173,8 +173,6 @@ class TestRepairTableAction extends TestBase {
   void repairSumsTotalsAcrossManifests() throws IOException {
     Table table = createTable(PartitionSpec.unpartitioned());
     List<DataFile> originals = Lists.newArrayList();
-    // two entries per manifest are summed within a write task, and the manifests are spread over
-    // the write tasks by hash, so they are also summed across tasks
     for (int manifest = 0; manifest < 6; manifest++) {
       DataFile first = writeDataFile(table);
       DataFile second = writeDataFile(table);
