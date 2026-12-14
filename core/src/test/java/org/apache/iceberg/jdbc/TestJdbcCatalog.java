@@ -42,6 +42,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
@@ -68,6 +70,7 @@ import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
+import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.hadoop.Util;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -186,6 +189,64 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
     // second initialization should not fail even if tables are already created
     jdbcCatalog.initialize("test_jdbc_catalog", properties);
     jdbcCatalog.initialize("test_jdbc_catalog", properties);
+  }
+
+  @Test
+  public void closesResourcesWhenConnectionFails() {
+    CloseCountingFileIO.CLOSE_COUNT.set(0);
+    String uri =
+        "jdbc:sqlite:" + this.tableDir.resolve("missing").resolve("catalog.db").toAbsolutePath();
+    AtomicReference<JdbcClientPool> pool = new AtomicReference<>();
+    JdbcCatalog jdbcCatalog = catalogCapturingPool(pool);
+
+    assertThatThrownBy(
+            () -> jdbcCatalog.initialize("test_jdbc_catalog", closeCountingProperties(uri)))
+        .isInstanceOf(UncheckedSQLException.class)
+        .hasMessage("Failed to connect: %s", uri);
+
+    assertThat(CloseCountingFileIO.CLOSE_COUNT.get()).isEqualTo(1);
+    assertThat(pool.get().isClosed()).isTrue();
+  }
+
+  @Test
+  public void closesResourcesWhenMetricsReporterFails() {
+    CloseCountingFileIO.CLOSE_COUNT.set(0);
+    String missingImpl = "org.apache.iceberg.MissingImpl";
+    Map<String, String> properties =
+        closeCountingProperties(
+            "jdbc:sqlite:file::memory:?closesResourcesWhenMetricsReporterFails");
+    properties.put(CatalogProperties.METRICS_REPORTER_IMPL, missingImpl);
+    AtomicReference<JdbcClientPool> pool = new AtomicReference<>();
+    JdbcCatalog jdbcCatalog = catalogCapturingPool(pool);
+
+    assertThatThrownBy(() -> jdbcCatalog.initialize("test_jdbc_catalog", properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot initialize MetricsReporter, missing no-arg constructor: %s", missingImpl);
+
+    assertThat(CloseCountingFileIO.CLOSE_COUNT.get()).isEqualTo(1);
+    assertThat(pool.get().isClosed()).isTrue();
+  }
+
+  private Map<String, String> closeCountingProperties(String uri) {
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(CatalogProperties.WAREHOUSE_LOCATION, this.tableDir.toAbsolutePath().toString());
+    properties.put(CatalogProperties.URI, uri);
+    properties.put(CatalogProperties.FILE_IO_IMPL, CloseCountingFileIO.class.getName());
+    return properties;
+  }
+
+  private JdbcCatalog catalogCapturingPool(AtomicReference<JdbcClientPool> pool) {
+    JdbcCatalog jdbcCatalog =
+        new JdbcCatalog(
+            null,
+            properties -> {
+              pool.set(new JdbcClientPool(properties.get(CatalogProperties.URI), properties));
+              return pool.get();
+            },
+            true);
+    jdbcCatalog.setConf(conf);
+    return jdbcCatalog;
   }
 
   @Test
@@ -1337,5 +1398,15 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
     }
 
     return false;
+  }
+
+  public static class CloseCountingFileIO extends HadoopFileIO {
+    static final AtomicInteger CLOSE_COUNT = new AtomicInteger();
+
+    @Override
+    public void close() {
+      CLOSE_COUNT.incrementAndGet();
+      super.close();
+    }
   }
 }

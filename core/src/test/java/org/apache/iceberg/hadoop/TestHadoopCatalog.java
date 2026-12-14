@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
@@ -229,6 +230,31 @@ public class TestHadoopCatalog extends HadoopTableTestBase {
 
     assertThat(fileIO.properties()).containsEntry("warehouse", "/hive/testwarehouse");
     assertThat(fileIO.properties()).containsEntry("io.manifest.cache-enabled", "true");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {CatalogProperties.LOCK_IMPL, CatalogProperties.METRICS_REPORTER_IMPL})
+  public void closesFileIOWhenInitializeFails(String invalidImplProperty) {
+    CloseCountingFileIO.CLOSE_COUNT.set(0);
+
+    HadoopCatalog catalog = new HadoopCatalog();
+    catalog.setConf(new Configuration());
+
+    assertThatThrownBy(
+            () ->
+                catalog.initialize(
+                    "hadoop",
+                    ImmutableMap.of(
+                        CatalogProperties.WAREHOUSE_LOCATION,
+                        tempDir.getAbsolutePath(),
+                        CatalogProperties.FILE_IO_IMPL,
+                        CloseCountingFileIO.class.getName(),
+                        invalidImplProperty,
+                        "org.apache.iceberg.MissingImpl")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot initialize");
+
+    assertThat(CloseCountingFileIO.CLOSE_COUNT.get()).isEqualTo(1);
   }
 
   @Test
@@ -677,5 +703,15 @@ public class TestHadoopCatalog extends HadoopTableTestBase {
         .isInstanceOf(AlreadyExistsException.class)
         .hasMessage("Table already exists: a.t1");
     assertThat(catalog.dropTable(identifier)).isTrue();
+  }
+
+  public static class CloseCountingFileIO extends HadoopFileIO {
+    static final AtomicInteger CLOSE_COUNT = new AtomicInteger();
+
+    @Override
+    public void close() {
+      CLOSE_COUNT.incrementAndGet();
+      super.close();
+    }
   }
 }

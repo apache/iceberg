@@ -1357,10 +1357,20 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       FileIO fileIO = ioBuilder.apply(context, properties);
       if (!storageCredentials.isEmpty()
           && fileIO instanceof SupportsStorageCredentials ioWithCredentials) {
-        ioWithCredentials.setCredentials(
-            storageCredentials.stream()
-                .map(c -> StorageCredential.create(c.prefix(), c.config()))
-                .collect(Collectors.toList()));
+        try {
+          ioWithCredentials.setCredentials(
+              storageCredentials.stream()
+                  .map(c -> StorageCredential.create(c.prefix(), c.config()))
+                  .collect(Collectors.toList()));
+        } catch (RuntimeException | Error e) {
+          try {
+            fileIO.close();
+          } catch (RuntimeException closeFailure) {
+            e.addSuppressed(closeFailure);
+          }
+
+          throw e;
+        }
       }
       return fileIO;
     } else {

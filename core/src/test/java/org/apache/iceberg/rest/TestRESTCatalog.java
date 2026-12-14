@@ -3949,6 +3949,42 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void ioBuilderFileIOClosedWhenSettingStorageCredentialsFails(boolean error) {
+    Credential credential =
+        ImmutableCredential.builder()
+            .prefix("s3://test-bucket/")
+            .putConfig("s3.access-key-id", "test-access-key")
+            .build();
+
+    RESTCatalogAdapter adapter = credentialInjectingAdapter(credential);
+
+    List<FileIOWithFailingCredentials> createdFileIOs = Lists.newArrayList();
+
+    try (RESTCatalog catalog =
+        catalog(
+            adapter,
+            clientBuilder ->
+                new RESTSessionCatalog(
+                    clientBuilder,
+                    (context, config) -> {
+                      FileIOWithFailingCredentials fileIO = new FileIOWithFailingCredentials(error);
+                      createdFileIOs.add(fileIO);
+                      return fileIO;
+                    }))) {
+      catalog.createNamespace(NS);
+
+      assertThatThrownBy(() -> catalog.createTable(TABLE, SCHEMA))
+          .isInstanceOf(error ? NoClassDefFoundError.class : IllegalStateException.class)
+          .hasMessage("Cannot set credentials");
+
+      assertThat(createdFileIOs).extracting(io -> io.closed).containsExactly(false, true);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   @Test
   public void testRegisterTableOverwriteFalse() {
     RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
@@ -4542,6 +4578,36 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
     @Override
     public List<StorageCredential> credentials() {
       return credentials;
+    }
+  }
+
+  private static class FileIOWithFailingCredentials extends InMemoryFileIO
+      implements SupportsStorageCredentials {
+    private final boolean error;
+    private boolean closed = false;
+
+    private FileIOWithFailingCredentials(boolean error) {
+      this.error = error;
+    }
+
+    @Override
+    public void setCredentials(List<StorageCredential> newCredentials) {
+      if (error) {
+        throw new NoClassDefFoundError("Cannot set credentials");
+      }
+
+      throw new IllegalStateException("Cannot set credentials");
+    }
+
+    @Override
+    public List<StorageCredential> credentials() {
+      return List.of();
+    }
+
+    @Override
+    public void close() {
+      this.closed = true;
+      super.close();
     }
   }
 }
