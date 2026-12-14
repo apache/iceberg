@@ -19,7 +19,6 @@
 package org.apache.iceberg.hive;
 
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,18 +33,15 @@ import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
 import org.apache.hadoop.hive.metastore.api.Table;
 import org.apache.iceberg.BaseMetastoreOperations;
 import org.apache.iceberg.BaseMetastoreTableOperations;
-import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ClientPool;
 import org.apache.iceberg.LocationProviders;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableProperties;
-import org.apache.iceberg.encryption.EncryptedKey;
-import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.encryption.EncryptionUtil;
 import org.apache.iceberg.encryption.KeyManagementClient;
-import org.apache.iceberg.encryption.PlaintextEncryptionManager;
+import org.apache.iceberg.encryption.TableEncryptionState;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -55,10 +51,6 @@ import org.apache.iceberg.hadoop.ConfigProperties;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
-import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.util.PropertyUtil;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,16 +74,8 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   private final Configuration conf;
   private final long maxHiveTablePropertySize;
   private final int metadataRefreshMaxRetries;
-  private final FileIO fileIO;
-  private final KeyManagementClient keyManagementClient;
   private final ClientPool<IMetaStoreClient, TException> metaClients;
-
-  private EncryptionManager encryptionManager;
-  private EncryptingFileIO encryptingFileIO;
-  private String tableKeyId;
-  private int encryptionDekLength;
-
-  private List<EncryptedKey> encryptedKeys = List.of();
+  private final TableEncryptionState tableEncryption;
 
   protected HiveTableOperations(
       Configuration conf,
@@ -103,8 +87,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
       String table) {
     this.conf = conf;
     this.metaClients = metaClients;
-    this.fileIO = fileIO;
-    this.keyManagementClient = keyManagementClient;
+    this.tableEncryption = new TableEncryptionState(() -> fileIO, keyManagementClient);
     this.fullName = catalogName + "." + database + "." + table;
     this.catalogName = catalogName;
     this.database = database;
@@ -124,45 +107,12 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
 
   @Override
   public FileIO io() {
-    if (tableKeyId == null) {
-      return fileIO;
-    }
-
-    if (encryptingFileIO == null) {
-      encryptingFileIO = EncryptingFileIO.combine(fileIO, encryption());
-    }
-
-    return encryptingFileIO;
+    return tableEncryption.io();
   }
 
   @Override
   public EncryptionManager encryption() {
-    if (encryptionManager != null) {
-      return encryptionManager;
-    }
-
-    if (tableKeyId != null) {
-      Preconditions.checkArgument(
-          keyManagementClient != null,
-          "Cannot create encryption manager without a key management client. Consider setting the '%s' or '%s' catalog property",
-          CatalogProperties.ENCRYPTION_KMS_TYPE,
-          CatalogProperties.ENCRYPTION_KMS_IMPL);
-
-      Map<String, String> encryptionProperties =
-          ImmutableMap.of(
-              TableProperties.ENCRYPTION_TABLE_KEY,
-              tableKeyId,
-              TableProperties.ENCRYPTION_DEK_LENGTH,
-              String.valueOf(encryptionDekLength));
-
-      encryptionManager =
-          EncryptionUtil.createEncryptionManager(
-              encryptedKeys, encryptionProperties, keyManagementClient);
-    } else {
-      return PlaintextEncryptionManager.instance();
-    }
-
-    return encryptionManager;
+    return tableEncryption.encryption();
   }
 
   @Override
@@ -204,29 +154,13 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
 
     refreshFromMetadataLocation(metadataLocation, metadataRefreshMaxRetries);
 
+    // TODO: also pass an entry without a key ID, so that an existing unencrypted table can't take
+    // a key ID from uncommitted metadata, see https://github.com/apache/iceberg/pull/18798
     if (tableKeyIdFromHMS != null) {
       checkIntegrityForEncryption(tableKeyIdFromHMS, dekLengthFromHMS, metadataHashFromHMS);
 
-      tableKeyId = tableKeyIdFromHMS;
-      encryptionDekLength =
-          (dekLengthFromHMS != null)
-              ? Integer.parseInt(dekLengthFromHMS)
-              : TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT;
-
-      // Open transactions may still need keys that are not in committed metadata. After an
-      // earlier refresh discarded the manager, those keys are only in encryptedKeys.
-      Iterable<EncryptedKey> knownKeys =
-          encryptionManager != null
-              ? EncryptionUtil.encryptionKeys(encryptionManager).values()
-              : encryptedKeys;
-      Map<String, EncryptedKey> keysById = Maps.newLinkedHashMap();
-      current().encryptionKeys().forEach(key -> keysById.put(key.keyId(), key));
-      knownKeys.forEach(key -> keysById.putIfAbsent(key.keyId(), key));
-      encryptedKeys = List.copyOf(keysById.values());
-
-      // Force re-creation of encryption manager with updated keys
-      encryptingFileIO = null;
-      encryptionManager = null;
+      tableEncryption.useCatalogKeyId(
+          tableKeyIdFromHMS, dekLengthFromHMS, current().encryptionKeys());
     }
   }
 
@@ -295,20 +229,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
                 .filter(key -> !metadata.properties().containsKey(key))
                 .collect(Collectors.toSet());
 
-        Preconditions.checkArgument(
-            !removedProps.contains(TableProperties.ENCRYPTION_TABLE_KEY),
-            "Cannot remove key ID from an encrypted table");
-
-        Preconditions.checkArgument(
-            base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
-                || !metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY),
-            "Cannot add key ID to an existing table");
-
-        Preconditions.checkArgument(
-            Objects.equals(
-                base.properties().get(TableProperties.ENCRYPTION_TABLE_KEY),
-                metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY)),
-            "Cannot modify key ID of an encrypted table");
+        EncryptionUtil.validateKeyIdUnchanged(base, metadata);
       }
 
       HMSTablePropertyHelper.updateHmsTableForIcebergTable(
@@ -578,17 +499,9 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   }
 
   private void encryptionPropsFromMetadata(Map<String, String> tableProperties) {
-    if (tableKeyId == null) {
-      tableKeyId = tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY);
-    }
-
-    if (tableKeyId != null && encryptionDekLength <= 0) {
-      encryptionDekLength =
-          PropertyUtil.propertyAsInt(
-              tableProperties,
-              TableProperties.ENCRYPTION_DEK_LENGTH,
-              TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT);
-    }
+    tableEncryption.useNewTableKeyId(
+        tableProperties.get(TableProperties.ENCRYPTION_TABLE_KEY),
+        tableProperties.get(TableProperties.ENCRYPTION_DEK_LENGTH));
   }
 
   private void checkIntegrityForEncryption(
