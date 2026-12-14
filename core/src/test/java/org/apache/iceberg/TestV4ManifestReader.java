@@ -513,11 +513,19 @@ class TestV4ManifestReader {
                     10_000L,
                     null,
                     null,
-                    null),
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, null),
+                    EntryStatus.MODIFIED,
+                    40L,
+                    5L,
+                    5L,
+                    42L,
+                    5_000L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/modified.parquet"),
             dataFile(
                 new TrackingStruct(
@@ -671,12 +679,28 @@ class TestV4ManifestReader {
             // physical ADDED overridden to DELETED, stamped with the snapshot being read
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.DELETED, 99L, 5L, 5L, null, 5_000L, null, null, null),
+                    EntryStatus.DELETED,
+                    99L,
+                    5L,
+                    5L,
+                    null,
+                    5_000L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added-then-deleted.parquet"),
             // physical MODIFIED overridden to REPLACED, keeping its modified snapshot ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.REPLACED, 99L, 6L, 6L, 42L, 6_000L, null, null, null),
+                    EntryStatus.REPLACED,
+                    99L,
+                    6L,
+                    6L,
+                    42L,
+                    6_000L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/modified-then-replaced.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -730,7 +754,7 @@ class TestV4ManifestReader {
                     10_000L,
                     null,
                     null,
-                    null),
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added-deleted-0.parquet"),
             dataFile(
                 new TrackingStruct(
@@ -742,7 +766,7 @@ class TestV4ManifestReader {
                     10_000L + RECORD_COUNT,
                     null,
                     null,
-                    null),
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added-deleted-1.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -884,11 +908,27 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.DELETED, 99L, 3L, 3L, null, 1_100L, null, null, null),
+                    EntryStatus.DELETED,
+                    99L,
+                    3L,
+                    3L,
+                    null,
+                    1_100L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/deleted.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.REPLACED, 99L, 3L, 3L, 40L, 1_200L, null, null, null),
+                    EntryStatus.REPLACED,
+                    99L,
+                    3L,
+                    3L,
+                    40L,
+                    1_200L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/replaced.parquet"));
 
     assertThat(read(V4ManifestReader.changes(leaf, 99L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)))
@@ -959,7 +999,7 @@ class TestV4ManifestReader {
                     5_000L,
                     null,
                     null,
-                    null),
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/live-a.parquet"),
             dataFile(
                 new TrackingStruct(
@@ -971,11 +1011,19 @@ class TestV4ManifestReader {
                     7_000L,
                     null,
                     null,
-                    null),
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/live-b.parquet"),
             dataFileWithDV(
                 new TrackingStruct(
-                    EntryStatus.DELETED, deletionSnapshotId, 8L, 8L, 41L, 8_000L, null, null, null),
+                    EntryStatus.DELETED,
+                    deletionSnapshotId,
+                    8L,
+                    8L,
+                    41L,
+                    8_000L,
+                    null,
+                    null,
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/modified-with-dv.parquet",
                 DV));
 
@@ -1022,7 +1070,15 @@ class TestV4ManifestReader {
     TrackedFile expected =
         dataFile(
             new TrackingStruct(
-                EntryStatus.DELETED, deletionSnapshotId, 5L, 5L, null, 5_000L, null, null, null),
+                EntryStatus.DELETED,
+                deletionSnapshotId,
+                5L,
+                5L,
+                null,
+                5_000L,
+                null,
+                null,
+                MANIFEST_SNAPSHOT_TS),
             "s3://bucket/live.parquet");
 
     V4ManifestReader.Builder builder =
