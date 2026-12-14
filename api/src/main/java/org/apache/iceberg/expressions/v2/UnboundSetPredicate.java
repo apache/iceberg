@@ -90,12 +90,10 @@ final class UnboundSetPredicate
         this,
         childType);
 
-    List<Literal<?>> aligned = Lists.newArrayListWithExpectedSize(values.size());
-    for (Literal<?> literal : values) {
-      aligned.add(TypeAlignment.setValue(this, childType.asPrimitiveType(), literal));
-    }
-
-    return new BoundSetPredicate(op, bound, aligned);
+    TypeAlignment.AlignedSet aligned =
+        TypeAlignment.setValues(this, childType.asPrimitiveType(), values);
+    return new BoundSetPredicate(
+        op, bound, aligned.values(), aligned.type(), aligned.childPromote());
   }
 
   @Override

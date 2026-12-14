@@ -113,18 +113,22 @@ class TestStoredExpressions {
         .isEqualTo(Transforms.bucket(16).bind(Types.LongType.get()).apply(5L));
   }
 
-  static Object[][] longLiteralsOnZonedTimestamps() {
+  static Object[][] stringLiteralsOnZonedTimestamps() {
+    String micros34 = "1970-01-01T00:00:00.000034+00:00";
+    String micros36 = "1970-01-01T00:00:00.000036+00:00";
+    String nanos34 = "1970-01-01T00:00:00.000000034+00:00";
+    String nanos36 = "1970-01-01T00:00:00.000000036+00:00";
     return new Object[][] {
-      {Types.TimestampType.withZone(), equal(ref("ts"), 34L), 34L},
-      {Types.TimestampType.withZone(), in(ref("ts"), 34L, 36L), 34L},
-      {Types.TimestampNanoType.withZone(), equal(ref("ts"), 34L), 34_000L},
-      {Types.TimestampNanoType.withZone(), in(ref("ts"), 34L, 36L), 34_000L}
+      {Types.TimestampType.withZone(), equal(ref("ts"), micros34), 34L},
+      {Types.TimestampType.withZone(), in(ref("ts"), micros34, micros36), 34L},
+      {Types.TimestampNanoType.withZone(), equal(ref("ts"), nanos34), 34L},
+      {Types.TimestampNanoType.withZone(), in(ref("ts"), nanos34, nanos36), 34L}
     };
   }
 
   @ParameterizedTest
-  @MethodSource("longLiteralsOnZonedTimestamps")
-  void longLiteralOnZonedTimestampRebinds(
+  @MethodSource("stringLiteralsOnZonedTimestamps")
+  void stringLiteralOnZonedTimestampRebinds(
       Type.PrimitiveType type, UnboundPredicate predicate, long matching) {
     Binder binder = Binder.of(Types.StructType.of(Types.NestedField.optional(1, "ts", type)));
     UnboundPredicate stored = ExpressionUtil.unbind(binder.bind(predicate));

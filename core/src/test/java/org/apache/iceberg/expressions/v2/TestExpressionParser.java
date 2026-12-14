@@ -36,11 +36,16 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Test;
@@ -54,6 +59,8 @@ class TestExpressionParser {
   private static final UnboundValueExpression Y = Expressions.ref("y");
   private static final String X_JSON = "{\"type\":\"reference\",\"name\":\"x\"}";
   private static final String Y_JSON = "{\"type\":\"reference\",\"name\":\"y\"}";
+  private static final UnboundPredicate IS_NULL_X = Expressions.predicate(IS_NULL, X);
+  private static final String IS_NULL_JSON = "{\"type\":\"is-null\",\"child\":" + X_JSON + "}";
   private static final FunctionReference IF_ELSE = FunctionReference.iceberg("if_else");
   private static final FunctionReference BUCKET = FunctionReference.iceberg("bucket");
   private static final FunctionReference UPPER =
@@ -66,11 +73,15 @@ class TestExpressionParser {
           Literal.of(34L),
           Literal.of(1.5f),
           Literal.of(1.5d),
+          Literal.of(Float.MAX_VALUE),
+          Literal.of(Double.MAX_VALUE),
           Literal.of(Double.NaN),
           Literal.of(Float.NaN),
           Literal.of(Double.POSITIVE_INFINITY),
           Literal.of(new BigDecimal("12.34")),
           Literal.of(Types.DateType.get(), 19000),
+          Literal.of(Types.DateType.get(), Integer.MAX_VALUE),
+          Literal.of(Types.DateType.get(), Integer.MIN_VALUE),
           Literal.of(Types.TimeType.get(), 3_600_000_000L),
           Literal.of(Types.TimestampType.withoutZone(), 1_700_000_000_000_000L),
           Literal.of(Types.TimestampType.withZone(), 1_700_000_000_000_000L),
@@ -95,7 +106,8 @@ class TestExpressionParser {
           Expressions.and(
               Expressions.predicate(LT, X, Literal.of(1)),
               Expressions.predicate(GT_EQ, Y, Literal.of("a"))),
-          Expressions.or(Expressions.alwaysTrue(), Expressions.predicate(IS_NULL, X)),
+          new UnboundOr(Expressions.alwaysTrue(), IS_NULL_X),
+          new UnboundNot(Expressions.alwaysTrue()),
           Expressions.predicate(IS_NULL, X),
           Expressions.predicate(NOT_NULL, X),
           Expressions.predicate(IS_NAN, X),
@@ -251,7 +263,36 @@ class TestExpressionParser {
                   + "}}"),
           Arguments.of(
               Expressions.predicate(NOT_STARTS_WITH, X, Literal.of("p")),
-              "{\"type\":\"not-starts-with\",\"left\":" + X_JSON + ",\"right\":\"p\"}"));
+              "{\"type\":\"not-starts-with\",\"left\":" + X_JSON + ",\"right\":\"p\"}"),
+          Arguments.of(
+              new UnboundAnd(Expressions.alwaysFalse(), IS_NULL_X),
+              "{\"type\":\"and\",\"left\":false,\"right\":" + IS_NULL_JSON + "}"),
+          Arguments.of(
+              new UnboundAnd(IS_NULL_X, Expressions.alwaysFalse()),
+              "{\"type\":\"and\",\"left\":" + IS_NULL_JSON + ",\"right\":false}"),
+          Arguments.of(
+              new UnboundAnd(Expressions.alwaysTrue(), IS_NULL_X),
+              "{\"type\":\"and\",\"left\":true,\"right\":" + IS_NULL_JSON + "}"),
+          Arguments.of(
+              new UnboundAnd(IS_NULL_X, Expressions.alwaysTrue()),
+              "{\"type\":\"and\",\"left\":" + IS_NULL_JSON + ",\"right\":true}"),
+          Arguments.of(
+              new UnboundOr(Expressions.alwaysTrue(), IS_NULL_X),
+              "{\"type\":\"or\",\"left\":true,\"right\":" + IS_NULL_JSON + "}"),
+          Arguments.of(
+              new UnboundOr(IS_NULL_X, Expressions.alwaysTrue()),
+              "{\"type\":\"or\",\"left\":" + IS_NULL_JSON + ",\"right\":true}"),
+          Arguments.of(
+              new UnboundOr(Expressions.alwaysFalse(), IS_NULL_X),
+              "{\"type\":\"or\",\"left\":false,\"right\":" + IS_NULL_JSON + "}"),
+          Arguments.of(
+              new UnboundOr(IS_NULL_X, Expressions.alwaysFalse()),
+              "{\"type\":\"or\",\"left\":" + IS_NULL_JSON + ",\"right\":false}"),
+          Arguments.of(
+              new UnboundNot(Expressions.alwaysTrue()), "{\"type\":\"not\",\"child\":true}"),
+          Arguments.of(
+              new UnboundNot(new UnboundNot(IS_NULL_X)),
+              "{\"type\":\"not\",\"child\":{\"type\":\"not\",\"child\":" + IS_NULL_JSON + "}}"));
 
   @ParameterizedTest
   @FieldSource("CANONICAL")
@@ -283,14 +324,28 @@ class TestExpressionParser {
               "{\"type\":\"literal\",\"value\":\"NaN\",\"data-type\":\"float\"}",
               Literal.of(Float.NaN)),
           Arguments.of(
+              "{\"type\":\"literal\",\"value\":1e-50,\"data-type\":\"float\"}", Literal.of(0.0f)),
+          Arguments.of(
+              "{\"type\":\"literal\",\"value\":1e300,\"data-type\":\"double\"}",
+              Literal.of(1e300d)),
+          Arguments.of(
               "{\"type\":\"literal\",\"value\":\"12.30\",\"data-type\":\"decimal(9, 2)\"}",
               Literal.of(Types.DecimalType.of(9, 2), new BigDecimal("12.30"))),
           Arguments.of(
               "{\"type\":\"literal\",\"value\":\"2022-01-08\",\"data-type\":\"date\"}",
               Literal.of(Types.DateType.get(), 19000)),
+          Arguments.of(
+              "{\"type\":\"literal\",\"value\":\"F79C3E09-677C-4BBD-A479-3F349CB785E7\","
+                  + "\"data-type\":\"uuid\"}",
+              Literal.of(UUID.fromString("f79c3e09-677c-4bbd-a479-3f349cb785e7"))),
+          Arguments.of(
+              "{\"type\":\"literal\",\"value\":\"10:00:00.123456000\",\"data-type\":\"time\"}",
+              Literal.of(Types.TimeType.get(), 36_000_123_456L)),
           Arguments.of("{\"type\":\"reference\",\"name\":\"x\"}", X),
           Arguments.of("{\"type\":\"reference\",\"id\":12}", Expressions.ref(12)),
           Arguments.of("{\"type\":\"reference\",\"term\":\"x\"}", X),
+          Arguments.of("{\"type\":\"reference\",\"name\":\"x\",\"id\":null}", X),
+          Arguments.of("{\"type\":\"reference\",\"name\":null,\"id\":3}", Expressions.ref(3)),
           Arguments.of("{\"type\":\"REFERENCE\",\"name\":\"x\"}", X),
           Arguments.of(
               "{\"type\":\"apply\",\"function\":\"upper\",\"arguments\":[" + X_JSON + "]}",
@@ -343,18 +398,38 @@ class TestExpressionParser {
     }
   }
 
+  private static final List<Arguments> NAN_NODES =
+      List.of(
+          Arguments.of(JsonNodeFactory.instance.numberNode(Double.NaN), Literal.of(Double.NaN)),
+          Arguments.of(nanLiteralNode("double"), Literal.of(Double.NaN)),
+          Arguments.of(nanLiteralNode("float"), Literal.of(Float.NaN)));
+
+  private static JsonNode nanLiteralNode(String dataType) {
+    return JsonNodeFactory.instance
+        .objectNode()
+        .put("type", "literal")
+        .put("value", Double.NaN)
+        .put("data-type", dataType);
+  }
+
+  @ParameterizedTest
+  @FieldSource("NAN_NODES")
+  void nanNumberNodeParsesAsNaN(JsonNode node, Literal<?> expected) {
+    assertThat(ExpressionParser.fromJson(node)).isEqualTo(expected);
+  }
+
   private static final List<Arguments> PREDICATE_FORMS =
       List.of(
           Arguments.of("true", Expressions.alwaysTrue()),
           Arguments.of("false", Expressions.alwaysFalse()),
           Arguments.of(
-              "{\"type\":\"not\",\"child\":false}", Expressions.not(Expressions.alwaysFalse())),
+              "{\"type\":\"not\",\"child\":false}", new UnboundNot(Expressions.alwaysFalse())),
           Arguments.of(
               "{\"type\":\"and\",\"left\":true,\"right\":false}",
-              Expressions.and(Expressions.alwaysTrue(), Expressions.alwaysFalse())),
+              new UnboundAnd(Expressions.alwaysTrue(), Expressions.alwaysFalse())),
           Arguments.of(
               "{\"type\":\"or\",\"left\":true,\"right\":false}",
-              Expressions.or(Expressions.alwaysTrue(), Expressions.alwaysFalse())),
+              new UnboundOr(Expressions.alwaysTrue(), Expressions.alwaysFalse())),
           Arguments.of(
               "{\"type\":\"is-null\",\"child\":" + X_JSON + "}", Expressions.predicate(IS_NULL, X)),
           Arguments.of(
@@ -444,17 +519,55 @@ class TestExpressionParser {
   @FieldSource("CONSTANT_OBJECT_FORMS")
   void constantObjectFormsInNot(String json, UnboundPredicate expected) {
     assertThat(ExpressionParser.predicateFromJson("{\"type\":\"not\",\"child\":" + json + "}"))
-        .isEqualTo(Expressions.not(expected));
+        .isEqualTo(new UnboundNot(expected));
   }
 
   @ParameterizedTest
   @FieldSource("CONSTANT_OBJECT_FORMS")
   void constantObjectFormsInAnd(String json, UnboundPredicate expected) {
-    String isNullJson = "{\"type\":\"is-null\",\"child\":" + X_JSON + "}";
     assertThat(
             ExpressionParser.predicateFromJson(
-                "{\"type\":\"and\",\"left\":" + json + ",\"right\":" + isNullJson + "}"))
-        .isEqualTo(Expressions.and(expected, Expressions.predicate(IS_NULL, X)));
+                "{\"type\":\"and\",\"left\":" + json + ",\"right\":" + IS_NULL_JSON + "}"))
+        .isEqualTo(new UnboundAnd(expected, IS_NULL_X));
+  }
+
+  private static final String IS_NULL_ID_JSON =
+      "{\"type\":\"is-null\",\"child\":{\"type\":\"reference\",\"id\":1}}";
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"type\":\"and\",\"left\":false,\"right\":" + IS_NULL_ID_JSON + "}",
+        "{\"type\":\"or\",\"left\":true,\"right\":" + IS_NULL_ID_JSON + "}",
+        "{\"type\":\"not\",\"child\":true}",
+        "{\"type\":\"not\",\"child\":{\"type\":\"not\",\"child\":" + IS_NULL_ID_JSON + "}}"
+      })
+  void storedFormSurvivesBindAndUnbind(String json) {
+    Types.StructType struct = Types.StructType.of(required(1, "x", Types.IntegerType.get()));
+    BoundPredicate bound = Binder.of(struct).bind(ExpressionParser.predicateFromJson(json));
+
+    assertThat(ExpressionParser.toJson(ExpressionUtil.unbind(bound))).isEqualTo(json);
+  }
+
+  private static final String UNKNOWN_FIELD_JSON =
+      "{\"type\":\"eq\",\"left\":{\"type\":\"reference\",\"name\":\"nope\"},\"right\":\"abc\"}";
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"type\":\"and\",\"left\":false,\"right\":%s}",
+        "{\"type\":\"and\",\"left\":%s,\"right\":false}",
+        "{\"type\":\"or\",\"left\":true,\"right\":%s}",
+        "{\"type\":\"or\",\"left\":%s,\"right\":true}"
+      })
+  void bindingValidatesChildBesideConstant(String template) {
+    Types.StructType struct = Types.StructType.of(required(1, "x", Types.IntegerType.get()));
+    UnboundPredicate predicate =
+        ExpressionParser.predicateFromJson(String.format(template, UNKNOWN_FIELD_JSON));
+
+    assertThatThrownBy(() -> Binder.of(struct).bind(predicate))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Cannot find field 'nope' in struct: %s", struct);
   }
 
   @ParameterizedTest
@@ -686,6 +799,33 @@ class TestExpressionParser {
                     Literal.of(3))));
   }
 
+  private static Arguments invalidReference(String json) {
+    return Arguments.of(
+        json, "Cannot parse reference, requires exactly one of name, id, or term: " + json);
+  }
+
+  private static Arguments floatOutOfRange(String json, Object value) {
+    return Arguments.of(
+        json,
+        String.format(
+            "Cannot parse float literal, value is out of range (magnitude > %s): %s",
+            Float.MAX_VALUE, value));
+  }
+
+  private static Arguments doubleOutOfRange(String json, Object value) {
+    return Arguments.of(
+        json,
+        String.format(
+            "Cannot parse double literal, value is out of range (magnitude > %s): %s",
+            Double.MAX_VALUE, value));
+  }
+
+  private static Arguments invalidTypedLiteral(String type, String value) {
+    return Arguments.of(
+        "{\"type\":\"literal\",\"value\":\"" + value + "\",\"data-type\":\"" + type + "\"}",
+        String.format("Cannot parse %s literal: \"%s\"", type, value));
+  }
+
   private static final List<Arguments> MALFORMED =
       List.of(
           Arguments.of("[1, 2]", "Cannot parse literal: [1,2]"),
@@ -700,13 +840,17 @@ class TestExpressionParser {
               "{\"type\":\"literals\",\"values\":[],\"data-type\":\"int\"}",
               "Unknown expression type: literals"),
           Arguments.of(
-              "{\"type\":\"reference\"}",
-              "Cannot parse reference without name or id: {\"type\":\"reference\"}"),
-          Arguments.of(
               "{\"type\":\"reference\",\"name\":5}", "Cannot parse to a string value: name: 5"),
           Arguments.of(
               "{\"type\":\"reference\",\"id\":\"a\"}",
               "Cannot parse to an integer value: id: \"a\""),
+          Arguments.of(
+              "{\"type\":\"reference\",\"term\":5}", "Cannot parse to a string value: term: 5"),
+          invalidReference("{\"type\":\"reference\"}"),
+          invalidReference("{\"type\":\"reference\",\"name\":\"x\",\"id\":3}"),
+          invalidReference("{\"type\":\"reference\",\"name\":\"x\",\"term\":\"x\"}"),
+          invalidReference("{\"type\":\"reference\",\"id\":3,\"term\":\"x\"}"),
+          invalidReference("{\"type\":\"reference\",\"name\":\"x\",\"id\":3,\"term\":\"x\"}"),
           Arguments.of("{\"type\":\"literal\"}", "Cannot parse missing field: value"),
           Arguments.of(
               "{\"type\":\"literal\",\"value\":null}", "Cannot parse missing field: value"),
@@ -731,6 +875,53 @@ class TestExpressionParser {
               "123456789012345678901234567890",
               "Cannot parse integer literal, value does not fit long: "
                   + "123456789012345678901234567890"),
+          floatOutOfRange("{\"type\":\"literal\",\"value\":1e300,\"data-type\":\"float\"}", 1e300),
+          floatOutOfRange(
+              "{\"type\":\"literal\",\"value\":-1e300,\"data-type\":\"float\"}", -1e300),
+          // an integral JSON number, parsed as BigInteger rather than double
+          floatOutOfRange(
+              "{\"type\":\"literal\",\"value\":"
+                  + BigInteger.TEN.pow(39)
+                  + ",\"data-type\":\"float\"}",
+              BigInteger.TEN.pow(39)),
+          floatOutOfRange(
+              "{\"type\":\"in\",\"child\":"
+                  + X_JSON
+                  + ",\"values\":{\"type\":\"literals\",\"values\":[1e300],\"data-type\":\"float\"}}",
+              1e300),
+          floatOutOfRange(
+              "{\"type\":\"literal\",\"value\":1e400,\"data-type\":\"float\"}",
+              Double.POSITIVE_INFINITY),
+          doubleOutOfRange(
+              "{\"type\":\"literal\",\"value\":1e400,\"data-type\":\"double\"}",
+              Double.POSITIVE_INFINITY),
+          doubleOutOfRange("{\"type\":\"literal\",\"value\":1e400}", Double.POSITIVE_INFINITY),
+          doubleOutOfRange("1e400", Double.POSITIVE_INFINITY),
+          doubleOutOfRange("-1e400", Double.NEGATIVE_INFINITY),
+          // an integral JSON number, parsed as BigInteger rather than double
+          doubleOutOfRange(
+              "{\"type\":\"literal\",\"value\":"
+                  + BigInteger.TEN.pow(400)
+                  + ",\"data-type\":\"double\"}",
+              BigInteger.TEN.pow(400)),
+          invalidTypedLiteral("date", "+6000000-01-01"),
+          invalidTypedLiteral("date", LocalDate.ofEpochDay(Integer.MAX_VALUE + 1L).toString()),
+          invalidTypedLiteral("date", LocalDate.ofEpochDay(Integer.MIN_VALUE - 1L).toString()),
+          invalidTypedLiteral("date", "2022-13-01"),
+          Arguments.of(
+              "{\"type\":\"in\",\"child\":"
+                  + X_JSON
+                  + ",\"values\":{\"type\":\"literals\",\"values\":[\"+6000000-01-01\"],"
+                  + "\"data-type\":\"date\"}}",
+              "Cannot parse date literal: \"+6000000-01-01\""),
+          // UUID.fromString accepts a 9-digit first group and drops the extra digit
+          invalidTypedLiteral("uuid", "100000000-000-0000-0000-000000000000"),
+          invalidTypedLiteral("time", "10:00:00.1234567"),
+          // truncating toward zero would move this value to 1970-01-01T00:00:00
+          invalidTypedLiteral("timestamp", "1969-12-31T23:59:59.9999995"),
+          invalidTypedLiteral("timestamp", "+300000-01-01T00:00:00"),
+          invalidTypedLiteral("timestamptz", "2022-01-01T00:00:00.0000001+00:00"),
+          invalidTypedLiteral("timestamp_ns", "9999-12-31T00:00:00"),
           Arguments.of(
               "{\"type\":\"apply\",\"arguments\":[]}", "Cannot parse missing field: function"),
           Arguments.of(

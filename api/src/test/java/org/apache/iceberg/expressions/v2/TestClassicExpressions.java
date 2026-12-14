@@ -64,6 +64,7 @@ import org.apache.iceberg.TestHelpers.Row;
 import org.apache.iceberg.TestHelpers.TestDataFile;
 import org.apache.iceberg.TestHelpers.TestFieldSummary;
 import org.apache.iceberg.TestHelpers.TestManifestFile;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Evaluator;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ExpressionUtil;
@@ -390,6 +391,14 @@ class TestClassicExpressions {
         Arguments.of(
             Expressions.equal("ts_ns", DateTimeUtil.nanosToIsoTimestamp(NANOS)),
             equal(ref(7), Literal.of(Types.TimestampNanoType.withoutZone(), NANOS))),
+        Arguments.of(
+            Expressions.greaterThanOrEqual("ts", 1000L),
+            greaterThanOrEqual(ref(3), Literal.of(Types.TimestampType.withoutZone(), 1000L))),
+        Arguments.of(
+            Expressions.equal("d", 19358), equal(ref(4), Literal.of(Types.DateType.get(), 19358))),
+        Arguments.of(
+            Expressions.equal(Expressions.day("ts"), 19358),
+            equal(day(ref(3)), Literal.of(Types.DateType.get(), 19358))),
         Arguments.of(Expressions.isNull("data"), isNull(ref(2))),
         Arguments.of(
             Expressions.equal(Expressions.bucket("id", 16), 3),
@@ -401,6 +410,28 @@ class TestClassicExpressions {
   void fromClassicBound(
       org.apache.iceberg.expressions.UnboundPredicate<?> classic, UnboundPredicate expected) {
     assertThat(ClassicExpressions.fromClassic(classic.bind(STRUCT, true))).isEqualTo(expected);
+  }
+
+  private static Stream<Arguments> unboundNumericTemporalLiterals() {
+    return Stream.of(
+        Arguments.of(
+            Expressions.greaterThanOrEqual("ts", 1000L),
+            "Cannot bind ref(name=\"ts\") >= 1000: "
+                + "cannot align timestamp and long (use an ISO-8601 string for timestamp values)"),
+        Arguments.of(
+            Expressions.equal("d", 19358),
+            "Cannot bind ref(name=\"d\") = 19358: "
+                + "cannot align date and int (use an ISO-8601 string for date values)"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("unboundNumericTemporalLiterals")
+  void fromClassicUnboundNumericTemporalLiteralFailsToBind(Expression classic, String message) {
+    UnboundPredicate converted = ClassicExpressions.fromClassic(classic);
+
+    assertThatThrownBy(() -> BINDER.bind(converted))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(message);
   }
 
   @Test
@@ -422,10 +453,6 @@ class TestClassicExpressions {
         Arguments.of(
             Expressions.lessThan("id", 10L),
             Expressions.and(Expressions.lessThan("id", 10L), Expressions.notNull("id"))),
-        Arguments.of(
-            Expressions.greaterThanOrEqual("ts", 1000L),
-            Expressions.and(
-                Expressions.greaterThanOrEqual("ts", 1000L), Expressions.notNull("ts"))),
         Arguments.of(
             Expressions.lessThan("f", 1.5f),
             Expressions.and(

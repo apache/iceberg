@@ -49,6 +49,11 @@ public final class ClassicExpressions {
    * values. Bound classic references become ID references and bound literals keep the type of their
    * term.
    *
+   * <p>Literals of an unbound classic predicate are converted by the rules of this package when the
+   * result is bound, so numeric literals for date, time, or timestamp values, which classic binding
+   * reads as days or microseconds, fail to bind. To keep the classic meaning, bind the classic
+   * expression and convert the bound expression.
+   *
    * @param expr a classic expression
    * @return an unbound predicate with the same operations, terms, and literal values
    * @throws IllegalArgumentException if a term or literal has no exact equivalent, such as a {@code

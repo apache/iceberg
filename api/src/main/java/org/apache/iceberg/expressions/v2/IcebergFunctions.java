@@ -70,10 +70,8 @@ final class IcebergFunctions {
         arguments.get(0));
 
     TypeAlignment.Aligned aligned = TypeAlignment.branches(ref, arguments.get(1), arguments.get(2));
-    Object trueConstant =
-        aligned.left() instanceof Literal ? ((Literal<?>) aligned.left()).value() : null;
-    Object falseConstant =
-        aligned.right() instanceof Literal ? ((Literal<?>) aligned.right()).value() : null;
+    Literal<?> trueConstant = aligned.left() instanceof Literal<?> literal ? literal : null;
+    Literal<?> falseConstant = aligned.right() instanceof Literal<?> literal ? literal : null;
     return new IfElseFunction(
         aligned.type(), aligned.leftPromote(), aligned.rightPromote(), trueConstant, falseConstant);
   }
@@ -185,15 +183,15 @@ final class IcebergFunctions {
     private final TypeAlignment.Promote whenTrue;
     private final TypeAlignment.Promote whenFalse;
     // constants replace literal branches that were converted to the result type at bind time
-    private final Object trueConstant;
-    private final Object falseConstant;
+    private final Literal<?> trueConstant;
+    private final Literal<?> falseConstant;
 
     IfElseFunction(
         Type resultType,
         TypeAlignment.Promote whenTrue,
         TypeAlignment.Promote whenFalse,
-        Object trueConstant,
-        Object falseConstant) {
+        Literal<?> trueConstant,
+        Literal<?> falseConstant) {
       this.resultType = resultType;
       this.whenTrue = whenTrue;
       this.whenFalse = whenFalse;
@@ -215,10 +213,14 @@ final class IcebergFunctions {
     public Object eval(List<BoundExpression> arguments, StructLike row) {
       Object condition = arguments.get(0).eval(row);
       if (Boolean.TRUE.equals(condition)) {
-        return trueConstant != null ? trueConstant : whenTrue.apply(arguments.get(1).eval(row));
+        return trueConstant != null
+            ? trueConstant.value()
+            : whenTrue.apply(arguments.get(1).eval(row));
       }
 
-      return falseConstant != null ? falseConstant : whenFalse.apply(arguments.get(2).eval(row));
+      return falseConstant != null
+          ? falseConstant.value()
+          : whenFalse.apply(arguments.get(2).eval(row));
     }
   }
 }

@@ -19,14 +19,25 @@
 package org.apache.iceberg.expressions.v2;
 
 import java.math.BigDecimal;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.v2.Expression.Operation;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 
-/** Type alignment for comparisons and function branches, using exact conversions and promotion. */
+/**
+ * Type alignment for comparisons, sets, and function branches, using exact conversions and
+ * promotion.
+ */
 final class TypeAlignment {
+  private static final int INT_DIGITS = 10;
+  private static final int LONG_DIGITS = 19;
+  private static final int MAX_DECIMAL_PRECISION = 38;
+
   private TypeAlignment() {}
 
   /** Runtime value conversions used to align non-literal operands to the aligned type. */
@@ -113,6 +124,31 @@ final class TypeAlignment {
     }
   }
 
+  /** The aligned type of a set's child and constants, with the constants converted to it. */
+  static final class AlignedSet {
+    private final Type type;
+    private final Promote childPromote;
+    private final List<Literal<?>> values;
+
+    private AlignedSet(Type type, Promote childPromote, List<Literal<?>> values) {
+      this.type = type;
+      this.childPromote = childPromote;
+      this.values = values;
+    }
+
+    Type type() {
+      return type;
+    }
+
+    Promote childPromote() {
+      return childPromote;
+    }
+
+    List<Literal<?>> values() {
+      return values;
+    }
+  }
+
   /**
    * Aligns the operands of a comparison, converting literal operands exactly when possible.
    *
@@ -144,8 +180,12 @@ final class TypeAlignment {
     }
 
     Aligned aligned = alignOperands(left, right);
-    ValidationException.check(
-        aligned != null, "Cannot bind %s: cannot align %s and %s", predicate, leftType, rightType);
+    if (aligned == null) {
+      throw new ValidationException(
+          "Cannot bind %s: cannot align %s and %s%s",
+          predicate, leftType, rightType, temporalHint(left, right));
+    }
+
     ValidationException.check(
         SpecComparators.isOrderable(aligned.type()),
         "Cannot bind %s: cannot compare %s values",
@@ -188,36 +228,193 @@ final class TypeAlignment {
     }
 
     throw new ValidationException(
-        "Invalid branches for %s: cannot align %s and %s", function, trueType, falseType);
+        "Invalid branches for %s: cannot align %s and %s%s",
+        function, trueType, falseType, temporalHint(whenTrue, whenFalse));
   }
 
   /**
-   * Converts a set value to the type of the set's child.
+   * Aligns the child of a set predicate and all of its constants to one type.
    *
-   * <p>A value that does not convert exactly is returned as is when the comparison of the child
-   * with the value would align by promotion. Such a value has no exact representation in the child
-   * type, so it cannot equal any child value.
+   * <p>The aligned type is the child type when every constant converts to it exactly. Otherwise it
+   * is the first promotion of the child, in the order long, decimal, double, to which every
+   * constant converts exactly. A decimal promotion is wide enough for both the child's values and
+   * the constants.
    *
    * @param predicate the unbound set predicate, used in error messages
    * @param childType the type of the bound child
-   * @param value a set value
-   * @return the value converted to the child type, or the value itself if it cannot match
-   * @throws ValidationException if the value cannot be compared with the child
+   * @param values the set constants
+   * @return the aligned type, the promotion of the child, and the constants of the aligned type
+   * @throws ValidationException if a constant cannot be compared with the child, or if the
+   *     constants do not convert exactly to one aligned type
    */
-  static Literal<?> setValue(
-      SetPredicate<?> predicate, Type.PrimitiveType childType, Literal<?> value) {
-    Literal<?> converted = value.to(childType);
+  static AlignedSet setValues(
+      SetPredicate<?> predicate, Type.PrimitiveType childType, List<Literal<?>> values) {
+    List<Literal<?>> converted = convertAll(values, childType);
     if (converted != null) {
-      return converted;
+      return new AlignedSet(childType, Promote.NONE, converted);
     }
 
-    ValidationException.check(
-        promotionTarget(childType, value.type()) != null,
-        "Cannot bind %s: cannot align %s and %s",
-        predicate,
-        childType,
-        value.type());
-    return value;
+    Literal<?> firstPromoted = null;
+    Set<Type.TypeID> promotions = EnumSet.noneOf(Type.TypeID.class);
+    for (Literal<?> value : values) {
+      if (value.to(childType) == null) {
+        Type target = promotionTarget(childType, value.type());
+        if (target == null) {
+          throw new ValidationException(
+              "Cannot bind %s: cannot align %s and %s%s",
+              predicate,
+              childType,
+              value.type(),
+              isNumericLiteral(value) && isTemporal(childType) ? temporalHint(childType) : "");
+        }
+
+        promotions.add(target.typeId());
+        if (firstPromoted == null) {
+          firstPromoted = value;
+        }
+      }
+    }
+
+    List<Type.PrimitiveType> candidates = setPromotions(childType, values, promotions);
+    for (Type.PrimitiveType candidate : candidates) {
+      List<Literal<?>> convertedToCandidate = convertAll(values, candidate);
+      if (convertedToCandidate != null) {
+        return new AlignedSet(candidate, promoteFor(childType, candidate), convertedToCandidate);
+      }
+    }
+
+    for (Type.PrimitiveType candidate : candidates) {
+      if (firstPromoted.to(candidate) != null) {
+        Literal<?> conflict = firstUnconvertible(values, candidate);
+        throw new ValidationException(
+            "Cannot bind %s: constants %s (%s) and %s (%s) have no common type with %s",
+            predicate, firstPromoted, firstPromoted.type(), conflict, conflict.type(), childType);
+      }
+    }
+
+    throw new ValidationException(
+        "Cannot bind %s: cannot align %s and %s", predicate, childType, firstPromoted.type());
+  }
+
+  // a fixed order makes the aligned type independent of the order of the constants
+  private static List<Type.PrimitiveType> setPromotions(
+      Type.PrimitiveType childType, List<Literal<?>> values, Set<Type.TypeID> promotions) {
+    List<Type.PrimitiveType> candidates = Lists.newArrayList();
+    if (promotions.contains(Type.TypeID.LONG)) {
+      candidates.add(Types.LongType.get());
+    }
+
+    if (promotions.contains(Type.TypeID.DECIMAL)) {
+      Types.DecimalType decimal = decimalPromotion(childType, values);
+      if (decimal != null) {
+        candidates.add(decimal);
+      }
+    }
+
+    if (promotions.contains(Type.TypeID.DOUBLE)) {
+      candidates.add(Types.DoubleType.get());
+    }
+
+    return candidates;
+  }
+
+  // enough integer digits for the child's values and for every int, long, and decimal constant,
+  // with the largest constant scale; a decimal child keeps its own scale
+  private static Types.DecimalType decimalPromotion(
+      Type.PrimitiveType childType, List<Literal<?>> values) {
+    boolean fixedScale = childType.typeId() == Type.TypeID.DECIMAL;
+    long scale;
+    long integerDigits;
+    if (fixedScale) {
+      Types.DecimalType decimal = (Types.DecimalType) childType;
+      scale = decimal.scale();
+      integerDigits = (long) decimal.precision() - decimal.scale();
+    } else {
+      scale = 0;
+      integerDigits = childType.typeId() == Type.TypeID.INTEGER ? INT_DIGITS : LONG_DIGITS;
+    }
+
+    for (Literal<?> value : values) {
+      BigDecimal decimal = decimalValue(value);
+      if (decimal != null) {
+        integerDigits = Math.max(integerDigits, (long) decimal.precision() - decimal.scale());
+        if (!fixedScale) {
+          scale = Math.max(scale, decimal.scale());
+        }
+      }
+    }
+
+    long precision = integerDigits + scale;
+    if (precision > MAX_DECIMAL_PRECISION) {
+      return null;
+    }
+
+    return Types.DecimalType.of((int) precision, (int) scale);
+  }
+
+  private static BigDecimal decimalValue(Literal<?> value) {
+    return switch (value.type().typeId()) {
+      case INTEGER -> BigDecimal.valueOf((Integer) value.value());
+      case LONG -> BigDecimal.valueOf((Long) value.value());
+      case DECIMAL -> (BigDecimal) value.value();
+      default -> null;
+    };
+  }
+
+  private static List<Literal<?>> convertAll(List<Literal<?>> values, Type.PrimitiveType type) {
+    List<Literal<?>> converted = Lists.newArrayListWithExpectedSize(values.size());
+    for (Literal<?> value : values) {
+      Literal<?> convertedValue = value.to(type);
+      if (convertedValue == null) {
+        return null;
+      }
+
+      converted.add(convertedValue);
+    }
+
+    return converted;
+  }
+
+  private static Literal<?> firstUnconvertible(List<Literal<?>> values, Type.PrimitiveType type) {
+    for (Literal<?> value : values) {
+      if (value.to(type) == null) {
+        return value;
+      }
+    }
+
+    return null;
+  }
+
+  private static String temporalHint(BoundExpression left, BoundExpression right) {
+    if (isNumericLiteral(left) && isTemporal(right.type())) {
+      return temporalHint(right.type());
+    } else if (isNumericLiteral(right) && isTemporal(left.type())) {
+      return temporalHint(left.type());
+    }
+
+    return "";
+  }
+
+  private static String temporalHint(Type temporalType) {
+    return String.format(" (use an ISO-8601 string for %s values)", temporalType);
+  }
+
+  private static boolean isNumericLiteral(BoundExpression expr) {
+    return expr instanceof Literal<?> literal && isNumeric(literal.type());
+  }
+
+  private static boolean isTemporal(Type type) {
+    return switch (type.typeId()) {
+      case DATE, TIME, TIMESTAMP, TIMESTAMP_NANO -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isNumeric(Type type) {
+    return switch (type.typeId()) {
+      case INTEGER, LONG, FLOAT, DOUBLE, DECIMAL -> true;
+      default -> false;
+    };
   }
 
   private static Aligned alignOperands(BoundExpression left, BoundExpression right) {

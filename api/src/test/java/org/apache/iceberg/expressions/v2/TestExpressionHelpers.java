@@ -199,7 +199,8 @@ class TestExpressionHelpers {
       {equal(ref("y"), 1.0), null, false},
       {equal(ref("y"), 1.0), Double.NaN, false},
       {equal(ref("y"), 1.0), 2.0, false},
-      {equal(ref("y"), 1.0), 1.0, true}
+      {equal(ref("y"), 1.0), 1.0, true},
+      {in(ref("x"), 1, 2.5), 0.0, true}
     };
   }
 

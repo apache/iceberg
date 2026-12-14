@@ -39,6 +39,14 @@ import org.apache.iceberg.util.JsonUtil;
  *
  * <p>Expressions are written in the current form; the deprecated forms are also accepted when
  * parsing.
+ *
+ * <p>Numeric date, time, and timestamp values in deprecated term-based forms do not bind; to read
+ * filters from older clients with their classic meaning, use the classic {@link
+ * org.apache.iceberg.expressions.ExpressionParser} and {@link
+ * ClassicExpressions#fromClassic(org.apache.iceberg.expressions.Expression)}.
+ *
+ * <p>Parsing keeps the structure of the JSON, so {@code and}, {@code or}, and {@code not} are not
+ * simplified and a parsed expression may not equal one built with {@link Expressions}.
  */
 public final class ExpressionParser {
   private static final String TYPE = "type";
@@ -350,13 +358,14 @@ public final class ExpressionParser {
 
     Preconditions.checkArgument(node.isObject(), "Cannot parse predicate from: %s", node);
     Operation op = operation(node);
+    // logical nodes are created directly because the Expressions factories simplify the tree
     return switch (op) {
-      case NOT -> Expressions.not(parsePredicate(JsonUtil.get(CHILD, node)));
+      case NOT -> new UnboundNot(parsePredicate(JsonUtil.get(CHILD, node)));
       case AND ->
-          Expressions.and(
+          new UnboundAnd(
               parsePredicate(JsonUtil.get(LEFT, node)), parsePredicate(JsonUtil.get(RIGHT, node)));
       case OR ->
-          Expressions.or(
+          new UnboundOr(
               parsePredicate(JsonUtil.get(LEFT, node)), parsePredicate(JsonUtil.get(RIGHT, node)));
       case IS_NULL, NOT_NULL, IS_NAN, NOT_NAN -> Expressions.predicate(op, parseChild(node));
       case EQ, NOT_EQ, LT, LT_EQ, GT, GT_EQ, STARTS_WITH, NOT_STARTS_WITH ->
@@ -436,15 +445,19 @@ public final class ExpressionParser {
   }
 
   private static UnboundValueExpression parseReference(JsonNode node) {
-    if (node.has(NAME)) {
+    int keys =
+        (node.hasNonNull(NAME) ? 1 : 0)
+            + (node.hasNonNull(ID) ? 1 : 0)
+            + (node.hasNonNull(TERM) ? 1 : 0);
+    Preconditions.checkArgument(
+        keys == 1, "Cannot parse reference, requires exactly one of name, id, or term: %s", node);
+    if (node.hasNonNull(NAME)) {
       return Expressions.ref(JsonUtil.getString(NAME, node));
-    } else if (node.has(ID)) {
+    } else if (node.hasNonNull(ID)) {
       return Expressions.ref(JsonUtil.getInt(ID, node));
-    } else if (node.has(TERM)) {
-      return Expressions.ref(JsonUtil.getString(TERM, node));
     }
 
-    throw new IllegalArgumentException("Cannot parse reference without name or id: " + node);
+    return Expressions.ref(JsonUtil.getString(TERM, node));
   }
 
   private static UnboundValueExpression parseApply(JsonNode node) {
@@ -520,7 +533,7 @@ public final class ExpressionParser {
           node);
       return Literal.of(node.longValue());
     } else if (node.isFloatingPointNumber()) {
-      return Literal.of(node.doubleValue());
+      return Literal.of(rangeCheckedValue(Types.DoubleType.get(), node));
     }
 
     throw new IllegalArgumentException("Cannot parse literal: " + node);
@@ -553,15 +566,45 @@ public final class ExpressionParser {
     Preconditions.checkArgument(
         value != null && !value.isNull(), "Cannot parse null as a %s literal", type);
     JsonNode node = value;
-    if (type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE) {
-      if (value.isIntegralNumber()) {
-        node = DoubleNode.valueOf(value.doubleValue());
-      } else if (value.isTextual()) {
-        node = DoubleNode.valueOf(nonFinite(type, value.textValue()));
+    switch (type.typeId()) {
+      case FLOAT, DOUBLE -> {
+        if (value.isNumber()) {
+          node = DoubleNode.valueOf(rangeCheckedValue(type, value));
+        } else if (value.isTextual()) {
+          node = DoubleNode.valueOf(nonFinite(type, value.textValue()));
+        }
       }
+      case DATE, TIME, TIMESTAMP, TIMESTAMP_NANO, UUID ->
+          // the shared decoder wraps or truncates some values that literal conversion rejects
+          Preconditions.checkArgument(
+              value.isTextual() && Literal.of(value.textValue()).to(type) != null,
+              "Cannot parse %s literal: %s",
+              type,
+              value);
+      default -> {}
     }
 
     return SingleValueParser.fromJson(type, node);
+  }
+
+  private static double rangeCheckedValue(Type.PrimitiveType type, JsonNode number) {
+    // JSON number text is always finite, so an infinite result means the value overflowed
+    double value = number.doubleValue();
+    if (type.typeId() == Type.TypeID.FLOAT) {
+      if (Float.isInfinite((float) value)) {
+        throw new IllegalArgumentException(
+            String.format(
+                "Cannot parse float literal, value is out of range (magnitude > %s): %s",
+                Float.MAX_VALUE, number.asText()));
+      }
+    } else if (Double.isInfinite(value)) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Cannot parse double literal, value is out of range (magnitude > %s): %s",
+              Double.MAX_VALUE, number.asText()));
+    }
+
+    return value;
   }
 
   private static double nonFinite(Type type, String text) {

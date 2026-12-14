@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.expressions.v2;
 
+import static org.apache.iceberg.expressions.v2.Expressions.day;
 import static org.apache.iceberg.expressions.v2.Expressions.equal;
 import static org.apache.iceberg.expressions.v2.Expressions.greaterThan;
 import static org.apache.iceberg.expressions.v2.Expressions.in;
@@ -31,6 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.stream.Stream;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.v2.Expression.Operation;
@@ -38,6 +41,7 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -150,6 +154,48 @@ class TestExpressionBinding {
         .hasMessage(
             "Cannot bind ref(name=\"ts\") = \"1970-01-01T00:00:00.0000001\": "
                 + "cannot align timestamp and string");
+  }
+
+  static Stream<Arguments> numbersOnTemporalColumns() {
+    return Stream.of(
+            Types.DateType.get(),
+            Types.TimeType.get(),
+            Types.TimestampType.withoutZone(),
+            Types.TimestampType.withZone(),
+            Types.TimestampNanoType.withoutZone(),
+            Types.TimestampNanoType.withZone())
+        .flatMap(
+            type ->
+                Stream.of(
+                    Arguments.of(type, equal(ref("t"), 34), Types.IntegerType.get()),
+                    Arguments.of(type, equal(ref("t"), 34L), Types.LongType.get()),
+                    Arguments.of(type, in(ref("t"), 34L), Types.LongType.get())));
+  }
+
+  @ParameterizedTest
+  @MethodSource("numbersOnTemporalColumns")
+  void numberOnTemporalColumnFails(Type type, UnboundPredicate predicate, Type numberType) {
+    Binder binder = Binder.of(Types.StructType.of(Types.NestedField.optional(1, "t", type)));
+    assertThatThrownBy(() -> binder.bind(predicate))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Cannot bind %s: cannot align %s and %s (use an ISO-8601 string for %s values)",
+            predicate, type, numberType, type);
+  }
+
+  @Test
+  void numberComparedWithDayFails() {
+    Binder binder =
+        Binder.of(
+            Types.StructType.of(
+                Types.NestedField.optional(1, "ts", Types.TimestampType.withoutZone())));
+    UnboundPredicate predicate = equal(day(ref("ts")), 19358);
+
+    assertThatThrownBy(() -> binder.bind(predicate))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Cannot bind %s: cannot align date and int (use an ISO-8601 string for date values)",
+            predicate);
   }
 
   @Test
@@ -325,11 +371,155 @@ class TestExpressionBinding {
     assertThat(bound.test(row((Object) null))).isTrue();
   }
 
-  @Test
-  void inLiteralThatCannotAlignFails() {
-    assertThatThrownBy(() -> BINDER.bind(in(ref("x"), 1, "a")))
+  private static Literal<BigDecimal> decimal(int precision, int scale, String value) {
+    return Literal.of(Types.DecimalType.of(precision, scale), new BigDecimal(value));
+  }
+
+  static Object[][] setsAlignedToOneType() {
+    return new Object[][] {
+      {in(ref("x"), 1, 2.5), Types.DoubleType.get(), List.of(Literal.of(1.0), Literal.of(2.5))},
+      {
+        in(ref("x"), 1, 3000000000L),
+        Types.LongType.get(),
+        List.of(Literal.of(1L), Literal.of(3000000000L))
+      },
+      {
+        in(ref("l"), 1, 3000000000L),
+        Types.LongType.get(),
+        List.of(Literal.of(1L), Literal.of(3000000000L))
+      },
+      {
+        in(ref("x"), 1, Literal.of(Types.LongType.get(), 2L)),
+        Types.IntegerType.get(),
+        List.of(Literal.of(1), Literal.of(2))
+      },
+      {
+        in(ref("x"), 5, 3000000000L, 2.5),
+        Types.DoubleType.get(),
+        List.of(Literal.of(5.0), Literal.of(3000000000.0), Literal.of(2.5))
+      },
+      {
+        in(ref("x"), 3000000000L, 4.0E9),
+        Types.LongType.get(),
+        List.of(Literal.of(3000000000L), Literal.of(4000000000L))
+      },
+      {
+        in(ref("x"), 4.0E9, 3000000000L),
+        Types.LongType.get(),
+        List.of(Literal.of(4000000000L), Literal.of(3000000000L))
+      },
+      {
+        in(ref("d"), 123456789),
+        Types.DecimalType.of(11, 2),
+        List.of(decimal(11, 2, "123456789.00"))
+      },
+      {
+        in(ref("d"), 5, 123456789),
+        Types.DecimalType.of(11, 2),
+        List.of(decimal(11, 2, "5.00"), decimal(11, 2, "123456789.00"))
+      },
+      {
+        in(ref("d"), new BigDecimal("12345678901.00")),
+        Types.DecimalType.of(13, 2),
+        List.of(decimal(13, 2, "12345678901.00"))
+      },
+      {
+        in(ref("d"), new BigDecimal("1.00"), new BigDecimal("123456789012.34")),
+        Types.DecimalType.of(14, 2),
+        List.of(decimal(14, 2, "1.00"), decimal(14, 2, "123456789012.34"))
+      },
+      {
+        in(ref("x"), 100, new BigDecimal("2.5")),
+        Types.DecimalType.of(11, 1),
+        List.of(decimal(11, 1, "100.0"), decimal(11, 1, "2.5"))
+      },
+      {
+        in(ref("x"), new BigDecimal("12.5"), new BigDecimal("2.25")),
+        Types.DecimalType.of(12, 2),
+        List.of(decimal(12, 2, "12.50"), decimal(12, 2, "2.25"))
+      },
+      {
+        in(ref("l"), 1, new BigDecimal("2.5")),
+        Types.DecimalType.of(20, 1),
+        List.of(decimal(20, 1, "1.0"), decimal(20, 1, "2.5"))
+      }
+    };
+  }
+
+  @ParameterizedTest
+  @MethodSource("setsAlignedToOneType")
+  void setConstantsAlignToOneType(
+      UnboundPredicate predicate, Type.PrimitiveType expectedType, List<Literal<?>> expected) {
+    SetPredicate<?> bound = (SetPredicate<?>) BINDER.bind(predicate);
+    assertThat(bound.values()).extracting(Literal::type).containsOnly(expectedType);
+    assertThat(bound.values()).containsExactlyElementsOf(expected);
+  }
+
+  static Object[][] comparisonsAndSingleConstantSets() {
+    return new Object[][] {
+      {
+        equal(ref("d"), 123456789),
+        in(ref("d"), 123456789),
+        row(null, null, null, null, new BigDecimal("5.00"))
+      },
+      {equal(ref("d"), 123456789), in(ref("d"), 123456789), row()},
+      {equal(ref("x"), new BigDecimal("2.5")), in(ref("x"), new BigDecimal("2.5")), row(2)},
+      {equal(ref("x"), new BigDecimal("2.5")), in(ref("x"), new BigDecimal("2.5")), row()}
+    };
+  }
+
+  @ParameterizedTest(name = "{index}: {0} and {1}")
+  @MethodSource("comparisonsAndSingleConstantSets")
+  void singleConstantSetMatchesEquality(
+      UnboundPredicate comparison, UnboundPredicate set, TestHelpers.Row row) {
+    BoundPredicate boundComparison = BINDER.bind(comparison);
+    BoundPredicate boundSet = BINDER.bind(set);
+    assertThat(boundSet.test(row)).isEqualTo(boundComparison.test(row));
+    assertThat(boundSet.negate().test(row)).isEqualTo(boundComparison.negate().test(row));
+  }
+
+  static Object[][] setsThatCannotAlign() {
+    return new Object[][] {
+      {
+        in(ref("x"), 1, "a"),
+        "Cannot bind ref(name=\"x\") in (1, \"a\"): cannot align int and string"
+      },
+      {
+        in(ref("x"), 1, true),
+        "Cannot bind ref(name=\"x\") in (1, true): cannot align int and boolean"
+      },
+      {
+        in(ref("dt"), "2024-01-01", 5),
+        "Cannot bind ref(name=\"dt\") in (\"2024-01-01\", 5): "
+            + "cannot align date and int (use an ISO-8601 string for date values)"
+      },
+      {
+        in(ref("l"), 1, 2.5),
+        "Cannot bind ref(name=\"l\") in (1, 2.5): cannot align long and double"
+      },
+      {
+        in(ref("x"), 9007199254740993L, 2.5),
+        "Cannot bind ref(name=\"x\") in (9007199254740993, 2.5): "
+            + "constants 9007199254740993 (long) and 2.5 (double) have no common type with int"
+      },
+      {
+        notIn(ref("x"), 9007199254740993L, 2.5),
+        "Cannot bind ref(name=\"x\") not_in (9007199254740993, 2.5): "
+            + "constants 9007199254740993 (long) and 2.5 (double) have no common type with int"
+      },
+      {
+        in(ref("d"), new BigDecimal("1.234")),
+        "Cannot bind ref(name=\"d\") in (1.234): cannot align decimal(10, 2) and decimal(4, 3)"
+      }
+    };
+  }
+
+  @ParameterizedTest
+  @MethodSource("setsThatCannotAlign")
+  void setConstantsThatCannotAlignFail(UnboundPredicate predicate, String message) {
+    assertThatThrownBy(() -> BINDER.bind(predicate))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Cannot bind ref(name=\"x\") in (1, \"a\"): cannot align int and string");
+        .hasMessage(message);
   }
 
   @Test

@@ -54,7 +54,6 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
   private static final long serialVersionUID = 1L;
 
   private static final long NANOS_PER_MICRO = 1000L;
-  private static final long MICROS_PER_DAY = 86_400_000_000L;
   private static final float FLOAT_LONG_LIMIT = 0x1p63f;
   private static final double DOUBLE_LONG_LIMIT = 0x1p63;
 
@@ -268,12 +267,19 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
   /**
    * Converts this literal to a literal of the given type when the value converts exactly.
    *
+   * <p>Numeric values convert to other numeric types, except decimal to float or double. ISO-8601
+   * strings convert to date, time, and timestamp types, UUID strings to UUID, and decimal strings
+   * to decimal. Timestamps convert between microsecond and nanosecond precision when both types
+   * have the same UTC adjustment, and fixed and binary values convert to each other when the length
+   * matches.
+   *
    * <p>Float and double values convert to decimal using their shortest decimal representation, the
    * value as written such as {@code 0.1}, not their exact binary value.
    *
    * @param target the target primitive type
    * @param <S> the Java type of the converted value
-   * @return a literal of the target type, or null if the value does not convert exactly
+   * @return a literal of the target type, or null if there is no conversion to the target type or
+   *     the value is not exactly representable in it, such as a value outside the target's range
    */
   @SuppressWarnings("unchecked")
   public <S> Literal<S> to(Type.PrimitiveType target) {
@@ -319,7 +325,6 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
       case LONG -> (Literal<S>) of((long) intValue);
       case FLOAT -> longFitsFloat(intValue) ? (Literal<S>) of((float) intValue) : null;
       case DOUBLE -> (Literal<S>) of((double) intValue);
-      case DATE -> (Literal<S>) of(Types.DateType.get(), intValue);
       case DECIMAL -> (Literal<S>) decimalLiteral(target, BigDecimal.valueOf(intValue));
       default -> null;
     };
@@ -332,14 +337,6 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
       case INTEGER -> inIntRange(longValue) ? (Literal<S>) of((int) longValue) : null;
       case FLOAT -> longFitsFloat(longValue) ? (Literal<S>) of((float) longValue) : null;
       case DOUBLE -> longFitsDouble(longValue) ? (Literal<S>) of((double) longValue) : null;
-      case DATE ->
-          inIntRange(longValue) ? (Literal<S>) of(Types.DateType.get(), (int) longValue) : null;
-      case TIME ->
-          longValue >= 0 && longValue < MICROS_PER_DAY
-              ? (Literal<S>) of(Types.TimeType.get(), longValue)
-              : null;
-      case TIMESTAMP -> (Literal<S>) of(target, longValue);
-      case TIMESTAMP_NANO -> (Literal<S>) nanosLiteral(target, longValue);
       case DECIMAL -> (Literal<S>) decimalLiteral(target, BigDecimal.valueOf(longValue));
       default -> null;
     };
@@ -445,7 +442,7 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
                     ((Types.TimestampNanoType) target).shouldAdjustToUTC()
                         ? DateTimeUtil.isoTimestamptzToNanos(stringValue)
                         : DateTimeUtil.isoTimestampToNanos(stringValue));
-        case UUID -> (Literal<S>) of(UUID.fromString(stringValue));
+        case UUID -> (Literal<S>) uuidLiteral(stringValue);
         case DECIMAL -> (Literal<S>) decimalLiteral(target, new BigDecimal(stringValue));
         default -> null;
       };
@@ -515,22 +512,34 @@ public final class Literal<T> implements UnboundValueExpression, BoundValueExpre
     }
 
     Types.DecimalType decimalType = (Types.DecimalType) target;
-    BigDecimal rescaled;
+    if (value.signum() == 0) {
+      return decimalType.precision() > 0
+          ? of(decimalType, BigDecimal.ZERO.setScale(decimalType.scale()))
+          : null;
+    }
+
+    // check the digit range before rescaling, which is expensive for values with an extreme scale
+    long integerDigits = (long) value.precision() - value.scale();
+    if (integerDigits > decimalType.precision() - decimalType.scale()
+        || integerDigits < 1 - decimalType.scale()) {
+      return null;
+    }
+
     try {
-      rescaled = value.setScale(decimalType.scale(), RoundingMode.UNNECESSARY);
+      return of(decimalType, value.setScale(decimalType.scale(), RoundingMode.UNNECESSARY));
     } catch (ArithmeticException e) {
       return null;
     }
+  }
 
-    if (rescaled.precision() > decimalType.precision()) {
-      return null;
-    }
-
-    return of(decimalType, rescaled);
+  private static Literal<UUID> uuidLiteral(String value) {
+    // UUID parsing accepts non-canonical forms and drops digits that do not fit
+    UUID uuid = UUID.fromString(value);
+    return uuid.toString().equalsIgnoreCase(value) ? of(uuid) : null;
   }
 
   private static int daysFromIsoDate(String value) {
-    return (int) LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE).toEpochDay();
+    return Math.toIntExact(LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE).toEpochDay());
   }
 
   private static boolean inIntRange(long value) {

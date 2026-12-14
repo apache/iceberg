@@ -63,7 +63,9 @@ class TestEvaluator {
           Types.NestedField.optional(2, "b", Types.DoubleType.get()),
           Types.NestedField.optional(3, "i", Types.IntegerType.get()),
           Types.NestedField.optional(4, "s", Types.StringType.get()),
-          Types.NestedField.optional(5, "d", Types.DecimalType.of(10, 2)));
+          Types.NestedField.optional(5, "d", Types.DecimalType.of(10, 2)),
+          Types.NestedField.optional(6, "l", Types.LongType.get()),
+          Types.NestedField.optional(7, "f", Types.FloatType.get()));
 
   private static final Binder BINDER = Binder.of(STRUCT);
 
@@ -210,6 +212,39 @@ class TestEvaluator {
     assertThat(test(notIn(ref("i"), 1, 2, 3), row(null, null, 4))).isTrue();
     // -0.0 and 0.0 are the same value
     assertThat(test(in(ref("a"), 0.0), row(-0.0))).isTrue();
+  }
+
+  static Object[][] setsWithPromotedChild() {
+    UnboundPredicate intAsDouble = in(ref("i"), 1, 2.5);
+    UnboundPredicate intAsLong = in(ref("i"), 1, 3000000000L);
+    UnboundPredicate intAsDecimal = in(ref("i"), 100, new BigDecimal("2.5"));
+    UnboundPredicate wideDecimal = in(ref("d"), 5, 123456789);
+    UnboundPredicate longAsDecimal = in(ref("l"), 1, new BigDecimal("2.5"));
+    UnboundPredicate floatAsDouble = in(ref("f"), 0.5, 0.1);
+    return new Object[][] {
+      {intAsDouble, row(null, null, 1), true},
+      {intAsDouble, row(null, null, 2), false},
+      {intAsDouble, row(), false},
+      {intAsLong, row(null, null, 1), true},
+      {intAsLong, row(null, null, 2), false},
+      {intAsDecimal, row(null, null, 100), true},
+      {intAsDecimal, row(null, null, 101), false},
+      {intAsDecimal, row(), false},
+      {wideDecimal, row(null, null, null, null, new BigDecimal("5.00")), true},
+      {wideDecimal, row(null, null, null, null, new BigDecimal("6.00")), false},
+      {longAsDecimal, row(null, null, null, null, null, 1L), true},
+      {longAsDecimal, row(null, null, null, null, null, 2L), false},
+      {floatAsDouble, row(null, null, null, null, null, null, 0.5F), true},
+      {floatAsDouble, row(null, null, null, null, null, null, 0.1F), false},
+      {floatAsDouble, row(), false}
+    };
+  }
+
+  @ParameterizedTest(name = "{index}: {0} is {2}")
+  @MethodSource("setsWithPromotedChild")
+  void inWithPromotedChildMatchesValues(UnboundPredicate predicate, StructLike row, boolean in) {
+    assertThat(test(predicate, row)).isEqualTo(in);
+    assertThat(test(predicate.negate(), row)).isEqualTo(!in);
   }
 
   @Test

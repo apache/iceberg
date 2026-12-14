@@ -136,6 +136,7 @@ class TestExpressionSerialization {
     return Stream.of(
         Arguments.of(equal("x", 5), row(5), row(6)),
         Arguments.of(in("x", 1, 2, 3), row(2), row(4)),
+        Arguments.of(in("x", 1, 2.5), row(1), row(2)),
         Arguments.of(notIn("s", "abc", "xyz"), row(null, "def"), row(null, "abc")),
         Arguments.of(isNull("x"), row(), row(5)),
         Arguments.of(notNull("x"), row(5), row()),
@@ -183,6 +184,16 @@ class TestExpressionSerialization {
     UnboundValueExpression promoted = ifElse(isNull("x"), ref("id"), ref("x"));
     UnboundValueExpression constants =
         ifElse(isNull("x"), Literal.of("missing"), Literal.of("present"));
+    UnboundValueExpression binaryConstants =
+        ifElse(
+            isNull("x"),
+            Literal.of(ByteBuffer.wrap(new byte[] {1, 2, 3})),
+            Literal.of(ByteBuffer.wrap(new byte[] {4, 5, 6})));
+    UnboundValueExpression fixedConstants =
+        ifElse(
+            isNull("x"),
+            Literal.of(Types.FixedType.ofLength(4), ByteBuffer.wrap(new byte[] {1, 2, 3, 4})),
+            Literal.of(Types.FixedType.ofLength(4), ByteBuffer.wrap(new byte[] {5, 6, 7, 8})));
     return Stream.of(
         Arguments.of(ref("id"), struct, 1L),
         Arguments.of(
@@ -207,7 +218,11 @@ class TestExpressionSerialization {
         Arguments.of(promoted, struct, 5L),
         Arguments.of(promoted, nullX, 7L),
         Arguments.of(constants, struct, "present"),
-        Arguments.of(constants, nullX, "missing"));
+        Arguments.of(constants, nullX, "missing"),
+        Arguments.of(binaryConstants, struct, ByteBuffer.wrap(new byte[] {4, 5, 6})),
+        Arguments.of(binaryConstants, nullX, ByteBuffer.wrap(new byte[] {1, 2, 3})),
+        Arguments.of(fixedConstants, struct, ByteBuffer.wrap(new byte[] {5, 6, 7, 8})),
+        Arguments.of(fixedConstants, nullX, ByteBuffer.wrap(new byte[] {1, 2, 3, 4})));
   }
 
   @ParameterizedTest(name = "{index}: {0}")

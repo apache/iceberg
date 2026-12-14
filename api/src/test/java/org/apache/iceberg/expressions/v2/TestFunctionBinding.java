@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
@@ -340,7 +341,8 @@ class TestFunctionBinding {
       {lit("a"), lit(1), "string and int"},
       {ref("d2"), ref("d4"), "decimal(9, 2) and decimal(9, 4)"},
       {ref("x"), ref("d2"), "int and decimal(9, 2)"},
-      {ref("l"), ref("d2"), "long and decimal(9, 2)"}
+      {ref("l"), ref("d2"), "long and decimal(9, 2)"},
+      {ref("d"), lit(34), "date and int (use an ISO-8601 string for date values)"}
     };
   }
 
@@ -372,6 +374,34 @@ class TestFunctionBinding {
     assertThatThrownBy(() -> bound.eval(rowWithB(false)))
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Branch must not be evaluated");
+  }
+
+  static Object[][] byteLiteralBranches() {
+    Literal<ByteBuffer> binary = Literal.of(ByteBuffer.wrap(new byte[] {1, 2, 3}));
+    Literal<ByteBuffer> fixed =
+        Literal.of(Types.FixedType.ofLength(3), ByteBuffer.wrap(new byte[] {4, 5, 6}));
+    return new Object[][] {
+      {binary, binary, true},
+      {binary, binary, false},
+      {fixed, fixed, true},
+      {fixed, fixed, false},
+      // the fixed branch is converted to binary when bound
+      {binary, fixed, false}
+    };
+  }
+
+  @ParameterizedTest
+  @MethodSource("byteLiteralBranches")
+  void ifElseLiteralBranchReturnsFreshBuffer(
+      Literal<ByteBuffer> whenTrue, Literal<ByteBuffer> whenFalse, boolean condition) {
+    BoundApply<?> bound = ifElse(B_IS_TRUE, whenTrue, whenFalse).bind(BINDER);
+    ByteBuffer expected = (condition ? whenTrue : whenFalse).value();
+
+    ByteBuffer first = (ByteBuffer) bound.eval(rowWithB(condition));
+    assertThat(first).isEqualTo(expected);
+    first.get(new byte[first.remaining()]);
+
+    assertThat(bound.eval(rowWithB(condition))).isEqualTo(expected);
   }
 
   @Test

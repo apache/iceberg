@@ -35,7 +35,8 @@ public interface SetPredicate<E extends ValueExpression> extends Predicate {
   E child();
 
   /**
-   * Returns the constants in the set; when bound, they have the type of the child.
+   * Returns the constants in the set; when bound, they all have one type, either the type of the
+   * child or a type that the child's values are promoted to.
    *
    * @return an immutable list of literals
    */

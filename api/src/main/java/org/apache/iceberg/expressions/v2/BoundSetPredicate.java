@@ -28,6 +28,7 @@ import org.apache.iceberg.StructLike;
 import org.apache.iceberg.expressions.v2.Expression.Operation;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.util.NaNUtil;
 
 /** A bound predicate that tests whether a value expression is in a set of constants. */
@@ -38,9 +39,16 @@ final class BoundSetPredicate
   private final Operation op;
   private final BoundValueExpression<?> child;
   private final List<Literal<?>> values;
+  private final Type alignedType;
+  private final TypeAlignment.Promote childPromote;
   private transient volatile NavigableSet<Object> valueSet;
 
-  BoundSetPredicate(Operation op, BoundValueExpression<?> child, List<Literal<?>> values) {
+  BoundSetPredicate(
+      Operation op,
+      BoundValueExpression<?> child,
+      List<Literal<?>> values,
+      Type alignedType,
+      TypeAlignment.Promote childPromote) {
     Preconditions.checkArgument(
         Operations.isSet(op), "Invalid operation for a set predicate: %s", op);
     Preconditions.checkArgument(child != null, "Invalid %s child: null", op);
@@ -48,6 +56,8 @@ final class BoundSetPredicate
     this.op = op;
     this.child = child;
     this.values = Lists.newArrayList(values);
+    this.alignedType = alignedType;
+    this.childPromote = childPromote;
   }
 
   @Override
@@ -67,12 +77,12 @@ final class BoundSetPredicate
 
   @Override
   public BoundPredicate negate() {
-    return new BoundSetPredicate(Operations.negate(op), child, values);
+    return new BoundSetPredicate(Operations.negate(op), child, values, alignedType, childPromote);
   }
 
   @Override
   public boolean test(StructLike row) {
-    Object value = child.eval(row);
+    Object value = childPromote.apply(child.eval(row));
     boolean contained = value != null && !NaNUtil.isNaN(value) && set().contains(value);
     return op == Operation.IN ? contained : !contained;
   }
@@ -83,12 +93,9 @@ final class BoundSetPredicate
       synchronized (this) {
         set = valueSet;
         if (set == null) {
-          NavigableSet<Object> created = new TreeSet<>(SpecComparators.forType(child.type()));
+          NavigableSet<Object> created = new TreeSet<>(SpecComparators.forType(alignedType));
           for (Literal<?> literal : values) {
-            // values of another type cannot be represented in the child type, so they never match
-            if (literal.type().equals(child.type())) {
-              created.add(literal.value());
-            }
+            created.add(literal.value());
           }
 
           this.valueSet = created;
