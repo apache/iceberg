@@ -33,7 +33,6 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableProperties;
@@ -56,6 +55,9 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 /** Exercises the Parquet writer with real S3 staging to catch uploads of incomplete files. */
 class TestParquetS3Output {
+  private static final int SMALL_GROUP = 1024;
+  private static final int LARGE_GROUP = 1024 * 1024;
+
   @TempDir private Path tmpDir;
   private final S3Client s3 = mock(S3Client.class);
   private final String location = "s3://test-bucket/path/to/file.parquet";
@@ -73,9 +75,8 @@ class TestParquetS3Output {
         ImmutableMap.of(S3FileIOProperties.STAGING_DIRECTORY, tmpDir.toString()));
   }
 
-  private FileAppender<Record> writer(PositionOutputStream stream, int groupSize)
-      throws IOException {
-    return writer(stream, groupSize, true);
+  private S3OutputStream newStream() throws IOException {
+    return new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics());
   }
 
   private FileAppender<Record> writer(PositionOutputStream stream, int groupSize, boolean overwrite)
@@ -100,37 +101,33 @@ class TestParquetS3Output {
     assertThat(tmpDir.toFile()).isEmptyDirectory();
   }
 
-  /** A position failure outside S3 writes must discard the staged header and preserve the error. */
+  private S3OutputStream failingPositionStream(int failAt) throws IOException {
+    return new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics()) {
+      @Override
+      public long getPos() {
+        long pos = super.getPos();
+        if (pos >= failAt) {
+          throw new IllegalStateException("Position unavailable");
+        }
+        return pos;
+      }
+    };
+  }
+
+  /** A position failure after the header must discard staged bytes and preserve the error. */
   @Test
   void positionFailureAbortsUpload() throws IOException {
-    S3OutputStream stream =
-        new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics()) {
-          @Override
-          public long getPos() {
-            if (super.getPos() > 0) {
-              throw new IllegalStateException("Position unavailable");
-            }
-            return 0L;
-          }
-        };
-    FileAppender<Record> writer = writer(stream, 1024 * 1024);
+    FileAppender<Record> writer = writer(failingPositionStream(1), LARGE_GROUP, true);
     writer.add(row());
     assertThatThrownBy(writer::close).hasMessage("Position unavailable");
     writer.close();
     assertDiscarded();
   }
 
-  /** A failed add must prevent further appends and discard the file without retrying the row. */
+  /** A failed add must reject further appends and discard the output on close. */
   @Test
   void failedAddPreventsPublication() throws IOException {
-    S3OutputStream stream =
-        new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics()) {
-          @Override
-          public long getPos() {
-            throw new IllegalStateException("Position unavailable");
-          }
-        };
-    FileAppender<Record> writer = writer(stream, 1024, false);
+    FileAppender<Record> writer = writer(failingPositionStream(0), SMALL_GROUP, false);
     GenericRecord row = row();
     assertThatThrownBy(() -> writer.add(row)).hasMessage("Position unavailable");
     assertThatThrownBy(() -> writer.add(row))
@@ -146,8 +143,7 @@ class TestParquetS3Output {
   /** A wrapper hiding abort must not receive a new close that would publish an incomplete file. */
   @Test
   void opaqueWrapperDoesNotPublishOnPositionFailure() throws IOException {
-    S3OutputStream stream =
-        new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics());
+    S3OutputStream stream = newStream();
     try {
       PositionOutputStream wrapper = mock(PositionOutputStream.class, delegatesTo(stream));
       doAnswer(
@@ -159,7 +155,7 @@ class TestParquetS3Output {
               })
           .when(wrapper)
           .getPos();
-      FileAppender<Record> writer = writer(wrapper, 1024 * 1024);
+      FileAppender<Record> writer = writer(wrapper, LARGE_GROUP, true);
       writer.add(row());
       assertThatThrownBy(writer::close)
           .isInstanceOf(UncheckedIOException.class)
@@ -188,7 +184,7 @@ class TestParquetS3Output {
             throw new IOException("Cleanup failed");
           }
         };
-    FileAppender<Record> writer = writer(stream, 1024 * 1024);
+    FileAppender<Record> writer = writer(stream, LARGE_GROUP, true);
     writer.add(row());
     assertThatThrownBy(writer::close)
         .hasMessage("Final flush failed")
@@ -199,9 +195,7 @@ class TestParquetS3Output {
   /** Successful finalization should publish exactly once and remove the staging file. */
   @Test
   void successfulCloseUploadsOnce() throws IOException {
-    S3OutputStream stream =
-        new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics());
-    FileAppender<Record> writer = writer(stream, 1024 * 1024);
+    FileAppender<Record> writer = writer(newStream(), LARGE_GROUP, true);
     writer.add(row());
     writer.close();
     writer.close();
@@ -209,10 +203,7 @@ class TestParquetS3Output {
     assertThat(tmpDir.toFile()).isEmptyDirectory();
   }
 
-  /**
-   * Verify that a Parquet row-group write failure releases the S3 staging file without publishing
-   * the partial object. The close should fail and leave the staging directory empty.
-   */
+  /** A partial staging write must fail the row group and leave no file or upload after close. */
   @Test
   void parquetWriteFailureCleansUpS3Staging() throws IOException {
     GenericRecord row = row();
@@ -221,7 +212,7 @@ class TestParquetS3Output {
         new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics()) {
           @Override
           OutputStream createStagingOutputStream(File stagingFile) throws IOException {
-            return new FilterOutputStream(Files.newOutputStream(stagingFile.toPath())) {
+            return new FilterOutputStream(super.createStagingOutputStream(stagingFile)) {
               private boolean failed;
 
               @Override
@@ -237,7 +228,7 @@ class TestParquetS3Output {
             };
           }
         };
-    FileAppender<Record> writer = writer(stream, 1024);
+    FileAppender<Record> writer = writer(stream, SMALL_GROUP, true);
     assertThatThrownBy(() -> writer.add(row))
         .isInstanceOf(UncheckedIOException.class)
         .hasMessage("Failed to flush row group")

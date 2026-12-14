@@ -152,18 +152,22 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
   public void add(T value) {
     Preconditions.checkState(state == State.OPEN, "Cannot add to writer in state %s", state);
     try {
-      recordCount += 1;
-      if (trackUncompressedSize) {
-        writeTracked(value);
-      } else {
-        model.write(0, value);
-      }
-      writeStore.endRecord();
-      checkSize();
+      addRecord(value);
     } catch (RuntimeException | Error e) {
       this.state = State.FAILED;
       throw e;
     }
+  }
+
+  private void addRecord(T value) {
+    recordCount += 1;
+    if (trackUncompressedSize) {
+      writeTracked(value);
+    } else {
+      model.write(0, value);
+    }
+    writeStore.endRecord();
+    checkSize();
   }
 
   private void writeTracked(T value) {
