@@ -187,7 +187,7 @@ The table identifier for the storage table that stores the precomputed results.
 ### Storage table metadata
 
 This section describes additional metadata for the storage table that supplements the regular table metadata and is required for materialized views.
-The `refresh-state` property is set on the [snapshot summary](https://iceberg.apache.org/spec/#snapshots) property of a storage table snapshot to provide information about the state of the precomputed data.
+The `refresh-state` property is stored in the [snapshot summary](https://iceberg.apache.org/spec/#snapshots) of a storage table snapshot and captures the state of source tables and views at the time of the refresh operation that wrote it.
 
 | Requirement | Field name      | Description |
 |-------------|-----------------|-------------|
