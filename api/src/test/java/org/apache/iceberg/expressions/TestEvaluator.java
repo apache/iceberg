@@ -149,6 +149,22 @@ public class TestEvaluator {
   }
 
   @Test
+  public void notGreaterThanOrEqualCaseInsensitiveWithNullValue() {
+    // covers the 3-arg constructor: rewriteNot must apply there too, so
+    // not (z >= 7) binds as z < 7 and does not match a null z
+    Evaluator evaluator = new Evaluator(STRUCT, not(greaterThanOrEqual("Z", 7)), false);
+    assertThat(evaluator.eval(TestHelpers.Row.of(7, 8, null, null)))
+        .as("not (null >= 7) => false")
+        .isFalse();
+    assertThat(evaluator.eval(TestHelpers.Row.of(7, 8, 6, null)))
+        .as("not (6 >= 7) => true")
+        .isTrue();
+    assertThat(evaluator.eval(TestHelpers.Row.of(7, 8, 7, null)))
+        .as("not (7 >= 7) => false")
+        .isFalse();
+  }
+
+  @Test
   public void testLessThanOrEqual() {
     Evaluator evaluator = new Evaluator(STRUCT, lessThanOrEqual("x", 7));
     assertThat(evaluator.eval(TestHelpers.Row.of(7, 8, null))).as("7 <= 7 => true").isTrue();
