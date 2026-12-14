@@ -47,7 +47,7 @@ Writers create view metadata files optimistically, assuming that the current met
 Materialized views are a type of view with precomputed results from the view query stored as a table.
 When queried, engines may return the precomputed data for the materialized views, shifting the cost of query execution to the precomputation step.
 
-Iceberg materialized views are implemented as a combination of an Iceberg view and an underlying Iceberg table, the "storage-table", which stores the precomputed data.
+Iceberg materialized views are implemented as a combination of an Iceberg view and an underlying Iceberg table, the _storage table_, which stores the precomputed data.
 Materialized View metadata is a superset of View metadata with an additional pointer to the storage table. The storage table is an Iceberg table with additional materialized view refresh state metadata.
 This addition is backward compatible for readers: a reader that is unaware of materialized views sees the unknown `storage-table` field, ignores it, and evaluates the view query directly.
 Writers must not drop `storage-table` from existing view versions. Implementations that do not support materialized views must not commit changes to a view that has `storage-table` set.
