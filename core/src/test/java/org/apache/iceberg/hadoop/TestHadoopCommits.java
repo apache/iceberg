@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.hadoop;
 
-import static org.apache.iceberg.CatalogProperties.LOCK_ACQUIRE_INTERVAL_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_MAX_RETRY_WAIT_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_MIN_RETRY_WAIT_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_NUM_RETRIES;
@@ -38,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,10 +57,10 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.UpdateSchema;
-import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Tasks;
@@ -438,11 +438,7 @@ public class TestHadoopCommits extends HadoopTableTestBase {
         location);
 
     // the lock manager shared by HadoopTables waits 5 seconds between acquire attempts
-    LockManager lockManager =
-        DynConstructors.builder(LockManager.class)
-            .hiddenImpl("org.apache.iceberg.util.LockManagers$InMemoryLockManager", Map.class)
-            .<LockManager>build()
-            .newInstance(ImmutableMap.of(LOCK_ACQUIRE_INTERVAL_MS, "10"));
+    LockManager lockManager = new SpinLockManager();
     Configuration conf = new Configuration();
     Table tableWithHighRetries =
         new BaseTable(
@@ -498,6 +494,30 @@ public class TestHadoopCommits extends HadoopTableTestBase {
     assertThatThrownBy(() -> tableOperations.commit(tableOperations.current(), meta2))
         .isInstanceOf(CommitFailedException.class)
         .hasMessageStartingWith("Failed to acquire lock on file");
+  }
+
+  static class SpinLockManager implements LockManager {
+    private final ConcurrentMap<String, String> owners = Maps.newConcurrentMap();
+
+    @Override
+    public boolean acquire(String entityId, String ownerId) {
+      Awaitility.await()
+          .pollInterval(Duration.ofMillis(1))
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> owners.putIfAbsent(entityId, ownerId) == null);
+      return true;
+    }
+
+    @Override
+    public boolean release(String entityId, String ownerId) {
+      return owners.remove(entityId, ownerId);
+    }
+
+    @Override
+    public void close() {}
+
+    @Override
+    public void initialize(Map<String, String> properties) {}
   }
 
   // Always returns false when trying to acquire
