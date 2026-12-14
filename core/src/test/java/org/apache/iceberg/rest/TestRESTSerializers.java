@@ -23,8 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SchemaParser;
+import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.rest.requests.CreateNamespaceRequest;
 import org.apache.iceberg.rest.requests.CreateTableRequest;
@@ -71,5 +73,26 @@ public class TestRESTSerializers {
 
     assertThat(request.schema().asStruct()).isEqualTo(schema.asStruct());
     assertThat(request.properties()).containsEntry("x", "y");
+  }
+
+  @Test
+  public void partitionSpecAndSortOrderWithFailOnTrailingTokens() throws IOException {
+    Schema schema = new Schema(Types.NestedField.required(1, "id", Types.LongType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("id").build();
+    SortOrder order = SortOrder.builderFor(schema).asc("id").build();
+    CreateTableRequest expected =
+        CreateTableRequest.builder()
+            .withName("t")
+            .withSchema(schema)
+            .withPartitionSpec(spec)
+            .withWriteOrder(order)
+            .build();
+
+    CreateTableRequest actual =
+        STRICT_MAPPER.readValue(
+            STRICT_MAPPER.writeValueAsString(expected), CreateTableRequest.class);
+
+    assertThat(actual.spec()).isEqualTo(spec);
+    assertThat(actual.writeOrder()).isEqualTo(order);
   }
 }
