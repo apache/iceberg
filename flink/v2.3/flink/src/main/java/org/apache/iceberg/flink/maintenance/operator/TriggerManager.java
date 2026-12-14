@@ -89,6 +89,7 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
   // be important (RewriteDataFiles first, and then RewriteManifestFiles later)
   private transient int startsFrom = 0;
   private transient boolean triggered = false;
+  private transient long lastTriggerTimestamp;
 
   public TriggerManager(
       TableLoader tableLoader,
@@ -245,7 +246,11 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
 
     if (lock.tryLock()) {
       TableChange change = accumulatedChanges.get(taskToStart);
-      out.collect(Trigger.create(current, taskToStart));
+      // LockRemover releases the lock when the watermark of this trigger arrives, and Flink
+      // drops watermarks that don't increase. Keep trigger timestamps strictly increasing when
+      // the processing time goes backwards.
+      this.lastTriggerTimestamp = Math.max(current, lastTriggerTimestamp + 1);
+      out.collect(Trigger.create(lastTriggerTimestamp, taskToStart));
       LOG.debug("Fired event with time: {}, collected: {} for {}", current, change, tableName);
       triggerCounters.get(taskToStart).inc();
       accumulatedChanges.set(taskToStart, TableChange.empty());
@@ -296,6 +301,8 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
         // in the end. The result of the 'tryLock' is ignored as an already existing lock prevents
         // collisions as well.
         recoveryLock.tryLock();
+        // The recovery trigger is the first trigger after a restore
+        this.lastTriggerTimestamp = current;
         out.collect(Trigger.recovery(current));
         if (nextEvaluationTime == null) {
           schedule(timerService, current + minFireDelayMs);
