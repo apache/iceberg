@@ -986,11 +986,11 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
   }
 
   @Test
-  public void testCreateNamespaceLosingConcurrentCreate() {
+  void createNamespaceLosingConcurrentCreate() {
     Namespace testNamespace = Namespace.of("testDb", "ns1");
     catalog.createNamespace(testNamespace, ImmutableMap.of("owner", "winner"));
 
-    // A concurrent create that checked for the namespace before the winner inserted it
+    // the first existence check misses the winner
     JdbcCatalog loser = Mockito.spy(catalog);
     Mockito.doReturn(false).doCallRealMethod().when(loser).namespaceExists(testNamespace);
 
