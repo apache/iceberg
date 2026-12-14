@@ -663,6 +663,7 @@ project(':iceberg-azure') {
     testImplementation libs.testcontainers
     testImplementation libs.mockserver.netty
     testImplementation libs.mockito.junit.jupiter
+    testImplementation libs.reactor.test
   }
 
   sourceSets {
