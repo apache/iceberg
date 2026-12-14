@@ -176,6 +176,23 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   }
 
   @Test
+  void includesStartingSnapshotWithExpiredParent() {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    long parentId = table.currentSnapshot().snapshotId();
+    sql("INSERT INTO %s VALUES (2), (3)", tableName);
+    table.refresh();
+    long startVersion = table.currentSnapshot().sequenceNumber();
+    table.expireSnapshots().expireSnapshotId(parentId).commit();
+    assertThat(table.snapshot(parentId)).isNull();
+
+    ChangelogRange range =
+        new ChangelogRange.VersionRange(Long.toString(startVersion), Optional.empty(), true, true);
+    Scan scan = buildScan(table, range);
+    assertThat(((SupportsReportStatistics) scan).estimateStatistics().numRows()).hasValue(2L);
+  }
+
+  @Test
   void rejectsUnknownVersion() {
     ChangelogRange range = new ChangelogRange.VersionRange("1", Optional.empty(), true, true);
     Table table = validationCatalog.loadTable(tableIdent);

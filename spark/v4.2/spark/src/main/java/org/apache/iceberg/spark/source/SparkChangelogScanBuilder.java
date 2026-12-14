@@ -123,10 +123,23 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
   @Override
   public Scan build() {
-    return nativeRequest != null ? buildNativeScan(nativeRequest) : buildLegacyScan();
+    List<SnapshotRange> ranges =
+        nativeRequest != null ? nativeSnapshotRanges(nativeRequest) : legacySnapshotRanges();
+    Schema projection = nativeRequest != null ? schema() : projectionWithMetadataColumns();
+    List<IncrementalChangelogScan> scans = Lists.newArrayListWithExpectedSize(ranges.size());
+    for (SnapshotRange range : ranges) {
+      scans.add(buildIcebergScan(projection, range));
+    }
+
+    if (nativeRequest != null) {
+      return new SparkNativeChangelogScan(nativeRequest.outputSchema(), scans);
+    }
+
+    IncrementalChangelogScan scan = scans.isEmpty() ? null : scans.get(0);
+    return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
   }
 
-  private Scan buildLegacyScan() {
+  private List<SnapshotRange> legacySnapshotRanges() {
     Long startSnapshotId = readConf().startSnapshotId();
     Long endSnapshotId = readConf().endSnapshotId();
     Long startTimestamp = readConf().startTimestamp();
@@ -152,7 +165,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
     if (startTimestamp != null) {
       if (noSnapshotsAfter(startTimestamp)) {
-        return emptyChangelogScan();
+        return List.of();
       }
       startSnapshotId = getStartSnapshotId(startTimestamp);
     }
@@ -160,18 +173,14 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     if (endTimestamp != null) {
       endSnapshotId = getEndSnapshotId(endTimestamp);
       if (noSnapshotsBetween(startSnapshotId, endSnapshotId)) {
-        return emptyChangelogScan();
+        return List.of();
       }
     }
 
-    Schema projection = projectionWithMetadataColumns();
-    IncrementalChangelogScan scan =
-        buildIcebergScan(projection, startSnapshotId, endSnapshotId, false);
-    return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
+    return List.of(new SnapshotRange(startSnapshotId, endSnapshotId));
   }
 
-  private IncrementalChangelogScan buildIcebergScan(
-      Schema projection, Long startSnapshotId, Long endSnapshotId, boolean startInclusive) {
+  private IncrementalChangelogScan buildIcebergScan(Schema projection, SnapshotRange range) {
     IncrementalChangelogScan scan =
         table()
             .newIncrementalChangelogScan()
@@ -180,30 +189,17 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
             .project(projection)
             .metricsReporter(metricsReporter());
 
-    if (startSnapshotId != null) {
-      scan =
-          startInclusive
-              ? scan.fromSnapshotInclusive(startSnapshotId)
-              : scan.fromSnapshotExclusive(startSnapshotId);
+    if (range.startSnapshotIdExclusive() != null) {
+      scan = scan.fromSnapshotExclusive(range.startSnapshotIdExclusive());
     }
 
-    if (endSnapshotId != null) {
-      scan = scan.toSnapshot(endSnapshotId);
+    if (range.endSnapshotIdInclusive() != null) {
+      scan = scan.toSnapshot(range.endSnapshotIdInclusive());
     }
 
     scan = configureSplitPlanning(scan);
 
     return scan;
-  }
-
-  private SparkChangelogScan emptyChangelogScan() {
-    return new SparkChangelogScan(
-        spark(),
-        table(),
-        null /* no scan */,
-        readConf(),
-        projectionWithMetadataColumns(),
-        filters());
   }
 
   private boolean noSnapshotsAfter(long timestamp) {
@@ -238,9 +234,9 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     return endSnapshotId;
   }
 
-  private Scan buildNativeScan(NativeRequest request) {
+  private List<SnapshotRange> nativeSnapshotRanges(NativeRequest request) {
     CommitRange range = request.range();
-    List<IncrementalChangelogScan> scans = Lists.newArrayList();
+    List<SnapshotRange> ranges = Lists.newArrayList();
     Set<Long> missingVersions = range.requiredVersions();
     Snapshot oldest = null;
     Snapshot latest = null;
@@ -255,13 +251,13 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
         oldest = snapshot;
       } else if (latest != null) {
-        scans.add(buildIcebergScan(schema(), oldest.snapshotId(), latest.snapshotId(), true));
+        ranges.add(new SnapshotRange(oldest.parentId(), latest.snapshotId()));
         latest = null;
       }
     }
 
     if (latest != null) {
-      scans.add(buildIcebergScan(schema(), oldest.snapshotId(), latest.snapshotId(), true));
+      ranges.add(new SnapshotRange(oldest.parentId(), latest.snapshotId()));
     }
 
     if (!missingVersions.isEmpty()) {
@@ -270,7 +266,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
               + missingVersions.iterator().next());
     }
 
-    return new SparkNativeChangelogScan(request.outputSchema(), scans);
+    return ranges;
   }
 
   private static void validateSnapshot(Snapshot snapshot, boolean requiresRowLineage) {
@@ -343,4 +339,6 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
   private record NativeRequest(
       CommitRange range, StructType outputSchema, boolean requiresRowLineage) {}
+
+  private record SnapshotRange(Long startSnapshotIdExclusive, Long endSnapshotIdInclusive) {}
 }
