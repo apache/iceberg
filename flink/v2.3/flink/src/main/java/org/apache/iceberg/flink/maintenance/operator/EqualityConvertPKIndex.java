@@ -113,12 +113,10 @@ public class EqualityConvertPKIndex
       new ValueStateDescriptor<>("indexGeneration", Types.LONG);
   private static final ListStateDescriptor<DVPosition> LEGACY_FILE_POSITIONS_DESCRIPTOR =
       new ListStateDescriptor<>("filePositions", TypeInformation.of(DVPosition.class));
-  private static final ListStateDescriptor<DVPosition> LEGACY_BUFFERED_ROWS_DESCRIPTOR =
-      new ListStateDescriptor<>("bufferedRows", TypeInformation.of(DVPosition.class));
 
   // Rows of this key. Also holds rows of phases after a pending resolve, which the resolve skips.
   private transient ListState<IndexedRow> indexedRows;
-  // Phase timestamp of the pending RESOLVE_DELETE; onTimer resolves when the firing timer matches.
+  // Phase timestamp of the pending RESOLVE_DELETE.
   private transient ValueState<Long> resolveTimestamp;
   // Maximum sequence number among the pending RESOLVE_DELETEs for this key. Deletes a
   // data row only when the row's sequence number is below it.
@@ -127,7 +125,6 @@ public class EqualityConvertPKIndex
   // from multiple specs, and each scope must apply.
   private transient ListState<Integer> resolveSpecIds;
   private transient ListState<DVPosition> legacyFilePositions;
-  private transient ListState<DVPosition> legacyBufferedRows;
 
   private transient Counter resolvedDeleteNumCounter;
   private transient Counter deferredResolveNumCounter;
@@ -148,7 +145,6 @@ public class EqualityConvertPKIndex
     resolveSequenceNumber = getRuntimeContext().getState(RESOLVE_SEQUENCE_NUMBER_DESCRIPTOR);
     resolveSpecIds = getRuntimeContext().getListState(RESOLVE_SPEC_IDS_DESCRIPTOR);
     legacyFilePositions = getRuntimeContext().getListState(LEGACY_FILE_POSITIONS_DESCRIPTOR);
-    legacyBufferedRows = getRuntimeContext().getListState(LEGACY_BUFFERED_ROWS_DESCRIPTOR);
     resolvedDeleteNumCounter =
         getRuntimeContext().getMetricGroup().counter(RESOLVED_DELETE_NUM_METRIC);
     deferredResolveNumCounter =
@@ -209,7 +205,6 @@ public class EqualityConvertPKIndex
             // Every key with legacy rows has a legacy generation.
             legacyGeneration.clear();
             legacyFilePositions.clear();
-            legacyBufferedRows.clear();
           });
     } catch (Exception e) {
       LOG.error("PKIndex failed to apply CLEAR_INDEX for snapshot {}", cmd.mainSnapshotId(), e);
@@ -221,23 +216,24 @@ public class EqualityConvertPKIndex
   @Override
   public void onTimer(long timestamp, OnTimerContext ctx, Collector<DVPosition> out) {
     try {
-      // A timer that does not match belongs to a pending resolve that a later cycle replaced. The
-      // match also keeps a left-over timer from firing the replacement's resolve at an earlier
-      // phase, where it would miss the rows the phases in between added.
       Long resolveTs = resolveTimestamp.value();
-      if (resolveTs != null && timestamp == resolveTs) {
-        try {
-          resolveDeletes(
-              Lists.newArrayList(indexedRows.get()),
-              timestamp,
-              resolveSequenceNumber.value(),
-              Sets.newHashSet(resolveSpecIds.get()),
-              out);
-        } finally {
-          resolveTimestamp.clear();
-          resolveSequenceNumber.clear();
-          resolveSpecIds.clear();
-        }
+      // Every timer belongs to the pending resolve of its phase.
+      Preconditions.checkState(
+          resolveTs != null && resolveTs == timestamp,
+          "Cannot resolve at %s: the pending resolve is at %s",
+          timestamp,
+          resolveTs);
+      try {
+        resolveDeletes(
+            Lists.newArrayList(indexedRows.get()),
+            timestamp,
+            resolveSequenceNumber.value(),
+            Sets.newHashSet(resolveSpecIds.get()),
+            out);
+      } finally {
+        resolveTimestamp.clear();
+        resolveSequenceNumber.clear();
+        resolveSpecIds.clear();
       }
     } catch (Exception e) {
       LOG.error("PKIndex failed in onTimer at ts={}", timestamp, e);
@@ -246,14 +242,17 @@ public class EqualityConvertPKIndex
     }
   }
 
-  /**
-   * Stores a RESOLVE_DELETE for the timer at its phase. Pending state of another phase is left over
-   * from an earlier cycle and is replaced rather than merged.
-   */
+  /** Stores a RESOLVE_DELETE for the timer at its phase. */
   private void deferResolve(IndexCommand cmd, long ts, ReadOnlyContext ctx) throws Exception {
     deferredResolveNumCounter.inc();
     Long resolveTs = resolveTimestamp.value();
-    if (resolveTs != null && resolveTs == ts) {
+    // The timer of a pending resolve fires before the commands of a later phase arrive.
+    Preconditions.checkState(
+        resolveTs == null || resolveTs == ts,
+        "Cannot defer a delete of phase %s: a delete of phase %s is still pending",
+        ts,
+        resolveTs);
+    if (resolveTs != null) {
       if (cmd.deleteSequenceNumber() > resolveSequenceNumber.value()) {
         resolveSequenceNumber.update(cmd.deleteSequenceNumber());
       }

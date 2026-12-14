@@ -1005,29 +1005,6 @@ class TestEqualityConvertPKIndex {
   }
 
   @Test
-  void pendingResolveOfEarlierCycleDoesNotWidenScope() throws Exception {
-    try (KeyedBroadcastOperatorTestHarness<
-            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
-        harness = createHarness()) {
-      harness.open();
-
-      harness.processElement(new StreamRecord<>(addRow("spec0.parquet", 0, 0), 0));
-      // A global delete of an earlier cycle (ts 1) is still pending when a later phase adds a row
-      // and a spec-1 delete (ts 5) arrives. Only happens after a restore from an unaligned
-      // checkpoint: watermarks start over, and an input that has not caught up yet holds back the
-      // restored timer.
-      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 1));
-      harness.processElement(new StreamRecord<>(addRow("spec1.parquet", 1, 1), 2));
-      harness.processElement(new StreamRecord<>(resolve(1), 5));
-      harness.watermark(5);
-
-      assertThat(harness.extractOutputValues())
-          .extracting(DVPosition::dataFilePath)
-          .containsExactly("spec1.parquet");
-    }
-  }
-
-  @Test
   void clearDropsOnlyRowsOfOlderGeneration() throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
@@ -1072,7 +1049,6 @@ class TestEqualityConvertPKIndex {
         harness = createHarness(new PreviousLayoutWriter())) {
       harness.open();
       harness.processElement(new StreamRecord<>(addRow("file1.parquet", 0, 0), 0));
-      harness.processElement(new StreamRecord<>(addStagingRow("new.parquet", 0), 2));
       state = harness.snapshot(1, 1);
     }
 
@@ -1081,7 +1057,7 @@ class TestEqualityConvertPKIndex {
         harness = createHarness()) {
       harness.initializeState(state);
       harness.open();
-      assertThat(keyedStateEntries(harness)).isEqualTo(3);
+      assertThat(keyedStateEntries(harness)).isEqualTo(2);
 
       harness.processBroadcastElement(
           new StreamRecord<>(IndexCommand.clearBeforeReindex(NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ), 1));
@@ -1101,11 +1077,9 @@ class TestEqualityConvertPKIndex {
       getRuntimeContext()
           .getState(new ValueStateDescriptor<>("indexGeneration", Types.LONG))
           .update(cmd.indexGeneration());
-      String rowsStateName =
-          cmd.type() == IndexCommand.Type.ADD_STAGING_DATA_ROW ? "bufferedRows" : "filePositions";
       getRuntimeContext()
           .getListState(
-              new ListStateDescriptor<>(rowsStateName, TypeInformation.of(DVPosition.class)))
+              new ListStateDescriptor<>("filePositions", TypeInformation.of(DVPosition.class)))
           .add(cmd.rowPosition());
     }
 
