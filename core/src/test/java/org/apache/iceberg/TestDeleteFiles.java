@@ -471,7 +471,7 @@ public class TestDeleteFiles extends TestBase {
 
   @Test
   public void testDeleteByRowFilterKeepsNullPartitionFile() {
-    Schema schema = new Schema(Types.NestedField.required(0, "part", Types.IntegerType.get()));
+    Schema schema = new Schema(Types.NestedField.optional(0, "part", Types.IntegerType.get()));
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("part").build();
     Table nullPartTable = TestTables.create(tableDir, "null-part", schema, spec, formatVersion);
 
