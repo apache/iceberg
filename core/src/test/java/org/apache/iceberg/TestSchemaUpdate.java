@@ -2465,28 +2465,32 @@ public class TestSchemaUpdate {
                     Types.NestedField.required(3, "group_id", Types.IntegerType.get()))));
 
     // Sibling name collision with staged parent and leaf renames via Table.updateSchema()
-    for (int formatVersion : new int[] {1, 2, 3}) {
+    for (int formatVersion : TestHelpers.ALL_VERSIONS) {
       File tableDir = new File(tempDir, "v" + formatVersion);
-      TestTables.TestTable table =
-          TestTables.create(
-              tableDir,
-              "test_v" + formatVersion,
-              baseSchema,
-              PartitionSpec.unpartitioned(),
-              formatVersion);
-      int originalId = table.schema().findField("s.id").fieldId();
+      try {
+        TestTables.TestTable table =
+            TestTables.create(
+                tableDir,
+                "test_v" + formatVersion,
+                baseSchema,
+                PartitionSpec.unpartitioned(),
+                formatVersion);
+        int originalId = table.schema().findField("s.id").fieldId();
 
-      table
-          .updateSchema()
-          .setIdentifierFields("s.id")
-          .renameColumn("s", "r")
-          .renameColumn("s.id", "old_id")
-          .renameColumn("s.group_id", "id")
-          .commit();
+        table
+            .updateSchema()
+            .setIdentifierFields("s.id")
+            .renameColumn("s", "r")
+            .renameColumn("s.id", "old_id")
+            .renameColumn("s.group_id", "id")
+            .commit();
 
-      table.refresh();
-      assertThat(table.schema().identifierFieldIds()).containsExactly(originalId);
-      assertThat(table.schema().identifierFieldNames()).containsExactly("r.old_id");
+        table.refresh();
+        assertThat(table.schema().identifierFieldIds()).containsExactly(originalId);
+        assertThat(table.schema().identifierFieldNames()).containsExactly("r.old_id");
+      } finally {
+        TestTables.clearTables();
+      }
     }
 
     // Swapping sibling names in the same SchemaUpdate keeps the original field ID
@@ -2539,6 +2543,25 @@ public class TestSchemaUpdate {
             .apply();
     assertThat(renamedSameField.identifierFieldIds()).containsExactly(1);
     assertThat(renamedSameField.identifierFieldNames()).containsExactly("c");
+
+    // Reused column name after staged renames resolves base-schema name first in both call orders
+    Schema setBeforeCollisionRename =
+        new SchemaUpdate(baseSchema, 3)
+            .setIdentifierFields("b")
+            .renameColumn("b", "b_old")
+            .renameColumn("a", "b")
+            .apply();
+    assertThat(setBeforeCollisionRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setBeforeCollisionRename.identifierFieldNames()).containsExactly("b_old");
+
+    Schema setAfterCollisionRename =
+        new SchemaUpdate(baseSchema, 3)
+            .renameColumn("b", "b_old")
+            .renameColumn("a", "b")
+            .setIdentifierFields("b")
+            .apply();
+    assertThat(setAfterCollisionRename.identifierFieldIds()).containsExactly(2);
+    assertThat(setAfterCollisionRename.identifierFieldNames()).containsExactly("b_old");
 
     // Deleting a column and re-adding a required replacement succeeds in either call order
     Schema setBeforeReAdd =

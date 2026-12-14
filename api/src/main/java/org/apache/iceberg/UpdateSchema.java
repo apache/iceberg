@@ -631,6 +631,10 @@ public interface UpdateSchema extends PendingUpdate<Schema> {
   /**
    * Set the identifier fields given a set of field names.
    *
+   * <p>Column names resolve against non-deleted columns in the starting schema (consistent with
+   * other {@link UpdateSchema} operations) or newly added columns. Names that do not match either
+   * (for example, post-rename names) are resolved against the updated schema on {@link #apply()}.
+   *
    * <p>Because identifier fields are unique, duplicated names will be ignored. See {@link
    * Schema#identifierFieldIds()} to learn more about Iceberg identifier.
    *
