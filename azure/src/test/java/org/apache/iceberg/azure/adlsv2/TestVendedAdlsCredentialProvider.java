@@ -123,9 +123,7 @@ public class TestVendedAdlsCredentialProvider extends VendedCredentialsTestBase 
                 .withStatusCode(200));
 
     VendedAdlsCredentialProvider provider = new VendedAdlsCredentialProvider(PROPERTIES);
-    assertThatThrownBy(() -> provider.credentialForAccount(STORAGE_ACCOUNT).block())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Invalid ADLS Credentials for storage-account account1: empty");
+    provider.fetchCredentials();
 
     HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
 

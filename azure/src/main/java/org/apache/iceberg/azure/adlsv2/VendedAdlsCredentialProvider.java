@@ -153,15 +153,14 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("adls-credentials-refresh", properties);
-          HTTPClient httpClient =
+          // only the root client owns the connection pool, so it must be closed with the provider
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          // only the root client owns the connection pool, so it must be closed with the provider
-          rootClient = httpClient;
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }
@@ -169,7 +168,7 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
     return client;
   }
 
-  private LoadCredentialsResponse fetchCredentials() {
+  LoadCredentialsResponse fetchCredentials() {
     return httpClient()
         .get(
             credentialsEndpoint,
