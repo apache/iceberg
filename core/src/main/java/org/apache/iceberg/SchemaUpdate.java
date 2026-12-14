@@ -450,15 +450,6 @@ class SchemaUpdate implements UpdateSchema {
     }
   }
 
-  private boolean isDeleted(int fieldId) {
-    for (Integer currentId = fieldId; currentId != null; currentId = idToParent.get(currentId)) {
-      if (deletes.contains(currentId)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private boolean isAdded(String name) {
     return addedNameToId.containsKey(caseSensitivityAwareName(name));
   }
