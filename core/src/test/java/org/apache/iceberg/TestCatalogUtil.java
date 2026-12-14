@@ -51,7 +51,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestCatalogUtil {
 
@@ -227,9 +227,16 @@ public class TestCatalogUtil {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"configuration", "credentials", "initialize"})
-  void loadFileIOClosesFileIOWhenSetupFails(String stage) {
-    RuntimeException failure = new IllegalStateException(stage);
+  @CsvSource({
+    "configuration, false",
+    "credentials, false",
+    "initialize, false",
+    "configuration, true",
+    "credentials, true",
+    "initialize, true"
+  })
+  void loadFileIOClosesFileIOWhenSetupFails(String stage, boolean error) {
+    Throwable failure = error ? new NoClassDefFoundError(stage) : new IllegalStateException(stage);
     FailingFileIO.failAt(stage, failure);
 
     assertThatThrownBy(
@@ -241,10 +248,15 @@ public class TestCatalogUtil {
     assertThat(FailingFileIO.instance.closeCount).isEqualTo(1);
   }
 
-  @Test
-  void loadFileIOSuppressesCloseFailureWhenSetupFails() {
-    RuntimeException failure = new IllegalStateException("initialize");
-    RuntimeException closeFailure = new IllegalStateException("close");
+  @ParameterizedTest
+  @CsvSource({"false, false", "true, false", "true, true"})
+  void loadFileIOSuppressesCloseFailureWhenSetupFails(boolean setupError, boolean closeError) {
+    Throwable failure =
+        setupError
+            ? new NoClassDefFoundError("initialize")
+            : new IllegalStateException("initialize");
+    Throwable closeFailure =
+        closeError ? new NoClassDefFoundError("close") : new IllegalStateException("close");
     FailingFileIO.failAt("initialize", failure);
     FailingFileIO.closeFailure = closeFailure;
 
@@ -632,8 +644,8 @@ public class TestCatalogUtil {
   public static class FailingFileIO implements FileIO, Configurable, SupportsStorageCredentials {
     private static FailingFileIO instance;
     private static String failStage;
-    private static RuntimeException runtimeFailure;
-    private static RuntimeException closeFailure;
+    private static Throwable setupFailure;
+    private static Throwable closeFailure;
 
     private int closeCount = 0;
 
@@ -644,19 +656,27 @@ public class TestCatalogUtil {
     static void reset() {
       instance = null;
       failStage = null;
-      runtimeFailure = null;
+      setupFailure = null;
       closeFailure = null;
     }
 
-    static void failAt(String stage, RuntimeException failure) {
+    static void failAt(String stage, Throwable failure) {
       failStage = stage;
-      runtimeFailure = failure;
+      setupFailure = failure;
     }
 
     private static void maybeFail(String stage) {
       if (stage.equals(failStage)) {
-        throw runtimeFailure;
+        throwUnchecked(setupFailure);
       }
+    }
+
+    private static void throwUnchecked(Throwable failure) {
+      if (failure instanceof Error error) {
+        throw error;
+      }
+
+      throw (RuntimeException) failure;
     }
 
     @Override
@@ -688,7 +708,7 @@ public class TestCatalogUtil {
     public void close() {
       closeCount++;
       if (closeFailure != null) {
-        throw closeFailure;
+        throwUnchecked(closeFailure);
       }
     }
 

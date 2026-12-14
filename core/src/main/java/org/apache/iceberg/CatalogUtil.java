@@ -427,6 +427,14 @@ public class CatalogUtil {
       return fileIO;
     } catch (RuntimeException e) {
       throw Exceptions.suppressExceptions(e, fileIO::close);
+    } catch (Error e) {
+      try {
+        fileIO.close();
+      } catch (RuntimeException | Error closeFailure) {
+        e.addSuppressed(closeFailure);
+      }
+
+      throw e;
     }
   }
 
