@@ -20,6 +20,7 @@ package org.apache.iceberg.aws.s3;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -133,9 +134,28 @@ class TestParquetS3Output {
     assertThatThrownBy(() -> writer.add(row))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("FAILED");
-    assertThatThrownBy(writer::close)
-        .isInstanceOf(IOException.class)
-        .hasMessageContaining("failed write");
+    writer.close();
+    writer.close();
+    assertDiscarded();
+  }
+
+  /** A real abort error must still reach the caller after add reported a write failure. */
+  @Test
+  void failedAddPreservesAbortFailure() throws IOException {
+    S3OutputStream stream =
+        new S3OutputStream(s3, new S3URI(location), properties(), MetricsContext.nullMetrics()) {
+          @Override
+          public void abort() throws IOException {
+            super.abort();
+            throw new IOException("Cleanup failed");
+          }
+        };
+    FileAppender<Record> writer = writer(stream, SMALL_GROUP, true);
+    writer.add(row());
+    assertThat(stream.getPos()).isPositive();
+    assertThat(catchThrowable(() -> writer.add(GenericRecord.create(schema))))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(writer::close).isInstanceOf(IOException.class).hasMessage("Cleanup failed");
     writer.close();
     assertDiscarded();
   }
@@ -240,9 +260,7 @@ class TestParquetS3Output {
             stagingFile ->
                 assertThat(stagingFile.length()).isGreaterThanOrEqualTo(partialWriteLength));
 
-    assertThatThrownBy(writer::close)
-        .isInstanceOf(IOException.class)
-        .hasMessageContaining("failed write");
+    writer.close();
     assertDiscarded();
   }
 }

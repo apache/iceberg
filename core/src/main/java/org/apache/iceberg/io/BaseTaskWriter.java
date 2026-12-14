@@ -434,7 +434,13 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
         try {
           currentWriter.close();
 
-          if (currentRows == 0L) {
+          Throwable writeFailure =
+              currentWriter instanceof DataWriter<?> data ? data.writeFailure() : null;
+          if (writeFailure != null) {
+            setFailure(writeFailure);
+          }
+
+          if (currentRows == 0L || writeFailure != null) {
             // the file may not have been created or cannot be deleted, and it isn't worth failing
             // the job to clean up, skip deleting
             Tasks.foreach(currentFile.encryptingOutputFile())
@@ -442,7 +448,7 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
                 .onFailure(
                     (file, exc) ->
                         LOG.warn(
-                            "Failed to delete the uncommitted empty file during writer clean up: {}",
+                            "Failed to delete the uncommitted file during writer clean up: {}",
                             file,
                             exc))
                 .run(io::deleteFile);

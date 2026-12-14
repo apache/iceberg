@@ -322,7 +322,8 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
         Closeable cleanup = this::abortPendingOutput) {
       try (ColumnWriteStore store = writeStore) {
         if (failed) {
-          throw new IOException("Cannot finish Parquet file after a failed write");
+          // add already reported the failure. Only release resources and discard staged output.
+          return;
         }
 
         flushRowGroup(true);
