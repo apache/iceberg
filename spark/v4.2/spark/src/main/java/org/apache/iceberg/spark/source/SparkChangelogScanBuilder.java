@@ -124,7 +124,9 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
   @Override
   public Scan build() {
     List<SnapshotRange> ranges =
-        nativeRequest != null ? nativeSnapshotRanges(nativeRequest) : legacySnapshotRanges();
+        nativeRequest != null
+            ? snapshotRangesFromContext(nativeRequest)
+            : snapshotRangesFromOptions();
     Schema projection = nativeRequest != null ? schema() : projectionWithMetadataColumns();
     List<IncrementalChangelogScan> scans = Lists.newArrayListWithExpectedSize(ranges.size());
     for (SnapshotRange range : ranges) {
@@ -139,7 +141,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
   }
 
-  private List<SnapshotRange> legacySnapshotRanges() {
+  private List<SnapshotRange> snapshotRangesFromOptions() {
     Long startSnapshotId = readConf().startSnapshotId();
     Long endSnapshotId = readConf().endSnapshotId();
     Long startTimestamp = readConf().startTimestamp();
@@ -234,7 +236,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     return endSnapshotId;
   }
 
-  private List<SnapshotRange> nativeSnapshotRanges(NativeRequest request) {
+  private List<SnapshotRange> snapshotRangesFromContext(NativeRequest request) {
     CommitRange range = request.range();
     List<SnapshotRange> ranges = Lists.newArrayList();
     Set<Long> missingVersions = range.requiredVersions();
