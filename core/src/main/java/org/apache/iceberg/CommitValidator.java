@@ -138,13 +138,14 @@ class CommitValidator {
    * running validations.
    */
   CommitValidator setParent(TableMetadata newBase, Snapshot newParent) {
+    Preconditions.checkArgument(newBase != null, "Invalid table metadata to validate: null");
     this.base = newBase;
     this.parent = newParent;
     return this;
   }
 
   private void requireParentSet() {
-    Preconditions.checkState(base != null, "setParent must be invoked before running validations");
+    Preconditions.checkState(base != null, "Invalid table metadata to validate: null");
   }
 
   private void requireNoV4ConcurrentCommit() {

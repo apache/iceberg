@@ -50,9 +50,16 @@ class TestCommitValidator {
   }
 
   @Test
+  void setParentRejectsNullBase() {
+    assertThatThrownBy(() -> CommitValidator.newValidator().setParent(null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid table metadata to validate: null");
+  }
+
+  @Test
   void validationFailsWhenSetParentNotCalled() {
     assertThatThrownBy(() -> CommitValidator.newValidator().assertNoAddedDataFiles())
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("setParent must be invoked before running validations");
+        .hasMessage("Invalid table metadata to validate: null");
   }
 }
