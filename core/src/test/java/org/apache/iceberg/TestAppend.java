@@ -23,10 +23,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -297,28 +300,81 @@ public class TestAppend extends AdaptiveMetadataTestBase {
   void legacyManifestFilesInheritSnapshotTimestampAfterUpgrade(int formatVersion)
       throws IOException {
     Table table = create("upgraded_table", SCHEMA, SPEC, formatVersion);
+    table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
     table.newAppend().appendFile(FILE_A).commit();
-    long preUpgradeTimestampMicros =
+    TestHelpers.waitUntilAfter(table.currentSnapshot().timestampMillis());
+    table.newAppend().appendFile(FILE_B).commit();
+    TestHelpers.waitUntilAfter(table.currentSnapshot().timestampMillis());
+    table.newFastAppend().appendFile(FILE_C).commit();
+    long parentTimestampMicros =
         TimeUnit.MILLISECONDS.toMicros(table.currentSnapshot().timestampMillis());
 
     Table upgraded = upgrade("upgraded_table", 4);
-    upgraded.newAppend().appendFile(FILE_B).commit();
+    // the first v4 commit writes a root manifest that tracks the legacy manifests
+    upgraded.newAppend().commit();
+
+    List<Map<String, ManifestEntry.Status>> manifestContents = Lists.newArrayList();
+    for (TrackedFile legacyManifest : readRoot(upgraded, upgraded.currentSnapshot())) {
+      ManifestFile manifest = TrackedFileAdapters.asManifestFile(legacyManifest, upgraded.specs());
+      assertThat(manifest.formatVersion()).isZero();
+
+      Map<String, ManifestEntry.Status> statusByLocation = Maps.newHashMap();
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(manifest, upgraded.io(), upgraded.specs())) {
+        for (ManifestEntry<DataFile> entry : reader.entries()) {
+          statusByLocation.put(entry.file().location(), entry.status());
+          assertThat(entry.snapshotTimestampMicros()).isEqualTo(parentTimestampMicros);
+          assertThat(entry.file().lastUpdatedTimestampMicros()).isEqualTo(parentTimestampMicros);
+
+          // inherited timestamps are set on read rather than read from the entry, so copied entries
+          // must preserve them
+          ManifestEntry<DataFile> copy = entry.copyWithoutStats();
+          assertThat(copy.snapshotTimestampMicros()).isEqualTo(parentTimestampMicros);
+          assertThat(copy.file().lastUpdatedTimestampMicros()).isEqualTo(parentTimestampMicros);
+        }
+      }
+
+      manifestContents.add(statusByLocation);
+    }
+
+    assertThat(manifestContents)
+        .containsExactlyInAnyOrder(
+            Map.of(
+                FILE_A.location(), ManifestEntry.Status.EXISTING,
+                FILE_B.location(), ManifestEntry.Status.ADDED),
+            Map.of(FILE_C.location(), ManifestEntry.Status.ADDED));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3})
+  void unpartitionedLegacyManifestFilesInheritSnapshotTimestampAfterUpgrade(int formatVersion)
+      throws IOException {
+    PartitionSpec unpartitioned = PartitionSpec.unpartitioned();
+    Table table = create("upgraded_table", SCHEMA, unpartitioned, formatVersion);
+    table
+        .newAppend()
+        .appendFile(
+            DataFiles.builder(unpartitioned)
+                .withPath("file:/warehouse/table/data/data-a.parquet")
+                .withFileSizeInBytes(10)
+                .withRecordCount(1)
+                .build())
+        .commit();
+    long parentTimestampMicros =
+        TimeUnit.MILLISECONDS.toMicros(table.currentSnapshot().timestampMillis());
+
+    Table upgraded = upgrade("upgraded_table", 4);
+    upgraded.newAppend().commit();
 
     TrackedFile legacyManifest =
-        Iterables.getOnlyElement(
-            Iterables.filter(
-                readRoot(upgraded, upgraded.currentSnapshot()),
-                file -> file.contentType() == FileContent.DATA_MANIFEST));
-
-    ManifestFile manifest = TrackedFileAdapters.asManifestFile(legacyManifest);
-    assertThat(manifest.formatVersion()).isZero();
+        Iterables.getOnlyElement(readRoot(upgraded, upgraded.currentSnapshot()));
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(legacyManifest, upgraded.specs());
+    assertThat(manifest.partitionSpecId()).isEqualTo(upgraded.spec().specId());
 
     try (ManifestReader<DataFile> reader =
         ManifestFiles.read(manifest, upgraded.io(), upgraded.specs())) {
-      ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
-      assertThat(entry.file().location()).isEqualTo(FILE_A.location());
-      assertThat(entry.file().lastUpdatedTimestampMicros()).isEqualTo(preUpgradeTimestampMicros);
-      assertThat(entry.snapshotTimestampMicros()).isEqualTo(preUpgradeTimestampMicros);
+      DataFile file = Iterables.getOnlyElement(reader);
+      assertThat(file.lastUpdatedTimestampMicros()).isEqualTo(parentTimestampMicros);
     }
   }
 

@@ -131,7 +131,10 @@ interface ManifestEntry<F extends ContentFile<F>> {
    */
   void setFileSequenceNumber(long fileSequenceNumber);
 
-  /** Returns the microsecond timestamp of the snapshot that added or changed the file. */
+  /**
+   * Returns the microsecond timestamp of the snapshot that added or changed the file, or null if
+   * unknown.
+   */
   Long snapshotTimestampMicros();
 
   /**

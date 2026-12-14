@@ -40,6 +40,7 @@ import org.mockito.Mockito;
 class TestTrackedFileAdapters {
 
   private static final int FORMAT_VERSION_V4 = 4;
+  private static final int UNTRACKED_FORMAT_VERSION = 0;
   private static final String MANIFEST_LOCATION = "s3://bucket/table/manifest.parquet";
   private static final String DATA_FILE_LOCATION = "s3://bucket/data/file.parquet";
   private static final String DV_LOCATION = "s3://bucket/puffin/dv-file.bin";
@@ -536,7 +537,38 @@ class TestTrackedFileAdapters {
     assertThat(manifest.partitions()).isNull();
     assertThatThrownBy(manifest::partitionSpecId)
         .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("v4 manifests are not bound to a single partition spec");
+        .hasMessage("Cannot determine partition spec ID for manifest: %s", MANIFEST_LOCATION);
+  }
+
+  @Test
+  void manifestFileAdapterDoesNotResolveNullSpecIdForV4Manifests() {
+    TrackedFile file = Mockito.mock(TrackedFile.class);
+    Mockito.when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    Mockito.when(file.location()).thenReturn(MANIFEST_LOCATION);
+    Mockito.when(file.specId()).thenReturn(null);
+    Mockito.when(file.manifestInfo()).thenReturn(MANIFEST_INFO);
+
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(file, UNPARTITIONED);
+
+    assertThatThrownBy(manifest::partitionSpecId)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot determine partition spec ID for manifest: %s", MANIFEST_LOCATION);
+  }
+
+  @Test
+  void manifestFileAdapterResolvesNullSpecIdForLegacyManifests() {
+    PartitionSpec unpartitioned = PartitionSpec.builderFor(new Schema()).withSpecId(5).build();
+    ManifestInfo legacyInfo = Mockito.mock(ManifestInfo.class);
+    Mockito.when(legacyInfo.formatVersion()).thenReturn(UNTRACKED_FORMAT_VERSION);
+    TrackedFile file = Mockito.mock(TrackedFile.class);
+    Mockito.when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    Mockito.when(file.location()).thenReturn(MANIFEST_LOCATION);
+    Mockito.when(file.specId()).thenReturn(null);
+    Mockito.when(file.manifestInfo()).thenReturn(legacyInfo);
+
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(file, specsById(unpartitioned));
+
+    assertThat(manifest.partitionSpecId()).isEqualTo(unpartitioned.specId());
   }
 
   @Test

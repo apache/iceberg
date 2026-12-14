@@ -297,7 +297,7 @@ abstract class BaseFile<F> extends SupportsIndexProjection
     return lastUpdatedTimestampMicros;
   }
 
-  public void setLastUpdatedTimestampMicros(Long lastUpdatedTimestampMicros) {
+  void setLastUpdatedTimestampMicros(Long lastUpdatedTimestampMicros) {
     this.lastUpdatedTimestampMicros = lastUpdatedTimestampMicros;
   }
 

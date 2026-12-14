@@ -91,6 +91,14 @@ public class AdaptiveMetadataTestBase {
           .withSplitOffsets(ImmutableList.of(1L))
           .build();
 
+  static final DataFile FILE_C =
+      DataFiles.builder(SPEC)
+          .withPath("file:/warehouse/table/data/data_bucket=2/data-c.parquet")
+          .withFileSizeInBytes(10)
+          .withPartition(TestHelpers.Row.of(2))
+          .withRecordCount(1)
+          .build();
+
   private static final Iterator<FileContent> ALL_DATA_FILES = Iterators.cycle(FileContent.DATA);
 
   public InMemoryFileIO io = new InMemoryFileIO();
