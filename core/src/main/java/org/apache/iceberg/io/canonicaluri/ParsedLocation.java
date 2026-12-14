@@ -94,17 +94,24 @@ final class ParsedLocation implements Serializable {
       throw new IllegalArgumentException("Invalid " + description + " URI: authority is required");
     }
 
-    if (rawAuthority != null && rawAuthority.contains("@")) {
-      String userInfo = rawAuthority.substring(0, rawAuthority.lastIndexOf('@'));
-      boolean containerOnly =
-          AZURE_SCHEMES.contains(normalizedScheme)
-              && !userInfo.isEmpty()
-              && userInfo.indexOf(':') < 0
-              && userInfo.indexOf('@') < 0;
-      if (!containerOnly) {
-        throw new IllegalArgumentException(
-            "Invalid " + description + " URI: user info is not allowed");
-      }
+    validateUserInfo(rawAuthority, normalizedScheme, description);
+  }
+
+  private static void validateUserInfo(
+      String rawAuthority, String normalizedScheme, String description) {
+    if (rawAuthority == null || !rawAuthority.contains("@")) {
+      return;
+    }
+
+    String userInfo = rawAuthority.substring(0, rawAuthority.lastIndexOf('@'));
+    boolean containerOnly =
+        AZURE_SCHEMES.contains(normalizedScheme)
+            && !userInfo.isEmpty()
+            && userInfo.indexOf(':') < 0
+            && userInfo.indexOf('@') < 0;
+    if (!containerOnly) {
+      throw new IllegalArgumentException(
+          "Invalid " + description + " URI: user info is not allowed");
     }
   }
 
