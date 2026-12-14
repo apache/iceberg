@@ -39,7 +39,7 @@ public interface GeoBound {
   /**
    * Returns the Z coordinate (typically elevation).
    *
-   * @return Z coordinate value or NaN if not set
+   * @return Z coordinate value, defined only when {@link #hasZ()} is true
    */
   @SuppressWarnings("MethodName")
   double z();
@@ -47,7 +47,7 @@ public interface GeoBound {
   /**
    * Returns the M value (measure).
    *
-   * @return M value or NaN if not set
+   * @return M value, defined only when {@link #hasM()} is true
    */
   @SuppressWarnings("MethodName")
   double m();
@@ -55,18 +55,14 @@ public interface GeoBound {
   /**
    * Returns whether this bound has a Z coordinate.
    *
-   * @return true if Z is not NaN
+   * @return true if Z is set
    */
-  default boolean hasZ() {
-    return !Double.isNaN(z());
-  }
+  boolean hasZ();
 
   /**
    * Returns whether this bound has an M value.
    *
-   * @return true if M is not NaN
+   * @return true if M is set
    */
-  default boolean hasM() {
-    return !Double.isNaN(m());
-  }
+  boolean hasM();
 }

@@ -185,7 +185,12 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
     if (bound == null) {
       return null;
     } else if (bound instanceof GeoBound geo) {
-      return GeospatialBound.createXYZM(geo.x(), geo.y(), geo.z(), geo.m()).toByteBuffer();
+      return GeospatialBound.createXYZM(
+              geo.x(),
+              geo.y(),
+              geo.hasZ() ? geo.z() : Double.NaN,
+              geo.hasM() ? geo.m() : Double.NaN)
+          .toByteBuffer();
     }
 
     // field order is fixed by the stats schema: x, y, z, m

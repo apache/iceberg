@@ -21,6 +21,7 @@ package org.apache.iceberg;
 import java.util.List;
 import org.apache.iceberg.avro.SupportsIndexProjection;
 import org.apache.iceberg.geospatial.GeoBound;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.types.Types;
 
 class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
@@ -38,6 +39,14 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
 
   GeoBoundStruct(Types.StructType projection) {
     super(coordinatePositions(projection));
+  }
+
+  GeoBoundStruct(Types.StructType type, GeospatialBound bound) {
+    this(type);
+    this.x = bound.x();
+    this.y = bound.y();
+    this.z = bound.hasZ() ? bound.z() : null;
+    this.m = bound.hasM() ? bound.m() : null;
   }
 
   private static int[] coordinatePositions(Types.StructType projection) {
@@ -81,13 +90,23 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
   @Override
   @SuppressWarnings("MethodName")
   public double z() {
-    return z != null ? z : Double.NaN;
+    return z;
   }
 
   @Override
   @SuppressWarnings("MethodName")
   public double m() {
-    return m != null ? m : Double.NaN;
+    return m;
+  }
+
+  @Override
+  public boolean hasZ() {
+    return z != null;
+  }
+
+  @Override
+  public boolean hasM() {
+    return m != null;
   }
 
   GeoBoundStruct copy() {

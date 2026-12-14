@@ -2173,7 +2173,6 @@ class TestV4ManifestReader {
     FieldStats<GeoBound> stats = file.contentStats().statsFor(1);
     assertThat(stats.lowerBound().m()).isEqualTo(lower.m());
     assertThat(stats.upperBound().m()).isEqualTo(upper.m());
-    assertThat(stats.lowerBound().z()).isNaN();
     assertThat(stats.lowerBound().hasZ()).isFalse();
     assertThat(stats.lowerBound().hasM()).isTrue();
     assertThatThrownBy(stats.lowerBound()::x)
@@ -2270,10 +2269,14 @@ class TestV4ManifestReader {
     assertGeoBound(stats.upperBound(), upper);
   }
 
-  private static void assertGeoBound(GeoBound actual, GeoBound expected) {
-    assertThat(actual)
-        .extracting(GeoBound::x, GeoBound::y, GeoBound::z, GeoBound::m)
-        .containsExactly(expected.x(), expected.y(), expected.z(), expected.m());
+  private static void assertGeoBound(GeoBound actual, GeospatialBound expected) {
+    GeospatialBound actualBound =
+        GeospatialBound.createXYZM(
+            actual.x(),
+            actual.y(),
+            actual.hasZ() ? actual.z() : Double.NaN,
+            actual.hasM() ? actual.m() : Double.NaN);
+    assertThat(actualBound).isEqualTo(expected);
   }
 
   private static TrackedFile unpartitionedFileWithoutStats(String location) {
