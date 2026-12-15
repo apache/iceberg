@@ -64,6 +64,11 @@ public interface AuthConfig {
     return OAuth2Properties.TOKEN_EXCHANGE_ENABLED_DEFAULT;
   }
 
+  @Value.Default
+  default boolean clientCredentialsRefreshEnabled() {
+    return true;
+  }
+
   @Nullable
   @Value.Default
   default String oauth2ServerUri() {
