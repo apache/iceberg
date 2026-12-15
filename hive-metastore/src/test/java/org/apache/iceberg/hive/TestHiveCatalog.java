@@ -323,6 +323,99 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
         .isEqualTo(committedLocation);
   }
 
+  @Test
+  public void testRenameWithLockDoesNotRevertConcurrentCommit() throws Exception {
+    TableIdentifier from = TableIdentifier.of(DB_NAME, "rename_lock_race");
+    TableIdentifier to = TableIdentifier.of(DB_NAME, "rename_lock_race_renamed");
+
+    catalog.createTable(from, getTestSchema());
+
+    org.apache.hadoop.hive.metastore.api.Table staleHmsTable =
+        HIVE_METASTORE_EXTENSION.metastoreClient().getTable(DB_NAME, from.name());
+    String staleLocation =
+        staleHmsTable.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+
+    catalog.loadTable(from).updateProperties().set("key1", "value1").commit();
+
+    String committedLocation =
+        HIVE_METASTORE_EXTENSION
+            .metastoreClient()
+            .getTable(DB_NAME, from.name())
+            .getParameters()
+            .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+    assertThat(committedLocation).isNotEqualTo(staleLocation);
+
+    HiveCatalog racingCatalog = initCatalog("racing_lock", ImmutableMap.of());
+    IMetaStoreClient staleClient = spy(HIVE_METASTORE_EXTENSION.metastoreClient());
+    doReturn(staleHmsTable).when(staleClient).getTable(DB_NAME, from.name());
+    setClientPool(racingCatalog, staleClient);
+
+    assertThatThrownBy(() -> racingCatalog.renameTable(from, to))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessageContaining("Failed to rename");
+
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, from.name()))
+        .isTrue();
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, to.name()))
+        .isFalse();
+    assertThat(
+            HIVE_METASTORE_EXTENSION
+                .metastoreClient()
+                .getTable(DB_NAME, from.name())
+                .getParameters()
+                .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP))
+        .isEqualTo(committedLocation);
+  }
+
+  @Test
+  public void testRenameViewWithLockDoesNotRevertConcurrentCommit() throws Exception {
+    TableIdentifier from = TableIdentifier.of(DB_NAME, "rename_view_lock_race");
+    TableIdentifier to = TableIdentifier.of(DB_NAME, "rename_view_lock_race_renamed");
+
+    catalog
+        .buildView(from)
+        .withSchema(getTestSchema())
+        .withDefaultNamespace(Namespace.of(DB_NAME))
+        .withQuery("hive", "select * from hivedb.tbl")
+        .create();
+
+    org.apache.hadoop.hive.metastore.api.Table staleHmsTable =
+        HIVE_METASTORE_EXTENSION.metastoreClient().getTable(DB_NAME, from.name());
+    String staleLocation =
+        staleHmsTable.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+
+    catalog.loadView(from).updateProperties().set("key1", "value1").commit();
+
+    String committedLocation =
+        HIVE_METASTORE_EXTENSION
+            .metastoreClient()
+            .getTable(DB_NAME, from.name())
+            .getParameters()
+            .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
+    assertThat(committedLocation).isNotEqualTo(staleLocation);
+
+    HiveCatalog racingCatalog = initCatalog("racing_view_lock", ImmutableMap.of());
+    IMetaStoreClient staleClient = spy(HIVE_METASTORE_EXTENSION.metastoreClient());
+    doReturn(staleHmsTable).when(staleClient).getTable(DB_NAME, from.name());
+    setClientPool(racingCatalog, staleClient);
+
+    assertThatThrownBy(() -> racingCatalog.renameView(from, to))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessageContaining("Failed to rename");
+
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, from.name()))
+        .isTrue();
+    assertThat(HIVE_METASTORE_EXTENSION.metastoreClient().tableExists(DB_NAME, to.name()))
+        .isFalse();
+    assertThat(
+            HIVE_METASTORE_EXTENSION
+                .metastoreClient()
+                .getTable(DB_NAME, from.name())
+                .getParameters()
+                .get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP))
+        .isEqualTo(committedLocation);
+  }
+
   private static void setClientPool(HiveCatalog hiveCatalog, IMetaStoreClient client)
       throws Exception {
     ClientPool<IMetaStoreClient, TException> pool =

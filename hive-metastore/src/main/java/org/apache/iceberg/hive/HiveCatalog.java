@@ -444,7 +444,7 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
             table.getParameters().get(BaseMetastoreTableOperations.METADATA_LOCATION_PROP);
 
         Map<String, String> renameEnv =
-            lockEnabled || metadataLocation == null
+            metadataLocation == null
                 ? ImmutableMap.of()
                 : ImmutableMap.of(
                     HiveOperationsBase.NO_LOCK_EXPECTED_KEY,
