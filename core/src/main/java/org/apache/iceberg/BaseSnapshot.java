@@ -96,13 +96,16 @@ class BaseSnapshot implements Snapshot {
         firstRowId == null || addedRows != null,
         "Invalid added-rows (required when first-row-id is set): null");
     Preconditions.checkArgument(
-        keyId == null || manifestList != null, "key-id is only allowed for a manifest list");
+        keyId == null || manifestList != null,
+        "Invalid key-id (only allowed with a manifest list): %s",
+        keyId);
     Preconditions.checkArgument(
         encryptedKeyMetadata == null || rootManifest != null,
-        "encrypted-key-metadata is only allowed for a root manifest");
+        "Invalid encrypted-key-metadata (only allowed with a root manifest)");
     Preconditions.checkArgument(
         encryptedById == null || encryptedKeyMetadata != null,
-        "encrypted-by-id is only allowed with encrypted-key-metadata");
+        "Invalid encrypted-by-id (only allowed with encrypted-key-metadata): %s",
+        encryptedById);
     this.sequenceNumber = sequenceNumber;
     this.snapshotId = snapshotId;
     this.parentId = parentId;

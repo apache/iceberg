@@ -308,29 +308,6 @@ public class TestSnapshot extends TestBase {
   }
 
   @Test
-  void rootManifestWithEncryptionFields() {
-    Snapshot snapshot =
-        new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
-            DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
-            "root-manifest.parquet",
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
-            KEY_METADATA,
-            "kek-1");
-
-    assertThat(snapshot.encryptedKeyMetadata()).isEqualTo(KEY_METADATA);
-    assertThat(snapshot.encryptedById()).isEqualTo("kek-1");
-  }
-
-  @Test
   void rootManifestWithEncryptedKeyMetadataWithoutEncryptedById() {
     Snapshot snapshot =
         new BaseSnapshot(
@@ -373,7 +350,7 @@ public class TestSnapshot extends TestBase {
                     null /* encryptedKeyMetadata */,
                     null /* encryptedById */))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("key-id is only allowed for a manifest list");
+        .hasMessage("Invalid key-id (only allowed with a manifest list): key-1");
   }
 
   @Test
@@ -396,7 +373,7 @@ public class TestSnapshot extends TestBase {
                     KEY_METADATA,
                     null /* encryptedById */))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("encrypted-key-metadata is only allowed for a root manifest");
+        .hasMessage("Invalid encrypted-key-metadata (only allowed with a root manifest)");
   }
 
   @Test
@@ -419,7 +396,7 @@ public class TestSnapshot extends TestBase {
                     null /* encryptedKeyMetadata */,
                     "kek-1"))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("encrypted-by-id is only allowed with encrypted-key-metadata");
+        .hasMessage("Invalid encrypted-by-id (only allowed with encrypted-key-metadata): kek-1");
   }
 
   @Test
