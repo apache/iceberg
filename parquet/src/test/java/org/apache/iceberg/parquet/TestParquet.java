@@ -1113,6 +1113,28 @@ public class TestParquet {
   private static final PrimitiveType MISSING_NULL_COUNT_ID_TYPE =
       MISSING_NULL_COUNT_SCHEMA.getType("id").asPrimitiveType();
 
+  @ParameterizedTest
+  @CsvSource({"0, false", "1, false", "2, true"})
+  void boundsWithMissingMinMax(long nullCount, boolean allNulls) {
+    Statistics<?> countsOnly =
+        Statistics.getBuilderForReading(MISSING_NULL_COUNT_ID_TYPE).withNumNulls(nullCount).build();
+    Metrics metrics =
+        missingNullCountMetrics(
+            block(statsWithNullCount(1, 2, 0), 2),
+            block(countsOnly, 2),
+            block(statsWithNullCount(3, 4, 1), 3));
+
+    assertThat(metrics.valueCounts()).containsEntry(1, 7L);
+    assertThat(metrics.nullValueCounts()).containsEntry(1, nullCount + 1);
+    if (allNulls) {
+      assertThat(metrics.lowerBounds()).containsEntry(1, ByteBuffer.wrap(intToLittleEndian(1)));
+      assertThat(metrics.upperBounds()).containsEntry(1, ByteBuffer.wrap(intToLittleEndian(4)));
+    } else {
+      assertThat(metrics.lowerBounds()).doesNotContainKey(1);
+      assertThat(metrics.upperBounds()).doesNotContainKey(1);
+    }
+  }
+
   @Test
   public void missingNullCountInSingleRowGroup() {
     // Parquet reports a missing null_count as -1 from Statistics.getNumNulls(), which must not be
