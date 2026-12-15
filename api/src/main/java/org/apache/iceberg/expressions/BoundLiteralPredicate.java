@@ -85,9 +85,9 @@ public class BoundLiteralPredicate<T> extends BoundPredicate<T> {
       case NOT_EQ:
         return cmp.compare(value, literal.value()) != 0;
       case STARTS_WITH:
-        return String.valueOf(value).startsWith((String) literal.value());
+        return value != null && String.valueOf(value).startsWith((String) literal.value());
       case NOT_STARTS_WITH:
-        return !String.valueOf(value).startsWith((String) literal.value());
+        return value == null || !String.valueOf(value).startsWith((String) literal.value());
       default:
         throw new IllegalStateException("Invalid operation for BoundLiteralPredicate: " + op());
     }

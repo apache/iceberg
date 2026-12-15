@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.hadoop;
 
-import static org.apache.iceberg.CatalogProperties.LOCK_ACQUIRE_TIMEOUT_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_MAX_RETRY_WAIT_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_MIN_RETRY_WAIT_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_NUM_RETRIES;
@@ -38,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,6 +60,7 @@ import org.apache.iceberg.UpdateSchema;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Tasks;
@@ -417,27 +418,33 @@ public class TestHadoopCommits extends HadoopTableTestBase {
   }
 
   @Test
-  public void testConcurrentFastAppends(@TempDir File dir) throws Exception {
+  public void testConcurrentFastAppends(@TempDir File dir) {
     assertThat(version(1)).as("Should create v1 metadata").exists().isFile();
     int threadsCount = 5;
     int numberOfCommitedFilesPerThread = 10;
+    String location = dir.toURI().toString();
+    TABLES.create(
+        SCHEMA,
+        SPEC,
+        ImmutableMap.of(
+            // Use a high retry count so no committer exhausts its retries under the forced
+            // lock-step contention below (matches Test{Jdbc,Hive}TableConcurrency).
+            COMMIT_NUM_RETRIES,
+            "20",
+            COMMIT_MIN_RETRY_WAIT_MS,
+            "10",
+            COMMIT_MAX_RETRY_WAIT_MS,
+            "1000"),
+        location);
+
+    // the lock manager shared by HadoopTables waits 5 seconds between acquire attempts
+    LockManager lockManager = new SpinLockManager();
+    Configuration conf = new Configuration();
     Table tableWithHighRetries =
-        TABLES.create(
-            SCHEMA,
-            SPEC,
-            ImmutableMap.of(
-                // Use a high retry count so no committer exhausts its retries under the forced
-                // lock-step contention below (matches Test{Jdbc,Hive}TableConcurrency).
-                COMMIT_NUM_RETRIES,
-                "20",
-                COMMIT_MIN_RETRY_WAIT_MS,
-                "10",
-                COMMIT_MAX_RETRY_WAIT_MS,
-                "1000",
-                // Disable extra retry on lock acquire failure since commit will fail anyway.
-                LOCK_ACQUIRE_TIMEOUT_MS,
-                "0"),
-            dir.toURI().toString());
+        new BaseTable(
+            new HadoopTableOperations(
+                new Path(location), new HadoopFileIO(conf), conf, lockManager),
+            location);
 
     String fileName = UUID.randomUUID().toString();
     DataFile file =
@@ -487,6 +494,30 @@ public class TestHadoopCommits extends HadoopTableTestBase {
     assertThatThrownBy(() -> tableOperations.commit(tableOperations.current(), meta2))
         .isInstanceOf(CommitFailedException.class)
         .hasMessageStartingWith("Failed to acquire lock on file");
+  }
+
+  static class SpinLockManager implements LockManager {
+    private final ConcurrentMap<String, String> owners = Maps.newConcurrentMap();
+
+    @Override
+    public boolean acquire(String entityId, String ownerId) {
+      Awaitility.await()
+          .pollInterval(Duration.ofMillis(1))
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> owners.putIfAbsent(entityId, ownerId) == null);
+      return true;
+    }
+
+    @Override
+    public boolean release(String entityId, String ownerId) {
+      return owners.remove(entityId, ownerId);
+    }
+
+    @Override
+    public void close() {}
+
+    @Override
+    public void initialize(Map<String, String> properties) {}
   }
 
   // Always returns false when trying to acquire

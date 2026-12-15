@@ -44,7 +44,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -82,11 +81,10 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.storage.memory.MemoryStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestSparkExecutorCache extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -125,13 +123,13 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
     INPUT_FILES.clear();
   }
 
-  @TestTemplate
+  @Test
   public void testCacheValueWeightOverflow() {
     CacheValue cacheValue = new CacheValue("v", Integer.MAX_VALUE + 1L);
     assertThat(cacheValue.weight()).isEqualTo(Integer.MAX_VALUE);
   }
 
-  @TestTemplate
+  @Test
   public void testCacheEnabledConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.EXECUTOR_CACHE_ENABLED, "true"),
@@ -148,7 +146,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testTimeoutConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.EXECUTOR_CACHE_TIMEOUT, "10s"),
@@ -165,7 +163,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMaxEntrySizeConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.EXECUTOR_CACHE_MAX_ENTRY_SIZE, "128"),
@@ -175,7 +173,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMaxTotalSizeConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.EXECUTOR_CACHE_MAX_TOTAL_SIZE, "512"),
@@ -185,7 +183,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesCacheDisabledConfig() throws Exception {
     createAndInitTable(TableProperties.DELETE_MODE, COPY_ON_WRITE);
     Table table = validationCatalog.loadTable(targetTableIdent);
@@ -218,7 +216,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   void cacheDeleteFilesDisabledByDefault() throws Exception {
     List<DeleteFile> deleteFiles = createAndInitTable(TableProperties.DELETE_MODE, MERGE_ON_READ);
 
@@ -234,7 +232,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
     assertThat(deleteFiles).allMatch(deleteFile -> streamCount(deleteFile) == 2);
   }
 
-  @TestTemplate
+  @Test
   void cacheDeleteFilesEnabledByOption() throws Exception {
     List<DeleteFile> deleteFiles = createAndInitTable(TableProperties.DELETE_MODE, MERGE_ON_READ);
 
@@ -250,7 +248,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
     assertThat(deleteFiles).allMatch(deleteFile -> streamCount(deleteFile) == 1);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentAccess() throws InterruptedException {
     SparkExecutorCache cache = SparkExecutorCache.getOrCreate();
 
@@ -315,12 +313,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
     assertThat(liveKeys).noneMatch(key -> key.startsWith(table1) || key.startsWith(table2));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDelete() throws Exception {
     checkDelete(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDelete() throws Exception {
     checkDelete(MERGE_ON_READ);
   }
@@ -345,12 +343,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         sql("SELECT * FROM %s ORDER BY id ASC", targetTableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdate() throws Exception {
     checkUpdate(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdate() throws Exception {
     checkUpdate(MERGE_ON_READ);
   }
@@ -378,12 +376,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         sql("SELECT * FROM %s ORDER BY id ASC", targetTableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMerge() throws Exception {
     checkMerge(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMerge() throws Exception {
     checkMerge(MERGE_ON_READ);
   }
@@ -418,12 +416,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         sql("SELECT * FROM %s ORDER BY id ASC", targetTableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteWithDeleteFileCacheDisabled() {
     checkDeleteWithDeleteFilesCacheDisabled(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteWithDeleteFileCacheDisabled() {
     checkDeleteWithDeleteFilesCacheDisabled(MERGE_ON_READ);
   }
@@ -458,12 +456,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdateWithDeleteFilesCacheDisabled() throws Exception {
     checkUpdateWithDeleteFilesCacheDisabled(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdateWithDeleteFilesCacheDisabled() throws Exception {
     checkUpdateWithDeleteFilesCacheDisabled(MERGE_ON_READ);
   }
@@ -501,12 +499,12 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeWithDeleteFilesCacheDisabled() throws Exception {
     checkMergeWithDeleteFilesCacheDisabled(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeWithDeleteFilesCacheDisabled() throws Exception {
     checkMergeWithDeleteFilesCacheDisabled(MERGE_ON_READ);
   }

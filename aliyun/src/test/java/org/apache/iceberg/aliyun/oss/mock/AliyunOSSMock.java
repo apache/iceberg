@@ -81,9 +81,9 @@ public class AliyunOSSMock {
     @Override
     public void handle(HttpExchange httpExchange) throws IOException {
       String request = httpExchange.getRequestURI().getPath().substring(1);
-      String[] requests = request.split("/");
+      String[] requests = request.split("/", 2);
       String bucketName = requests[0];
-      if (requests.length == 1) {
+      if (requests.length == 1 || requests[1].isEmpty()) {
         // bucket operations
         if (httpExchange.getRequestMethod().equals("PUT")) {
           putBucket(bucketName, httpExchange);

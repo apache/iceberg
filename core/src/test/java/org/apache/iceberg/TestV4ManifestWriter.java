@@ -43,6 +43,8 @@ class TestV4ManifestWriter {
   private static final long COMMIT_SEQUENCE_NUMBER = 50L;
   private static final long COMMIT_FIRST_ROW_ID = 1_000L;
   private static final long RECORD_COUNT = 100L;
+  private static final long SNAPSHOT_TS = 1_700_000_000_123_456L;
+  private static final long COMMIT_SNAPSHOT_TS = 1_800_000_000_123_456L;
   private static final Schema SCHEMA =
       new Schema(
           1,
@@ -87,7 +89,8 @@ class TestV4ManifestWriter {
           null, // not modified
           COMMIT_FIRST_ROW_ID,
           null, // no change bitmaps
-          null);
+          null,
+          COMMIT_SNAPSHOT_TS);
 
   private static final DeletionVector DV_A =
       DeletionVectorStruct.builder()
@@ -107,7 +110,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile FILE_A =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 40L, 35L, 34L, null, 500L, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 40L, 35L, 34L, null, 500L, null, null, SNAPSHOT_TS),
           FileContent.DATA,
           "s3://bucket/db/table/data/file-a.parquet",
           FileFormat.PARQUET,
@@ -126,7 +130,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile FILE_A_WITH_DV =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 40L, 35L, 34L, 41L, 500L, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 40L, 35L, 34L, 41L, 500L, null, null, SNAPSHOT_TS),
           FileContent.DATA,
           "s3://bucket/db/table/data/file-a.parquet",
           FileFormat.PARQUET,
@@ -145,7 +150,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile FILE_B =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 41L, 36L, 36L, null, 600L, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 41L, 36L, 36L, null, 600L, null, null, SNAPSHOT_TS),
           FileContent.DATA,
           "s3://bucket/db/table/data/file-b.parquet",
           FileFormat.PARQUET,
@@ -181,7 +187,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile LEAF_MANIFEST =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 40L, 35L, 35L, null, 500L, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 40L, 35L, 35L, null, 500L, null, null, SNAPSHOT_TS),
           FileContent.DATA_MANIFEST,
           "s3://bucket/db/table/metadata/leaf-40-1.parquet",
           FileFormat.PARQUET,
@@ -200,7 +207,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile LEAF_MANIFEST_WITH_MDV =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 40L, 35L, 35L, 41L, 500L, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 40L, 35L, 35L, 41L, 500L, null, null, SNAPSHOT_TS),
           FileContent.DATA_MANIFEST,
           "s3://bucket/db/table/metadata/leaf-40-1.parquet",
           FileFormat.PARQUET,
@@ -219,7 +227,8 @@ class TestV4ManifestWriter {
 
   private static final TrackedFile DELETE_MANIFEST =
       new TrackedFileStruct(
-          new TrackingStruct(EntryStatus.EXISTING, 40L, 35L, 35L, 41L, null, null, null),
+          new TrackingStruct(
+              EntryStatus.EXISTING, 40L, 35L, 35L, 41L, null, null, null, SNAPSHOT_TS),
           FileContent.DELETE_MANIFEST,
           "s3://bucket/db/table/metadata/leaf-40-1-deletes.parquet",
           FileFormat.PARQUET,
@@ -256,7 +265,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(FILE_A.recordCount());
 
     InputFile in = output.toInputFile();
-    for (TrackedFile file : List.of(readOne(writer, in), rawReadOne(in))) {
+    TrackedFile committed = readOne(writer, in);
+    for (TrackedFile file : List.of(committed, rawReadOne(in))) {
+      Long expectedTimestamp = file == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(file)
           .usingComparator(V4TestComparators.trackedFileWithoutStatus())
           .isEqualTo(FILE_A);
@@ -272,7 +283,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -296,7 +308,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(FILE_A.recordCount());
 
     InputFile in = output.toInputFile();
-    for (TrackedFile file : List.of(readOne(writer, in), rawReadOne(in))) {
+    TrackedFile committed = readOne(writer, in);
+    for (TrackedFile file : List.of(committed, rawReadOne(in))) {
+      Long expectedTimestamp = file == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(file)
           .usingComparator(V4TestComparators.trackedFileWithoutStatus())
           .isEqualTo(FILE_A);
@@ -312,7 +326,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -336,7 +351,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(FILE_A.recordCount());
 
     InputFile in = output.toInputFile();
-    for (TrackedFile file : List.of(readOne(writer, in), rawReadOne(in))) {
+    TrackedFile committed = readOne(writer, in);
+    for (TrackedFile file : List.of(committed, rawReadOne(in))) {
+      Long expectedTimestamp = file == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(file)
           .usingComparator(V4TestComparators.trackedFileWithoutStatus())
           .isEqualTo(FILE_A_WITH_DV);
@@ -352,7 +369,8 @@ class TestV4ManifestWriter {
                   null, // added, not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -393,7 +411,8 @@ class TestV4ManifestWriter {
                   COMMIT_SNAPSHOT_ID,
                   originalTracking.firstRowId(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -434,7 +453,8 @@ class TestV4ManifestWriter {
                   originalTracking.modifiedSnapshotId(),
                   originalTracking.firstRowId(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -476,7 +496,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -517,7 +538,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -562,7 +584,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
   }
 
   @Test
@@ -606,7 +629,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(FILE_A.recordCount() + FILE_B.recordCount());
 
     InputFile in = output.toInputFile();
-    for (List<TrackedFile> files : List.of(read(writer, in), rawRead(output.toInputFile()))) {
+    List<TrackedFile> committed = read(writer, in);
+    for (List<TrackedFile> files : List.of(committed, rawRead(output.toInputFile()))) {
+      Long expectedTimestamp = files == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(files)
           .usingComparatorForType(
               V4TestComparators.trackedFileWithoutStatus(TRUNCATE_SPEC.partitionType()),
@@ -623,7 +648,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
       assertThat(files.get(1).tracking())
           .usingComparator(V4TestComparators.TRACKING)
           .isEqualTo(
@@ -635,7 +661,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID + FILE_A.recordCount(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -662,7 +689,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(leafRowsAssigned);
 
     InputFile in = output.toInputFile();
-    for (TrackedFile file : List.of(readOne(writer, in), rawReadOne(in))) {
+    TrackedFile committed = readOne(writer, in);
+    for (TrackedFile file : List.of(committed, rawReadOne(in))) {
+      Long expectedTimestamp = file == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(file)
           .usingComparator(V4TestComparators.trackedFileWithoutStatus())
           .isEqualTo(LEAF_MANIFEST);
@@ -678,7 +707,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -705,7 +735,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(leafRowsAssigned);
 
     InputFile in = output.toInputFile();
-    for (TrackedFile file : List.of(readOne(writer, in), rawReadOne(in))) {
+    TrackedFile committed = readOne(writer, in);
+    for (TrackedFile file : List.of(committed, rawReadOne(in))) {
+      Long expectedTimestamp = file == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(file)
           .usingComparator(V4TestComparators.trackedFileWithoutStatus())
           .isEqualTo(LEAF_MANIFEST_WITH_MDV);
@@ -721,7 +753,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -762,7 +795,8 @@ class TestV4ManifestWriter {
                   originalTracking.modifiedSnapshotId(),
                   originalTracking.firstRowId(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -804,7 +838,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -845,7 +880,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -885,7 +921,8 @@ class TestV4ManifestWriter {
                   originalTracking.modifiedSnapshotId(),
                   null,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -927,7 +964,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 null,
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -1073,7 +1111,9 @@ class TestV4ManifestWriter {
     assertThat(writer.assignedRowIds()).isEqualTo(FILE_B.recordCount());
 
     InputFile in = output.toInputFile();
-    for (List<TrackedFile> files : List.of(read(writer, in), rawRead(in))) {
+    List<TrackedFile> committed = read(writer, in);
+    for (List<TrackedFile> files : List.of(committed, rawRead(in))) {
+      Long expectedTimestamp = files == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(files)
           .usingComparatorForType(
               V4TestComparators.trackedFileWithoutStatus(TRUNCATE_SPEC.partitionType()),
@@ -1099,7 +1139,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
       assertThat(files.get(3).tracking())
           .usingComparator(V4TestComparators.TRACKING)
           .as("Tracking should preserve LEAF_MANIFEST_WITH_DV metadata")
@@ -1136,7 +1177,9 @@ class TestV4ManifestWriter {
         .isEqualTo(FILE_A.recordCount() + leafRowsAssigned + FILE_B.recordCount());
 
     InputFile in = output.toInputFile();
-    for (List<TrackedFile> files : List.of(read(writer, in), rawRead(output.toInputFile()))) {
+    List<TrackedFile> committed = read(writer, in);
+    for (List<TrackedFile> files : List.of(committed, rawRead(output.toInputFile()))) {
+      Long expectedTimestamp = files == committed ? COMMIT_SNAPSHOT_TS : null;
       assertThat(files)
           .usingComparatorForType(
               V4TestComparators.trackedFileWithoutStatus(TRUNCATE_SPEC.partitionType()),
@@ -1153,7 +1196,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
       assertThat(files.get(1).tracking())
           .usingComparator(V4TestComparators.TRACKING)
           .isEqualTo(
@@ -1165,7 +1209,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID + FILE_A.recordCount(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
       assertThat(files.get(2).tracking())
           .usingComparator(V4TestComparators.TRACKING)
           .isEqualTo(
@@ -1177,7 +1222,8 @@ class TestV4ManifestWriter {
                   null, // not modified
                   COMMIT_FIRST_ROW_ID + FILE_A.recordCount() + leafRowsAssigned,
                   null, // no change bitmaps
-                  null));
+                  null,
+                  expectedTimestamp));
     }
   }
 
@@ -1215,7 +1261,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
 
     file = rawReadOne(in);
     assertThat(file)
@@ -1233,7 +1280,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 null, // inherit first row ID
                 null, // no change bitmaps
-                null));
+                null,
+                null)); // inherit snapshot timestamp
   }
 
   @Test
@@ -1270,7 +1318,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
 
     file = rawReadOne(in);
     assertThat(file)
@@ -1288,7 +1337,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 null, // inherit first row ID
                 null, // no change bitmaps
-                null));
+                null,
+                null)); // inherit snapshot timestamp
   }
 
   @Test
@@ -1325,7 +1375,8 @@ class TestV4ManifestWriter {
                 null, // added, not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
 
     file = rawReadOne(in);
     assertThat(file)
@@ -1343,7 +1394,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 null, // inherit first row ID
                 null, // no change bitmaps
-                null));
+                null,
+                null)); // inherit snapshot timestamp
   }
 
   @Test
@@ -1380,7 +1432,8 @@ class TestV4ManifestWriter {
                 null, // added, not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
 
     file = rawReadOne(in);
     assertThat(file)
@@ -1398,7 +1451,8 @@ class TestV4ManifestWriter {
                 null, // added, not modified
                 null, // inherit first row ID
                 null, // no change bitmaps
-                null));
+                null,
+                null)); // inherit snapshot timestamp
   }
 
   @Test
@@ -1436,7 +1490,8 @@ class TestV4ManifestWriter {
                   COMMIT_SNAPSHOT_ID,
                   originalTracking.firstRowId(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -1475,7 +1530,8 @@ class TestV4ManifestWriter {
                   originalTracking.modifiedSnapshotId(),
                   originalTracking.firstRowId(),
                   null, // no change bitmaps
-                  null));
+                  null,
+                  SNAPSHOT_TS));
     }
   }
 
@@ -1515,7 +1571,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -1554,7 +1611,8 @@ class TestV4ManifestWriter {
                 originalTracking.modifiedSnapshotId(),
                 originalTracking.firstRowId(),
                 null, // no change bitmaps
-                null));
+                null,
+                SNAPSHOT_TS));
   }
 
   @Test
@@ -1597,7 +1655,8 @@ class TestV4ManifestWriter {
                 null, // not modified
                 COMMIT_FIRST_ROW_ID,
                 null, // no change bitmaps
-                null));
+                null,
+                COMMIT_SNAPSHOT_TS));
   }
 
   @Test

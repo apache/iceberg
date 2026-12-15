@@ -22,24 +22,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
-import java.util.List;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestUpdateRequirementParser {
 
-  @Test
-  public void testUpdateRequirementWithoutRequirementTypeCannotParse() {
-    List<String> invalidJson =
-        ImmutableList.of(
-            "{\"type\":null,\"uuid\":\"2cc52516-5e73-41f2-b139-545d41a4e151\"}",
-            "{\"uuid\":\"2cc52516-5e73-41f2-b139-545d41a4e151\"}");
-
-    for (String json : invalidJson) {
-      assertThatThrownBy(() -> UpdateRequirementParser.fromJson(json))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("Cannot parse update requirement. Missing field: type");
-    }
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"type\":null,\"uuid\":\"2cc52516-5e73-41f2-b139-545d41a4e151\"}",
+        "{\"uuid\":\"2cc52516-5e73-41f2-b139-545d41a4e151\"}"
+      })
+  public void updateRequirementWithoutRequirementTypeCannotParse(String json) {
+    assertThatThrownBy(() -> UpdateRequirementParser.fromJson(json))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot parse update requirement. Missing field: type");
   }
 
   @Test

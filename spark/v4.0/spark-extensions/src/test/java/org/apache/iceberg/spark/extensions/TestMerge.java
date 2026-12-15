@@ -54,7 +54,6 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
@@ -81,10 +80,8 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -126,7 +123,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithAllClauses() {
     setupMergeWithAllClauses();
     sql(
@@ -146,7 +143,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     verifyMergeWithAllClauses();
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithAllClausesUsingDataFrameAPI() {
     setupMergeWithAllClauses();
     spark
@@ -168,7 +165,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     verifyMergeWithAllClauses();
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOneNotMatchedBySourceClause() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -196,7 +193,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeNotMatchedBySourceClausesPartitionedTable() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -225,7 +222,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithVectorizedReads() {
     assumeThat(supportsVectorization()).isTrue();
 
@@ -267,7 +264,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCoalesceMerge() {
     createAndInitTable("id INT, salary INT, dep STRING");
 
@@ -348,7 +345,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .isEqualTo(400L);
   }
 
-  @TestTemplate
+  @Test
   public void testSkewMerge() {
     createAndInitTable("id INT, salary INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -431,7 +428,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .isEqualTo(400L);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeConditionSplitIntoTargetPredicateAndJoinCondition() {
     createAndInitTable(
         "id INT, salary INT, dep STRING, sub_dep STRING",
@@ -480,7 +477,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithStaticPredicatePushDown() {
     createAndInitTable("id BIGINT, dep STRING");
 
@@ -535,7 +532,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoEmptyTargetInsertAllNonMatchingRows() {
     assumeThat(branch).as("Custom branch does not exist for empty table").isNotEqualTo("test");
     createAndInitTable("id INT, dep STRING");
@@ -566,7 +563,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoEmptyTargetInsertOnlyMatchingRows() {
     assumeThat(branch).as("Custom branch does not exist for empty table").isNotEqualTo("test");
     createAndInitTable("id INT, dep STRING");
@@ -596,7 +593,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyUpdateClause() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -627,7 +624,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyUpdateNullUnmatchedValues() {
     createAndInitTable(
         "id INT, value INT", "{ \"id\": 1, \"value\": 2 }\n" + "{ \"id\": 6, \"value\": null }");
@@ -653,7 +650,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyUpdateSingleFieldNullUnmatchedValues() {
     createAndInitTable(
         "id INT, value INT", "{ \"id\": 1, \"value\": 2 }\n" + "{ \"id\": 6, \"value\": null }");
@@ -679,7 +676,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyDeleteNullUnmatchedValues() {
     createAndInitTable(
         "id INT, value INT", "{ \"id\": 1, \"value\": 2 }\n" + "{ \"id\": 6, \"value\": null }");
@@ -699,7 +696,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyUpdateClauseAndNullValues() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -732,7 +729,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOnlyDeleteClause() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -762,7 +759,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMatchedAndNotMatchedClauses() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -797,7 +794,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithAllCausesWithExplicitColumnSpecification() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -832,7 +829,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSourceCTE() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -868,7 +865,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSourceFromSetOps() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -908,7 +905,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithOneMatchingBranchButMultipleSourceRowsForTargetRow() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -942,7 +939,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleUpdatesForTargetRowSmallTargetLargeSource() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -978,7 +975,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void
       testMergeWithMultipleUpdatesForTargetRowSmallTargetLargeSourceEnabledHashShuffleJoin() {
     createAndInitTable(
@@ -1019,7 +1016,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleUpdatesForTargetRowSmallTargetLargeSourceNoEqualityCondition() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 1, \"dep\": \"emp-id-one\" }");
 
@@ -1057,7 +1054,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleUpdatesForTargetRowSmallTargetLargeSourceNoNotMatchedActions() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -1090,7 +1087,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void
       testMergeWithMultipleUpdatesForTargetRowSmallTargetLargeSourceNoNotMatchedActionsNoEqualityCondition() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 1, \"dep\": \"emp-id-one\" }");
@@ -1123,7 +1120,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleUpdatesForTargetRow() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -1160,7 +1157,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithUnconditionalDelete() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -1193,7 +1190,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSingleConditionalDelete() {
     createAndInitTable(
         "id INT, dep STRING",
@@ -1228,7 +1225,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithIdentityTransform() {
     for (DistributionMode mode : DistributionMode.values()) {
       createAndInitTable("id INT, dep STRING");
@@ -1274,7 +1271,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithDaysTransform() {
     for (DistributionMode mode : DistributionMode.values()) {
       createAndInitTable("id INT, ts TIMESTAMP");
@@ -1322,7 +1319,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithBucketTransform() {
     for (DistributionMode mode : DistributionMode.values()) {
       createAndInitTable("id INT, dep STRING");
@@ -1368,7 +1365,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithTruncateTransform() {
     for (DistributionMode mode : DistributionMode.values()) {
       createAndInitTable("id INT, dep STRING");
@@ -1414,7 +1411,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoPartitionedAndOrderedTable() {
     for (DistributionMode mode : DistributionMode.values()) {
       createAndInitTable("id INT, dep STRING");
@@ -1461,7 +1458,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSelfMerge() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1484,7 +1481,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testSelfMergeWithCaching() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1509,7 +1506,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", commitTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSourceAsSelfSubquery() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1534,7 +1531,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testMergeWithSerializableIsolation() throws InterruptedException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
     assumeThat(catalogName).isNotEqualToIgnoringCase("testhadoop");
@@ -1631,7 +1628,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testMergeWithSnapshotIsolation()
       throws InterruptedException, ExecutionException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
@@ -1734,7 +1731,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithExtraColumnsInSource() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1764,7 +1761,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNullsInTargetAndSource() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": null, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1792,7 +1789,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY v", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNullSafeEquals() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": null, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1819,7 +1816,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY v", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNullCondition() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": null, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1847,7 +1844,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY v", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNullActionConditions() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1898,7 +1895,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows2, sql("SELECT * FROM %s ORDER BY v", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleMatchingActions() {
     createAndInitTable(
         "id INT, v STRING", "{ \"id\": 1, \"v\": \"v1\" }\n" + "{ \"id\": 2, \"v\": \"v2\" }");
@@ -1927,7 +1924,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY v", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleRowGroupsParquet() throws NoSuchTableException {
     assumeThat(fileFormat).isEqualTo(FileFormat.PARQUET);
 
@@ -1966,7 +1963,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     assertThat(spark.table(commitTarget()).count()).isEqualTo(200);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeInsertOnly() {
     createAndInitTable(
         "id STRING, v STRING",
@@ -1998,7 +1995,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeInsertOnlyWithCondition() {
     createAndInitTable("id INTEGER, v INTEGER", "{ \"id\": 1, \"v\": 1 }");
     createOrReplaceView(
@@ -2024,7 +2021,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         "Output should match", expectedRows, sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeAlignsUpdateAndInsertActions() {
     createAndInitTable("id INT, a INT, b STRING", "{ \"id\": 1, \"a\": 2, \"b\": \"str\" }");
     createOrReplaceView(
@@ -2047,7 +2044,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMixedCaseAlignsUpdateAndInsertActions() {
     createAndInitTable("id INT, a INT, b STRING", "{ \"id\": 1, \"a\": 2, \"b\": \"str\" }");
     createOrReplaceView(
@@ -2079,7 +2076,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s WHERE b = 'new_str_2'ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeUpdatesNestedStructFields() {
     createAndInitTable(
         "id INT, s STRUCT<c1:INT,c2:STRUCT<a:ARRAY<INT>,m:MAP<STRING, STRING>>>",
@@ -2126,7 +2123,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithInferredCasts() {
     createAndInitTable("id INT, s STRING", "{ \"id\": 1, \"s\": \"value\" }");
     createOrReplaceView("source", "{ \"id\": 1, \"c1\": -2}");
@@ -2145,7 +2142,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeModifiesNullStruct() {
     createAndInitTable("id INT, s STRUCT<n1:INT,n2:INT>", "{ \"id\": 1, \"s\": null }");
     createOrReplaceView("source", "{ \"id\": 1, \"n1\": -10 }");
@@ -2163,7 +2160,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeRefreshesRelationCache() {
     createAndInitTable("id INT, name STRING", "{ \"id\": 1, \"name\": \"n1\" }");
     createOrReplaceView("source", "{ \"id\": 1, \"name\": \"n2\" }");
@@ -2189,7 +2186,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     spark.sql("UNCACHE TABLE tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleNotMatchedActions() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 0, \"dep\": \"emp-id-0\" }");
 
@@ -2222,7 +2219,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMultipleConditionalNotMatchedActions() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 0, \"dep\": \"emp-id-0\" }");
 
@@ -2254,7 +2251,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeResolvesColumnsByName() {
     createAndInitTable(
         "id INT, badge INT, dep STRING",
@@ -2289,7 +2286,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, badge, dep FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeShouldResolveWhenThereAreNoUnresolvedExpressionsOrColumns() {
     // ensures that MERGE INTO will resolve into the correct action even if no columns
     // or otherwise unresolved expressions exist in the query (testing SPARK-34962)
@@ -2324,7 +2321,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithTableWithNonNullableColumn() {
     createAndInitTable(
         "id INT NOT NULL, dep STRING",
@@ -2358,7 +2355,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNonExistingColumns() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>",
@@ -2402,7 +2399,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
             "A column, variable, or function parameter with name `invalid_col` cannot be resolved");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithInvalidColumnsInInsert() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>> NOT NULL",
@@ -2445,7 +2442,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("No assignment for 'c'");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithMissingOptionalColumnsInInsert() {
     createAndInitTable("id INT, value LONG", "{ \"id\": 1, \"value\": 100}");
     createOrReplaceView("source", "{ \"c1\": 2, \"c2\": 200 }");
@@ -2465,7 +2462,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithInvalidUpdates() {
     createAndInitTable(
         "id INT, a ARRAY<STRUCT<c1:INT,c2:INT>>, m MAP<STRING,STRING>",
@@ -2494,7 +2491,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("Updating nested fields is only supported for StructType");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithConflictingUpdates() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>",
@@ -2533,7 +2530,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("Conflicting assignments for 'c'");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithInvalidAssignmentsAnsi() {
     createAndInitTable(
         "id INT NOT NULL, s STRUCT<n1:INT NOT NULL,n2:STRUCT<dn1:INT,dn2:INT>> NOT NULL",
@@ -2602,7 +2599,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithInvalidAssignmentsStrict() {
     createAndInitTable(
         "id INT NOT NULL, s STRUCT<n1:INT NOT NULL,n2:STRUCT<dn1:INT,dn2:INT>> NOT NULL",
@@ -2670,7 +2667,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNonDeterministicConditions() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>",
@@ -2724,7 +2721,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
             "MERGE operation contains unsupported INSERT condition. Non-deterministic expressions are not allowed");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithAggregateExpressions() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>",
@@ -2779,7 +2776,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
             "MERGE operation contains unsupported INSERT condition. Aggregates are not allowed");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSubqueriesInConditions() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>",
@@ -2834,7 +2831,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
             "MERGE operation contains unsupported INSERT condition. Subqueries are not allowed");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithTargetColumnsInInsertConditions() {
     createAndInitTable("id INT, c2 INT", "{ \"id\": 1, \"c2\": 2 }");
     createOrReplaceView("source", "{ \"id\": 1, \"value\": 11 }");
@@ -2852,7 +2849,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
             "A column, variable, or function parameter with name `c2` cannot be resolved");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithNonIcebergTargetTableNotSupported() {
     createOrReplaceView("target", "{ \"c1\": -100, \"c2\": -200 }");
     createOrReplaceView("source", "{ \"c1\": -100, \"c2\": -200 }");
@@ -2872,7 +2869,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
    * Tests a merge where both the source and target are evaluated to be partitioned by
    * SingePartition at planning time but DynamicFileFilterExec will return an empty target.
    */
-  @TestTemplate
+  @Test
   public void testMergeSinglePartitionPartitioning() {
     // This table will only have a single file and a single partition
     createAndInitTable("id INT", "{\"id\": -1}");
@@ -2893,7 +2890,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     assertEquals("Should correctly add the non-matching rows", expectedRows, result);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeEmptyTable() {
     assumeThat(branch).as("Custom branch does not exist for empty table").isNotEqualTo("test");
     // This table will only have a single file and a single partition
@@ -2914,7 +2911,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
     assertEquals("Should correctly add the non-matching rows", expectedRows, result);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeNonExistingBranch() {
     assumeThat(branch).as("Test only applicable to custom branch").isEqualTo("test");
     createAndInitTable("id INT", null);
@@ -2932,7 +2929,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         .hasMessage("Cannot use branch (does not exist): test");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeToWapBranch() {
     assumeThat(branch).as("WAP branch only works for table identifier without branch").isNull();
 
@@ -2993,7 +2990,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMergeToWapBranchWithTableBranchIdentifier() {
     assumeThat(branch).as("Test must have branch name part in table identifier").isNotNull();
 
@@ -3017,9 +3014,8 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                             commitTarget()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(
-                    String.format(
-                        "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
-                        branch)));
+                    "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
+                    branch));
   }
 
   private void checkJoinAndFilterConditions(String query, String join, String icebergFilters) {

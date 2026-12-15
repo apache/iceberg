@@ -33,9 +33,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.DeleteFilter;
 import org.apache.iceberg.exceptions.RuntimeIOException;
@@ -60,11 +57,14 @@ import org.apache.spark.sql.catalyst.expressions.GenericInternalRow;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "vectorized = {0}")
+@MethodSource("parameters")
 public class TestSparkOrcReadMetadataColumns {
   private static final Schema DATA_SCHEMA =
       new Schema(
@@ -105,7 +105,6 @@ public class TestSparkOrcReadMetadataColumns {
     }
   }
 
-  @Parameters(name = "vectorized = {0}")
   public static Collection<Boolean> parameters() {
     return Arrays.asList(false, true);
   }
@@ -133,12 +132,12 @@ public class TestSparkOrcReadMetadataColumns {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbers() throws IOException {
     readAndValidate(null, null, null, EXPECTED_ROWS, NO_DELETES_FILTER);
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithDelete() throws IOException {
     assumeThat(vectorized).isTrue();
 
@@ -156,7 +155,7 @@ public class TestSparkOrcReadMetadataColumns {
     readAndValidate(null, null, null, expectedRowsAfterDelete, deleteFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithFilter() throws IOException {
     readAndValidate(
         Expressions.greaterThanOrEqual("id", 500),
@@ -166,7 +165,7 @@ public class TestSparkOrcReadMetadataColumns {
         NO_DELETES_FILTER);
   }
 
-  @TestTemplate
+  @Test
   public void testReadRowNumbersWithSplits() throws IOException {
     Reader reader;
     try {

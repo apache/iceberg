@@ -18,23 +18,31 @@
  */
 package org.apache.iceberg;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import java.util.Set;
+import org.apache.iceberg.expressions.Expression;
 
-/**
- * The annotation is used to replace Parameterized.Parameters(Junit4) for Junit 5 parameterized
- * tests.
- *
- * <p>This implementation has been taken from Flink repository
- *
- * @see <a
- *     href="https://github.com/apache/flink/blob/master/flink-test-utils-parent/flink-test-utils-junit/src/main/java/org/apache/flink/testutils/junit/extensions/parameterized/Parameters.java">
- *     Parameters</a>
- */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-public @interface Parameters {
-  String name() default "{index}";
+interface ProducerActions {
+  void appendDataFile(DataFile file);
+
+  void appendDataFileAtSeq(DataFile file, long dataSequenceNumber);
+
+  void appendManifest(ManifestFile manifest);
+
+  void addDeleteFile(DeleteFile file);
+
+  void addDeleteFileAtSeq(DeleteFile file, long dataSequenceNumber);
+
+  void deleteDataFile(DataFile file);
+
+  void deleteDataFile(CharSequence location);
+
+  void deleteDeleteFile(DeleteFile file);
+
+  void deleteByRowFilter(Expression expr);
+
+  void caseSensitive(boolean isCaseSensitive);
+
+  void deletePartition(int specId, StructLike partition);
+
+  void cleanUncommitted(Set<String> committed);
 }

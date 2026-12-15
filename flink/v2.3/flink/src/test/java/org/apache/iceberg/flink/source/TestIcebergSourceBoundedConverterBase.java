@@ -32,9 +32,6 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CloseableIterator;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericAppenderHelper;
@@ -51,12 +48,15 @@ import org.apache.iceberg.flink.source.reader.ReaderFunction;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format={0}, parallelism = {1}, useConverter = {2}")
+@MethodSource("parameters")
 public abstract class TestIcebergSourceBoundedConverterBase<T> {
   @TempDir protected Path temporaryFolder;
 
@@ -64,7 +64,6 @@ public abstract class TestIcebergSourceBoundedConverterBase<T> {
   static final HadoopCatalogExtension CATALOG_EXTENSION =
       new HadoopCatalogExtension(TestFixtures.DATABASE, TestFixtures.TABLE);
 
-  @Parameters(name = "format={0}, parallelism = {1}, useConverter = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.AVRO, 2, true},
@@ -73,16 +72,16 @@ public abstract class TestIcebergSourceBoundedConverterBase<T> {
     };
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   FileFormat fileFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   int parallelism;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   boolean useConverter;
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -91,7 +90,7 @@ public abstract class TestIcebergSourceBoundedConverterBase<T> {
     TestHelpers.assertRecords(run(), expectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     String dateStr = "2020-03-20";
     Table table = getPartitionedTable();
@@ -103,7 +102,7 @@ public abstract class TestIcebergSourceBoundedConverterBase<T> {
     TestHelpers.assertRecords(run(), expectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testProjection() throws Exception {
     Table table = getPartitionedTable();
     List<Record> expectedRecords = RandomGenericData.generate(TestFixtures.SCHEMA, 2, 0L);

@@ -57,16 +57,16 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, incrementalCleanup = {1}")
 public class TestRemoveSnapshots extends TestBase {
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean incrementalCleanup;
 
-  @Parameters(name = "formatVersion = {0}, incrementalCleanup = {1}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {1, true},
@@ -85,7 +85,7 @@ public class TestRemoveSnapshots extends TestBase {
     return current;
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThan() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -108,7 +108,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).containsExactly(firstSnapshot.manifestListLocation());
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithDelete() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -158,7 +158,7 @@ public class TestRemoveSnapshots extends TestBase {
                 ));
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithDeleteInMergedManifests() {
     // merge every commit
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "0").commit();
@@ -213,7 +213,7 @@ public class TestRemoveSnapshots extends TestBase {
                 ));
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithRollbackWithReachableCleanup() {
     assumeThat(incrementalCleanup).isFalse();
     // merge every commit
@@ -262,7 +262,7 @@ public class TestRemoveSnapshots extends TestBase {
             );
   }
 
-  @TestTemplate
+  @Test
   public void testCannotCleanupIncrementallyWithRollback() {
     assumeThat(incrementalCleanup).isTrue();
 
@@ -287,7 +287,7 @@ public class TestRemoveSnapshots extends TestBase {
             "Cannot incrementally clean files when snapshots outside of main ancestry were removed");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanWithRollbackAndMergedManifests() {
     assumeThat(incrementalCleanup).isFalse();
     table.newAppend().appendFile(FILE_A).commit();
@@ -336,7 +336,7 @@ public class TestRemoveSnapshots extends TestBase {
             );
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithExpireOlderThan() {
     table
         .newAppend()
@@ -366,7 +366,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(firstSnapshotId)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithExpireById() {
     table
         .newAppend()
@@ -396,7 +396,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(firstSnapshotId)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRetainNAvailableSnapshotsWithTransaction() {
     table
         .newAppend()
@@ -431,7 +431,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(listManifestLists(new File(URI.create(table.location())))).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastWithTooFewSnapshots() {
     table
         .newAppend()
@@ -456,7 +456,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(firstSnapshotId).snapshotId()).isEqualTo(firstSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainNLargerThanCurrentSnapshots() {
     // Append 3 files
     table
@@ -487,7 +487,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshots()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastKeepsExpiringSnapshot() {
     table
         .newAppend()
@@ -524,7 +524,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(secondSnapshot.snapshotId())).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireOlderThanMultipleCalls() {
     table
         .newAppend()
@@ -558,7 +558,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(secondSnapshot.snapshotId())).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRetainLastMultipleCalls() {
     table
         .newAppend()
@@ -588,14 +588,14 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.snapshot(secondSnapshot.snapshotId())).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRetainZeroSnapshots() {
     assertThatThrownBy(() -> removeSnapshots(table).retainLast(0).commit())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Number of snapshots to retain must be at least 1, cannot be: 0");
   }
 
-  @TestTemplate
+  @Test
   public void testScanExpiredManifestInValidSnapshotAppend() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -612,7 +612,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).contains(FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void testScanExpiredManifestInValidSnapshotFastAppend() {
     table
         .updateProperties()
@@ -635,7 +635,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).contains(FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesCleanup() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -670,7 +670,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).contains(FILE_B.location().toString());
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesCleanupWithParallelTasks() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -744,7 +744,7 @@ public class TestRemoveSnapshots extends TestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void noDataFileCleanup() throws IOException {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -771,7 +771,7 @@ public class TestRemoveSnapshots extends TestBase {
    * Test on table below, and expiring the staged commit `B` using `expireOlderThan` API. Table: A -
    * C ` B (staged)
    */
-  @TestTemplate
+  @Test
   public void testWithExpiringDanglingStageCommitWithReachableCleanup() {
     assumeThat(incrementalCleanup).isFalse();
     // `A` commit
@@ -825,7 +825,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(expectedDeletes).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCannotIncrementallyCleanupWithStagedCommit() {
     assumeThat(incrementalCleanup).isTrue();
     // `A` commit
@@ -852,7 +852,7 @@ public class TestRemoveSnapshots extends TestBase {
    * Expire cherry-pick the commit as shown below, when `B` is in table's current state Table: A - B
    * - C <--current snapshot `- D (source=B)
    */
-  @TestTemplate
+  @Test
   public void testWithCherryPickTableSnapshot() {
     // `A` commit
     table.newAppend().appendFile(FILE_A).commit();
@@ -906,7 +906,7 @@ public class TestRemoveSnapshots extends TestBase {
    * Test on table below, and expiring `B` which is not in current table state. 1) Expire `B` 2) All
    * commit Table: A - C - D (B) ` B (staged)
    */
-  @TestTemplate
+  @Test
   public void testWithExpiringStagedThenCherrypick() {
     // `A` commit
     table.newAppend().appendFile(FILE_A).commit();
@@ -971,7 +971,7 @@ public class TestRemoveSnapshots extends TestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWhenGarbageCollectionDisabled() {
     table.updateProperties().set(TableProperties.GC_ENABLED, "false").commit();
 
@@ -982,7 +982,7 @@ public class TestRemoveSnapshots extends TestBase {
         .hasMessageStartingWith("Cannot expire snapshots: GC is disabled");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithDefaultRetainLast() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1008,7 +1008,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithDefaultSnapshotAge() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -1041,7 +1041,7 @@ public class TestRemoveSnapshots extends TestBase {
             firstSnapshot.manifestListLocation(), secondSnapshot.manifestListLocation());
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithDeleteFiles() {
     assumeThat(formatVersion).as("Delete files only supported in V2 spec").isEqualTo(2);
 
@@ -1098,7 +1098,7 @@ public class TestRemoveSnapshots extends TestBase {
                 .build());
   }
 
-  @TestTemplate
+  @Test
   public void testTagExpiration() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1125,7 +1125,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().ref(SnapshotRef.MAIN_BRANCH)).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBranchExpiration() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1152,7 +1152,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().ref(SnapshotRef.MAIN_BRANCH)).isNotNull();
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalCleanupFailsWhenExpiringSnapshotId() {
     table.newAppend().appendFile(FILE_A).commit();
     table.newDelete().deleteFile(FILE_A).commit();
@@ -1172,7 +1172,7 @@ public class TestRemoveSnapshots extends TestBase {
         .hasMessage("Cannot clean files incrementally when snapshot IDs are specified");
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleRefsAndCleanExpiredFilesFailsForIncrementalCleanup() {
     assumeThat(incrementalCleanup).isTrue();
 
@@ -1193,7 +1193,7 @@ public class TestRemoveSnapshots extends TestBase {
         .hasMessage("Cannot incrementally clean files when there are snapshots outside of main");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithStatisticsFiles() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
     String statsFileLocation1 = statsFileLocation(table.location());
@@ -1231,7 +1231,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(new File(URI.create(statsFileLocation2))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithStatisticsFilesWithReuse() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
     String statsFileLocation1 = statsFileLocation(table.location());
@@ -1268,7 +1268,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(new File(URI.create(statsFileLocation1))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithPartitionStatisticsFiles() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
     String statsFileLocation1 = statsFileLocation(table.location());
@@ -1300,7 +1300,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(new File(URI.create(statsFileLocation2))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireWithPartitionStatisticsFilesWithReuse() throws IOException {
     table.newAppend().appendFile(FILE_A).commit();
     String statsFileLocation1 = statsFileLocation(table.location());
@@ -1334,7 +1334,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(new File(URI.create(statsFileLocation1))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testFailRemovingSnapshotWhenStillReferencedByBranch() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1351,7 +1351,7 @@ public class TestRemoveSnapshots extends TestBase {
         .hasMessage("Cannot expire 2. Still referenced by refs: [branch]");
   }
 
-  @TestTemplate
+  @Test
   public void testFailRemovingSnapshotWhenStillReferencedByTag() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1367,7 +1367,7 @@ public class TestRemoveSnapshots extends TestBase {
         .hasMessage("Cannot expire 1. Still referenced by refs: [tag]");
   }
 
-  @TestTemplate
+  @Test
   public void testRetainUnreferencedSnapshotsWithinExpirationAge() {
     assumeThat(incrementalCleanup).isFalse();
     table.newAppend().appendFile(FILE_A).commit();
@@ -1384,7 +1384,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().snapshots()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testUnreferencedSnapshotParentOfTag() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1419,7 +1419,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().snapshots()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotParentOfBranchNotUnreferenced() {
     // similar to testUnreferencedSnapshotParentOfTag, but checks that branch history is not
     // considered unreferenced
@@ -1457,7 +1457,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().snapshots()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testMinSnapshotsToKeepMultipleBranches() {
     table.newAppend().appendFile(FILE_A).commit();
     long initialSnapshotId = table.currentSnapshot().snapshotId();
@@ -1502,7 +1502,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().snapshot(initialSnapshotId)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testMaxSnapshotAgeMultipleBranches() {
     table.newAppend().appendFile(FILE_A).commit();
     long initialSnapshotId = table.currentSnapshot().snapshotId();
@@ -1549,7 +1549,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.ops().current().snapshot(initialSnapshotId)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRetainFilesOnRetainedBranches() {
     // Append a file to main and test branch
     String testBranch = "test-branch";
@@ -1603,7 +1603,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).isEqualTo(expectedDeletes);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFromTableWithBulkIO() {
     TestTables.TestBulkLocalFileIO spyFileIO = Mockito.spy(new TestTables.TestBulkLocalFileIO());
 
@@ -1612,7 +1612,7 @@ public class TestRemoveSnapshots extends TestBase {
     runBulkDeleteTest(spyFileIO);
   }
 
-  @TestTemplate
+  @Test
   public void testBulkDeletionWithBulkDeletionFailureException() {
     TestTables.TestBulkLocalFileIO spyFileIO = Mockito.spy(new TestTables.TestBulkLocalFileIO());
 
@@ -1624,7 +1624,7 @@ public class TestRemoveSnapshots extends TestBase {
     runBulkDeleteTest(spyFileIO);
   }
 
-  @TestTemplate
+  @Test
   public void testBulkDeletionWithRuntimeException() {
     TestTables.TestBulkLocalFileIO spyFileIO = Mockito.spy(new TestTables.TestBulkLocalFileIO());
 
@@ -1682,7 +1682,7 @@ public class TestRemoveSnapshots extends TestBase {
     Mockito.verify(spyFileIO).deleteFiles(deletedManifests);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveSpecDuringExpiration() {
     DataFile file =
         DataFiles.builder(table.spec())
@@ -1737,7 +1737,7 @@ public class TestRemoveSnapshots extends TestBase {
         .containsExactly(idAndDataBucketSpec.specId());
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveSpecsDoesntRemoveDefaultSpec() throws IOException {
     // The default spec for table is bucketed on data, but write using unpartitioned
     PartitionSpec dataBucketSpec = table.spec();
@@ -1766,7 +1766,7 @@ public class TestRemoveSnapshots extends TestBase {
         .containsExactly(dataBucketSpec.specId());
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveSchemas() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -1796,7 +1796,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.schemas().values()).containsExactly(table.schema());
   }
 
-  @TestTemplate
+  @Test
   public void testNoSchemasOrSpecsToRemove() {
     String tableName = "test_no_schemas_or_specs_to_remove";
     TestTables.TestTableOperations ops =
@@ -1844,7 +1844,7 @@ public class TestRemoveSnapshots extends TestBase {
                         .anyMatch(u -> u instanceof MetadataUpdate.RemoveSchemas)));
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWithExecutor() {
     AtomicInteger scanThreadsIndex = new AtomicInteger(0);
     RemoveSnapshots removeSnapshots =
@@ -1871,7 +1871,7 @@ public class TestRemoveSnapshots extends TestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveMetadataWithNoSnapshots() throws Exception {
     table.updateSchema().addColumn("extra_col1", Types.StringType.get()).commit();
     table.updateSchema().addColumn("extra_col2", Types.StringType.get()).commit();
@@ -1888,7 +1888,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(table.specs()).as("Expired specs should be removed").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveSnapshotsNoOp() throws Exception {
     TableMetadata current = table.ops().current();
     removeSnapshots(table)
@@ -1901,7 +1901,7 @@ public class TestRemoveSnapshots extends TestBase {
         .isSameAs(current);
   }
 
-  @TestTemplate
+  @Test
   public void testFileCleanupOnAllRefsAgedOff() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snapshotA = table.currentSnapshot();
@@ -1926,7 +1926,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).isEqualTo(ImmutableSet.of(snapshotA.manifestListLocation()));
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupWhenBranchOnMainAgedOff() {
     table.newAppend().appendFile(FILE_A).commit();
     String branch = "test";
@@ -1970,7 +1970,7 @@ public class TestRemoveSnapshots extends TestBase {
     return (RemoveSnapshots) removeSnapshots.withIncrementalCleanup(incrementalCleanup);
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupLevelAll() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -1998,7 +1998,7 @@ public class TestRemoveSnapshots extends TestBase {
             FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupLevelMetadataOnly() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -2025,7 +2025,7 @@ public class TestRemoveSnapshots extends TestBase {
             secondSnapshot.allManifests(table.io()).get(0).path());
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupLevelNone() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -2053,7 +2053,7 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).as("CleanupLevel.NONE should not delete any files").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCleanExpiredFilesAPI() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -2077,7 +2077,7 @@ public class TestRemoveSnapshots extends TestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCannotSetCleanExpiredFilesAndCleanupLevelTogether() {
     // Setting cleanExpiredFiles after cleanupLevel should fail
     assertThatThrownBy(
@@ -2103,7 +2103,7 @@ public class TestRemoveSnapshots extends TestBase {
             ExpireSnapshots.CleanupLevel.METADATA_ONLY);
   }
 
-  @TestTemplate
+  @Test
   public void testCanOverrideCleanExpiredFilesWithCleanupLevel() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot firstSnapshot = table.currentSnapshot();
@@ -2137,14 +2137,14 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).doesNotContain(FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void testCleanupLevelNullValidation() {
     assertThatThrownBy(() -> table.expireSnapshots().cleanupLevel(null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Invalid cleanup level: null");
   }
 
-  @TestTemplate
+  @Test
   void expireDoesNotDeletePuffinFileSharedByLiveDeletionVectors() {
     assumeThat(formatVersion).as("Deletion vectors require V3 or later").isGreaterThanOrEqualTo(3);
 
@@ -2179,7 +2179,7 @@ public class TestRemoveSnapshots extends TestBase {
         .doesNotContain(sharedPuffinPath);
   }
 
-  @TestTemplate
+  @Test
   void expireDeletesPuffinFileWhenAllSharedDeletionVectorsReplaced() {
     assumeThat(formatVersion).as("Deletion vectors require V3 or later").isGreaterThanOrEqualTo(3);
 
@@ -2227,7 +2227,7 @@ public class TestRemoveSnapshots extends TestBase {
         .build();
   }
 
-  @TestTemplate
+  @Test
   void readManifestsProjectsManifestContent() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files are only supported in V2 and later")
@@ -2329,7 +2329,7 @@ public class TestRemoveSnapshots extends TestBase {
     table.updatePartitionStatistics().setPartitionStatistics(statisticsFile).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testAppendOnlyManifestsNotScannedDuringCleanup() {
     assumeThat(incrementalCleanup).isTrue();
 

@@ -36,7 +36,6 @@ import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.GenericBlobMetadata;
 import org.apache.iceberg.GenericStatisticsFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.StatisticsFile;
@@ -54,10 +53,8 @@ import org.apache.iceberg.spark.source.SimpleRecord;
 import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.Encoders;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -65,7 +62,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsInEmptyTable() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -74,7 +71,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         "Should not delete any files", ImmutableList.of(row(0L, 0L, 0L, 0L, 0L, 0L)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsUsingPositionalArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -130,7 +127,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         "Procedure output must match", ImmutableList.of(row(2L, 0L, 0L, 2L, 1L, 0L)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotUsingNamedArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -153,7 +150,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         "Procedure output must match", ImmutableList.of(row(0L, 0L, 0L, 0L, 1L, 0L)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsGCDisabled() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -164,7 +161,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .hasMessageStartingWith("Cannot expire snapshots: GC is disabled");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidExpireSnapshotsCases() {
     assertThatThrownBy(() -> sql("CALL %s.system.expire_snapshots('n', table => 't')", catalogName))
         .isInstanceOf(AnalysisException.class)
@@ -192,7 +189,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testResolvingTableInAnotherCatalog() throws IOException {
     String anotherCatalog = "another_" + catalogName;
     spark.conf().set("spark.sql.catalog." + anotherCatalog, SparkCatalog.class.getName());
@@ -216,7 +213,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .hasMessageStartingWith("Cannot run procedure in catalog");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentExpireSnapshots() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -239,7 +236,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         output);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentExpireSnapshotsWithInvalidInput() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -260,7 +257,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .hasMessage("max_concurrent_deletes should have value > 0, value: -1");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireDeleteFiles() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -329,7 +326,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
     assertThat(localFs.exists(deleteFilePath)).as("Delete file should be removed").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotWithStreamResultsEnabled() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -355,7 +352,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         "Procedure output must match", ImmutableList.of(row(0L, 0L, 0L, 0L, 1L, 0L)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWithSnapshotId() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -381,7 +378,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotShouldFailForCurrentSnapshot() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -405,7 +402,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .hasMessageStartingWith("Cannot expire");
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsProcedureWorksWithSqlComments() {
     // Ensure that systems such as dbt, that inject comments into the generated SQL files, will
     // work with Iceberg-specific DDL
@@ -438,7 +435,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
     assertThat(table.snapshots()).as("Should be 1 snapshot remaining").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWithStatisticFiles() throws Exception {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (10, 'abc')", tableName);
@@ -489,7 +486,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .exists();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotsWithPartitionStatisticFiles() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (10, 'abc')", tableName);
@@ -538,7 +535,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         .exists();
   }
 
-  @TestTemplate
+  @Test
   public void testNoExpiredMetadataCleanupByDefault() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -565,7 +562,7 @@ public class TestExpireSnapshotsProcedure extends ExtensionsTestBase {
         "Procedure output must match", ImmutableList.of(row(0L, 0L, 0L, 0L, 1L, 0L)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testCleanExpiredMetadata() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);

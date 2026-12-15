@@ -32,10 +32,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, table_type = {1}")
 public class TestMetadataTableFilters extends TestBase {
 
   private static final Set<MetadataTableType> AGG_FILE_TABLES =
@@ -45,10 +46,9 @@ public class TestMetadataTableFilters extends TestBase {
           MetadataTableType.ALL_FILES,
           MetadataTableType.ALL_ENTRIES);
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private MetadataTableType type;
 
-  @Parameters(name = "formatVersion = {0}, table_type = {1}")
   protected static List<Object> parameters() {
     return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
@@ -195,7 +195,7 @@ public class TestMetadataTableFilters extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void noFilter() {
     Table metadataTable = createMetadataTable();
 
@@ -209,7 +209,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
+  @Test
   public void and() {
     Table metadataTable = createMetadataTable();
 
@@ -222,7 +222,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 0);
   }
 
-  @TestTemplate
+  @Test
   public void lt() {
     Table metadataTable = createMetadataTable();
 
@@ -234,7 +234,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 1);
   }
 
-  @TestTemplate
+  @Test
   public void or() {
     Table metadataTable = createMetadataTable();
 
@@ -251,7 +251,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
+  @Test
   public void not() {
     Table metadataTable = createMetadataTable();
 
@@ -264,7 +264,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
+  @Test
   public void in() {
     Table metadataTable = createMetadataTable();
 
@@ -278,7 +278,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
+  @Test
   public void notNull() {
     Table metadataTable = createMetadataTable();
     Expression unary = Expressions.notNull(partitionColumn("data_bucket"));
@@ -293,7 +293,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
+  @Test
   public void planTasks() {
     Table metadataTable = createMetadataTable();
 
@@ -306,7 +306,7 @@ public class TestMetadataTableFilters extends TestBase {
     validateCombinedScanTasks(tasks, 0);
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionRemovalV1() {
     assumeThat(formatVersion).isEqualTo(1);
 
@@ -370,7 +370,7 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(1));
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionRemovalV2() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
@@ -439,7 +439,7 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(3));
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionAdditiveV1() {
     assumeThat(formatVersion).isEqualTo(1);
 
@@ -505,7 +505,7 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(2));
   }
 
-  @TestTemplate
+  @Test
   public void partitionSpecEvolutionAdditiveV2AndAbove() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
