@@ -26,15 +26,12 @@ import static org.apache.iceberg.TableProperties.COMMIT_NUM_RETRIES;
 import static org.apache.iceberg.TableProperties.COMMIT_NUM_RETRIES_DEFAULT;
 import static org.apache.iceberg.TableProperties.COMMIT_TOTAL_RETRY_TIME_MS;
 import static org.apache.iceberg.TableProperties.COMMIT_TOTAL_RETRY_TIME_MS_DEFAULT;
-import static org.apache.iceberg.TableProperties.MANIFEST_TARGET_SIZE_BYTES;
-import static org.apache.iceberg.TableProperties.MANIFEST_TARGET_SIZE_BYTES_DEFAULT;
 import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED;
 import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED_DEFAULT;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import java.io.IOException;
-import java.math.RoundingMode;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.Collection;
@@ -47,7 +44,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import org.apache.iceberg.encryption.EncryptedOutputFile;
+import java.util.stream.Collectors;
 import org.apache.iceberg.encryption.StandardEncryptionManager.FileEncryptionKeys;
 import org.apache.iceberg.events.CreateSnapshotEvent;
 import org.apache.iceberg.events.Listeners;
@@ -56,6 +53,7 @@ import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.metrics.CommitMetrics;
 import org.apache.iceberg.metrics.CommitMetricsResult;
@@ -67,9 +65,10 @@ import org.apache.iceberg.metrics.Timer.Timed;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.relocated.com.google.common.math.IntMath;
 import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -87,8 +86,7 @@ import org.slf4j.LoggerFactory;
 @SuppressWarnings("UnnecessaryAnonymousClass")
 abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   private static final Logger LOG = LoggerFactory.getLogger(SnapshotProducer.class);
-  static final int MIN_FILE_GROUP_SIZE = 10_000;
-  static final Set<ManifestFile> EMPTY_SET = Sets.newHashSet();
+  static final Set<String> EMPTY_SET = ImmutableSet.of();
 
   /** Default callback used to delete files. */
   private final Consumer<String> defaultDelete =
@@ -106,12 +104,8 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   private final boolean strictCleanup;
   private final boolean canInheritSnapshotId;
   private final String commitUUID = UUID.randomUUID().toString();
-  private final AtomicInteger manifestCount = new AtomicInteger(0);
   private final AtomicInteger attempt = new AtomicInteger(0);
-  private final List<String> manifestLists = Lists.newArrayList();
-  private final long targetManifestSizeBytes;
-  private final FileFormat manifestFormat;
-  private final Map<String, String> manifestWriterProps;
+  private final Map<String, Set<String>> rootToManifestLocations = Maps.newHashMap();
   private MetricsReporter reporter = LoggingMetricsReporter.instance();
   private volatile Long snapshotId = null;
   private TableMetadata base;
@@ -124,8 +118,6 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
 
   private Clock clock = Clock.systemUTC();
   private ExecutorService workerPool;
-  private ExecutorService writePool;
-  private int writePoolParallelism = ThreadPools.WORKER_THREAD_POOL_SIZE;
   private String targetBranch = SnapshotRef.MAIN_BRANCH;
   private CommitMetrics commitMetrics;
 
@@ -142,14 +134,6 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
                   }
                   return addMetadata(ops, file);
                 });
-    this.targetManifestSizeBytes =
-        ops.current()
-            .propertyAsLong(MANIFEST_TARGET_SIZE_BYTES, MANIFEST_TARGET_SIZE_BYTES_DEFAULT);
-    this.manifestFormat =
-        ops.current().formatVersion() >= TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS
-            ? FileFormat.PARQUET
-            : FileFormat.AVRO;
-    this.manifestWriterProps = manifestWriterProperties(ops.current());
     boolean snapshotIdInheritanceEnabled =
         ops.current()
             .propertyAsBoolean(
@@ -168,16 +152,6 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   @Override
   public ThisT scanManifestsWith(ExecutorService executorService) {
     this.workerPool = executorService;
-    return self();
-  }
-
-  @Override
-  public ThisT writeManifestsWith(ExecutorService executorService, int parallelism) {
-    Preconditions.checkArgument(executorService != null, "Executor service cannot be null");
-    Preconditions.checkArgument(
-        parallelism > 0, "Parallelism must be greater than 0, but was: %s", parallelism);
-    this.writePool = executorService;
-    this.writePoolParallelism = parallelism;
     return self();
   }
 
@@ -239,14 +213,6 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     return workerPool;
   }
 
-  protected ExecutorService writePool() {
-    if (writePool == null) {
-      this.writePool = ThreadPools.getWorkerPool();
-    }
-
-    return writePool;
-  }
-
   @Override
   public ThisT deleteWith(Consumer<String> deleteCallback) {
     Preconditions.checkArgument(
@@ -265,7 +231,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
    *
    * @param committed a set of manifest paths that were actually committed
    */
-  protected abstract void cleanUncommitted(Set<ManifestFile> committed);
+  protected abstract void cleanUncommitted(Set<String> committed);
 
   /**
    * A string that describes the action that produced the new snapshot.
@@ -285,25 +251,43 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   protected void validate(TableMetadata currentMetadata, Snapshot snapshot) {}
 
   /**
-   * Apply the update's changes to the given metadata and snapshot. Return the new manifest list.
+   * Apply the update's changes to the given metadata and snapshot. Return the new version's
+   * manifests as a list.
    *
    * @param metadataToUpdate the base table metadata to apply changes to
-   * @param snapshot snapshot to apply the changes to
+   * @param snapshot snapshot to apply the changes to; will be the new snapshot's parent
    * @return a manifest list for the new snapshot.
    */
   protected abstract List<ManifestFile> apply(TableMetadata metadataToUpdate, Snapshot snapshot);
 
-  @Override
-  public Snapshot apply() {
-    refresh();
-    Snapshot parentSnapshot = SnapshotUtil.latestSnapshot(base, targetBranch);
+  /** Result type for root file writes implemented by child operations. */
+  protected record NewSnapshotMetadata(
+      String manifestListLocation,
+      String rootManifestLocation,
+      long rootFileSize,
+      Long assignedRowIds,
+      Set<String> manifestLocations) {
+    private String rootLocation() {
+      return manifestListLocation != null ? manifestListLocation : rootManifestLocation;
+    }
+  }
 
-    long sequenceNumber = base.nextSequenceNumber();
-    Long parentSnapshotId = parentSnapshot == null ? null : parentSnapshot.snapshotId();
+  /**
+   * Apply the update's change to the given metadata and snapshot. Return the new root manifest
+   * metadata.
+   *
+   * @param metadataToUpdate the base table metadata to apply changes to
+   * @param parent snapshot to apply the changes to; will be the new snapshot's parent
+   * @param sequenceNumber the sequence number of this commit if it succeeds
+   * @return metadata for the new snapshot, including root manifest location
+   */
+  protected NewSnapshotMetadata writeRootManifest(
+      TableMetadata metadataToUpdate, Snapshot parent, long sequenceNumber) {
+    throw new UnsupportedOperationException("v4 writes are not yet implemented");
+  }
 
-    runValidations(parentSnapshot);
-
-    List<ManifestFile> manifests = apply(base, parentSnapshot);
+  protected NewSnapshotMetadata writeManifestList(Snapshot parent, long sequenceNumber) {
+    List<ManifestFile> manifests = apply(base, parent);
 
     OutputFile manifestList = manifestListPath();
 
@@ -313,14 +297,11 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
             manifestList,
             ops.encryption(),
             snapshotId(),
-            parentSnapshotId,
+            parent == null ? null : parent.snapshotId(),
             sequenceNumber,
             base.nextRowId());
 
     try (writer) {
-      // keep track of the manifest lists created
-      manifestLists.add(manifestList.location());
-
       ManifestFile[] manifestFiles = new ManifestFile[manifests.size()];
 
       Tasks.range(manifestFiles.length)
@@ -334,11 +315,39 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
       throw new RuntimeIOException(e, "Failed to write manifest list file");
     }
 
+    this.manifestListEncryptionKeys = writer.encryptionKeys();
+    Set<String> manifestLocations =
+        manifests.stream().map(ManifestFile::path).collect(Collectors.toSet());
+    Long assignedRowIds = base.formatVersion() >= 3 ? writer.nextRowId() - base.nextRowId() : null;
+
+    return new NewSnapshotMetadata(
+        manifestList.location(), null, writer.length(), assignedRowIds, manifestLocations);
+  }
+
+  @Override
+  public Snapshot apply() {
+    refresh();
+    Snapshot parentSnapshot = SnapshotUtil.latestSnapshot(base, targetBranch);
+
+    long sequenceNumber = base.nextSequenceNumber();
+
+    runValidations(parentSnapshot);
+
+    NewSnapshotMetadata result;
+    if (base.formatVersion() < 4) {
+      result = writeManifestList(parentSnapshot, sequenceNumber);
+    } else {
+      result = writeRootManifest(base, parentSnapshot, sequenceNumber);
+    }
+
+    // keep track of the manifest lists created and the manifests they reference
+    rootToManifestLocations.put(result.rootLocation(), result.manifestLocations());
+
     Long nextRowId = null;
     Long assignedRows = null;
     if (base.formatVersion() >= 3) {
       nextRowId = base.nextRowId();
-      assignedRows = writer.nextRowId() - base.nextRowId();
+      assignedRows = result.assignedRowIds();
     }
 
     Map<String, String> summary = summary();
@@ -358,17 +367,16 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
           replacedRecords);
     }
 
-    this.manifestListEncryptionKeys = writer.encryptionKeys();
-
     return new BaseSnapshot(
         sequenceNumber,
         snapshotId(),
-        parentSnapshotId,
+        parentSnapshot == null ? null : parentSnapshot.snapshotId(),
         snapshotTimestampMillis(parentSnapshot),
         operation(),
         summary(base),
         base.currentSchemaId(),
-        manifestList.location(),
+        result.manifestListLocation(),
+        result.rootManifestLocation(),
         nextRowId,
         assignedRows,
         manifestListEncryptionKeys != null ? manifestListEncryptionKeys.fileKey().keyId() : null);
@@ -548,20 +556,27 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
       try {
         LOG.info("Committed snapshot {} ({})", newSnapshotId.get(), getClass().getSimpleName());
 
-        // at this point, the commit must have succeeded. after a refresh, the snapshot is loaded by
-        // id in case another commit was added between this commit and the refresh.
+        // at this point, the commit must have succeeded. the snapshot is loaded by id in case
+        // another commit was added after this one.
+        // some TableOperations implementations reflect the commit in current() immediately, while
+        // others need a refresh() before the committed snapshot is visible, so refresh only if
+        // current() does not contain it.
         // it might not be known which commit attempt succeeded in some cases, so this only cleans
         // up the one that actually did succeed.
-        Snapshot saved = ops.refresh().snapshot(newSnapshotId.get());
+        Snapshot saved = ops.current().snapshot(newSnapshotId.get());
+        if (saved == null) {
+          saved = ops.refresh().snapshot(newSnapshotId.get());
+        }
+
         if (saved != null) {
           if (cleanupAfterCommit()) {
-            cleanUncommitted(Sets.newHashSet(saved.allManifests(ops.io())));
+            cleanUncommitted(committedManifestPaths(saved));
           }
 
-          // also clean up unused manifest lists created by multiple attempts
-          for (String manifestList : manifestLists) {
-            if (!saved.manifestListLocation().equals(manifestList)) {
-              deleteFile(manifestList);
+          // also clean up unused root files created by multiple attempts
+          for (String rootLocation : rootToManifestLocations.keySet()) {
+            if (!rootLocation(saved).equals(rootLocation)) {
+              deleteFile(rootLocation);
             }
           }
         } else {
@@ -581,6 +596,12 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     } catch (Throwable e) {
       LOG.warn("Failed to notify event listeners", e);
     }
+  }
+
+  private static String rootLocation(Snapshot snapshot) {
+    return snapshot.manifestListLocation() != null
+        ? snapshot.manifestListLocation()
+        : snapshot.rootManifestLocation();
   }
 
   private void notifyListeners() {
@@ -610,11 +631,30 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   }
 
   protected void cleanAll() {
-    for (String manifestList : manifestLists) {
+    for (String manifestList : rootToManifestLocations.keySet()) {
       deleteFile(manifestList);
     }
-    manifestLists.clear();
+    rootToManifestLocations.clear();
     cleanUncommitted(EMPTY_SET);
+  }
+
+  private Set<String> committedManifestPaths(Snapshot saved) {
+    Set<String> paths = writtenManifestPaths(rootLocation(saved));
+    if (paths != null) {
+      // this producer wrote the manifest list, so its manifest paths are already in memory
+      return paths;
+    }
+
+    // this producer did not write the manifest list (e.g. a fast-forward cherry-pick), so read it
+    return readManifestLocations(saved, base.location(), ops.io());
+  }
+
+  /**
+   * Returns the paths of the manifests written to the given manifest list, or null if not written
+   * by this producer.
+   */
+  Set<String> writtenManifestPaths(String rootLocation) {
+    return rootToManifestLocations.get(rootLocation);
   }
 
   protected void deleteFile(String path) {
@@ -632,68 +672,6 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
                         snapshotId(),
                         attempt.incrementAndGet(),
                         commitUUID))));
-  }
-
-  protected EncryptedOutputFile newManifestOutputFile() {
-    String manifestFileLocation =
-        ops.metadataFileLocation(
-            manifestFormat.addExtension(commitUUID + "-m" + manifestCount.getAndIncrement()));
-    OutputFile rawOutputFile = ops.io().newOutputFile(manifestFileLocation);
-    return ops.encryption().encrypt(rawOutputFile);
-  }
-
-  protected ManifestWriter<DataFile> newManifestWriter(PartitionSpec spec) {
-    return ManifestFiles.write(
-        ops.current().formatVersion(),
-        spec,
-        newManifestOutputFile(),
-        snapshotId(),
-        manifestWriterProps);
-  }
-
-  protected ManifestWriter<DeleteFile> newDeleteManifestWriter(PartitionSpec spec) {
-    return ManifestFiles.writeDeleteManifest(
-        ops.current().formatVersion(),
-        spec,
-        newManifestOutputFile(),
-        snapshotId(),
-        manifestWriterProps);
-  }
-
-  protected RollingManifestWriter<DataFile> newRollingManifestWriter(PartitionSpec spec) {
-    return new RollingManifestWriter<>(() -> newManifestWriter(spec), targetManifestSizeBytes);
-  }
-
-  protected RollingManifestWriter<DeleteFile> newRollingDeleteManifestWriter(PartitionSpec spec) {
-    return new RollingManifestWriter<>(
-        () -> newDeleteManifestWriter(spec), targetManifestSizeBytes);
-  }
-
-  private static Map<String, String> manifestWriterProperties(TableMetadata metadata) {
-    ImmutableMap.Builder<String, String> builder = ImmutableMap.builder();
-
-    String codec =
-        metadata.property(
-            TableProperties.MANIFEST_COMPRESSION, TableProperties.MANIFEST_COMPRESSION_DEFAULT);
-    builder.put(TableProperties.AVRO_COMPRESSION, codec);
-
-    String level =
-        metadata.property(
-            TableProperties.MANIFEST_COMPRESSION_LEVEL,
-            TableProperties.MANIFEST_COMPRESSION_LEVEL_DEFAULT);
-    if (level != null) {
-      builder.put(TableProperties.AVRO_COMPRESSION_LEVEL, level);
-    }
-
-    return builder.build();
-  }
-
-  protected ManifestReader<DataFile> newManifestReader(ManifestFile manifest) {
-    return ManifestFiles.read(manifest, ops.io(), ops.current().specsById());
-  }
-
-  protected ManifestReader<DeleteFile> newDeleteManifestReader(ManifestFile manifest) {
-    return ManifestFiles.readDeleteManifest(manifest, ops.io(), ops.current().specsById());
   }
 
   @VisibleForTesting
@@ -730,115 +708,22 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   }
 
   /**
-   * Builds a snapshot summary with manifest counts.
+   * Deletes manifests that are not in the {@code committed} location set.
    *
-   * @param manifests the list of manifests in the new snapshot
-   * @param replacedManifestsCount the count of manifests that were replaced (rewritten)
-   * @return a summary builder with manifest count metrics set
+   * @param manifests a collection of new {@link ManifestFile manifests}
+   * @param committed a set of committed manifest locations
+   * @return true if any manifest location was deleted
    */
-  protected SnapshotSummary.Builder buildManifestCountSummary(
-      List<ManifestFile> manifests, int replacedManifestsCount) {
-    SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
-    int manifestsCreated = 0;
-    int manifestsKept = 0;
-
-    for (ManifestFile manifest : manifests) {
-      if (snapshotId() == manifest.snapshotId()) {
-        manifestsCreated++;
-      } else if (null != manifest.snapshotId()) {
-        manifestsKept++;
-      }
-    }
-
-    summaryBuilder.set(SnapshotSummary.CREATED_MANIFESTS_COUNT, String.valueOf(manifestsCreated));
-    summaryBuilder.set(SnapshotSummary.KEPT_MANIFESTS_COUNT, String.valueOf(manifestsKept));
-    summaryBuilder.set(
-        SnapshotSummary.REPLACED_MANIFESTS_COUNT, String.valueOf(replacedManifestsCount));
-    return summaryBuilder;
-  }
-
-  protected List<ManifestFile> writeDataManifests(Collection<DataFile> files, PartitionSpec spec) {
-    return writeDataManifests(files, null /* inherit data seq */, spec);
-  }
-
-  protected List<ManifestFile> writeDataManifests(
-      Collection<DataFile> files, Long dataSeq, PartitionSpec spec) {
-    int groupCount = manifestWriterCount(writePoolParallelism, files.size());
-    return ManifestFiles.writeParallel(
-        files, groupCount, writePool(), group -> writeDataFileGroup(group, dataSeq, spec));
-  }
-
-  // Deletes uncommitted manifests; clears list if clearManifests and any deleted.
-  protected void deleteUncommitted(
-      Collection<ManifestFile> manifests, Set<ManifestFile> committed, boolean clearManifests) {
+  protected boolean deleteUncommitted(Collection<ManifestFile> manifests, Set<String> committed) {
     boolean anyDeleted = false;
     for (ManifestFile manifest : manifests) {
-      if (!committed.contains(manifest)) {
-        deleteFile(manifest.path());
+      if (!committed.contains(manifest.path())) {
+        deleteFunc.accept(manifest.path());
         anyDeleted = true;
       }
     }
 
-    if (clearManifests && anyDeleted) {
-      manifests.clear();
-    }
-  }
-
-  private List<ManifestFile> writeDataFileGroup(
-      Collection<DataFile> files, Long dataSeq, PartitionSpec spec) {
-    RollingManifestWriter<DataFile> writer = newRollingManifestWriter(spec);
-
-    try (RollingManifestWriter<DataFile> closableWriter = writer) {
-      if (dataSeq != null) {
-        files.forEach(file -> closableWriter.add(file, dataSeq));
-      } else {
-        files.forEach(closableWriter::add);
-      }
-    } catch (IOException e) {
-      throw new RuntimeIOException(e, "Failed to write data manifests");
-    }
-
-    return writer.toManifestFiles();
-  }
-
-  protected List<ManifestFile> writeDeleteManifests(
-      Collection<DeleteFile> files, PartitionSpec spec) {
-    int groupCount = manifestWriterCount(writePoolParallelism, files.size());
-    return ManifestFiles.writeParallel(
-        files, groupCount, writePool(), group -> writeDeleteFileGroup(group, spec));
-  }
-
-  private List<ManifestFile> writeDeleteFileGroup(
-      Collection<DeleteFile> files, PartitionSpec spec) {
-    RollingManifestWriter<DeleteFile> writer = newRollingDeleteManifestWriter(spec);
-
-    try (RollingManifestWriter<DeleteFile> closableWriter = writer) {
-      for (DeleteFile file : files) {
-        if (file.dataSequenceNumber() != null) {
-          closableWriter.add(file, file.dataSequenceNumber());
-        } else {
-          closableWriter.add(file);
-        }
-      }
-    } catch (IOException e) {
-      throw new RuntimeIOException(e, "Failed to write delete manifests");
-    }
-
-    return writer.toManifestFiles();
-  }
-
-  /**
-   * Calculates how many manifest writers can be used concurrently to handle the given number of
-   * files without creating too small manifests.
-   *
-   * @param workerPoolSize the size of the available worker pool
-   * @param fileCount the total number of files to be processed
-   * @return the number of manifest writers that can be used concurrently
-   */
-  @VisibleForTesting
-  static int manifestWriterCount(int workerPoolSize, int fileCount) {
-    int limit = IntMath.divide(fileCount, MIN_FILE_GROUP_SIZE, RoundingMode.HALF_UP);
-    return Math.max(1, Math.min(workerPoolSize, limit));
+    return anyDeleted;
   }
 
   private static ManifestFile addMetadata(TableOperations ops, ManifestFile manifest) {
@@ -940,6 +825,16 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
       } catch (NumberFormatException e) {
         // ignore and do not add total
       }
+    }
+  }
+
+  private static Set<String> readManifestLocations(
+      Snapshot snapshot, String tableLocation, FileIO io) {
+    if (snapshot.rootManifestLocation() != null) {
+      ManifestFile root = RootManifestFile.from(snapshot, tableLocation, io);
+      return Sets.newHashSet(V4ManifestReader.readManifestLocations(root, io));
+    } else {
+      return Sets.newHashSet(Iterables.transform(snapshot.allManifests(io), ManifestFile::path));
     }
   }
 }

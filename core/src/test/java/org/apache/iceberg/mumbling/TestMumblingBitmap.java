@@ -1192,6 +1192,34 @@ class TestMumblingBitmap {
     assertThat(bitmap.cardinality()).isEqualTo(65);
   }
 
+  @Test
+  void bufferIsReadOnly() {
+    assertThat(bitmap(sparse(1, 3)).buffer().isReadOnly()).isTrue();
+  }
+
+  @Test
+  void consumingReturnedBufferDoesNotAffectReads() {
+    MumblingBitmap bitmap = bitmap(sparse(1, 3));
+
+    ByteBuffer consumed = bitmap.buffer();
+    consumed.get(new byte[consumed.remaining()]);
+
+    assertThat(bitmap.isSet(1)).isTrue();
+    assertThat(bitmap.isSet(3)).isTrue();
+    assertThat(bitmap.buffer()).isEqualTo(build(sparse(1, 3)));
+  }
+
+  @Test
+  void consumingInputBufferDoesNotAffectReads() {
+    ByteBuffer serialized = build(sparse(1, 3));
+    MumblingBitmap bitmap = new MumblingBitmap(serialized);
+
+    serialized.get(new byte[serialized.remaining()]);
+
+    assertThat(bitmap.isSet(1)).isTrue();
+    assertThat(bitmap.isSet(3)).isTrue();
+  }
+
   /** Returns the positions from {@code start} (inclusive) to {@code end} (exclusive). */
   private static int[] range(int start, int end) {
     return IntStream.range(start, end).toArray();

@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.iceberg.HistoryEntry;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
@@ -30,10 +29,8 @@ import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkTable extends CatalogTestBase {
 
   @BeforeEach
@@ -46,7 +43,7 @@ public class TestSparkTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTableEquality() throws NoSuchTableException {
     CatalogManager catalogManager = spark.sessionState().catalogManager();
     TableCatalog catalog = (TableCatalog) catalogManager.catalog(catalogName);
@@ -59,7 +56,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(table1).as("Tables must be equivalent").isEqualTo(table2);
   }
 
-  @TestTemplate
+  @Test
   public void testTableInequalityWithDifferentSnapshots() throws NoSuchTableException {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
     sql("INSERT INTO %s VALUES (2, 'b')", tableName);
@@ -84,7 +81,7 @@ public class TestSparkTable extends CatalogTestBase {
         .isNotEqualTo(tableAtSnapshot2.hashCode());
   }
 
-  @TestTemplate
+  @Test
   public void testTableInequalityWithDifferentBranches() throws NoSuchTableException {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
 

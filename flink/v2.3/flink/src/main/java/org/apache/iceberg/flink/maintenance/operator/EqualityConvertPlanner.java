@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.state.ListState;
@@ -43,6 +44,7 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
@@ -55,6 +57,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.slf4j.Logger;
@@ -70,8 +73,9 @@ import org.slf4j.LoggerFactory;
  * <ol>
  *   <li>{@link #refreshStagingCursor}: updates {@link #lastStagingSnapshotId} from the most recent
  *       committer marker on the target branch.
- *   <li>{@link #ensureIndexCurrent}: rebuilds the worker index from main unless it reflects the
- *       target branch head, see {@link #indexReflects}.
+ *   <li>{@link #ensureIndexCurrent}: applies the external commits (e.g. compaction) since the
+ *       indexed snapshot to the worker index, or rebuilds it, see {@link
+ *       #externalCommitsSinceIndex} and {@link #deltaReadsMoreThanRebuild}.
  *   <li>{@link #processStagingSnapshot}: resolve the chosen staging snapshot's eq deletes against
  *       the (now-current) index, pass through any DV files, and index the snapshot's new data files
  *       for the next cycle.
@@ -82,14 +86,14 @@ import org.slf4j.LoggerFactory;
  *
  * <p>An {@link EqualityConvertPlan} with the current cycle's metadata is emitted via the {@link
  * #METADATA_STREAM} side output after the read commands. The planner emits phase watermarks before
- * that plan. A {@link EqualityConvertPlan#cycleStart} marker is emitted first, before any phase
- * watermark. The marker tells the committer a cycle has started, and the committer holds watermarks
- * until the commit.
+ * that plan. A {@link EqualityConvertPlan#cycleStart} marker is emitted first, before any watermark
+ * of the cycle. The marker tells the committer a cycle has started, and the committer holds
+ * watermarks until the commit.
  *
  * <p>Assumes a single equality-field set supplied via the builder; staging eq-deletes with a
  * different {@code equalityFieldIds} fail fast in {@link #retrieveStagingFiles}. Concurrent writes
- * on the target branch are handled by {@link #ensureIndexCurrent} reindexing from the new main
- * snapshot; commit-time conflicts are caught by {@code RowDelta.validateFromSnapshot}.
+ * on the target branch are handled by {@link #ensureIndexCurrent} reindexing the new main commits;
+ * commit-time conflicts are caught by {@code RowDelta.validateFromSnapshot}.
  */
 @Internal
 public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
@@ -107,8 +111,11 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private static final String PROCESSED_STAGING_SNAPSHOT_NUM_METRIC = "processedStagingSnapshotNum";
   private static final String SKIPPED_NO_OP_CYCLES_METRIC = "skippedNoOpCycles";
   private static final String REINDEX_COUNT_METRIC = "reindexCount";
+  private static final String INCREMENTAL_REINDEX_COUNT_METRIC = "incrementalReindexCount";
 
-  private static final int STATE_VERSION = 1;
+  // 1: the index is recorded as current only once it is complete. 2: the worker keeps its rows as
+  // IndexedRow state.
+  private static final int STATE_VERSION = 2;
 
   private final String tableName;
   private final String taskName;
@@ -130,6 +137,9 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private transient ListState<Integer> eqFieldIdsState;
   // Absent in state of a version that recorded the index as current before it was complete.
   private transient ListState<Integer> stateVersionState;
+  // The worker compares the phase tags of its rows with the phase timestamps of later cycles, so
+  // phase timestamps keep increasing across a restore, even if the trigger timestamps go back.
+  private transient ListState<Long> nextPhaseTsState;
 
   private transient Table table;
 
@@ -142,11 +152,13 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   private transient Long pendingStagingSnapshotId;
 
   private transient long nextPhaseTs;
+  private transient long lastInputWatermark;
 
   private transient Counter processedEqDeleteFileNumCounter;
   private transient Counter processedStagingSnapshotNumCounter;
   private transient Counter skippedNoOpCyclesCounter;
   private transient Counter reindexCounter;
+  private transient Counter incrementalReindexCounter;
   private transient Counter errorCounter;
 
   public EqualityConvertPlanner(
@@ -184,6 +196,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
         taskMetricGroup.counter(PROCESSED_STAGING_SNAPSHOT_NUM_METRIC);
     this.skippedNoOpCyclesCounter = taskMetricGroup.counter(SKIPPED_NO_OP_CYCLES_METRIC);
     this.reindexCounter = taskMetricGroup.counter(REINDEX_COUNT_METRIC);
+    this.incrementalReindexCounter = taskMetricGroup.counter(INCREMENTAL_REINDEX_COUNT_METRIC);
     this.errorCounter = taskMetricGroup.counter(TableMaintenanceMetrics.ERROR_COUNTER);
   }
 
@@ -242,13 +255,37 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
       pendingStagingSnapshotId = stateValue;
     }
 
+    nextPhaseTsState =
+        context
+            .getOperatorStateStore()
+            .getListState(new ListStateDescriptor<>("nextPhaseTs", Types.LONG));
+
+    Long restoredNextPhaseTs = null;
+    for (Long stateValue : nextPhaseTsState.get()) {
+      Preconditions.checkState(
+          restoredNextPhaseTs == null, "nextPhaseTs state should hold at most one value");
+      restoredNextPhaseTs = stateValue;
+    }
+
+    nextPhaseTs = restoredNextPhaseTs != null ? restoredNextPhaseTs : 0L;
+    lastInputWatermark = Long.MIN_VALUE;
+
     stateVersionState =
         context
             .getOperatorStateStore()
             .getListState(new ListStateDescriptor<>("stateVersion", Types.INT));
 
-    // The index recorded by an older version can be incomplete while it looks current.
-    if (context.isRestored() && !stateVersionState.get().iterator().hasNext()) {
+    Integer restoredStateVersion = null;
+    for (Integer stateValue : stateVersionState.get()) {
+      Preconditions.checkState(
+          restoredStateVersion == null, "stateVersion state should hold at most one value");
+      restoredStateVersion = stateValue;
+    }
+
+    // The index recorded by an older version can be incomplete while it looks current, or kept in a
+    // worker state layout the current worker does not read.
+    if (context.isRestored()
+        && (restoredStateVersion == null || restoredStateVersion < STATE_VERSION)) {
       LOG.info(
           "Restored state of an older version for table {} task {}, rebuilding the worker index.",
           tableName,
@@ -280,18 +317,35 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
 
     stateVersionState.clear();
     stateVersionState.add(STATE_VERSION);
+
+    nextPhaseTsState.clear();
+    nextPhaseTsState.add(nextPhaseTs);
+  }
+
+  /**
+   * Forwards every input watermark. The {@link LockRemover} releases the maintenance lock and the
+   * recovery lock on the watermarks of other tasks' triggers and of the recovery trigger, so
+   * swallowing them deadlocks the maintenance job.
+   */
+  @Override
+  public void processWatermark(Watermark mark) throws Exception {
+    lastInputWatermark = mark.getTimestamp();
+    super.processWatermark(mark);
   }
 
   @Override
   public void processElement(StreamRecord<Trigger> element) throws Exception {
     long triggerTs = element.getTimestamp();
-    nextPhaseTs = Math.max(triggerTs, nextPhaseTs + 1);
+    nextPhaseTs = Math.max(triggerTs, Math.max(nextPhaseTs + 1, lastInputWatermark + 1));
 
     // Mark cycle start before the first phase watermark. The committer holds back watermarks from
     // here until the plan arrives; without the marker it cannot tell a phase watermark emitted
     // before the plan from an idle watermark that must be forwarded, and forwarding the former
     // would release the maintenance lock before the commit.
     output.collect(METADATA_STREAM, new StreamRecord<>(EqualityConvertPlan.cycleStart(triggerTs)));
+    // Every record of earlier cycles has a lower timestamp and every record of this cycle a higher
+    // one. Lets the worker resolve the deletes of the cycle's first phase on arrival.
+    output.emitWatermark(new Watermark(nextPhaseTs - 1));
 
     Long currentMainSnapshotId = lastMainSnapshotId;
     try {
@@ -336,9 +390,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     updateLastStagingSnapshotId(discoverLastCommittedWork(mainSnapshot));
   }
 
-  /**
-   * Rebuilds the worker index unless it reflects {@code mainSnapshot}, see {@link #indexReflects}.
-   */
+  /** Brings the worker index up to date with {@code mainSnapshot} by a delta or a rebuild. */
   private void ensureIndexCurrent(Snapshot mainSnapshot) {
     if (mainSnapshot == null) {
       // The target branch has no rows, so the index must not have any either. A new generation
@@ -350,14 +402,13 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
       return;
     }
 
-    if (!indexReflects(mainSnapshot)) {
-      boolean bootstrap = indexSnapshotId == null;
-      LOG.info(
-          "{} worker index from main snapshot {} for field IDs {}.",
-          bootstrap ? "Bootstrapping" : "Reindexing",
-          mainSnapshot.snapshotId(),
-          eqFieldIds);
-      rebuildIndex(mainSnapshot, !bootstrap);
+    List<Snapshot> externalCommits = externalCommitsSinceIndex(mainSnapshot);
+    // If anything goes wrong, the index will be rebuilt.
+    indexSnapshotId = null;
+    if (externalCommits == null || deltaReadsMoreThanRebuild(mainSnapshot, externalCommits)) {
+      rebuildIndex(mainSnapshot);
+    } else {
+      emitIncrementalReindex(mainSnapshot, externalCommits);
     }
 
     indexSnapshotId = mainSnapshot.snapshotId();
@@ -366,61 +417,252 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   }
 
   /**
-   * Returns whether the index reflects {@code mainSnapshot}.
+   * Returns the commits after the indexed snapshot that this converter did not make, newest first,
+   * or {@code null} if the index needs a rebuild. The conversion commit of the planned staging
+   * snapshot is not among them, as its cycle already updated the index.
    *
-   * <p>Planning a staging snapshot changes the index before its conversion commit exists: its eq
-   * deletes consume the entries they match and its data files are added. So with a snapshot
-   * planned, the index reflects the head only if that snapshot's conversion commit sits directly on
-   * top of the indexed snapshot. Without one, the head must be the indexed snapshot. Any other head
-   * holds commits the index never saw (external commits, rollbacks, a restore from before a
-   * conversion commit) or follows a cycle that did not commit.
-   *
-   * <p>After a restore, the conversion commit can come from a retry of the planned cycle. A cycle
-   * that only failed to commit leaves the same index as its retry. A rebuild that fails part way
+   * <p>After a restore, the conversion commit can come from a retry that ran on an index rebuilt at
+   * a later head. The restored index plus the delta then also holds the rows the external commits
+   * added and the retry's eq deletes matched. The conversion commit deleted those rows, so
+   * resolving them again only adds a position the DV already holds. A rebuild that fails part way
    * clears {@link #indexSnapshotId}, and the committer does not commit a conversion on a generation
    * whose update failed downstream.
    */
-  private boolean indexReflects(Snapshot mainSnapshot) {
+  private List<Snapshot> externalCommitsSinceIndex(Snapshot mainSnapshot) {
     if (indexSnapshotId == null) {
+      return null;
+    }
+
+    List<Snapshot> externalCommits = Lists.newArrayList();
+    boolean plannedSnapshotCommitted = false;
+    Snapshot current = mainSnapshot;
+    while (current != null && current.snapshotId() != indexSnapshotId) {
+      String committedStaging =
+          current.summary().get(EqualityConvertCommitter.COMMITTED_STAGING_SNAPSHOT_PROPERTY);
+      if (committedStaging == null) {
+        externalCommits.add(current);
+      } else if (pendingStagingSnapshotId != null
+          && Long.parseLong(committedStaging) == pendingStagingSnapshotId) {
+        plannedSnapshotCommitted = true;
+      } else {
+        return null;
+      }
+
+      current = parentOf(current);
+    }
+
+    // A null current means the walk passed the root, or an expired parent, without reaching the
+    // indexed snapshot.
+    if (current == null || (pendingStagingSnapshotId != null && !plannedSnapshotCommitted)) {
+      return null;
+    }
+
+    return externalCommits;
+  }
+
+  private boolean deltaReadsMoreThanRebuild(Snapshot mainSnapshot, List<Snapshot> externalCommits) {
+    // The manifest list counts bound the delta before any manifest is read or any DataFile is held.
+    // A file added and removed within the range counts twice, although the delta reads it once.
+    long deltaRows = 0L;
+    for (Snapshot snapshot : externalCommits) {
+      for (ManifestFile manifest : snapshot.dataManifests(table.io())) {
+        if (Objects.equals(manifest.snapshotId(), snapshot.snapshotId())) {
+          if (!hasRowCounts(manifest)) {
+            logMissingRowCounts(manifest, mainSnapshot);
+            return true;
+          }
+
+          deltaRows += manifest.addedRowsCount() + manifest.deletedRowsCount();
+        }
+      }
+    }
+
+    if (deltaRows == 0L) {
       return false;
     }
 
-    if (pendingStagingSnapshotId == null) {
-      return mainSnapshot.snapshotId() == indexSnapshotId;
+    long rebuildRows = 0L;
+    for (ManifestFile manifest : mainSnapshot.dataManifests(table.io())) {
+      if (!hasRowCounts(manifest)) {
+        logMissingRowCounts(manifest, mainSnapshot);
+        return true;
+      }
+
+      rebuildRows += manifest.addedRowsCount() + manifest.existingRowsCount();
     }
 
-    String committedStaging =
-        mainSnapshot.summary().get(EqualityConvertCommitter.COMMITTED_STAGING_SNAPSHOT_PROPERTY);
-    return committedStaging != null
-        && Long.parseLong(committedStaging) == pendingStagingSnapshotId
-        && Objects.equals(mainSnapshot.parentId(), indexSnapshotId);
+    if (deltaRows <= rebuildRows) {
+      return false;
+    }
+
+    LOG.info(
+        "The external commits since the indexed snapshot change {} rows, more than the {} rows of "
+            + "main snapshot {}. Rebuilding the worker index instead of applying them.",
+        deltaRows,
+        rebuildRows,
+        mainSnapshot.snapshotId());
+    return true;
+  }
+
+  // The row counts are required by the spec, but a writer may leave them out.
+  private static boolean hasRowCounts(ManifestFile manifest) {
+    return manifest.addedRowsCount() != null
+        && manifest.existingRowsCount() != null
+        && manifest.deletedRowsCount() != null;
+  }
+
+  private static void logMissingRowCounts(ManifestFile manifest, Snapshot mainSnapshot) {
+    LOG.warn(
+        "Manifest {} of snapshot {} has no row counts. "
+            + "Rebuilding the worker index instead of applying the external commits to main snapshot {}.",
+        manifest.path(),
+        manifest.snapshotId(),
+        mainSnapshot.snapshotId());
+  }
+
+  /** Applies the data-file changes of {@code externalCommits} to the worker index in one phase. */
+  private void emitIncrementalReindex(Snapshot mainSnapshot, List<Snapshot> externalCommits) {
+    int addedFileNum = 0;
+    int removedFileNum = 0;
+    Set<String> removedLater = Sets.newHashSet();
+    Set<String> addedLater = Sets.newHashSet();
+
+    // Traverse from latest to oldest to figure out which files have been added-then-deleted.
+    // We don't have a defined ordering in the parallel reader tasks, which is why we need to
+    // prevent the same file being added and removed. We can simply skip processing it in that case.
+    for (Snapshot snapshot : externalCommits) {
+      if (!hasFileChanges(
+          snapshot,
+          manifest -> manifest.hasAddedFiles() || manifest.hasDeletedFiles(),
+          SnapshotSummary.ADDED_FILES_PROP,
+          SnapshotSummary.ADDED_DELETE_FILES_PROP,
+          SnapshotSummary.DELETED_FILES_PROP)) {
+        // No data added or removed, e.g. a manifest rewrite, for which SnapshotChanges would read
+        // every manifest to find no file change. Skip.
+        continue;
+      }
+
+      SnapshotChanges changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build();
+      validateTargetDeleteFiles(snapshot, changes);
+
+      for (DataFile dataFile : changes.addedDataFiles()) {
+        // Make sure to not index a file which has already been removed.
+        if (!removedLater.remove(dataFile.location())) {
+          addedLater.add(dataFile.location());
+          emitAddedDataFile(
+              mainSnapshot, // Column stats cost memory and the reader doesn't need them.
+              dataFile.copyWithoutStats());
+          addedFileNum++;
+        }
+      }
+
+      for (DataFile dataFile : changes.removedDataFiles()) {
+        // The worker could apply this removal after the newer add of the same file and lose its
+        // rows. Failing makes the next trigger rebuild the index.
+        Preconditions.checkState(
+            !addedLater.contains(dataFile.location()),
+            "Data file %s is removed and added again within the delta to main snapshot %s. The next trigger rebuilds the worker index",
+            dataFile.location(),
+            mainSnapshot.snapshotId());
+        removedLater.add(dataFile.location());
+        // We need to emit the removed file even if an earlier snapshot in the range adds the
+        // file, which we will detect and skip. Removing a file which is never added will not change
+        // the index. Otherwise, we would have to traverse the snapshot chain twice.
+        emitRemovedDataFile(mainSnapshot, dataFile);
+        removedFileNum++;
+      }
+    }
+
+    if (addedFileNum == 0 && removedFileNum == 0) {
+      return;
+    }
+
+    incrementalReindexCounter.inc();
+    LOG.info(
+        "Incrementally reindexing worker index to main snapshot {} for field IDs {}: {} added and "
+            + "{} removed data files.",
+        mainSnapshot.snapshotId(),
+        eqFieldIds,
+        addedFileNum,
+        removedFileNum);
+    advancePhase();
+  }
+
+  private void emitRemovedDataFile(Snapshot mainSnapshot, DataFile dataFile) {
+    output.collect(
+        new StreamRecord<>(
+            ReadCommand.removedDataFile(
+                reindexTask(dataFile),
+                mainSnapshot.snapshotId(),
+                indexGeneration,
+                dataSequenceNumber(dataFile)),
+            nextPhaseTs));
+  }
+
+  private void emitAddedDataFile(Snapshot mainSnapshot, DataFile dataFile) {
+    output.collect(
+        new StreamRecord<>(
+            ReadCommand.dataFile(
+                reindexTask(dataFile),
+                mainSnapshot.snapshotId(),
+                indexGeneration,
+                dataSequenceNumber(dataFile)),
+            nextPhaseTs));
+  }
+
+  // Mirrors the reader's check on the delete files of a rebuild.
+  private void validateTargetDeleteFiles(Snapshot snapshot, SnapshotChanges changes) {
+    if (stagingOnTargetBranch) {
+      // On a shared branch, equality deletes on the target are the converter's input.
+      return;
+    }
+
+    for (DeleteFile deleteFile : changes.addedDeleteFiles()) {
+      Preconditions.checkState(
+          deleteFile.content() != FileContent.EQUALITY_DELETES,
+          "Snapshot %s on target branch '%s' adds an equality delete file %s; the converter "
+              + "expects equality deletes only on the staging branch, converted to DVs on the "
+              + "target.",
+          snapshot.snapshotId(),
+          targetBranch,
+          deleteFile.location());
+    }
+  }
+
+  private FileScanTask reindexTask(DataFile dataFile) {
+    // The task carries no DVs, and a DV added to a retained file is ignored, so the positions these
+    // DVs delete stay indexed. A Flink writer adds such a DV for rows it updates within one
+    // checkpoint. Resolving one only adds a position the DV already holds.
+    return new FlinkAddedRowsScanTask(dataFile, table.specs().get(dataFile.specId()));
   }
 
   /**
    * Re-emits every data row on {@code mainSnapshot} so the worker's index holds all their positions
-   * again, optionally preceded by a CLEAR_INDEX broadcast that evicts keyed entries the re-emission
-   * will not re-add (e.g. a PK whose data file was removed by a CoW commit). A bootstrap has no
-   * complete earlier index. Entries of an incomplete one are ignored at the new generation.
+   * again, preceded by a CLEAR_INDEX broadcast that evicts keyed entries the re-emission will not
+   * re-add (e.g. a PK whose data file was removed by a CoW commit). The broadcast also goes out
+   * when the index is not trusted, as restored state of an older version, an emptied target, or a
+   * rebuild or delta that failed part way can leave such entries.
    *
    * <p>The worker detects stale state by comparing the generation stamped on the commands it
-   * receives with the one it stored, so every rebuild hands out a higher generation, including a
-   * rebuild while the target branch stands still.
+   * receives with the generation of each indexed row, so every rebuild hands out a higher
+   * generation, including a rebuild while the target branch stands still.
    *
    * <p>Clears {@link #indexSnapshotId} before emitting anything, and the caller records the head
    * only after this returns. Neither the next trigger nor a restore from a checkpoint taken after a
    * rebuild that failed part way trusts the index it left.
    */
-  private void rebuildIndex(Snapshot mainSnapshot, boolean evictStaleKeys) {
+  private void rebuildIndex(Snapshot mainSnapshot) {
+    LOG.info(
+        "Reindexing worker index from main snapshot {} for field IDs {}.",
+        mainSnapshot.snapshotId(),
+        eqFieldIds);
+
     indexSnapshotId = null;
     long generation = indexGeneration + 1;
-
-    if (evictStaleKeys) {
-      output.collect(
-          CLEAR_BROADCAST_STREAM,
-          new StreamRecord<>(
-              IndexCommand.clearBeforeReindex(mainSnapshot.snapshotId(), generation)));
-      reindexCounter.inc();
-    }
+    output.collect(
+        CLEAR_BROADCAST_STREAM,
+        new StreamRecord<>(IndexCommand.clearBeforeReindex(mainSnapshot.snapshotId(), generation)));
+    reindexCounter.inc();
 
     indexGeneration = generation;
     emitMainDataReadCommands(mainSnapshot);
@@ -515,21 +757,24 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
       stopAt = findCommonAncestor(stagingHead, mainSnapshot);
     }
 
+    List<Snapshot> unprocessed = Lists.newArrayList();
     Snapshot current = stagingHead;
-    Snapshot oldestUnprocessed = null;
     while (current != null) {
       if (stopAt != null && current.snapshotId() == stopAt) {
         break;
       }
 
-      if (!shouldSkip(current)) {
-        oldestUnprocessed = current;
-      }
-
+      unprocessed.add(current);
       current = parentOf(current);
     }
 
-    return oldestUnprocessed;
+    for (Snapshot snapshot : Lists.reverse(unprocessed)) {
+      if (!shouldSkip(snapshot)) {
+        return snapshot;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -558,7 +803,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     pendingStagingSnapshotId = stagingSnapshot.snapshotId();
 
     emitDeletePhase(inputs.eqDeleteFiles());
-    emitSnapshotDataPhase(inputs.newDataFiles());
+    emitSnapshotDataPhase(inputs.newDataFiles(), inputs.stagingDVFiles());
 
     LOG.info(
         "Emitted read commands for {} new data files from staging branch '{}'.",
@@ -694,17 +939,26 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     advancePhase();
   }
 
-  private void emitSnapshotDataPhase(List<DataFile> snapshotDataFiles) {
+  private void emitSnapshotDataPhase(
+      List<DataFile> snapshotDataFiles, List<DeleteFile> stagingDVFiles) {
     // Shared-branch skip: when stagingBranch == targetBranch, these files are already on target
-    // and were indexed by bootstrap/reindex. Re-emitting would duplicate entries in
-    // dataRowPositions.
+    // and were indexed by bootstrap/reindex. Re-emitting would duplicate entries in the worker
+    // index.
     if (!stagingOnTargetBranch) {
+      // Rows the writer's DV deletes are never the live row of a key, so the reader skips them.
+      Map<String, DeleteFile> dvByDataFile = Maps.newHashMap();
+      for (DeleteFile dv : stagingDVFiles) {
+        dvByDataFile.put(dv.referencedDataFile(), dv);
+      }
+
       for (DataFile dataFile : snapshotDataFiles) {
         PartitionSpec spec = table.specs().get(dataFile.specId());
+        DeleteFile dv = dvByDataFile.get(dataFile.location());
+        List<DeleteFile> deletes = dv != null ? List.of(dv) : List.of();
         output.collect(
             new StreamRecord<>(
                 ReadCommand.stagingDataFile(
-                    new FlinkAddedRowsScanTask(dataFile, spec),
+                    new FlinkAddedRowsScanTask(dataFile, spec, deletes),
                     indexSnapshotId,
                     indexGeneration,
                     dataSequenceNumber(dataFile)),
@@ -765,6 +1019,9 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
    * Emits a phase-end watermark and bumps the phase timestamp. Every phase-emitting method must
    * call this exactly once after its records; the worker uses these watermarks to gate keyed-state
    * transitions. Missing or extra calls silently break ordering.
+   *
+   * <p>With the cycle-start watermark that {@link #processElement} emits before the first phase, a
+   * watermark of {@code T - 1} tells the worker that every phase before {@code T} is complete.
    */
   private void advancePhase() {
     output.emitWatermark(new Watermark(nextPhaseTs));
@@ -784,35 +1041,79 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
    *       #ensureIndexCurrent} when the next eq-delete arrives.
    * </ul>
    *
-   * <p>Filter checks read per-snapshot counts from {@link Snapshot#summary()}; we don't parse
-   * manifests here. Manifest parsing happens later in {@link #retrieveStagingFiles} only for the
+   * <p>The checks use the summary counts of the snapshot when it reports them. Otherwise they read
+   * the manifest list of the snapshot and, on a shared branch, the delete manifests the snapshot
+   * wrote. Reading the data files happens later in {@link #retrieveStagingFiles} only for the
    * chosen snapshot.
    */
   private boolean shouldSkip(Snapshot snapshot) {
-    Map<String, String> summary = snapshot.summary();
-    if (summary.containsKey(EqualityConvertCommitter.COMMITTED_STAGING_SNAPSHOT_PROPERTY)) {
+    if (snapshot
+        .summary()
+        .containsKey(EqualityConvertCommitter.COMMITTED_STAGING_SNAPSHOT_PROPERTY)) {
       return true;
     }
 
-    long addedDataFiles = summaryCount(summary, SnapshotSummary.ADDED_FILES_PROP);
-    long addedDeleteFiles = summaryCount(summary, SnapshotSummary.ADDED_DELETE_FILES_PROP);
-    if (addedDataFiles == 0 && addedDeleteFiles == 0) {
+    if (!hasFileChanges(
+        snapshot,
+        ManifestFile::hasAddedFiles,
+        SnapshotSummary.ADDED_FILES_PROP,
+        SnapshotSummary.ADDED_DELETE_FILES_PROP)) {
       LOG.info(
           "Skipping staging snapshot {}: no added data or delete files.", snapshot.snapshotId());
       return true;
     }
 
-    if (stagingOnTargetBranch
-        && summaryCount(summary, SnapshotSummary.ADD_EQ_DELETE_FILES_PROP) == 0) {
+    if (stagingOnTargetBranch && !addsEqualityDeletes(snapshot)) {
       return true;
     }
 
     return false;
   }
 
-  private static long summaryCount(Map<String, String> summary, String key) {
-    String value = summary.get(key);
-    return value == null ? 0L : Long.parseLong(value);
+  /**
+   * Iceberg Java leaves out zero counts, and other writers may leave out counts of any value, so a
+   * missing count falls back to the manifest list.
+   */
+  private boolean hasFileChanges(
+      Snapshot snapshot, Predicate<ManifestFile> manifestCheck, String... countProperties) {
+    boolean allReported = true;
+    for (String property : countProperties) {
+      String count = snapshot.summary().get(property);
+      if (count == null) {
+        allReported = false;
+      } else if (Long.parseLong(count) > 0) {
+        return true;
+      }
+    }
+
+    return !allReported && checkManifestList(snapshot, manifestCheck);
+  }
+
+  private boolean checkManifestList(Snapshot snapshot, Predicate<ManifestFile> predicate) {
+    for (ManifestFile manifest : snapshot.allManifests(table.io())) {
+      if (Objects.equals(manifest.snapshotId(), snapshot.snapshotId())
+          && predicate.test(manifest)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private boolean addsEqualityDeletes(Snapshot snapshot) {
+    String count = snapshot.summary().get(SnapshotSummary.ADD_EQ_DELETE_FILES_PROP);
+    if (count != null) {
+      return Long.parseLong(count) > 0;
+    }
+
+    SnapshotChanges changes = SnapshotChanges.builderFor(table).snapshot(snapshot).build();
+    for (DeleteFile deleteFile : changes.addedDeleteFiles()) {
+      if (deleteFile.content() == FileContent.EQUALITY_DELETES) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -878,6 +1179,11 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
   @VisibleForTesting
   long reindexCount() {
     return reindexCounter.getCount();
+  }
+
+  @VisibleForTesting
+  long incrementalReindexCount() {
+    return incrementalReindexCounter.getCount();
   }
 
   @VisibleForTesting

@@ -40,6 +40,14 @@ import org.apache.iceberg.types.Types;
 class V4TestComparators {
   private V4TestComparators() {}
 
+  public static Comparator<TrackedFile> trackedFileWithoutStatus() {
+    return trackedFile((a, b) -> 0, Types.StructType.of());
+  }
+
+  public static Comparator<TrackedFile> trackedFileWithoutStatus(Types.StructType partitionType) {
+    return trackedFile((a, b) -> 0, Types.StructType.of());
+  }
+
   public static Comparator<TrackedFile> trackedFileStatusOnly(Types.StructType partitionType) {
     return trackedFile(STATUS_ONLY_TRACKING, partitionType);
   }
@@ -63,6 +71,7 @@ class V4TestComparators {
             .thenComparing(TrackedFile::specId, natural())
             .thenComparing(TrackedFile::partition, partitionComparator)
             .thenComparing(TrackedFile::contentStats, CONTENT_STATS)
+            .thenComparing(TrackedFile::tightStats, natural())
             .thenComparing(TrackedFile::sortOrderId, natural())
             .thenComparing(TrackedFile::deletionVector, DELETION_VECTOR)
             .thenComparing(TrackedFile::manifestInfo, MANIFEST_INFO)
@@ -106,9 +115,10 @@ class V4TestComparators {
               .thenComparing(Tracking::dataSequenceNumber, natural())
               .thenComparing(Tracking::fileSequenceNumber, natural())
               .thenComparing(Tracking::modifiedSnapshotId, natural())
+              .thenComparing(Tracking::snapshotTimestampMicros, natural())
               .thenComparing(Tracking::firstRowId, natural())
-              .thenComparing(Tracking::deletedPositions, BYTES)
-              .thenComparing(Tracking::replacedPositions, BYTES));
+              .thenComparing(Tracking::deletedPositions, BITMAPS)
+              .thenComparing(Tracking::replacedPositions, BITMAPS));
 
   // compare only status, ignoring inherited fields and fields set during a write
   static final Comparator<Tracking> STATUS_ONLY_TRACKING =
@@ -201,8 +211,7 @@ class V4TestComparators {
       comparator =
           comparator
               .thenComparing(FieldStats::lowerBound, comparator(type))
-              .thenComparing(FieldStats::upperBound, comparator(type))
-              .thenComparing(FieldStats::tightBounds);
+              .thenComparing(FieldStats::upperBound, comparator(type));
 
       if (type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE) {
         comparator =

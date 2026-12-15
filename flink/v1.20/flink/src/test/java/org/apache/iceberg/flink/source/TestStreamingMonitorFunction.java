@@ -35,8 +35,6 @@ import org.apache.flink.streaming.util.AbstractStreamOperatorTestHarness;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestBase;
@@ -53,10 +51,8 @@ import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.ThreadPools;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestStreamingMonitorFunction extends TestBase {
 
   private static final Schema SCHEMA =
@@ -66,7 +62,6 @@ public class TestStreamingMonitorFunction extends TestBase {
   private static final FileFormat DEFAULT_FORMAT = FileFormat.PARQUET;
   private static final long WAIT_TIME_MILLIS = 10 * 1000L;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(1, 2);
   }
@@ -94,7 +89,7 @@ public class TestStreamingMonitorFunction extends TestBase {
     task.start();
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeWithoutStartSnapshotId() throws Exception {
     List<List<Record>> recordsList = generateRecordsAndCommitTxn(10);
     ScanContext scanContext = ScanContext.builder().monitorInterval(Duration.ofMillis(100)).build();
@@ -117,7 +112,7 @@ public class TestStreamingMonitorFunction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeFromStartSnapshotId() throws Exception {
     // Commit the first five transactions.
     generateRecordsAndCommitTxn(5);
@@ -150,7 +145,7 @@ public class TestStreamingMonitorFunction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeFromStartTag() throws Exception {
     // Commit the first five transactions.
     generateRecordsAndCommitTxn(5);
@@ -182,7 +177,7 @@ public class TestStreamingMonitorFunction extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointRestore() throws Exception {
     List<List<Record>> recordsList = generateRecordsAndCommitTxn(10);
     ScanContext scanContext = ScanContext.builder().monitorInterval(Duration.ofMillis(100)).build();
@@ -238,7 +233,7 @@ public class TestStreamingMonitorFunction extends TestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidMaxPlanningSnapshotCount() {
     ScanContext scanContext1 =
         ScanContext.builder()
@@ -261,7 +256,7 @@ public class TestStreamingMonitorFunction extends TestBase {
         .hasMessage("The max-planning-snapshot-count must be greater than zero");
   }
 
-  @TestTemplate
+  @Test
   public void testConsumeWithMaxPlanningSnapshotCount() throws Exception {
     generateRecordsAndCommitTxn(10);
 

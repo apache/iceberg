@@ -26,6 +26,7 @@ import static org.apache.iceberg.V4TestHelpers.dataFile;
 import static org.apache.iceberg.V4TestHelpers.deletionVector;
 import static org.apache.iceberg.V4TestHelpers.manifestRef;
 import static org.apache.iceberg.V4TestHelpers.manifestRefWithStats;
+import static org.apache.iceberg.V4TestHelpers.manifestRefWithTracking;
 import static org.apache.iceberg.V4TestHelpers.writeTrackedFiles;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +53,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -60,6 +62,7 @@ import org.mockito.Mockito;
 
 class TestFilePlanner {
   private static final long SEQUENCE_NUMBER = 7L;
+  private static final long SNAPSHOT_TIMESTAMP_MICROS = 1_700_000_000_123_000L;
   private static final long FIRST_ROW_ID = 1000L;
   private static final String TABLE_LOCATION = "s3://bucket/db/table";
   private static final DeletionVector DV =
@@ -160,6 +163,56 @@ class TestFilePlanner {
         .hasSize(3)
         .extracting(task -> task.file().location())
         .containsExactlyInAnyOrder(FILE_A, FILE_C, FILE_D);
+    assertThat(tasks)
+        .extracting(task -> task.file().lastUpdatedTimestampMicros())
+        .containsOnly(root.snapshotTimestampMicros());
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void rootExistingEntriesKeepStoredTimestamp(FileFormat format) throws IOException {
+    ManifestFile leaf =
+        writeManifest(format, EMPTY_PARTITION, ImmutableList.of(unpartitionedDataFile(FILE_A)));
+    long leafManifestTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
+    long directFileTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 2_000L;
+    Tracking existingLeafManifest =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            leafManifestTimestampMicros);
+    Tracking existingDirectFile =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            directFileTimestampMicros);
+    ManifestFile root =
+        writeManifest(
+            format,
+            EMPTY_PARTITION,
+            ImmutableList.of(
+                manifestRefWithTracking(
+                    existingLeafManifest, FileContent.DATA_MANIFEST, leaf.path()),
+                dataFile(existingDirectFile, FILE_B)));
+
+    List<FileScanTask> tasks = plan(root, UNPARTITIONED_SPECS);
+
+    assertThat(tasks)
+        .extracting(
+            task -> task.file().location(), task -> task.file().lastUpdatedTimestampMicros())
+        .containsExactlyInAnyOrder(
+            tuple(FILE_A, leafManifestTimestampMicros), tuple(FILE_B, directFileTimestampMicros));
   }
 
   @ParameterizedTest
@@ -475,10 +528,11 @@ class TestFilePlanner {
         writeManifest(format, EMPTY_PARTITION, ImmutableList.of(dataManifest(leaf.path())));
 
     FileIO io = Mockito.spy(fileIO);
+    Map<String, InputFile> inputFiles = trackInputFiles(io);
     new FilePlanner(io, root, TABLE_SCHEMA, UNPARTITIONED_SPECS).planFiles().close();
 
     Mockito.verify(io).newInputFile(root.path());
-    Mockito.verify(io, Mockito.never()).newInputFile(leaf.path());
+    assertNotOpened(inputFiles, leaf.path());
   }
 
   @ParameterizedTest
@@ -498,6 +552,7 @@ class TestFilePlanner {
             ImmutableList.of(dataManifest(leaf1.path()), dataManifest(leaf2.path())));
 
     FileIO io = Mockito.spy(fileIO);
+    Map<String, InputFile> inputFiles = trackInputFiles(io);
     FilePlanner planner =
         new FilePlanner(io, root, TABLE_SCHEMA, UNPARTITIONED_SPECS).planWith(null);
 
@@ -505,14 +560,14 @@ class TestFilePlanner {
       CloseableIterator<FileScanTask> tasks = plan.iterator();
 
       assertThat(tasks.next().file().location()).isEqualTo(FILE_A);
-      Mockito.verify(io).newInputFile(leaf1.path());
-      Mockito.verify(io, Mockito.never()).newInputFile(leaf2.path());
+      assertOpened(inputFiles, leaf1.path());
+      assertNotOpened(inputFiles, leaf2.path());
 
       assertThat(tasks.next().file().location()).isEqualTo(FILE_B);
-      Mockito.verify(io, Mockito.never()).newInputFile(leaf2.path());
+      assertNotOpened(inputFiles, leaf2.path());
 
       assertThat(tasks.next().file().location()).isEqualTo(FILE_C);
-      Mockito.verify(io).newInputFile(leaf2.path());
+      assertOpened(inputFiles, leaf2.path());
       assertThat(tasks).isExhausted();
     }
   }
@@ -556,6 +611,9 @@ class TestFilePlanner {
     assertThat(metrics.skippedDataManifests().value())
         .as("the pruned leaf is counted as a skipped data manifest")
         .isEqualTo(1L);
+    assertThat(metrics.totalDataManifests().value())
+        .as("every data manifest is counted: the root plus all four leaf refs")
+        .isEqualTo(5L);
   }
 
   @ParameterizedTest
@@ -577,6 +635,8 @@ class TestFilePlanner {
   @FieldSource("MANIFEST_FORMATS")
   void v3ManifestLeafUnsupported(FileFormat format) throws IOException {
     String leafLocation = "s3://bucket/db/table/v3-leaf." + format.name().toLowerCase(Locale.ROOT);
+    // the leaf's InputFile is created before the format version is validated, so it must exist
+    fileIO.addFile(leafLocation, new byte[0]);
     TrackedFile v3Leaf =
         manifestRef(FileContent.DATA_MANIFEST, leafLocation, manifestInfo(1, 0, 0, 0, 0));
     ManifestFile root = writeManifest(format, EMPTY_PARTITION, ImmutableList.of(v3Leaf));
@@ -626,6 +686,9 @@ class TestFilePlanner {
     assertThat(metrics.skippedDataManifests().value())
         .as("the pruned leaf ref is skipped")
         .isEqualTo(1L);
+    assertThat(metrics.totalDataManifests().value())
+        .as("every data manifest is counted: the root plus both leaf refs")
+        .isEqualTo(3L);
     assertThat(metrics.skippedDataFiles().value())
         .as("the pruned root and leaf data files are skipped")
         .isEqualTo(2L);
@@ -652,6 +715,37 @@ class TestFilePlanner {
     FilePlanner planner = configure.apply(new FilePlanner(fileIO, root, TABLE_SCHEMA, specsById));
     try (CloseableIterable<FileScanTask> tasks = planner.planFiles()) {
       return Lists.newArrayList(tasks);
+    }
+  }
+
+  private static Map<String, InputFile> trackInputFiles(FileIO io) {
+    Map<String, InputFile> inputFiles = Maps.newHashMap();
+    Mockito.doAnswer(
+            invocation -> {
+              String location = invocation.getArgument(0);
+              InputFile existing = inputFiles.get(location);
+              if (existing != null) {
+                return existing;
+              }
+
+              InputFile file = Mockito.spy((InputFile) invocation.callRealMethod());
+              inputFiles.put(location, file);
+              return file;
+            })
+        .when(io)
+        .newInputFile(Mockito.anyString());
+    return inputFiles;
+  }
+
+  private static void assertOpened(Map<String, InputFile> inputFiles, String location) {
+    assertThat(inputFiles).as("InputFile should be created for %s", location).containsKey(location);
+    Mockito.verify(inputFiles.get(location), Mockito.atLeastOnce()).newStream();
+  }
+
+  private static void assertNotOpened(Map<String, InputFile> inputFiles, String location) {
+    InputFile file = inputFiles.get(location);
+    if (file != null) {
+      Mockito.verify(file, Mockito.never()).newStream();
     }
   }
 
@@ -710,11 +804,10 @@ class TestFilePlanner {
         STATS_TYPE.fieldType(fieldName).asStructType(),
         lower,
         upper,
-        true, // tightBounds
         RECORD_COUNT,
-        0, // nullValueCount
-        0, // nanValueCount
-        0L); // totalBytes
+        0L, // nullValueCount
+        0L, // nanValueCount
+        null); // totalBytes
   }
 
   private static ManifestInfo addedOnly(int addedFiles) {
@@ -778,6 +871,7 @@ class TestFilePlanner {
         written.getLength(),
         SNAPSHOT_ID,
         SEQUENCE_NUMBER,
+        SNAPSHOT_TIMESTAMP_MICROS,
         FIRST_ROW_ID,
         /* keyMetadata= */ null);
   }

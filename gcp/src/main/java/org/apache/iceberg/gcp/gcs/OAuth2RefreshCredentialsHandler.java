@@ -50,6 +50,7 @@ public class OAuth2RefreshCredentialsHandler
   // will be used to refresh the OAuth2 token
   private final String catalogEndpoint;
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private AuthManager authManager;
   private AuthSession authSession;
 
@@ -132,13 +133,13 @@ public class OAuth2RefreshCredentialsHandler
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("gcs-credentials-refresh", properties);
-          HTTPClient httpClient =
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }
@@ -152,6 +153,7 @@ public class OAuth2RefreshCredentialsHandler
     closeableGroup.addCloseable(authSession);
     closeableGroup.addCloseable(authManager);
     closeableGroup.addCloseable(client);
+    closeableGroup.addCloseable(rootClient);
     closeableGroup.setSuppressCloseFailure(true);
     try {
       closeableGroup.close();

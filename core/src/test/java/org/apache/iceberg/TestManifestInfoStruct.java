@@ -46,7 +46,7 @@ class TestManifestInfoStruct {
             200L,
             100L,
             5L,
-            MumblingTestUtil.onlyFirstBitSetBytes(),
+            MumblingTestUtil.onlyFirstBitSet(),
             4);
 
     assertThat(info.addedFilesCount()).isEqualTo(10);
@@ -81,7 +81,7 @@ class TestManifestInfoStruct {
             .replacedRowsCount(200L)
             .modifiedRowsCount(100L)
             .minSequenceNumber(5L)
-            .dv(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()))
+            .dv(MumblingTestUtil.onlyFirstBitSet())
             .formatVersion(4)
             .build();
 
@@ -99,10 +99,9 @@ class TestManifestInfoStruct {
     assertThat(copy.modifiedRowsCount()).isEqualTo(100L);
     assertThat(copy.minSequenceNumber()).isEqualTo(5L);
     assertThat(copy.formatVersion()).isEqualTo(4);
-
-    // verify deep copy of dv byte array
-    assertThat(copy.manifestDeletionVector().buffer().array())
-        .isNotSameAs(info.manifestDeletionVector().buffer().array());
+    assertThat(copy.manifestDeletionVector().buffer())
+        .isEqualTo(info.manifestDeletionVector().buffer());
+    assertThat(copy.manifestDeletionVector().buffer().isReadOnly()).isTrue();
   }
 
   @Test
@@ -161,7 +160,7 @@ class TestManifestInfoStruct {
             .replacedRowsCount(200L)
             .modifiedRowsCount(100L)
             .minSequenceNumber(5L)
-            .dv(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()))
+            .dv(MumblingTestUtil.onlyFirstBitSet())
             .formatVersion(4)
             .build();
     ManifestBitmap mdv = info.manifestDeletionVector();
@@ -200,7 +199,7 @@ class TestManifestInfoStruct {
             .replacedRowsCount(200L)
             .modifiedRowsCount(100L)
             .minSequenceNumber(5L)
-            .dv(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()))
+            .dv(MumblingTestUtil.onlyFirstBitSet())
             .formatVersion(4)
             .build();
 
@@ -662,7 +661,7 @@ class TestManifestInfoStruct {
             .replacedRowsCount(200L)
             .modifiedRowsCount(100L)
             .minSequenceNumber(5L)
-            .dv(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()))
+            .dv(MumblingTestUtil.onlyFirstBitSet())
             .formatVersion(4)
             .build();
 

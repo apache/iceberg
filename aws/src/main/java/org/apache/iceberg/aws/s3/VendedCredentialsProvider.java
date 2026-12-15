@@ -50,6 +50,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
   // Internal: set by S3FileIO on clients created for a vended credential; not a user property
   static final String STORAGE_PREFIX = "s3.credentials.storage-prefix";
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private final Map<String, String> properties;
   private final CachedSupplier<AwsCredentials> credentialCache;
   private final String catalogEndpoint;
@@ -81,6 +82,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
     IoUtils.closeQuietlyV2(authSession, null);
     IoUtils.closeQuietlyV2(authManager, null);
     IoUtils.closeQuietlyV2(client, null);
+    IoUtils.closeQuietlyV2(rootClient, null);
     IoUtils.closeQuietlyV2(credentialCache, null);
   }
 
@@ -93,13 +95,13 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("s3-credentials-refresh", properties);
-          HTTPClient httpClient =
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }

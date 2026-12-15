@@ -21,6 +21,7 @@ package org.apache.iceberg;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -58,6 +59,11 @@ public class TestSchemaParser extends DataTestBase {
 
   @Override
   protected boolean supportsGeospatial() {
+    return true;
+  }
+
+  @Override
+  protected boolean supportsFile() {
     return true;
   }
 
@@ -154,5 +160,32 @@ public class TestSchemaParser extends DataTestBase {
         .isEqualTo(defaultValue.value());
     assertThat(serialized.findField("col_with_default").writeDefault())
         .isEqualTo(defaultValue.value());
+  }
+
+  @Test
+  void roundTripsAMapWithAFileKey() throws IOException {
+    writeAndValidate(
+        new Schema(
+            optional(
+                1,
+                "byFile",
+                Types.MapType.ofOptional(2, 20, Types.FileType.of(2), Types.StringType.get()))));
+  }
+
+  @Test
+  void parsesTheFileTypeNameInAnyCase() {
+    String json =
+        "{\"type\":\"struct\",\"schema-id\":0,\"fields\":["
+            + "{\"id\":5,\"name\":\"photo\",\"required\":false,\"type\":\"FILE\"}]}";
+
+    assertThat(SchemaParser.fromJson(json).asStruct())
+        .isEqualTo(new Schema(optional(5, "photo", Types.FileType.of(5))).asStruct());
+  }
+
+  @Test
+  void rejectsAFileTypeWithoutAnEnclosingId() {
+    assertThatThrownBy(() -> SchemaParser.fromJson("\"file\""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot parse file type without an enclosing field ID");
   }
 }

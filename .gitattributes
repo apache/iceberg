@@ -25,9 +25,11 @@
 # as well as their files.
 /build         export-ignore
 /build/**      export-ignore
-/examples      export-ignore
-/examples/**   export-ignore
 /docs          export-ignore
 /docs/**       export-ignore
 /site          export-ignore
 /site/**       export-ignore
+/.agents       export-ignore
+/.agents/**    export-ignore
+/.claude       export-ignore
+/.claude/**    export-ignore

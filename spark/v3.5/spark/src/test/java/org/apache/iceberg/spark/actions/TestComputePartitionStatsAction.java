@@ -36,7 +36,7 @@ import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.types.Types;
 import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestComputePartitionStatsAction extends CatalogTestBase {
 
@@ -52,7 +52,7 @@ public class TestComputePartitionStatsAction extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void emptyTable() {
     createPartitionedTable();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -61,7 +61,7 @@ public class TestComputePartitionStatsAction extends CatalogTestBase {
     assertThat(result.statisticsFile()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void emptyBranch() {
     createPartitionedTable();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -74,7 +74,7 @@ public class TestComputePartitionStatsAction extends CatalogTestBase {
     assertThat(result.statisticsFile()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void invalidSnapshot() {
     createPartitionedTable();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -84,7 +84,7 @@ public class TestComputePartitionStatsAction extends CatalogTestBase {
         .hasMessageContaining("Snapshot not found: 42");
   }
 
-  @TestTemplate
+  @Test
   public void partitionStatsComputeOnLatestSnapshot() throws IOException {
     createPartitionedTable();
     // foo, A -> 4 records,
@@ -178,7 +178,7 @@ public class TestComputePartitionStatsAction extends CatalogTestBase {
             ));
   }
 
-  @TestTemplate
+  @Test
   public void partitionStatsComputeOnSnapshot() throws IOException {
     createPartitionedTableV1();
     // foo, A -> 2 records,

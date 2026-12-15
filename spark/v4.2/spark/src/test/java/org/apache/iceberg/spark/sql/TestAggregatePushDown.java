@@ -27,7 +27,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.apache.iceberg.CatalogUtil;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
@@ -45,10 +44,8 @@ import org.apache.spark.sql.execution.ExplainMode;
 import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestAggregatePushDown extends CatalogTestBase {
 
   @BeforeAll
@@ -84,17 +81,17 @@ public class TestAggregatePushDown extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDifferentDataTypesAggregatePushDownInPartitionedTable() {
     testDifferentDataTypesAggregatePushDown(true);
   }
 
-  @TestTemplate
+  @Test
   public void testDifferentDataTypesAggregatePushDownInNonPartitionedTable() {
     testDifferentDataTypesAggregatePushDown(false);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownWithRowLineageMetadataColumn() {
     sql("CREATE TABLE %s (id INT) USING iceberg TBLPROPERTIES ('format-version'='3')", tableName);
     sql("INSERT INTO %s VALUES (1), (2), (3)", tableName);
@@ -198,7 +195,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("min/max/count push down", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testDateAndTimestampWithPartition() {
     sql(
         "CREATE TABLE %s (id bigint, data string, d date, ts timestamp) USING iceberg PARTITIONED BY (id)",
@@ -243,7 +240,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("min/max/count push down", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregateNotPushDownIfOneCantPushDown() {
     sql("CREATE TABLE %s (id LONG, data DOUBLE) USING iceberg", tableName);
     sql(
@@ -268,7 +265,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownWithMetricsMode() {
     sql("CREATE TABLE %s (id LONG, data DOUBLE) USING iceberg", tableName);
     sql(
@@ -340,7 +337,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected3, actual3);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregateNotPushDownForStringType() {
     sql("CREATE TABLE %s (id LONG, data STRING) USING iceberg", tableName);
     sql(
@@ -405,7 +402,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected3, actual3);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregateNotPushDownForBinaryType() {
     sql("CREATE TABLE %s (id LONG, data BINARY) USING iceberg", tableName);
     sql(
@@ -478,12 +475,12 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected3, actual3);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownWithDataFilter() {
     testAggregatePushDownWithFilter(false);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownWithPartitionFilter() {
     testAggregatePushDownWithFilter(true);
   }
@@ -535,7 +532,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregateWithComplexType() {
     sql("CREATE TABLE %s (id INT, complex STRUCT<c1:INT,c2:STRING>) USING iceberg", tableName);
     sql(
@@ -572,7 +569,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testAggregationPushdownStructInteger() {
     sql("CREATE TABLE %s (id BIGINT, struct_with_int STRUCT<c1:BIGINT>) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, named_struct(\"c1\", NULL))", tableName);
@@ -589,7 +586,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         "min(struct_with_int.c1)");
   }
 
-  @TestTemplate
+  @Test
   public void testAggregationPushdownNestedStruct() {
     sql(
         "CREATE TABLE %s (id BIGINT, struct_with_int STRUCT<c1:STRUCT<c2:STRUCT<c3:STRUCT<c4:BIGINT>>>>) USING iceberg",
@@ -616,7 +613,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         "min(struct_with_int.c1.c2.c3.c4)");
   }
 
-  @TestTemplate
+  @Test
   public void testAggregationPushdownStructTimestamp() {
     sql(
         "CREATE TABLE %s (id BIGINT, struct_with_ts STRUCT<c1:TIMESTAMP>) USING iceberg",
@@ -645,7 +642,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         "min(struct_with_ts.c1)");
   }
 
-  @TestTemplate
+  @Test
   public void testAggregationPushdownOnBucketedColumn() {
     sql(
         "CREATE TABLE %s (id BIGINT, struct_with_int STRUCT<c1:INT>) USING iceberg PARTITIONED BY (bucket(8, id))",
@@ -686,7 +683,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
                     .contains(fragment));
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownInDeleteCopyOnWrite() {
     sql("CREATE TABLE %s (id LONG, data INT) USING iceberg", tableName);
     sql(
@@ -714,7 +711,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("min/max/count push down", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownForTimeTravel() {
     sql("CREATE TABLE %s (id LONG, data INT) USING iceberg", tableName);
     sql(
@@ -753,7 +750,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("count push down", expected2, actual2);
   }
 
-  @TestTemplate
+  @Test
   public void testAllNull() {
     sql("CREATE TABLE %s (id int, data int) USING iceberg PARTITIONED BY (id)", tableName);
     sql(
@@ -785,7 +782,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("min/max/count push down", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAllNaN() {
     sql("CREATE TABLE %s (id int, data float) USING iceberg PARTITIONED BY (id)", tableName);
     sql(
@@ -817,7 +814,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testNaN() {
     sql("CREATE TABLE %s (id int, data float) USING iceberg PARTITIONED BY (id)", tableName);
     sql(
@@ -849,7 +846,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testNanWithLowerAndUpperBoundMetrics() {
     sql("CREATE TABLE %s (id int, data float) USING iceberg PARTITIONED BY (id)", tableName);
     sql(
@@ -894,7 +891,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("expected and actual should equal", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testInfinity() {
     sql(
         "CREATE TABLE %s (id int, data1 float, data2 double, data3 double) USING iceberg PARTITIONED BY (id)",
@@ -947,7 +944,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertEquals("min/max/count push down", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownForIncrementalScan() {
     sql("CREATE TABLE %s (id LONG, data INT) USING iceberg", tableName);
     sql(
