@@ -193,7 +193,7 @@ The `refresh-state` property is stored in the [snapshot summary](https://iceberg
 | _optional_  | `refresh-state` | A [refresh state](#refresh-state) record stored as a JSON-encoded string |
 
 Snapshots written by a refresh operation must set `refresh-state`.
-The refresh state of a storage table is the `refresh-state` of the closest ancestor of the current snapshot of its `main` branch, including the current snapshot itself, that has one. If any snapshot between that ancestor and the current snapshot has an operation other than `replace`, the storage table no longer reflects that refresh state.
+To find the refresh state of a storage table, readers start at the current snapshot and walk its ancestors, skipping snapshots with operation `replace`. The first snapshot that is not a `replace` holds the refresh state in its `refresh-state` summary property. If it has no `refresh-state`, the storage table has no refresh state.
 
 #### Refresh state
 
