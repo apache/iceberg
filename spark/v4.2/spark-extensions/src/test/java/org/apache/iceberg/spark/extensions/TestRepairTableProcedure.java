@@ -66,10 +66,12 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
   @Test
   void repairSkipsColumnMetricsByDefault() {
     commitCorruptCopies(copy -> copy.withMetrics(new Metrics(1L)));
+    long snapshotId = loadTable().currentSnapshot().snapshotId();
 
     List<Object[]> output = sql("CALL %s.system.repair_table('%s')", catalogName, tableIdent);
 
     assertEquals("Procedure output must match", ImmutableList.of(row(0, 0L)), output);
+    assertThat(loadTable().currentSnapshot().snapshotId()).isEqualTo(snapshotId);
   }
 
   @Test
@@ -85,6 +87,8 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
     assertThat(dataFiles(loadTable()))
         .extracting(
             DataFile::location,
+            DataFile::columnSizes,
+            DataFile::valueCounts,
             DataFile::nullValueCounts,
             DataFile::lowerBounds,
             DataFile::upperBounds)
@@ -94,6 +98,8 @@ class TestRepairTableProcedure extends ExtensionsTestBase {
                     file ->
                         tuple(
                             file.location(),
+                            file.columnSizes(),
+                            file.valueCounts(),
                             file.nullValueCounts(),
                             file.lowerBounds(),
                             file.upperBounds()))
