@@ -153,7 +153,7 @@ public class TestCachingCatalogInvalidationRace {
 
   /** In-memory catalog returning a real {@link BaseTable} and a metadata-table wrapper. */
   static class FakeCatalog implements Catalog {
-    private final Map<TableIdentifier, Table> tables = Maps.newConcurrentMap<>();
+    private final Map<TableIdentifier, Table> tables = Maps.newConcurrentMap();
     private final StubTableOperations baseOps;
 
     FakeCatalog(CountDownLatch windowOpen, CountDownLatch releaseWindow) {
