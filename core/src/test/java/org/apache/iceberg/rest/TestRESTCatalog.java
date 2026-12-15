@@ -2032,7 +2032,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
 
     RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
 
-    Answer<OAuthTokenResponse> addOneSecondExpiration =
+    Answer<OAuthTokenResponse> addThreeSecondExpiration =
         invocation -> {
           OAuthTokenResponse response = (OAuthTokenResponse) invocation.callRealMethod();
           return OAuthTokenResponse.builder()
@@ -2040,11 +2040,12 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
               .withTokenType(response.tokenType())
               .withIssuedTokenType(response.issuedTokenType())
               .addScopes(response.scopes())
-              .setExpirationInSeconds(1)
+              // the expiry is known for these tokens, so it must outlast the retry backoff
+              .setExpirationInSeconds(3)
               .build();
         };
 
-    Mockito.doAnswer(addOneSecondExpiration)
+    Mockito.doAnswer(addThreeSecondExpiration)
         .when(adapter)
         .postForm(eq(oauth2ServerUri), anyMap(), eq(OAuthTokenResponse.class), anyMap(), any());
 
