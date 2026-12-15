@@ -1655,7 +1655,7 @@ Partition statistics file must be registered in the table metadata file to be co
 
 ##### Partition Statistics File
 
-Statistics information for each unique partition tuple is stored as a row in any of the data file format of the table (for example, Parquet or ORC).
+Statistics information for each unique partition tuple is stored as a row in any of the data file format of the table (for example, Parquet).
 These rows must be sorted (in ascending manner with NULL FIRST) by `partition` field to optimize filtering rows while scanning.
 
 The schema of the partition statistics file is as follows:
@@ -2099,7 +2099,6 @@ ORC files must not be added to v4 tables. Existing ORC files remain valid in tab
 | **`variant`**      | `struct` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs. |  `iceberg.struct-type`=`VARIANT`   | Shredding is not supported in ORC.                                                 |
 | **`geometry`**     | `binary`            | `iceberg.binary-type`=`GEOMETRY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
 | **`geography`**    | `binary`            | `iceberg.binary-type`=`GEOGRAPHY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
-| **`vector(E, D)`** | Not supported       |                                                      | |
 
 Notes:
 
@@ -2448,7 +2447,7 @@ Equality deletes are prohibited in v4.
 * In a table upgraded to v4, existing delete manifests and the delete files they track remain valid and must be applied at read time
 * Readers must continue to apply equality deletes for v2 and v3 tables
 
-ORC files must not be added to v4 tables.
+Adding [ORC](#orc) files is prohibited in v4.
 
 Constraints are added in v4:
 
