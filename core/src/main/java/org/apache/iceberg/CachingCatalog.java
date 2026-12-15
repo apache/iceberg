@@ -144,6 +144,12 @@ public class CachingCatalog implements Catalog {
       return cached;
     }
 
+    // Cache.get(key, function) runs the mapping function while holding the key inside the
+    // underlying map, so a concurrent invalidateTable() is serialized with this load: it either
+    // lands before the load (and the load re-reads the catalog) or after it (and the freshly
+    // loaded entry is removed). The unconditional put() on the metadata-table path below is NOT
+    // serialized that way and can resurrect an entry that invalidateTable() just removed; it is
+    // replaced by an atomic conditional update there.
     Table table = tableCache.get(canonicalized, catalog::loadTable);
 
     if (table instanceof BaseMetadataTable) {
@@ -161,7 +167,14 @@ public class CachingCatalog implements Catalog {
         Table metadataTable =
             MetadataTableUtils.createMetadataTableInstance(
                 ops, catalog.name(), originTableIdentifier, canonicalized, type);
-        tableCache.put(canonicalized, metadataTable);
+        // Publish the metadata table wrapper atomically and only over the exact instance loaded
+        // above. A plain put() here races with invalidateTable(): if the entry is invalidated
+        // between the load and the put (issue #17338), the put would resurrect the stale entry
+        // and keep serving it until the cache TTL expires. If the entry is gone (invalidated or
+        // expired), leave the cache empty so the next loadTable() reloads it.
+        tableCache.asMap().compute(
+            canonicalized,
+            (key, current) -> (current == table) ? metadataTable : current);
         return metadataTable;
       }
     }
