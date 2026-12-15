@@ -2448,11 +2448,7 @@ Equality deletes are prohibited in v4.
 * In a table upgraded to v4, existing delete manifests and the delete files they track remain valid and must be applied at read time
 * Readers must continue to apply equality deletes for v2 and v3 tables
 
-Writing new ORC files is prohibited in v4.
-
-* Writers must not write or add new ORC files to v4 tables
-* In a table upgraded to v4, existing ORC files added in v1-v3 remain valid and readable without rewriting
-* Tables using v1-v3 may continue to write ORC files
+ORC files must not be added to v4 tables.
 
 Constraints are added in v4:
 
