@@ -25,12 +25,14 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
+import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.SupportsPushDownLimit;
 import org.apache.spark.sql.connector.read.SupportsPushDownRequiredColumns;
 import org.apache.spark.sql.connector.read.SupportsPushDownV2Filters;
+import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
@@ -52,6 +54,15 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
     this.changelog = changelog;
     this.ranges = ranges;
+  }
+
+  @Override
+  public void pruneColumns(StructType requestedType) {
+    if (changelog instanceof SupportsMetadataColumns) {
+      super.pruneColumns(requestedType);
+    } else {
+      pruneDeclaredColumns(requestedType);
+    }
   }
 
   @Override

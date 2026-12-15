@@ -89,11 +89,14 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   }
 
   @Test
-  void exposesDataColumnsNamedLikeHiddenTableMetadata() {
-    sql("ALTER TABLE %s ADD COLUMN _file STRING", tableName);
-    Scan scan =
-        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
-    assertThat(scan.readSchema().fieldNames()).contains("_file");
+  void prunesDataColumnsNamedLikeHiddenTableMetadata() {
+    sql("ALTER TABLE %s ADD COLUMN _file BIGINT", tableName);
+    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
+    ScanBuilder builder = changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+    StructType requested = new StructType().add(changelog.sparkSchema().apply("_file"));
+    ((SupportsPushDownRequiredColumns) builder).pruneColumns(requested);
+
+    assertThat(builder.build().readSchema()).isEqualTo(requested);
   }
 
   @Test

@@ -133,16 +133,18 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     List<StructField> dataFields = Lists.newArrayList();
 
     for (StructField field : requestedType.fields()) {
-      if (MetadataColumns.isMetadataColumn(field.name())
-          && schema.findField(field.name()) == null) {
+      if (MetadataColumns.isMetadataColumn(field.name())) {
         metaFieldNames.add(field.name());
       } else {
         dataFields.add(field);
       }
     }
 
-    StructType requestedDataType = SparkSchemaUtil.toStructType(dataFields);
-    this.projection = SparkSchemaUtil.prune(projection, requestedDataType, filter(), caseSensitive);
+    pruneDeclaredColumns(SparkSchemaUtil.toStructType(dataFields));
+  }
+
+  void pruneDeclaredColumns(StructType requestedType) {
+    this.projection = SparkSchemaUtil.prune(projection, requestedType, filter(), caseSensitive);
   }
 
   // logic necessary for SupportsPushDownV2Filters
