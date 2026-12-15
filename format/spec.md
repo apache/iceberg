@@ -2070,7 +2070,7 @@ When reading an `unknown` column, any corresponding column must be ignored and r
 
 ### ORC
 
-ORC files must not be written or added to v4 tables. Existing ORC files added in v1-v3 remain valid and readable in upgraded v4 tables, and v1-v3 tables may continue to write ORC files.
+ORC files must not be added to v4 tables. Existing ORC files remain valid in tables upgraded to v4.
 
 **Data Type Mappings**
 
