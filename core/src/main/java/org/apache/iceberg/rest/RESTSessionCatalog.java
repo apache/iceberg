@@ -187,6 +187,14 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         null);
   }
 
+  /**
+   * Creates a catalog with the given REST client and {@link FileIO} builders.
+   *
+   * <p>Closing the catalog closes each {@link FileIO} that {@code ioBuilder} returned for the
+   * catalog or its tables. A {@link FileIO} built for a table or scan is also closed once that
+   * table or scan is no longer in use. {@code ioBuilder} should return a new instance for each
+   * call.
+   */
   public RESTSessionCatalog(
       Function<Map<String, String>, RESTClient> clientBuilder,
       BiFunction<SessionContext, Map<String, String>, FileIO> ioBuilder) {

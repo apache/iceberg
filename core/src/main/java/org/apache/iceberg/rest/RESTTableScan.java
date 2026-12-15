@@ -223,7 +223,10 @@ class RESTTableScan extends DataTableScan {
 
   private FileIO scanFileIO(List<Credential> storageCredentials) {
     FileIO ioForScan = scanFileIOBuilder.apply(storageCredentials, planId);
-    FILEIO_TRACKER.put(this, ioForScan);
+    if (ioForScan != table().io()) {
+      FILEIO_TRACKER.put(this, ioForScan);
+    }
+
     return ioForScan;
   }
 
