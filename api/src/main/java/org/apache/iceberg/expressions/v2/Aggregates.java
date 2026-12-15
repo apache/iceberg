@@ -76,6 +76,9 @@ public final class Aggregates {
   /**
    * Finds the maximum non-null value.
    *
+   * <p>For float and double values, -0.0 is ordered before 0.0, so min(-0.0, 0.0) is -0.0 and
+   * max(-0.0, 0.0) is 0.0.
+   *
    * @param child the value expression to aggregate
    * @return the aggregate
    */
@@ -85,6 +88,9 @@ public final class Aggregates {
 
   /**
    * Finds the maximum non-null value of the named field.
+   *
+   * <p>For float and double values, -0.0 is ordered before 0.0, so min(-0.0, 0.0) is -0.0 and
+   * max(-0.0, 0.0) is 0.0.
    *
    * @param name the field name
    * @return the aggregate
@@ -96,6 +102,9 @@ public final class Aggregates {
   /**
    * Finds the minimum non-null value.
    *
+   * <p>For float and double values, -0.0 is ordered before 0.0, so min(-0.0, 0.0) is -0.0 and
+   * max(-0.0, 0.0) is 0.0.
+   *
    * @param child the value expression to aggregate
    * @return the aggregate
    */
@@ -105,6 +114,9 @@ public final class Aggregates {
 
   /**
    * Finds the minimum non-null value of the named field.
+   *
+   * <p>For float and double values, -0.0 is ordered before 0.0, so min(-0.0, 0.0) is -0.0 and
+   * max(-0.0, 0.0) is 0.0.
    *
    * @param name the field name
    * @return the aggregate

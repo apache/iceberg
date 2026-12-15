@@ -386,21 +386,79 @@ class TestAggregateEvaluator {
   }
 
   @ParameterizedTest
-  @EnumSource(
-      value = Operation.class,
-      names = {"MIN", "MAX"})
-  void signedZerosCompareEqually(Operation op) {
-    Schema schema = new Schema(Types.NestedField.optional(1, "value", Types.FloatType.get()));
+  @MethodSource("signedZeros")
+  void minAndMaxUseTotalOrderForSignedZeros(
+      Operation op, Type.PrimitiveType type, Object first, Object second, Object expected) {
+    Schema schema = new Schema(Types.NestedField.optional(1, "value", type));
     UnboundAggregate aggregate =
         op == Operation.MIN ? Aggregates.min("value") : Aggregates.max("value");
-    float first = op == Operation.MIN ? 0.0F : -0.0F;
-    float second = -first;
     AggregateEvaluator evaluator = AggregateEvaluator.create(schema, List.of(aggregate));
     evaluator.update(Row.of(first));
     evaluator.update(Row.of(second));
 
-    float result = evaluator.result().get(0, Float.class);
-    assertThat(Float.floatToIntBits(result)).isEqualTo(Float.floatToIntBits(first));
+    // Float.equals and Double.equals distinguish -0.0 from 0.0
+    assertThat(evaluator.result().get(0, Object.class)).isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @MethodSource("signedZeros")
+  void minAndMaxUseTotalOrderForSignedZeroBounds(
+      Operation op, Type.PrimitiveType type, Object first, Object second, Object expected) {
+    Schema schema = new Schema(Types.NestedField.optional(1, "value", type));
+    UnboundAggregate aggregate =
+        op == Operation.MIN ? Aggregates.min("value") : Aggregates.max("value");
+    AggregateEvaluator evaluator = AggregateEvaluator.create(schema, List.of(aggregate));
+    evaluator.update(fileWithBounds(type, first, first));
+    evaluator.update(fileWithBounds(type, second, second));
+
+    // Float.equals and Double.equals distinguish -0.0 from 0.0
+    assertThat(evaluator.result().get(0, Object.class)).isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @MethodSource("widenedZeroBounds")
+  void minAndMaxKeepTheSignOfWidenedZeroBounds(
+      Operation op, Type.PrimitiveType type, Object lower, Object upper, Object expected) {
+    Schema schema = new Schema(Types.NestedField.optional(1, "value", type));
+    UnboundAggregate aggregate =
+        op == Operation.MIN ? Aggregates.min("value") : Aggregates.max("value");
+    AggregateEvaluator evaluator = AggregateEvaluator.create(schema, List.of(aggregate));
+    evaluator.update(fileWithBounds(type, lower, upper));
+
+    // Float.equals and Double.equals distinguish -0.0 from 0.0
+    assertThat(evaluator.result().get(0, Object.class)).isEqualTo(expected);
+  }
+
+  private static DataFile fileWithBounds(Type.PrimitiveType type, Object lower, Object upper) {
+    return new TestDataFile(
+        "zeros.avro",
+        Row.of(),
+        2,
+        Map.of(1, 2L),
+        Map.of(1, 0L),
+        null,
+        Map.of(1, toByteBuffer(type, lower)),
+        Map.of(1, toByteBuffer(type, upper)));
+  }
+
+  private static Stream<Arguments> signedZeros() {
+    return Stream.of(
+        Arguments.of(Operation.MIN, Types.FloatType.get(), 0.0F, -0.0F, -0.0F),
+        Arguments.of(Operation.MIN, Types.FloatType.get(), -0.0F, 0.0F, -0.0F),
+        Arguments.of(Operation.MAX, Types.FloatType.get(), 0.0F, -0.0F, 0.0F),
+        Arguments.of(Operation.MAX, Types.FloatType.get(), -0.0F, 0.0F, 0.0F),
+        Arguments.of(Operation.MIN, Types.DoubleType.get(), 0.0D, -0.0D, -0.0D),
+        Arguments.of(Operation.MIN, Types.DoubleType.get(), -0.0D, 0.0D, -0.0D),
+        Arguments.of(Operation.MAX, Types.DoubleType.get(), 0.0D, -0.0D, 0.0D),
+        Arguments.of(Operation.MAX, Types.DoubleType.get(), -0.0D, 0.0D, 0.0D));
+  }
+
+  private static Stream<Arguments> widenedZeroBounds() {
+    return Stream.of(
+        Arguments.of(Operation.MIN, Types.FloatType.get(), -0.0F, 1.0F, -0.0F),
+        Arguments.of(Operation.MAX, Types.FloatType.get(), -1.0F, 0.0F, 0.0F),
+        Arguments.of(Operation.MIN, Types.DoubleType.get(), -0.0D, 1.0D, -0.0D),
+        Arguments.of(Operation.MAX, Types.DoubleType.get(), -1.0D, 0.0D, 0.0D));
   }
 
   @Test

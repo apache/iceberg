@@ -52,6 +52,11 @@ final class SpecComparators {
         return 0;
       };
 
+  // IEEE 754 total order for non-NaN values; -0.0 is less than 0.0
+  private static final Comparator<Object> FLOATING_POINT_TOTAL_ORDER =
+      (left, right) ->
+          Double.compare(((Number) left).doubleValue(), ((Number) right).doubleValue());
+
   private static final Comparator<Object> DECIMALS =
       (left, right) -> ((BigDecimal) left).compareTo((BigDecimal) right);
 
@@ -90,6 +95,20 @@ final class SpecComparators {
     Comparator<Object> comparator = comparatorFor(type);
     ValidationException.check(comparator != null, "Cannot compare %s values", type);
     return comparator;
+  }
+
+  /**
+   * Returns the comparator for the total order of the given type, in which -0.0 is less than 0.0.
+   *
+   * @param type a primitive type
+   * @return a comparator for values in the type's internal representation
+   * @throws ValidationException if the type cannot be ordered
+   */
+  static Comparator<Object> totalOrder(Type type) {
+    return switch (type.typeId()) {
+      case FLOAT, DOUBLE -> FLOATING_POINT_TOTAL_ORDER;
+      default -> forType(type);
+    };
   }
 
   /** Returns whether values of the given type can be compared. */

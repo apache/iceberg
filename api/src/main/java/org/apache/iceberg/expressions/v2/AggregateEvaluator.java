@@ -100,6 +100,9 @@ public final class AggregateEvaluator {
    * <p>Aggregates other than COUNT_STAR require a field reference and sufficient metrics. An
    * aggregate that cannot be evaluated remains invalid for subsequent updates.
    *
+   * <p>For float and double values, a zero MIN or MAX derived from file metrics has the sign of the
+   * bound, which may differ from the values in the file.
+   *
    * @param file the file to aggregate
    */
   public void update(DataFile file) {
@@ -158,7 +161,7 @@ public final class AggregateEvaluator {
       this.aggregate = aggregate;
       this.comparator =
           aggregate.op() == Operation.MIN || aggregate.op() == Operation.MAX
-              ? SpecComparators.forType(aggregate.type())
+              ? SpecComparators.totalOrder(aggregate.type())
               : null;
       this.result = comparator == null ? 0L : null;
     }
