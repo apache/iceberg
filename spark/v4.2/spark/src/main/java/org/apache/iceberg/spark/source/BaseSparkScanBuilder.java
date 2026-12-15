@@ -140,11 +140,8 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
       }
     }
 
-    pruneDeclaredColumns(SparkSchemaUtil.toStructType(dataFields));
-  }
-
-  void pruneDeclaredColumns(StructType requestedType) {
-    this.projection = SparkSchemaUtil.prune(projection, requestedType, filter(), caseSensitive);
+    StructType requestedDataType = SparkSchemaUtil.toStructType(dataFields);
+    this.projection = SparkSchemaUtil.prune(projection, requestedDataType, filter(), caseSensitive);
   }
 
   // logic necessary for SupportsPushDownV2Filters

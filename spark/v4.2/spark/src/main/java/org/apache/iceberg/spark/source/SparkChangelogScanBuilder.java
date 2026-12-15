@@ -24,6 +24,7 @@ import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
 import org.apache.spark.sql.connector.expressions.NamedReference;
@@ -40,6 +41,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
   private final SparkChangelogBase changelog;
   private final List<SparkChangelogSnapshotRange> ranges;
+  private Schema readSchema = super.schema();
 
   SparkChangelogScanBuilder(SparkChangelogBase changelog, CaseInsensitiveStringMap options) {
     super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
@@ -60,8 +62,9 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
   public void pruneColumns(StructType requestedType) {
     if (changelog instanceof SupportsMetadataColumns) {
       super.pruneColumns(requestedType);
+      this.readSchema = projectionWithMetadataColumns();
     } else {
-      pruneDeclaredColumns(requestedType);
+      this.readSchema = SparkSchemaUtil.prune(schema(), requestedType, filter(), caseSensitive());
     }
   }
 
@@ -98,25 +101,23 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
   @Override
   public Scan build() {
-    Schema projection = projectionWithMetadataColumns();
     ImmutableMap.Builder<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans =
         ImmutableMap.builder();
     for (SparkChangelogSnapshotRange range : ranges) {
-      scans.put(range, buildIcebergScan(projection, range));
+      scans.put(range, buildIcebergScan(range));
     }
 
     return new SparkChangelogScan(
-        changelog, scans.buildOrThrow(), readConf(), projection, filters());
+        changelog, scans.buildOrThrow(), readConf(), readSchema, filters());
   }
 
-  private IncrementalChangelogScan buildIcebergScan(
-      Schema projection, SparkChangelogSnapshotRange range) {
+  private IncrementalChangelogScan buildIcebergScan(SparkChangelogSnapshotRange range) {
     IncrementalChangelogScan scan =
         table()
             .newIncrementalChangelogScan()
             .caseSensitive(caseSensitive())
             .filter(filter())
-            .project(projection)
+            .project(readSchema)
             .metricsReporter(metricsReporter());
 
     if (range.startSnapshotIdExclusive() != null) {
