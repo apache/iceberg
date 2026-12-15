@@ -190,7 +190,9 @@ class MapBackedContentStats implements ContentStats {
 
       Object bound = Conversions.fromByteBuffer(fieldType, bounds.get(fieldId));
       if (bound instanceof GeospatialBound geo) {
-        return (T) new GeoBoundStruct(boundType.asStructType(), geo);
+        GeoBoundStruct geoBound = new GeoBoundStruct(boundType.asStructType());
+        geoBound.fromGeospatialBound(geo);
+        return (T) geoBound;
       }
 
       return (T) bound;

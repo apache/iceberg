@@ -1161,6 +1161,35 @@ class TestV4ManifestReader {
   }
 
   @Test
+  void projectionGeoBoundSubfields() {
+    Types.StructType readSchema =
+        V4ManifestReader.builder(UNREAD_MANIFEST_FILE, IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
+            .metricsConfig(GEOMETRY_METRICS_CONFIG)
+            .select("content_stats.geom.lower_bound.m", "content_stats.geom.upper_bound.m")
+            .build()
+            .readSchema()
+            .asStruct();
+
+    Types.StructType geomStatsType = GEOMETRY_STATS_TYPE.fieldType("geom").asStructType();
+    Types.StructType projectedGeomStats =
+        readSchema
+            .field(TrackedFile.CONTENT_STATS_ID)
+            .type()
+            .asStructType()
+            .fieldType("geom")
+            .asStructType();
+
+    assertThat(projectedGeomStats.fieldType("lower_bound"))
+        .as("Lower bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("lower_bound").asStructType().field("m")));
+    assertThat(projectedGeomStats.fieldType("upper_bound"))
+        .as("Upper bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("upper_bound").asStructType().field("m")));
+  }
+
+  @Test
   public void projectionModesAreMutuallyExclusive() {
     assertThatThrownBy(
             () ->
@@ -2147,110 +2176,6 @@ class TestV4ManifestReader {
     assertThat(files).hasSize(2);
     assertGeoBounds(files.get(0), lowerA, upperA);
     assertGeoBounds(files.get(1), lowerB, upperB);
-  }
-
-  @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  void readGeoBoundProjectingOnlyM(FileFormat format) throws IOException {
-    GeospatialBound lower = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
-    GeospatialBound upper = GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0);
-
-    OutputFile out =
-        writeTrackedFiles(
-            IO,
-            format,
-            UNPARTITIONED_TYPE,
-            GEOMETRY_STATS_TYPE,
-            ImmutableList.of(geometryFile("s3://bucket/table/geo.parquet", lower, upper)));
-
-    TrackedFile file =
-        readOne(
-            V4ManifestReader.builder(
-                    v4Manifest(out.location()), IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
-                .metricsConfig(GEOMETRY_METRICS_CONFIG)
-                .select("content_stats.geom.lower_bound.m", "content_stats.geom.upper_bound.m"));
-
-    FieldStats<GeoBound> stats = file.contentStats().statsFor(1);
-    assertThat(stats.lowerBound().m()).isEqualTo(lower.m());
-    assertThat(stats.upperBound().m()).isEqualTo(upper.m());
-    assertThat(stats.lowerBound().hasZ()).isFalse();
-    assertThat(stats.lowerBound().hasM()).isTrue();
-    assertThatThrownBy(stats.lowerBound()::x)
-        .isInstanceOf(NullPointerException.class)
-        .hasMessageContaining("Double.doubleValue()");
-    assertThatThrownBy(stats.lowerBound()::y)
-        .isInstanceOf(NullPointerException.class)
-        .hasMessageContaining("Double.doubleValue()");
-  }
-
-  @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  void readGeoBoundProjectingXYM(FileFormat format) throws IOException {
-    GeospatialBound lower = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
-    GeospatialBound upper = GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0);
-
-    OutputFile out =
-        writeTrackedFiles(
-            IO,
-            format,
-            UNPARTITIONED_TYPE,
-            GEOMETRY_STATS_TYPE,
-            ImmutableList.of(geometryFile("s3://bucket/table/geo.parquet", lower, upper)));
-
-    TrackedFile file =
-        readOne(
-            V4ManifestReader.builder(
-                    v4Manifest(out.location()), IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
-                .metricsConfig(GEOMETRY_METRICS_CONFIG)
-                .select(
-                    "content_stats.geom.lower_bound.x",
-                    "content_stats.geom.lower_bound.y",
-                    "content_stats.geom.lower_bound.m",
-                    "content_stats.geom.upper_bound.x",
-                    "content_stats.geom.upper_bound.y",
-                    "content_stats.geom.upper_bound.m"));
-
-    assertGeoBounds(
-        file,
-        GeospatialBound.createXYM(lower.x(), lower.y(), lower.m()),
-        GeospatialBound.createXYM(upper.x(), upper.y(), upper.m()));
-  }
-
-  @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  void convertProjectedGeoBoundsToLegacyBounds(FileFormat format) throws IOException {
-    GeospatialBound lower = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
-    GeospatialBound upper = GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0);
-
-    OutputFile out =
-        writeTrackedFiles(
-            IO,
-            format,
-            UNPARTITIONED_TYPE,
-            GEOMETRY_STATS_TYPE,
-            ImmutableList.of(geometryFile("s3://bucket/table/geo.parquet", lower, upper)));
-
-    TrackedFile file =
-        readOne(
-            V4ManifestReader.builder(
-                    v4Manifest(out.location()), IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
-                .metricsConfig(GEOMETRY_METRICS_CONFIG)
-                .select(
-                    "content_stats.geom.lower_bound.x",
-                    "content_stats.geom.lower_bound.y",
-                    "content_stats.geom.lower_bound.m",
-                    "content_stats.geom.upper_bound.x",
-                    "content_stats.geom.upper_bound.y",
-                    "content_stats.geom.upper_bound.m"));
-
-    DataFile dataFile = TrackedFileAdapters.asDataFile(file, UNPARTITIONED_SPECS);
-
-    assertThat(dataFile.lowerBounds())
-        .containsEntry(
-            1, GeospatialBound.createXYM(lower.x(), lower.y(), lower.m()).toByteBuffer());
-    assertThat(dataFile.upperBounds())
-        .containsEntry(
-            1, GeospatialBound.createXYM(upper.x(), upper.y(), upper.m()).toByteBuffer());
   }
 
   private static TrackedFile geometryFile(

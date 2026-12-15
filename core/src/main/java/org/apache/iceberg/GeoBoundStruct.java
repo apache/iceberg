@@ -41,32 +41,6 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
     super(coordinatePositions(projection));
   }
 
-  GeoBoundStruct(Types.StructType type, GeospatialBound bound) {
-    this(type);
-    this.x = bound.x();
-    this.y = bound.y();
-    this.z = bound.hasZ() ? bound.z() : null;
-    this.m = bound.hasM() ? bound.m() : null;
-  }
-
-  private static int[] coordinatePositions(Types.StructType projection) {
-    List<Types.NestedField> fields = projection.fields();
-    int[] positions = new int[fields.size()];
-    for (int i = 0; i < positions.length; i += 1) {
-      positions[i] =
-          switch (StatsUtil.statOffset(fields.get(i).fieldId())) {
-            case StatsUtil.GEO_LOWER_X_OFFSET, StatsUtil.GEO_UPPER_X_OFFSET -> 0;
-            case StatsUtil.GEO_LOWER_Y_OFFSET, StatsUtil.GEO_UPPER_Y_OFFSET -> 1;
-            case StatsUtil.GEO_LOWER_Z_OFFSET, StatsUtil.GEO_UPPER_Z_OFFSET -> 2;
-            case StatsUtil.GEO_LOWER_M_OFFSET, StatsUtil.GEO_UPPER_M_OFFSET -> 3;
-            default ->
-                throw new IllegalArgumentException("Unknown geo bound field: " + fields.get(i));
-          };
-    }
-
-    return positions;
-  }
-
   private GeoBoundStruct(GeoBoundStruct toCopy) {
     super(toCopy);
     this.x = toCopy.x;
@@ -109,6 +83,13 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
     return m != null;
   }
 
+  void fromGeospatialBound(GeospatialBound bound) {
+    this.x = bound.x();
+    this.y = bound.y();
+    this.z = bound.hasZ() ? bound.z() : null;
+    this.m = bound.hasM() ? bound.m() : null;
+  }
+
   GeoBoundStruct copy() {
     return new GeoBoundStruct(this);
   }
@@ -137,5 +118,23 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
       case 3 -> this.m = (Double) value;
       default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
     }
+  }
+
+  private static int[] coordinatePositions(Types.StructType projection) {
+    List<Types.NestedField> fields = projection.fields();
+    int[] positions = new int[fields.size()];
+    for (int i = 0; i < positions.length; i += 1) {
+      positions[i] =
+          switch (StatsUtil.statOffset(fields.get(i).fieldId())) {
+            case StatsUtil.GEO_LOWER_X_OFFSET, StatsUtil.GEO_UPPER_X_OFFSET -> 0;
+            case StatsUtil.GEO_LOWER_Y_OFFSET, StatsUtil.GEO_UPPER_Y_OFFSET -> 1;
+            case StatsUtil.GEO_LOWER_Z_OFFSET, StatsUtil.GEO_UPPER_Z_OFFSET -> 2;
+            case StatsUtil.GEO_LOWER_M_OFFSET, StatsUtil.GEO_UPPER_M_OFFSET -> 3;
+            default ->
+                throw new IllegalArgumentException("Unknown geo bound field: " + fields.get(i));
+          };
+    }
+
+    return positions;
   }
 }
