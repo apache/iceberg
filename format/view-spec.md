@@ -197,7 +197,7 @@ To find the refresh state of a storage table, readers start at the current snaps
 
 #### Refresh state
 
-Query engines maintain the precomputed data in the storage table by executing the materialized view’s query. During a refresh, the engine records the state of the view’s dependencies in the refresh state. The writer chooses which dependencies to record: all, a subset, or none. See [Appendix B](#appendix-b-example-freshness-criteria-and-recorded-dependencies) for examples. Each recorded dependency appears in `source-states` as a table entry or a view entry. A source materialized view may be recorded as a view entry for its definition and, optionally, a table entry for its storage table.
+During a refresh, the writer records the state of the view’s dependencies in the refresh state. The writer chooses which dependencies to record (see [Appendix B](#appendix-b-example-freshness-criteria-and-recorded-dependencies) for examples). A source materialized view may be recorded as a view entry for its definition and, optionally, a table entry for its storage table.
 
 The refresh state has the following fields:
 
