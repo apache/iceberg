@@ -470,7 +470,7 @@ public class TestDeleteFiles extends TestBase {
   }
 
   @Test
-  public void testDeleteByStartsWithKeepsNullPartition() {
+  public void testStartsWithOnNullPartition() {
     Schema schema = new Schema(Types.NestedField.optional(1, "x", Types.StringType.get()));
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("x").build();
     Table nullPartitionTable =
@@ -493,6 +493,14 @@ public class TestDeleteFiles extends TestBase {
             .build();
 
     nullPartitionTable.newFastAppend().appendFile(matchingFile).appendFile(nullFile).commit();
+
+    assertThat(
+            nullPartitionTable
+                .newScan()
+                .filter(Expressions.or(Expressions.isNull("x"), Expressions.startsWith("x", "a")))
+                .planFiles())
+        .extracting(FileScanTask::residual)
+        .containsExactly(Expressions.alwaysTrue(), Expressions.alwaysTrue());
 
     nullPartitionTable.newDelete().deleteFromRowFilter(Expressions.startsWith("x", "a")).commit();
 
