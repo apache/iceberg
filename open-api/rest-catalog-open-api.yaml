@@ -1099,12 +1099,13 @@ paths:
         The response also contains the table's full metadata, matching the table metadata JSON file.
 
 
-        Credentials in the table configuration are **DEPRECATED**.
+        Catalog access tokens in the table configuration are **DEPRECATED**, since the catalog API should
+        not be a channel for issuing tokens.
         The catalog configuration may contain credentials that should be used for subsequent requests for the
         table. The configuration key "token" is used to pass an access token to be used as a bearer token
         for table requests. Otherwise, a token may be passed using a RFC 8693 token type as a configuration
         key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>". Servers should not return
-        credentials in the configuration, and clients should authenticate table requests the same way as
+        these tokens in the configuration, and clients should authenticate table requests the same way as
         their other catalog requests.
 
 
@@ -1827,12 +1828,13 @@ paths:
         The response also contains the view's full metadata, matching the view metadata JSON file.
 
 
-        Credentials in the view configuration are **DEPRECATED**.
+        Catalog access tokens in the view configuration are **DEPRECATED**, since the catalog API should
+        not be a channel for issuing tokens.
         The catalog configuration may contain credentials that should be used for subsequent requests for the
         view. The configuration key "token" is used to pass an access token to be used as a bearer token
         for view requests. Otherwise, a token may be passed using a RFC 8693 token type as a configuration
         key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>". Servers should not return
-        credentials in the configuration, and clients should authenticate view requests the same way as
+        these tokens in the configuration, and clients should authenticate view requests the same way as
         their other catalog requests.
       parameters:
         - $ref: '#/components/parameters/referenced-by'
