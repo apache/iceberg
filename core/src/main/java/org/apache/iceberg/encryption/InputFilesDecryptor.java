@@ -69,7 +69,7 @@ public class InputFilesDecryptor {
     if (lazyInputFiles == null) {
       synchronized (this) {
         if (lazyInputFiles == null) {
-          this.lazyInputFiles = encryptingIO.bulkInputFiles(referencedFiles);
+          this.lazyInputFiles = encryptingIO.batchDecrypt(referencedFiles);
         }
       }
     }
