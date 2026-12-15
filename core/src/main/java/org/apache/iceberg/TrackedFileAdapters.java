@@ -74,7 +74,20 @@ class TrackedFileAdapters {
             || file.contentType() == FileContent.DELETE_MANIFEST,
         "Invalid content type for ManifestFile: %s",
         file.contentType());
-    return new TrackedManifestFile(file);
+    return new TrackedManifestFile(file, file.specId());
+  }
+
+  static ManifestFile asManifestFile(TrackedFile file, Map<Integer, PartitionSpec> specsById) {
+    Preconditions.checkArgument(
+        file.contentType() == FileContent.DATA_MANIFEST
+            || file.contentType() == FileContent.DELETE_MANIFEST,
+        "Invalid content type for ManifestFile: %s",
+        file.contentType());
+    if (file.manifestInfo().formatVersion() < TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS) {
+      return new TrackedManifestFile(file, resolveSpecId(file, specsById));
+    }
+
+    return new TrackedManifestFile(file, file.specId());
   }
 
   static TrackedFile asTrackedFile(ManifestFile file, long parentSnapshotTimestampMicros) {
@@ -410,9 +423,11 @@ class TrackedFileAdapters {
   /** Adapts a TrackedFile to {@link ManifestFile}. */
   private static class TrackedManifestFile implements ManifestFile {
     private final TrackedFile file;
+    private final Integer specId;
 
-    private TrackedManifestFile(TrackedFile file) {
+    private TrackedManifestFile(TrackedFile file, Integer specId) {
       this.file = file;
+      this.specId = specId;
     }
 
     @Override
@@ -427,8 +442,12 @@ class TrackedFileAdapters {
 
     @Override
     public int partitionSpecId() {
+      if (specId != null) {
+        return specId;
+      }
+
       throw new UnsupportedOperationException(
-          "v4 manifests are not bound to a single partition spec");
+          "Cannot determine partition spec ID for manifest: " + file.location());
     }
 
     @Override
@@ -543,7 +562,7 @@ class TrackedFileAdapters {
 
     @Override
     public ManifestFile copy() {
-      return new TrackedManifestFile(file.copy());
+      return new TrackedManifestFile(file.copy(), specId);
     }
   }
 
@@ -952,7 +971,7 @@ class TrackedFileAdapters {
 
     @Override
     public Long snapshotTimestampMicros() {
-      return null;
+      return entry.snapshotTimestampMicros();
     }
 
     @Override
