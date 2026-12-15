@@ -18,12 +18,10 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.util.Set;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.spark.sql.SparkSession;
-import org.apache.spark.sql.connector.catalog.TableCapability;
 import org.apache.spark.sql.types.StructType;
 
 abstract class SparkChangelogBase {
@@ -44,10 +42,6 @@ abstract class SparkChangelogBase {
   }
 
   abstract Schema changelogSchema();
-
-  Set<TableCapability> capabilities() {
-    return Set.of();
-  }
 
   Table table() {
     return table;

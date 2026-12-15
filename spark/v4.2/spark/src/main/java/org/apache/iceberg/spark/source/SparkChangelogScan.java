@@ -38,8 +38,7 @@ import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.api.java.JavaSparkContext;
-import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
-import org.apache.spark.sql.connector.catalog.TableCapability;
+import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.Statistics;
@@ -50,32 +49,41 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
 
   private static final Types.StructType EMPTY_GROUPING_KEY_TYPE = Types.StructType.of();
 
-  private final SparkChangelogBase changelog;
+  private final JavaSparkContext sparkContext;
+  private final Table table;
   private final Map<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans;
   private final SparkReadConf readConf;
+  private final Schema changelogSchema;
   private final Schema projection;
   private final List<Expression> filters;
+  private final boolean supportsBatchRead;
 
   // lazy variables
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups = null;
   private StructType expectedSparkType = null;
 
   SparkChangelogScan(
-      SparkChangelogBase changelog,
+      SparkSession spark,
+      Table table,
       Map<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans,
       SparkReadConf readConf,
+      Schema changelogSchema,
       Schema projection,
-      List<Expression> filters) {
+      List<Expression> filters,
+      boolean supportsBatchRead) {
 
-    if (changelog instanceof SupportsMetadataColumns) {
-      SparkSchemaUtil.validateMetadataColumnReferences(changelog.table().schema(), projection);
+    if (supportsBatchRead) {
+      SparkSchemaUtil.validateMetadataColumnReferences(table.schema(), projection);
     }
 
-    this.changelog = changelog;
+    this.sparkContext = JavaSparkContext.fromSparkContext(spark.sparkContext());
+    this.table = table;
     this.scans = scans;
     this.readConf = readConf;
+    this.changelogSchema = changelogSchema;
     this.projection = projection;
     this.filters = List.copyOf(filters);
+    this.supportsBatchRead = supportsBatchRead;
   }
 
   @Override
@@ -96,14 +104,13 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
 
   @Override
   public Batch toBatch() {
-    if (!changelog.capabilities().contains(TableCapability.BATCH_READ)) {
+    if (!supportsBatchRead) {
       throw new UnsupportedOperationException("Spark CDC batch reading is not implemented");
     }
 
-    Table table = changelog.table();
     IncrementalChangelogScan scan = Iterables.getOnlyElement(scans.values(), null);
     return new SparkBatch(
-        JavaSparkContext.fromSparkContext(changelog.spark().sparkContext()),
+        sparkContext,
         table,
         null != scan ? scan.fileIO() : table::io,
         readConf,
@@ -135,7 +142,7 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
     return String.format(
         Locale.ROOT,
         "IcebergChangelogScan(table=%s, ranges=%s, filters=%s)",
-        changelog.table(),
+        table,
         scans.keySet(),
         filtersDesc());
   }
@@ -160,11 +167,10 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
   }
 
   private ScanIdentity identity() {
-    Table table = changelog.table();
     return new ScanIdentity.Changelog(
         table.name(),
         table.uuid(),
-        changelog.getClass(),
+        changelogSchema.asStruct(),
         readSchema(),
         filtersDesc(),
         scans.keySet());

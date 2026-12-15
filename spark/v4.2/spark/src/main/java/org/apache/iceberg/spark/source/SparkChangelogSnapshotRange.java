@@ -26,53 +26,10 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.spark.SparkReadConf;
-import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
 
 record SparkChangelogSnapshotRange(Long startSnapshotIdExclusive, Long endSnapshotIdInclusive) {
-  static List<SparkChangelogSnapshotRange> fromOptions(Table table, SparkReadConf readConf) {
-    Long startSnapshotId = readConf.startSnapshotId();
-    Long endSnapshotId = readConf.endSnapshotId();
-    Long startTimestamp = readConf.startTimestamp();
-    Long endTimestamp = readConf.endTimestamp();
-
-    Preconditions.checkArgument(
-        startSnapshotId == null || startTimestamp == null,
-        "Cannot set both %s and %s for changelogs",
-        SparkReadOptions.START_SNAPSHOT_ID,
-        SparkReadOptions.START_TIMESTAMP);
-
-    Preconditions.checkArgument(
-        endSnapshotId == null || endTimestamp == null,
-        "Cannot set both %s and %s for changelogs",
-        SparkReadOptions.END_SNAPSHOT_ID,
-        SparkReadOptions.END_TIMESTAMP);
-
-    Preconditions.checkArgument(
-        startTimestamp == null || endTimestamp == null || startTimestamp < endTimestamp,
-        "Cannot set %s to be greater than %s for changelogs",
-        SparkReadOptions.START_TIMESTAMP,
-        SparkReadOptions.END_TIMESTAMP);
-
-    if (startTimestamp != null) {
-      if (noSnapshotsAfter(table, startTimestamp)) {
-        return List.of();
-      }
-      startSnapshotId = startSnapshotId(table, startTimestamp);
-    }
-
-    if (endTimestamp != null) {
-      endSnapshotId = endSnapshotId(table, endTimestamp);
-      if (noSnapshotsBetween(startSnapshotId, endSnapshotId)) {
-        return List.of();
-      }
-    }
-
-    return List.of(new SparkChangelogSnapshotRange(startSnapshotId, endSnapshotId));
-  }
-
   static List<SparkChangelogSnapshotRange> fromContext(
       Table table, ChangelogRange changelogRange, boolean requiresRowLineage) {
     CommitRange range = CommitRange.from(changelogRange);
@@ -175,37 +132,5 @@ record SparkChangelogSnapshotRange(Long startSnapshotIdExclusive, Long endSnapsh
       return (start == null || commit > start || (commit == start && startInclusive))
           && (end == null || commit < end || (commit == end && endInclusive));
     }
-  }
-
-  private static boolean noSnapshotsAfter(Table table, long timestamp) {
-    Snapshot currentSnapshot = table.currentSnapshot();
-    return currentSnapshot == null || timestamp > currentSnapshot.timestampMillis();
-  }
-
-  private static boolean noSnapshotsBetween(Long startSnapshotId, Long endSnapshotId) {
-    return (startSnapshotId == null && endSnapshotId == null)
-        || (startSnapshotId != null && startSnapshotId.equals(endSnapshotId));
-  }
-
-  private static Long startSnapshotId(Table table, long startTimestamp) {
-    Snapshot oldestSnapshotAfter = SnapshotUtil.oldestAncestorAfter(table, startTimestamp);
-    if (oldestSnapshotAfter == null) {
-      return null;
-    } else if (oldestSnapshotAfter.timestampMillis() == startTimestamp) {
-      return oldestSnapshotAfter.snapshotId();
-    } else {
-      return oldestSnapshotAfter.parentId();
-    }
-  }
-
-  private static Long endSnapshotId(Table table, long endTimestamp) {
-    Long endSnapshotId = null;
-    for (Snapshot snapshot : SnapshotUtil.currentAncestors(table)) {
-      if (snapshot.timestampMillis() <= endTimestamp) {
-        endSnapshotId = snapshot.snapshotId();
-        break;
-      }
-    }
-    return endSnapshotId;
   }
 }

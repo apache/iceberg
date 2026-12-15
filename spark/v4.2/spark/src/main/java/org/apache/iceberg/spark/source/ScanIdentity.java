@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.connector.expressions.filter.PartitionPredicate;
 import org.apache.spark.sql.types.StructType;
 
@@ -93,7 +94,7 @@ sealed interface ScanIdentity {
   record Changelog(
       String tableName,
       UUID tableUuid,
-      Class<? extends SparkChangelogBase> source,
+      Types.StructType changelogSchema,
       StructType readSchema,
       String filtersDesc,
       Set<SparkChangelogSnapshotRange> ranges)

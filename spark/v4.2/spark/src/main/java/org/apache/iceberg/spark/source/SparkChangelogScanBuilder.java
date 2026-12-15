@@ -22,50 +22,62 @@ import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
-import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
+import org.apache.iceberg.util.SnapshotUtil;
+import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.SupportsPushDownLimit;
 import org.apache.spark.sql.connector.read.SupportsPushDownRequiredColumns;
 import org.apache.spark.sql.connector.read.SupportsPushDownV2Filters;
+import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     implements SupportsPushDownV2Filters, SupportsPushDownRequiredColumns, SupportsPushDownLimit {
 
-  private final SparkChangelogBase changelog;
   private final List<SparkChangelogSnapshotRange> ranges;
+  private final boolean supportsBatchRead;
   private Schema readSchema = super.schema();
 
-  SparkChangelogScanBuilder(SparkChangelogBase changelog, CaseInsensitiveStringMap options) {
-    super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
-    this.changelog = changelog;
-    this.ranges = SparkChangelogSnapshotRange.fromOptions(table(), readConf());
+  SparkChangelogScanBuilder(
+      SparkSession spark, Table table, Schema schema, CaseInsensitiveStringMap options) {
+    super(spark, table, schema, options);
+    this.ranges = snapshotRanges();
+    this.supportsBatchRead = true;
   }
 
   SparkChangelogScanBuilder(
-      SparkChangelogBase changelog,
+      SparkSession spark,
+      Table table,
+      Schema schema,
       CaseInsensitiveStringMap options,
       List<SparkChangelogSnapshotRange> ranges) {
-    super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
-    this.changelog = changelog;
-    this.ranges = ranges;
+    super(spark, table, schema, options);
+    this.ranges = List.copyOf(ranges);
+    this.supportsBatchRead = false;
   }
 
   @Override
   public void pruneColumns(StructType requestedType) {
-    if (changelog instanceof SupportsMetadataColumns) {
-      super.pruneColumns(requestedType);
-      this.readSchema = projectionWithMetadataColumns();
-    } else {
-      this.readSchema = SparkSchemaUtil.prune(schema(), requestedType, filter(), caseSensitive());
+    for (StructField field : requestedType.fields()) {
+      if (schema().asStruct().field(field.name()) == null) {
+        super.pruneColumns(requestedType);
+        this.readSchema = projectionWithMetadataColumns();
+        return;
+      }
     }
+
+    this.readSchema = SparkSchemaUtil.prune(schema(), requestedType, filter(), caseSensitive());
   }
 
   @Override
@@ -74,10 +86,10 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     List<Predicate> pushable = Lists.newArrayList();
 
     for (Predicate predicate : predicates) {
-      if (referencesOnlyDataColumns(predicate)) {
-        pushable.add(predicate);
-      } else {
+      if (isChangelogColumnPredicate(predicate)) {
         postScanPredicates.add(predicate);
+      } else {
+        pushable.add(predicate);
       }
     }
 
@@ -87,16 +99,16 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     return postScanPredicates.toArray(new Predicate[0]);
   }
 
-  private boolean referencesOnlyDataColumns(Predicate predicate) {
+  private boolean isChangelogColumnPredicate(Predicate predicate) {
     Types.StructType data = table().schema().asStruct();
     for (NamedReference ref : predicate.references()) {
       String name = ref.fieldNames()[0];
       if ((caseSensitive() ? data.field(name) : data.caseInsensitiveField(name)) == null) {
-        return false;
+        return true;
       }
     }
 
-    return true;
+    return false;
   }
 
   @Override
@@ -104,30 +116,115 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     ImmutableMap.Builder<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans =
         ImmutableMap.builder();
     for (SparkChangelogSnapshotRange range : ranges) {
-      scans.put(range, buildIcebergScan(range));
+      scans.put(
+          range,
+          buildIcebergScan(
+              readSchema, range.startSnapshotIdExclusive(), range.endSnapshotIdInclusive()));
     }
-
     return new SparkChangelogScan(
-        changelog, scans.buildOrThrow(), readConf(), readSchema, filters());
+        spark(),
+        table(),
+        scans.buildOrThrow(),
+        readConf(),
+        schema(),
+        readSchema,
+        filters(),
+        supportsBatchRead);
   }
 
-  private IncrementalChangelogScan buildIcebergScan(SparkChangelogSnapshotRange range) {
+  private List<SparkChangelogSnapshotRange> snapshotRanges() {
+    Long startSnapshotId = readConf().startSnapshotId();
+    Long endSnapshotId = readConf().endSnapshotId();
+    Long startTimestamp = readConf().startTimestamp();
+    Long endTimestamp = readConf().endTimestamp();
+
+    Preconditions.checkArgument(
+        startSnapshotId == null || startTimestamp == null,
+        "Cannot set both %s and %s for changelogs",
+        SparkReadOptions.START_SNAPSHOT_ID,
+        SparkReadOptions.START_TIMESTAMP);
+
+    Preconditions.checkArgument(
+        endSnapshotId == null || endTimestamp == null,
+        "Cannot set both %s and %s for changelogs",
+        SparkReadOptions.END_SNAPSHOT_ID,
+        SparkReadOptions.END_TIMESTAMP);
+
+    Preconditions.checkArgument(
+        startTimestamp == null || endTimestamp == null || startTimestamp < endTimestamp,
+        "Cannot set %s to be greater than %s for changelogs",
+        SparkReadOptions.START_TIMESTAMP,
+        SparkReadOptions.END_TIMESTAMP);
+
+    if (startTimestamp != null) {
+      if (noSnapshotsAfter(startTimestamp)) {
+        return List.of();
+      }
+      startSnapshotId = getStartSnapshotId(startTimestamp);
+    }
+
+    if (endTimestamp != null) {
+      endSnapshotId = getEndSnapshotId(endTimestamp);
+      if (noSnapshotsBetween(startSnapshotId, endSnapshotId)) {
+        return List.of();
+      }
+    }
+
+    return List.of(new SparkChangelogSnapshotRange(startSnapshotId, endSnapshotId));
+  }
+
+  private IncrementalChangelogScan buildIcebergScan(
+      Schema projection, Long startSnapshotId, Long endSnapshotId) {
     IncrementalChangelogScan scan =
         table()
             .newIncrementalChangelogScan()
             .caseSensitive(caseSensitive())
             .filter(filter())
-            .project(readSchema)
+            .project(projection)
             .metricsReporter(metricsReporter());
 
-    if (range.startSnapshotIdExclusive() != null) {
-      scan = scan.fromSnapshotExclusive(range.startSnapshotIdExclusive());
+    if (startSnapshotId != null) {
+      scan = scan.fromSnapshotExclusive(startSnapshotId);
     }
 
-    if (range.endSnapshotIdInclusive() != null) {
-      scan = scan.toSnapshot(range.endSnapshotIdInclusive());
+    if (endSnapshotId != null) {
+      scan = scan.toSnapshot(endSnapshotId);
     }
 
-    return configureSplitPlanning(scan);
+    scan = configureSplitPlanning(scan);
+
+    return scan;
+  }
+
+  private boolean noSnapshotsAfter(long timestamp) {
+    Snapshot currentSnapshot = table().currentSnapshot();
+    return currentSnapshot == null || timestamp > currentSnapshot.timestampMillis();
+  }
+
+  private boolean noSnapshotsBetween(Long startSnapshotId, Long endSnapshotId) {
+    return (startSnapshotId == null && endSnapshotId == null)
+        || (startSnapshotId != null && startSnapshotId.equals(endSnapshotId));
+  }
+
+  private Long getStartSnapshotId(Long startTimestamp) {
+    Snapshot oldestSnapshotAfter = SnapshotUtil.oldestAncestorAfter(table(), startTimestamp);
+    if (oldestSnapshotAfter == null) {
+      return null;
+    } else if (oldestSnapshotAfter.timestampMillis() == startTimestamp) {
+      return oldestSnapshotAfter.snapshotId();
+    } else {
+      return oldestSnapshotAfter.parentId();
+    }
+  }
+
+  private Long getEndSnapshotId(Long endTimestamp) {
+    Long endSnapshotId = null;
+    for (Snapshot snapshot : SnapshotUtil.currentAncestors(table())) {
+      if (snapshot.timestampMillis() <= endTimestamp) {
+        endSnapshotId = snapshot.snapshotId();
+        break;
+      }
+    }
+    return endSnapshotId;
   }
 }
