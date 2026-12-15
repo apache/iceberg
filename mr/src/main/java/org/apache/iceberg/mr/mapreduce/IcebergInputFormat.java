@@ -63,6 +63,7 @@ import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.mr.Catalogs;
 import org.apache.iceberg.mr.InputFormatConfig;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PartitionUtil;
 import org.apache.iceberg.util.SerializationUtil;
 import org.apache.iceberg.util.ThreadPools;
@@ -341,9 +342,17 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
 
     @SuppressWarnings("unchecked")
     private CloseableIterable<T> open(FileScanTask currentTask, Schema readSchema) {
-      DeleteFilter deletes = new GenericDeleteFilter(decryptor, currentTask, table, readSchema);
+      DeleteFilter deletes =
+          new GenericDeleteFilter(decryptor, currentTask, this::findField, readSchema);
       Schema requiredSchema = deletes.requiredSchema();
       return deletes.filter(openTask(currentTask, requiredSchema));
+    }
+
+    // equality deletes may use fields that were dropped, so fall back to older schemas; loading
+    // them can read table metadata, so only do it when the current schema misses
+    private Types.NestedField findField(int id) {
+      Types.NestedField field = tableSchema.findField(id);
+      return field != null ? field : Schema.indexFields(table.schemas().values()).get(id);
     }
 
     private CloseableIterable<T> applyResidualFiltering(
