@@ -99,6 +99,10 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
     SparkNativeChangelogUtil.validateOptions(options);
     return new SparkChangelogScanBuilder(
-        spark(), table(), options, context.range(), sparkSchema(), requiresRowLineage);
+        spark(),
+        table(),
+        changelogSchema(),
+        options,
+        SparkChangelogSnapshotRange.fromContext(table(), context.range(), requiresRowLineage));
   }
 }
