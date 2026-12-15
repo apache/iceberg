@@ -646,7 +646,7 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
 
   @VisibleForTesting
   static class DenseContainerIterator implements PrimitiveIterator.OfInt {
-    private static byte[] UNSET_BIT_MASKS =
+    private static final byte[] UNSET_BIT_MASKS =
         new byte[] {
           0b0111_1111,
           (byte) 0b1011_1111,

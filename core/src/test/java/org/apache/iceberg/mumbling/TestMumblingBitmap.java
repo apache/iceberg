@@ -25,7 +25,6 @@ import static org.apache.iceberg.mumbling.MumblingTestUtil.sparse;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.google.common.collect.Iterables;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -36,6 +35,7 @@ import java.util.Random;
 import java.util.stream.IntStream;
 import org.apache.iceberg.ManifestBitmap;
 import org.apache.iceberg.mumbling.MumblingBitmap.Mutable;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 
@@ -1264,6 +1264,7 @@ class TestMumblingBitmap {
   }
 
   @Test
+  @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testDenseIteratorContract() {
     byte[] dense = new byte[32];
     dense[0] = (byte) 0b1000_0000;
@@ -1274,10 +1275,12 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
   @Test
+  @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testDenseIteratorReuse() {
     byte[] dense = new byte[32];
     dense[0] = (byte) 0b1000_0000;
@@ -1289,6 +1292,7 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
 
     iterator.wrap(dense);
@@ -1297,6 +1301,7 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
@@ -1341,6 +1346,7 @@ class TestMumblingBitmap {
   }
 
   @Test
+  @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testSparseIteratorContract() {
     // cardinality is 4 to exclude position 255
     PrimitiveIterator.OfInt iterator =
@@ -1350,10 +1356,12 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
   @Test
+  @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testSparseIteratorReuse() {
     MumblingBitmap.SparseContainerIterator iterator =
         new MumblingBitmap.SparseContainerIterator(SPARSE_CONTAINER, 5);
@@ -1362,6 +1370,7 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29, 140, 255);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
 
     iterator.wrap(SPARSE_CONTAINER, 3);
@@ -1370,6 +1379,7 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactly(0, 15, 29);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
@@ -1449,6 +1459,7 @@ class TestMumblingBitmap {
   }
 
   @Test
+  @SuppressWarnings("checkstyle:AssertThatThrownByWithMessageCheck")
   public void testBitmapIteratorContract() {
     MumblingBitmap bitmap = bitmap(sparse(0, 255), sparse(), sparse(255));
 
@@ -1469,6 +1480,7 @@ class TestMumblingBitmap {
     assertThat(iterator.hasNext()).as("Should not consume an element").isTrue();
     assertThat(Lists.newArrayList(iterator)).containsExactlyElementsOf(setPositions);
     assertThat(iterator.hasNext()).isFalse();
+    // NoSuchElementException does not have an error message
     assertThatThrownBy(iterator::next).isInstanceOf(NoSuchElementException.class);
   }
 
