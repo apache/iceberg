@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -86,6 +87,7 @@ import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.RandomUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -2351,6 +2353,94 @@ public abstract class ReadFormatModelTests<T> {
                     fileSeqNumber);
           }
         });
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnLastUpdatedTimestamp(FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC readers do not support _last_updated_timestamp")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    List<Record> genericRecords = dataGenerator.generateRecords();
+    writeGenericRecords(fileFormat, dataGenerator.schema(), genericRecords);
+
+    long fileTimestampMicros = 1_700_000_000_123_456L;
+    Schema projectionSchema = new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP);
+
+    readAndAssertMetadataColumn(
+        fileFormat,
+        projectionSchema,
+        ImmutableMap.of(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(), fileTimestampMicros),
+        genericRecords,
+        ignored ->
+            GenericRecord.create(projectionSchema)
+                .copy(
+                    MetadataColumns.LAST_UPDATED_TIMESTAMP.name(),
+                    DateTimeUtil.timestamptzFromMicros(fileTimestampMicros)));
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnLastUpdatedTimestampExistingValues(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC readers do not support _last_updated_timestamp")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    Schema dataSchema = dataGenerator.schema();
+    Schema writeSchema =
+        TypeUtil.join(dataSchema, new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP));
+
+    long fileTimestampMicros = 1_700_000_000_123_456L;
+    OffsetDateTime storedTimestamp = DateTimeUtil.timestamptzFromMicros(fileTimestampMicros - 1);
+
+    List<Record> baseRecords = dataGenerator.generateRecords();
+    List<Record> writeRecords = Lists.newArrayListWithExpectedSize(baseRecords.size());
+    for (int i = 0; i < baseRecords.size(); i++) {
+      Record rec = copy(baseRecords.get(i), dataSchema, writeSchema);
+      rec.setField(
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name(), i % 2 == 0 ? storedTimestamp : null);
+      writeRecords.add(rec);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, writeRecords);
+
+    Schema projectionSchema = new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP);
+
+    readAndAssertMetadataColumn(
+        fileFormat,
+        projectionSchema,
+        ImmutableMap.of(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(), fileTimestampMicros),
+        baseRecords,
+        (position, ignored) ->
+            GenericRecord.create(projectionSchema)
+                .copy(
+                    MetadataColumns.LAST_UPDATED_TIMESTAMP.name(),
+                    position % 2 == 0
+                        ? storedTimestamp
+                        : DateTimeUtil.timestamptzFromMicros(fileTimestampMicros)));
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnLastUpdatedTimestampWithoutFileTimestamp(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC readers do not support _last_updated_timestamp")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    List<Record> genericRecords = dataGenerator.generateRecords();
+    writeGenericRecords(fileFormat, dataGenerator.schema(), genericRecords);
+
+    Schema projectionSchema = new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP);
+
+    readAndAssertMetadataColumn(
+        fileFormat,
+        projectionSchema,
+        ImmutableMap.of(), // no file timestamp, as in pre-v4 snapshots
+        genericRecords,
+        ignored -> GenericRecord.create(projectionSchema));
   }
 
   @ParameterizedTest

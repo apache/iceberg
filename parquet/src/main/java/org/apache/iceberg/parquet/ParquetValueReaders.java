@@ -184,7 +184,7 @@ public class ParquetValueReaders {
   public static ParquetValueReader<Long> lastUpdated(
       Long baseRowId, Long fileLastUpdated, ParquetValueReader<?> seqReader) {
     if (fileLastUpdated != null && baseRowId != null) {
-      return new LastUpdatedSeqReader(fileLastUpdated, (ParquetValueReader<Long>) seqReader);
+      return new LastUpdatedReader<>(fileLastUpdated, (ParquetValueReader<Long>) seqReader);
     } else {
       return ParquetValueReaders.nulls();
     }
@@ -213,6 +213,7 @@ public class ParquetValueReaders {
     return new RecordReader(readers, struct);
   }
 
+  @SuppressWarnings("unchecked")
   public static ParquetValueReader<?> replaceWithMetadataReader(
       int id, ParquetValueReader<?> reader, Map<Integer, ?> idToConstant, int constantDL) {
     if (id == MetadataColumns.ROW_ID.fieldId()) {
@@ -222,6 +223,11 @@ public class ParquetValueReaders {
       Long baseRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(id);
       return ParquetValueReaders.lastUpdated(baseRowId, fileSeqNumber, reader);
+    } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {
+      Object fileTimestamp = idToConstant.get(id);
+      return fileTimestamp != null
+          ? new LastUpdatedReader<>(fileTimestamp, (ParquetValueReader<Object>) reader)
+          : ParquetValueReaders.nulls();
     } else if (idToConstant.containsKey(id)) {
       // containsKey is used because the constant may be null
       return ParquetValueReaders.constant(idToConstant.get(id), constantDL);
@@ -529,18 +535,18 @@ public class ParquetValueReaders {
     }
   }
 
-  private static class LastUpdatedSeqReader implements ParquetValueReader<Long> {
-    private final long fileLastUpdated;
-    private final ParquetValueReader<Long> seqReader;
+  private static class LastUpdatedReader<T> implements ParquetValueReader<T> {
+    private final T fileLastUpdated;
+    private final ParquetValueReader<T> reader;
 
-    private LastUpdatedSeqReader(long fileLastUpdated, ParquetValueReader<Long> seqReader) {
+    private LastUpdatedReader(T fileLastUpdated, ParquetValueReader<T> reader) {
       this.fileLastUpdated = fileLastUpdated;
-      this.seqReader = seqReader != null ? seqReader : nulls();
+      this.reader = reader != null ? reader : nulls();
     }
 
     @Override
-    public Long read(Long reuse) {
-      Long rowLastUpdated = seqReader.read(null);
+    public T read(T reuse) {
+      T rowLastUpdated = reader.read(null);
       if (rowLastUpdated != null) {
         return rowLastUpdated;
       }
@@ -550,17 +556,17 @@ public class ParquetValueReaders {
 
     @Override
     public TripleIterator<?> column() {
-      return seqReader.column();
+      return reader.column();
     }
 
     @Override
     public List<TripleIterator<?>> columns() {
-      return seqReader.columns();
+      return reader.columns();
     }
 
     @Override
     public void setPageSource(PageReadStore pageStore) {
-      seqReader.setPageSource(pageStore);
+      reader.setPageSource(pageStore);
     }
   }
 

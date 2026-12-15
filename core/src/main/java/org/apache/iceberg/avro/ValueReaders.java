@@ -265,6 +265,13 @@ public class ValueReaders {
       Long fileSeqNumber = (Long) idToConstant.get(fieldId);
       return Pair.of(
           projectionPos, ValueReaders.lastUpdated(firstRowId, fileSeqNumber, fieldReader));
+    } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId())) {
+      Object fileTimestamp = idToConstant.get(fieldId);
+      return Pair.of(
+          projectionPos,
+          fileTimestamp != null
+              ? new LastUpdatedReader<>(fileTimestamp, (ValueReader<Object>) fieldReader)
+              : ValueReaders.constant(null));
     } else {
       return fieldReader(fieldId, projectionPos, fieldReader, idToConstant);
     }
@@ -336,7 +343,7 @@ public class ValueReaders {
   public static ValueReader<Long> lastUpdated(
       Long baseRowId, Long fileSeqNumber, ValueReader<?> seqReader) {
     if (fileSeqNumber != null && baseRowId != null) {
-      return new LastUpdatedSeqReader(fileSeqNumber, (ValueReader<Long>) seqReader);
+      return new LastUpdatedReader<>(fileSeqNumber, (ValueReader<Long>) seqReader);
     } else {
       return ValueReaders.constant(null);
     }
@@ -1325,28 +1332,28 @@ public class ValueReaders {
     }
   }
 
-  static class LastUpdatedSeqReader implements ValueReader<Long> {
-    private final long fileSeqNumber;
-    private final ValueReader<Long> seqReader;
+  static class LastUpdatedReader<T> implements ValueReader<T> {
+    private final T fileLastUpdated;
+    private final ValueReader<T> reader;
 
-    LastUpdatedSeqReader(long fileSeqNumber, ValueReader<Long> seqReader) {
-      this.fileSeqNumber = fileSeqNumber;
-      this.seqReader = seqReader;
+    LastUpdatedReader(T fileLastUpdated, ValueReader<T> reader) {
+      this.fileLastUpdated = fileLastUpdated;
+      this.reader = reader;
     }
 
     @Override
-    public Long read(Decoder ignored, Object reuse) throws IOException {
-      Long rowLastUpdatedSeqNumber = seqReader.read(ignored, reuse);
-      if (rowLastUpdatedSeqNumber != null) {
-        return rowLastUpdatedSeqNumber;
+    public T read(Decoder decoder, Object reuse) throws IOException {
+      T rowLastUpdated = reader.read(decoder, reuse);
+      if (rowLastUpdated != null) {
+        return rowLastUpdated;
       }
 
-      return fileSeqNumber;
+      return fileLastUpdated;
     }
 
     @Override
     public void skip(Decoder decoder) throws IOException {
-      seqReader.skip(decoder);
+      reader.skip(decoder);
     }
   }
 }
