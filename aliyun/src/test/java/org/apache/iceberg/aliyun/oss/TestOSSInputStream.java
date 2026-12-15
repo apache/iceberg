@@ -20,12 +20,20 @@ package org.apache.iceberg.aliyun.oss;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.aliyun.oss.OSS;
+import com.aliyun.oss.OSSErrorCode;
+import com.aliyun.oss.OSSException;
+import com.aliyun.oss.model.GetObjectRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.io.ByteStreams;
 import org.junit.jupiter.api.Test;
@@ -152,6 +160,31 @@ public class TestOSSInputStream extends AliyunOSSTestBase {
       assertThat(actual)
           .as("Should have expected seeking stream")
           .isEqualTo(Arrays.copyOfRange(expected, expected.length / 2, expected.length));
+    }
+  }
+
+  @Test
+  void missingObjectThrowsNotFoundException() throws Exception {
+    OSSURI uri = new OSSURI(location("missing.dat"));
+
+    try (SeekableInputStream in = new OSSInputStream(ossClient().get(), uri)) {
+      assertThatThrownBy(in::read)
+          .isInstanceOf(NotFoundException.class)
+          .hasMessage("Location does not exist: %s", uri)
+          .hasCauseInstanceOf(OSSException.class);
+    }
+  }
+
+  @Test
+  void nonNoSuchKeyErrorPropagatesOSSException() throws Exception {
+    OSSURI uri = new OSSURI(location("denied.dat"));
+    OSS mockClient = mock(OSS.class);
+    OSSException accessDenied = mock(OSSException.class);
+    when(accessDenied.getErrorCode()).thenReturn(OSSErrorCode.ACCESS_DENIED);
+    when(mockClient.getObject(any(GetObjectRequest.class))).thenThrow(accessDenied);
+
+    try (SeekableInputStream in = new OSSInputStream(mockClient, uri)) {
+      assertThatThrownBy(in::read).isSameAs(accessDenied);
     }
   }
 

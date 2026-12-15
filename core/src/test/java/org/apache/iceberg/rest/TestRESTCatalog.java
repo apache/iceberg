@@ -1985,6 +1985,47 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
   }
 
   @Test
+  public void testContextExpiredBearerTokenIsNotReplacedWithCatalogToken() {
+    String token =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjF9.gQADTbdEv-rpDWKSkGLbmafyB5UUjTdm9B_1izpuZ6E";
+    Map<String, String> catalogHeaders =
+        ImmutableMap.of("Authorization", "Bearer client-credentials-token:sub=catalog");
+
+    RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
+
+    Map<String, String> contextCredentials = ImmutableMap.of("token", token);
+    SessionCatalog.SessionContext context =
+        new SessionCatalog.SessionContext(
+            UUID.randomUUID().toString(), "user", contextCredentials, ImmutableMap.of());
+
+    RESTCatalog catalog = new RESTCatalog(context, (config) -> adapter);
+    catalog.initialize(
+        "prod",
+        ImmutableMap.of(
+            CatalogProperties.URI,
+            "ignored",
+            OAuth2Properties.CREDENTIAL,
+            "catalog:12345",
+            OAuth2Properties.TOKEN_EXCHANGE_ENABLED,
+            "false"));
+
+    assertThat(catalog.tableExists(TBL)).isFalse();
+
+    Mockito.verify(adapter)
+        .execute(
+            matches(HTTPMethod.HEAD, RESOURCE_PATHS.table(TBL), OAuth2Util.authHeaders(token)),
+            any(),
+            any(),
+            any());
+    Mockito.verify(adapter, Mockito.never())
+        .execute(
+            matches(HTTPMethod.HEAD, RESOURCE_PATHS.table(TBL), catalogHeaders),
+            any(),
+            any(),
+            any());
+  }
+
+  @Test
   public void testCatalogValidBearerTokenIsNotRefreshed() {
     // expires at epoch second = 19999999999
     String token =
@@ -4348,7 +4389,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
                           TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
                       .withProperty(TableProperties.ENCRYPTION_DEK_LENGTH, "17")
                       .createTransaction())
-          .isInstanceOf(IllegalStateException.class)
+          .isInstanceOf(IllegalArgumentException.class)
           .hasMessage("Invalid data key length: 17 (must be 16, 24, or 32)");
     }
   }

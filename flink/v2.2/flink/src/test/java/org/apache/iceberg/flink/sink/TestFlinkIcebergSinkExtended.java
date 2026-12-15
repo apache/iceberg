@@ -48,6 +48,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -81,6 +82,30 @@ public class TestFlinkIcebergSinkExtended extends TestFlinkIcebergSinkBase {
             .setMaxParallelism(parallelism);
 
     this.tableLoader = CATALOG_EXTENSION.tableLoader();
+  }
+
+  @ParameterizedTest(name = "useV2Sink={0}")
+  @ValueSource(booleans = {false, true})
+  void testRejectsUnalignedCheckpoints(boolean useV2Sink) {
+    DataStream<RowData> input =
+        env.fromData(
+            Collections.emptyList(), FlinkCompatibilityUtil.toTypeInfo(SimpleDataUtil.ROW_TYPE));
+    IcebergSinkBuilder<?> builder =
+        IcebergSinkBuilder.forRowData(input, useV2Sink).table(table).tableLoader(tableLoader);
+
+    assertUnalignedCheckpointsRejected(builder::append);
+  }
+
+  @ParameterizedTest(name = "useV2Sink={0}, checkpointingEnabled={1}")
+  @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+  void testAcceptsSupportedCheckpointing(boolean useV2Sink, boolean checkpointingEnabled) {
+    DataStream<RowData> input =
+        env.fromData(
+            Collections.emptyList(), FlinkCompatibilityUtil.toTypeInfo(SimpleDataUtil.ROW_TYPE));
+    IcebergSinkBuilder<?> builder =
+        IcebergSinkBuilder.forRowData(input, useV2Sink).table(table).tableLoader(tableLoader);
+
+    assertSupportedCheckpointing(checkpointingEnabled, builder::append);
   }
 
   @ParameterizedTest(name = "isTableSchema={0}")

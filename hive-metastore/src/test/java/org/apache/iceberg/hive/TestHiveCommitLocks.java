@@ -505,10 +505,22 @@ public class TestHiveCommitLocks {
 
   @Test
   public void testLockTimeoutAfterRetries() throws TException {
+    Configuration conf = new Configuration(overriddenHiveConf);
+    conf.setLong("iceberg.hive.lock-timeout-ms", 500);
+    HiveTableOperations shortTimeoutOps =
+        new HiveTableOperations(
+            conf,
+            spyCachedClientPool,
+            ops.io(),
+            null,
+            catalog.name(),
+            TABLE_IDENTIFIER.namespace().level(0),
+            TABLE_IDENTIFIER.name());
+
     doReturn(waitLockResponse).when(spyClient).lock(any());
     doReturn(waitLockResponse).when(spyClient).checkLock(eq(dummyLockId));
 
-    assertThatThrownBy(() -> spyOps.doCommit(metadataV2, metadataV1))
+    assertThatThrownBy(() -> shortTimeoutOps.doCommit(metadataV2, metadataV1))
         .isInstanceOf(CommitFailedException.class)
         .hasMessageStartingWith("org.apache.iceberg.hive.LockException")
         .hasMessageContaining("Timed out after")

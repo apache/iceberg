@@ -552,6 +552,30 @@ public class TestPredicateBinding {
   }
 
   @Test
+  void testStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(38, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.startsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null startsWith nu => false").isFalse();
+    assertThat(bound.test("nut")).as("nut startsWith nu => true").isTrue();
+    assertThat(bound.test("xyz")).as("xyz startsWith nu => false").isFalse();
+  }
+
+  @Test
+  void testNotStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(39, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.notStartsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null notStartsWith nu => true").isTrue();
+    assertThat(bound.test("nut")).as("nut notStartsWith nu => false").isFalse();
+    assertThat(bound.test("xyz")).as("xyz notStartsWith nu => true").isTrue();
+  }
+
+  @Test
   public void testNotInPredicateBinding() {
     StructType struct =
         StructType.of(

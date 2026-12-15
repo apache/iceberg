@@ -74,7 +74,7 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
       throw new UnsupportedOperationException("Unsupported Mumbling bitmap version: " + version);
     }
 
-    this.data = data;
+    this.data = data.asReadOnlyBuffer();
     this.cardinality = ByteBuffers.readLittleEndianUnsigned(data, 1, 3);
     this.containerCount = ByteBuffers.readLittleEndianUnsigned(data, 4, 2);
 
@@ -90,7 +90,7 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
 
   @Override
   public ByteBuffer buffer() {
-    return data;
+    return data.asReadOnlyBuffer();
   }
 
   /** Returns the number of bits set in the bitmap. */

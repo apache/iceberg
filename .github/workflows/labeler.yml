@@ -18,16 +18,50 @@
 #
 
 name: "Pull Request Labeler"
-on: pull_request_target # zizmor: ignore[dangerous-triggers]
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["Pull request signal"]
+    types: [requested]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
 
 jobs:
   triage:
     runs-on: ubuntu-slim
+    if: github.event.workflow_run.event == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-    - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+    # Checks out the default branch, never the pull request
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        sparse-checkout: .github/labeler.yml
+        persist-credentials: false
+    # workflow_run.pull_requests is empty for forks
+    - name: Find the pull requests
+      id: pr
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const run = context.payload.workflow_run;
+          if (!run.head_repository) {
+            return;
+          }
+          const { data } = await github.rest.pulls.list({
+            ...context.repo,
+            state: 'open',
+            head: `${run.head_repository.owner.login}:${run.head_branch}`,
+          });
+          if (data.length) {
+            core.setOutput('numbers', data.map((pull) => pull.number).join('\n'));
+          }
+    - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      if: steps.pr.outputs.numbers != ''
+      with:
+        pr-number: ${{ steps.pr.outputs.numbers }}
         sync-labels: true

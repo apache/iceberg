@@ -165,6 +165,45 @@ public class TestViews extends ExtensionsTestBase {
   }
 
   @Test
+  public void readFromTrinoViewWithUnaliasedExpression() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("trinoCountView");
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", String.format("SELECT count(*) FROM %s", tableName))
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(new Schema(Types.NestedField.required(1, "_col0", Types.LongType.get())))
+        .create();
+
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(10L));
+  }
+
+  @Test
+  public void readFromTrinoViewWithCastOfSameColumn() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("trinoCastView");
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", String.format("SELECT id, CAST(id AS bigint) FROM %s", tableName))
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(
+            new Schema(
+                Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+                Types.NestedField.optional(2, "_col1", Types.LongType.get())))
+        .create();
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, (long) i))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
   public void readFromMultipleViews() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("firstView");
@@ -287,6 +326,223 @@ public class TestViews extends ExtensionsTestBase {
     assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining("A column or function parameter with name `data` cannot be resolved");
+  }
+
+  @Test
+  public void readFromTrinoViewFailsAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("trinoViewWithoutQueryColumnNames");
+    String sql = String.format("SELECT * FROM %s", tableName);
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", sql)
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(schema(sql))
+        .create();
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `id` at position 0 but found `new_col`. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarJoinViewFailsAfterAddingDuplicateColumnName()
+      throws NoSuchTableException {
+    insertRows(1);
+    String otherTable = viewName("other_table");
+    sql(
+        "CREATE TABLE IF NOT EXISTS %s (category STRING)%s",
+        otherTable, catalogName.equals(SPARK_CATALOG) ? " USING iceberg" : "");
+    sql("INSERT INTO %s VALUES ('c')", otherTable);
+    String viewName = viewName("joinView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s CROSS JOIN %s", viewName, tableName, otherTable);
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", "c"));
+
+    sql("ALTER TABLE %s ADD COLUMN category STRING", tableName);
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `category` at position 2 "
+                + "but found another column with that name at position 3. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromTrinoJoinViewFailsAfterAddingDuplicateColumnName()
+      throws NoSuchTableException {
+    insertRows(1);
+    String otherTable = viewName("other_table");
+    sql(
+        "CREATE TABLE IF NOT EXISTS %s (category STRING)%s",
+        otherTable, catalogName.equals(SPARK_CATALOG) ? " USING iceberg" : "");
+    sql("INSERT INTO %s VALUES ('c')", otherTable);
+    String viewName = viewName("trinoJoinView");
+    String sql = String.format("SELECT * FROM %s CROSS JOIN %s", tableName, otherTable);
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", sql)
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(schema(sql))
+        .create();
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", "c"));
+
+    sql("ALTER TABLE %s ADD COLUMN category STRING", tableName);
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `category` at position 2 "
+                + "but found another column with that name at position 3. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarJoinViewAfterAddingDuplicateColumnNameLast()
+      throws NoSuchTableException {
+    insertRows(1);
+    String otherTable = viewName("other_table");
+    sql(
+        "CREATE TABLE IF NOT EXISTS %s (category STRING)%s",
+        otherTable, catalogName.equals(SPARK_CATALOG) ? " USING iceberg" : "");
+    sql("INSERT INTO %s VALUES ('c')", otherTable);
+    String viewName = viewName("joinView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s CROSS JOIN %s", viewName, tableName, otherTable);
+
+    sql("ALTER TABLE %s ADD COLUMN id INT", otherTable);
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", "c"));
+  }
+
+  @Test
+  public void readFromTrinoViewWithUnaliasedExpressionFailsAfterAddingColumnLast()
+      throws NoSuchTableException {
+    insertRows(1);
+    String viewName = viewName("trinoExpressionView");
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", String.format("SELECT *, id + 1 FROM %s", tableName))
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(
+            new Schema(
+                Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+                Types.NestedField.optional(2, "data", Types.StringType.get()),
+                Types.NestedField.optional(3, "_col2", Types.IntegerType.get())))
+        .create();
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", 2));
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT", tableName);
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `_col2` at position 2 but found `new_col`. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `id` at position 0 but found `new_col`. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterAddingColumnInTheMiddle()
+      throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col DOUBLE AFTER id", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `data` at position 1 but found `new_col`. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterDroppingColumn() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s DROP COLUMN data", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `data` at position 1 but found no column. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterRenamingColumn() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s RENAME COLUMN data TO payload", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "Cannot read view %s: expected query column `data` at position 1 but found `payload`. "
+                + "Re-create the view by running CREATE OR REPLACE VIEW",
+            viewName);
+  }
+
+  @Test
+  public void readFromViewWithExplicitColumnsAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("explicitColumnsView");
+    sql("CREATE VIEW %s AS SELECT id, data FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromSelectStarViewAfterAddingColumnLast() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
   }
 
   @Test
