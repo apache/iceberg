@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import java.util.Comparator;
 import java.util.List;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Comparators;
@@ -163,9 +164,11 @@ class ContentStatsAggregator {
       Type boundType = lowerField.type();
       if (boundType.isPrimitiveType()) {
         return new PrimitiveBoundAggregator<>(Comparators.forType(boundType.asPrimitiveType()));
+      } else if (boundType.isStructType()) {
+        // geometry and geography bounds are the only struct bounds
+        return new GeoBoundsAggregator(boundType.asStructType(), upperField.type().asStructType());
       }
 
-      // geo bounds will be added once a geo bound interface is available
       // variant bounds cannot be compared as a single value, so no bounds are produced
       return null;
     }
@@ -232,6 +235,118 @@ class ContentStatsAggregator {
     @Override
     public T upperBound() {
       return upperBound;
+    }
+  }
+
+  /**
+   * Aggregates geospatial bounding boxes into one that contains each individual bounding box.
+   *
+   * <p>X and Y bounds are always present when a box is produced. Z and M bounds are produced only
+   * if every input has them. If any lower or upper bound is missing, no bounding box is produced.
+   *
+   * <p>A geography box may cross the antimeridian, in which case its lower X is greater than its
+   * upper X. No bounding box is produced when any update crosses the antimeridian.
+   */
+  private static class GeoBoundsAggregator implements BoundsAggregator {
+    private final Types.StructType lowerType;
+    private final Types.StructType upperType;
+    private double xmin;
+    private double xmax;
+    private double ymin;
+    private double ymax;
+    private Double zmin;
+    private Double zmax;
+    private Double mmin;
+    private Double mmax;
+    private boolean initialized = false;
+    private boolean missing = false;
+
+    private GeoBoundsAggregator(Types.StructType lowerType, Types.StructType upperType) {
+      this.lowerType = lowerType;
+      this.upperType = upperType;
+    }
+
+    @Override
+    public void update(FieldStats<?> stats) {
+      if (missing) {
+        return;
+      }
+
+      if (!canProduceAggregate(stats)) {
+        this.missing = true;
+        return;
+      }
+
+      GeoBound lower = (GeoBound) stats.lowerBound();
+      GeoBound upper = (GeoBound) stats.upperBound();
+
+      if (initialized) {
+        this.xmin = Math.min(lower.x(), xmin);
+        this.ymin = Math.min(lower.y(), ymin);
+        this.zmin = min(lower.hasZ() ? lower.z() : null, zmin);
+        this.mmin = min(lower.hasM() ? lower.m() : null, mmin);
+
+        this.xmax = Math.max(upper.x(), xmax);
+        this.ymax = Math.max(upper.y(), ymax);
+        this.zmax = max(upper.hasZ() ? upper.z() : null, zmax);
+        this.mmax = max(upper.hasM() ? upper.m() : null, mmax);
+
+      } else {
+        this.xmin = lower.x();
+        this.ymin = lower.y();
+        this.zmin = lower.hasZ() ? lower.z() : null;
+        this.mmin = lower.hasM() ? lower.m() : null;
+
+        this.xmax = upper.x();
+        this.ymax = upper.y();
+        this.zmax = upper.hasZ() ? upper.z() : null;
+        this.mmax = upper.hasM() ? upper.m() : null;
+
+        this.initialized = true;
+      }
+    }
+
+    @Override
+    public GeoBoundStruct lowerBound() {
+      if (initialized && !missing) {
+        return new GeoBoundStruct(lowerType, xmin, ymin, zmin, mmin);
+      }
+
+      return null;
+    }
+
+    @Override
+    public GeoBoundStruct upperBound() {
+      if (initialized && !missing) {
+        return new GeoBoundStruct(upperType, xmax, ymax, zmax, mmax);
+      }
+
+      return null;
+    }
+
+    private static boolean canProduceAggregate(FieldStats<?> stats) {
+      return stats != null
+          && stats.lowerBound() instanceof GeoBound lower
+          && stats.upperBound() instanceof GeoBound upper
+          && lower.x() <= upper.x();
+    }
+
+    @SuppressWarnings("ParameterName")
+    private static Double min(Double a, Double b) {
+      if (a != null && b != null) {
+        return Math.min(a, b);
+      }
+
+      return null;
+    }
+
+    @SuppressWarnings("ParameterName")
+    private static Double max(Double a, Double b) {
+      if (a != null && b != null) {
+        return Math.max(a, b);
+      }
+
+      return null;
     }
   }
 }

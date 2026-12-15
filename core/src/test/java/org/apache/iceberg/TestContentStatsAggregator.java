@@ -25,12 +25,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.stream.Stream;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestContentStatsAggregator {
   private static final int LONG_ID = 1;
@@ -57,6 +59,14 @@ class TestContentStatsAggregator {
 
   private static final Types.StructType STATS_TYPE =
       StatsUtil.statsWriteSchema(SCHEMA, MetricsTestUtil.from(ImmutableMap.of(), SCHEMA));
+
+  private static final Types.StructType GEO_BOUND_TYPE =
+      STATS_TYPE
+          .field(StatsUtil.toBaseId(GEOMETRY_ID))
+          .type()
+          .asStructType()
+          .fieldType(StatsUtil.LOWER_BOUND_NAME)
+          .asStructType();
 
   private static Stream<Arguments> boundsCases() {
     return Stream.of(
@@ -236,6 +246,83 @@ class TestContentStatsAggregator {
     assertThat(nullValueCount(stats)).isEqualTo(8L);
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {GEOMETRY_ID, GEOGRAPHY_ID})
+  public void geoBounds(int id) {
+    ContentStats result =
+        aggregate(file(geoStats(id, xy(1, 2), xy(3, 4))), file(geoStats(id, xy(2, 1), xy(5, 3))));
+
+    assertGeoBounds(result.statsFor(id), xy(1, 1), xy(5, 4));
+  }
+
+  @Test
+  public void geoZAndM() {
+    ContentStats result =
+        aggregate(
+            file(geoStats(GEOMETRY_ID, xyzm(1d, 2d, 10d, 15d), xyzm(3d, 4d, 11d, 21d))),
+            file(geoStats(GEOMETRY_ID, xyzm(2d, 1d, 9d, 20d), xyzm(5d, 3d, 12d, 25d))));
+
+    assertGeoBounds(result.statsFor(GEOMETRY_ID), xyzm(1d, 1d, 9d, 15d), xyzm(5d, 4d, 12d, 25d));
+  }
+
+  @Test
+  public void geoMissingZ() {
+    ContentStats result =
+        aggregate(
+            file(geoStats(GEOMETRY_ID, xyzm(1d, 2d, 10d, 20d), xyzm(3d, 4d, 11d, 21d))),
+            file(geoStats(GEOMETRY_ID, xym(2d, 1d, 15d), xym(5d, 3d, 25d))));
+
+    assertGeoBounds(result.statsFor(GEOMETRY_ID), xym(1d, 1d, 15d), xym(5d, 4d, 25d));
+  }
+
+  @Test
+  public void geoMissingLowerBound() {
+    ContentStats missing = file(geoStats(GEOMETRY_ID, null, xy(3, 4)));
+    ContentStats present = file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3)));
+
+    assertNullBounds(aggregate(missing, present).statsFor(GEOMETRY_ID));
+    assertNullBounds(aggregate(present, missing).statsFor(GEOMETRY_ID));
+  }
+
+  @Test
+  public void geoMissingUpperBound() {
+    ContentStats missing = file(geoStats(GEOMETRY_ID, xy(1, 2), null));
+    ContentStats present = file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3)));
+
+    assertNullBounds(aggregate(missing, present).statsFor(GEOMETRY_ID));
+    assertNullBounds(aggregate(present, missing).statsFor(GEOMETRY_ID));
+  }
+
+  @Test
+  public void geoCrossesAntimeridian() {
+    ContentStats result =
+        aggregate(
+            file(geoStats(GEOGRAPHY_ID, xy(170, 10), xy(-170, 20))),
+            file(geoStats(GEOGRAPHY_ID, xy(2, 1), xy(5, 3))));
+
+    assertNullBounds(result.statsFor(GEOGRAPHY_ID));
+  }
+
+  @Test
+  public void geoSingleX() {
+    ContentStats result =
+        aggregate(
+            file(geoStats(GEOGRAPHY_ID, xy(1, 2), xy(1, 2))),
+            file(geoStats(GEOGRAPHY_ID, xy(2, 1), xy(5, 3))));
+
+    assertGeoBounds(result.statsFor(GEOGRAPHY_ID), xy(1, 1), xy(5, 3));
+  }
+
+  @Test
+  public void geoAllNull() {
+    ContentStats result =
+        aggregate(
+            file(stats(GEOMETRY_ID, null, null, 5L, 5L, null)),
+            file(geoStats(GEOMETRY_ID, xy(2, 1), xy(5, 3))));
+
+    assertGeoBounds(result.statsFor(GEOMETRY_ID), xy(2, 1), xy(5, 3));
+  }
+
   @Test
   public void edgeCaseMissingFieldStats() {
     ContentStats[] results =
@@ -291,6 +378,26 @@ class TestContentStatsAggregator {
     assertThat(stats.upperBound()).as("upper").isNull();
   }
 
+  private static void assertGeoBounds(FieldStats<?> stats, GeoBound lower, GeoBound upper) {
+    assertGeoBound("Lower bound", (GeoBound) stats.lowerBound(), lower);
+    assertGeoBound("Upper bound", (GeoBound) stats.upperBound(), upper);
+  }
+
+  private static void assertGeoBound(String name, GeoBound actual, GeoBound expected) {
+    assertThat(actual).as(name).isNotNull();
+    assertThat(actual.x()).as("%s x", name).isEqualTo(expected.x());
+    assertThat(actual.y()).as("%s y", name).isEqualTo(expected.y());
+    assertThat(actual.hasZ()).as("%s has z", name).isEqualTo(expected.hasZ());
+    if (expected.hasZ()) {
+      assertThat(actual.z()).as("%s z", name).isEqualTo(expected.z());
+    }
+
+    assertThat(actual.hasM()).as("%s has m", name).isEqualTo(expected.hasM());
+    if (expected.hasM()) {
+      assertThat(actual.m()).as("%s m", name).isEqualTo(expected.m());
+    }
+  }
+
   private static ContentStats aggregate(ContentStats... files) {
     ContentStatsAggregator aggregator = new ContentStatsAggregator(STATS_TYPE);
     for (ContentStats file : files) {
@@ -307,6 +414,25 @@ class TestContentStatsAggregator {
   private static <T> FieldStats<T> stats(
       int id, T lower, T upper, Long valueCount, Long nullCount, Long nanCount) {
     return StatsTestUtil.fieldStats(STATS_TYPE, id, lower, upper, valueCount, nullCount, nanCount);
+  }
+
+  private static FieldStats<GeoBound> geoStats(int id, GeoBound lower, GeoBound upper) {
+    return stats(id, lower, upper, 10L, 0L, null);
+  }
+
+  @SuppressWarnings("ParameterName")
+  private static GeoBound xy(double x, double y) {
+    return xyzm(x, y, null, null);
+  }
+
+  @SuppressWarnings("ParameterName")
+  private static GeoBound xym(double x, double y, double m) {
+    return xyzm(x, y, null, m);
+  }
+
+  @SuppressWarnings("ParameterName")
+  private static GeoBound xyzm(double x, double y, Double z, Double m) {
+    return new GeoBoundStruct(GEO_BOUND_TYPE, x, y, z, m);
   }
 
   private static boolean tracksNaN(int id) {
