@@ -48,6 +48,9 @@ import org.apache.iceberg.variants.VariantPrimitive;
 import org.apache.iceberg.variants.VariantTestUtil;
 import org.apache.iceberg.variants.VariantValue;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestExpressionUtil {
   private static final Schema SCHEMA =
@@ -69,6 +72,44 @@ public class TestExpressionUtil {
   private static final Types.StructType FLOAT_TEST =
       Types.StructType.of(Types.NestedField.optional(1, "test", Types.FloatType.get()));
 
+  private static final List<Expression> UNARY_PREDICATES =
+      List.of(
+          Expressions.isNull("test"),
+          Expressions.notNull("test"),
+          Expressions.isNaN("test"),
+          Expressions.notNaN("test"));
+
+  private static final List<Expression> EXPRESSIONS =
+      List.of(
+          Expressions.isNull("data"),
+          Expressions.notNull("data"),
+          Expressions.isNaN("measurement"),
+          Expressions.notNaN("measurement"),
+          Expressions.lessThan("id", 5),
+          Expressions.lessThanOrEqual("id", 5),
+          Expressions.greaterThan("id", 5),
+          Expressions.greaterThanOrEqual("id", 5),
+          Expressions.equal("id", 5),
+          Expressions.notEqual("id", 5),
+          Expressions.in("id", 5, 6),
+          Expressions.notIn("id", 5, 6),
+          Expressions.startsWith("data", "aaa"),
+          Expressions.notStartsWith("data", "aaa"),
+          Expressions.alwaysTrue(),
+          Expressions.alwaysFalse(),
+          Expressions.and(Expressions.lessThan("id", 5), Expressions.notNull("data")),
+          Expressions.or(Expressions.lessThan("id", 5), Expressions.notNull("data")));
+
+  private static final List<UnboundTerm<?>> TERMS =
+      List.of(
+          Expressions.ref("id"),
+          Expressions.truncate("id", 2),
+          Expressions.bucket("id", 16),
+          Expressions.year("ts"),
+          Expressions.month("ts"),
+          Expressions.day("ts"),
+          Expressions.hour("ts"));
+
   /** Schema with struct, list, and map columns for {@link #testExtractByIdInclusiveNestedTypes}. */
   private static final Schema NESTED_EXTRACT_SCHEMA =
       new Schema(
@@ -87,17 +128,11 @@ public class TestExpressionUtil {
 
   private static final Types.StructType NESTED_EXTRACT_STRUCT = NESTED_EXTRACT_SCHEMA.asStruct();
 
-  @Test
-  public void testUnchangedUnaryPredicates() {
-    for (Expression unary :
-        Lists.newArrayList(
-            Expressions.isNull("test"),
-            Expressions.notNull("test"),
-            Expressions.isNaN("test"),
-            Expressions.notNaN("test"))) {
-      assertEquals(unary, ExpressionUtil.sanitize(unary));
-      assertEquals(unary, ExpressionUtil.sanitize(FLOAT_TEST, unary, true));
-    }
+  @ParameterizedTest
+  @FieldSource("UNARY_PREDICATES")
+  public void unchangedUnaryPredicates(Expression unary) {
+    assertEquals(unary, ExpressionUtil.sanitize(unary));
+    assertEquals(unary, ExpressionUtil.sanitize(FLOAT_TEST, unary, true));
   }
 
   @Test
@@ -575,32 +610,32 @@ public class TestExpressionUtil {
         .isEqualTo("time = (time)");
   }
 
-  @Test
-  public void testSanitizeTimestamp() {
-    for (String timestamp :
-        Lists.newArrayList(
-            "2022-04-29T23:49:51",
-            "2022-04-29T23:49:51.123456",
-            "2022-04-29T23:49:51-07:00",
-            "2022-04-29T23:49:51.123456+01:00",
-            "2022-04-29T23:49:51.123456789",
-            "2022-04-29T23:49:51.123456789+01:00")) {
-      assertEquals(
-          Expressions.equal("test", "(timestamp)"),
-          ExpressionUtil.sanitize(Expressions.equal("test", timestamp)));
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "2022-04-29T23:49:51",
+        "2022-04-29T23:49:51.123456",
+        "2022-04-29T23:49:51-07:00",
+        "2022-04-29T23:49:51.123456+01:00",
+        "2022-04-29T23:49:51.123456789",
+        "2022-04-29T23:49:51.123456789+01:00"
+      })
+  public void sanitizeTimestamp(String timestamp) {
+    assertEquals(
+        Expressions.equal("test", "(timestamp)"),
+        ExpressionUtil.sanitize(Expressions.equal("test", timestamp)));
 
-      assertEquals(
-          Expressions.equal("ts", "(timestamp)"),
-          ExpressionUtil.sanitize(STRUCT, Expressions.equal("ts", timestamp), true));
+    assertEquals(
+        Expressions.equal("ts", "(timestamp)"),
+        ExpressionUtil.sanitize(STRUCT, Expressions.equal("ts", timestamp), true));
 
-      assertThat(ExpressionUtil.toSanitizedString(Expressions.equal("test", timestamp)))
-          .as("Sanitized string should be identical except for descriptive literal")
-          .isEqualTo("test = (timestamp)");
+    assertThat(ExpressionUtil.toSanitizedString(Expressions.equal("test", timestamp)))
+        .as("Sanitized string should be identical except for descriptive literal")
+        .isEqualTo("test = (timestamp)");
 
-      assertThat(ExpressionUtil.toSanitizedString(STRUCT, Expressions.equal("ts", timestamp), true))
-          .as("Sanitized string should be identical except for descriptive literal")
-          .isEqualTo("ts = (timestamp)");
-    }
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, Expressions.equal("ts", timestamp), true))
+        .as("Sanitized string should be identical except for descriptive literal")
+        .isEqualTo("ts = (timestamp)");
   }
 
   @Test
@@ -903,18 +938,18 @@ public class TestExpressionUtil {
         .isEqualTo("test = (date-7-days-from-now)");
   }
 
-  @Test
-  public void testSanitizeStringFallback() {
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "2022-20-29",
+        "2022-04-29T40:49:51.123456",
+        "2022-04-29T23:70:51-07:00",
+        "2022-04-29T23:49:51.123456+100:00"
+      })
+  public void sanitizeStringFallback(String filter) {
     Pattern filterPattern = Pattern.compile("^test = \\(hash-[0-9a-fA-F]{8}\\)$");
-    for (String filter :
-        Lists.newArrayList(
-            "2022-20-29",
-            "2022-04-29T40:49:51.123456",
-            "2022-04-29T23:70:51-07:00",
-            "2022-04-29T23:49:51.123456+100:00")) {
-      String sanitizedFilter = ExpressionUtil.toSanitizedString(Expressions.equal("test", filter));
-      assertThat(filterPattern.matcher(sanitizedFilter)).matches();
-    }
+    String sanitizedFilter = ExpressionUtil.toSanitizedString(Expressions.equal("test", filter));
+    assertThat(filterPattern.matcher(sanitizedFilter)).matches();
   }
 
   @Test
@@ -1057,68 +1092,29 @@ public class TestExpressionUtil {
         .isTrue();
   }
 
-  @Test
-  public void testIdenticalExpressionIsEquivalent() {
-    Expression[] exprs =
-        new Expression[] {
-          Expressions.isNull("data"),
-          Expressions.notNull("data"),
-          Expressions.isNaN("measurement"),
-          Expressions.notNaN("measurement"),
-          Expressions.lessThan("id", 5),
-          Expressions.lessThanOrEqual("id", 5),
-          Expressions.greaterThan("id", 5),
-          Expressions.greaterThanOrEqual("id", 5),
-          Expressions.equal("id", 5),
-          Expressions.notEqual("id", 5),
-          Expressions.in("id", 5, 6),
-          Expressions.notIn("id", 5, 6),
-          Expressions.startsWith("data", "aaa"),
-          Expressions.notStartsWith("data", "aaa"),
-          Expressions.alwaysTrue(),
-          Expressions.alwaysFalse(),
-          Expressions.and(Expressions.lessThan("id", 5), Expressions.notNull("data")),
-          Expressions.or(Expressions.lessThan("id", 5), Expressions.notNull("data")),
-        };
+  @ParameterizedTest
+  @FieldSource("EXPRESSIONS")
+  public void identicalExpressionIsEquivalent(Expression expr) {
+    assertThat(ExpressionUtil.equivalent(expr, expr, STRUCT, true))
+        .as("Should accept identical expression: " + expr)
+        .isTrue();
 
-    for (Expression expr : exprs) {
-      assertThat(ExpressionUtil.equivalent(expr, expr, STRUCT, true))
-          .as("Should accept identical expression: " + expr)
-          .isTrue();
-
-      for (Expression other : exprs) {
-        if (expr != other) {
-          assertThat(ExpressionUtil.equivalent(expr, other, STRUCT, true)).isFalse();
-        }
-      }
-    }
+    assertThat(EXPRESSIONS)
+        .filteredOn(other -> other != expr)
+        .noneMatch(other -> ExpressionUtil.equivalent(expr, other, STRUCT, true));
   }
 
-  @Test
-  public void testIdenticalTermIsEquivalent() {
-    UnboundTerm<?>[] terms =
-        new UnboundTerm<?>[] {
-          Expressions.ref("id"),
-          Expressions.truncate("id", 2),
-          Expressions.bucket("id", 16),
-          Expressions.year("ts"),
-          Expressions.month("ts"),
-          Expressions.day("ts"),
-          Expressions.hour("ts"),
-        };
+  @ParameterizedTest
+  @FieldSource("TERMS")
+  public void identicalTermIsEquivalent(UnboundTerm<?> term) {
+    BoundTerm<?> bound = term.bind(STRUCT, true);
+    assertThat(bound.isEquivalentTo(bound))
+        .as("Should accept identical expression: " + term)
+        .isTrue();
 
-    for (UnboundTerm<?> term : terms) {
-      BoundTerm<?> bound = term.bind(STRUCT, true);
-      assertThat(bound.isEquivalentTo(bound))
-          .as("Should accept identical expression: " + term)
-          .isTrue();
-
-      for (UnboundTerm<?> other : terms) {
-        if (term != other) {
-          assertThat(bound.isEquivalentTo(other.bind(STRUCT, true))).isFalse();
-        }
-      }
-    }
+    assertThat(TERMS)
+        .filteredOn(other -> other != term)
+        .noneMatch(other -> bound.isEquivalentTo(other.bind(STRUCT, true)));
   }
 
   @Test
@@ -1181,45 +1177,45 @@ public class TestExpressionUtil {
         .isFalse();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"id", "val", "ts", "date", "time"})
+  public void inequalityEquivalence(String col) {
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.lessThan(col, 34L),
+                Expressions.lessThanOrEqual(col, 33L),
+                STRUCT,
+                true))
+        .as("Should detect < to <= equivalence: " + col)
+        .isTrue();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.lessThanOrEqual(col, 34L),
+                Expressions.lessThan(col, 35L),
+                STRUCT,
+                true))
+        .as("Should detect <= to < equivalence: " + col)
+        .isTrue();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.greaterThan(col, 34L),
+                Expressions.greaterThanOrEqual(col, 35L),
+                STRUCT,
+                true))
+        .as("Should detect > to >= equivalence: " + col)
+        .isTrue();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.greaterThanOrEqual(col, 34L),
+                Expressions.greaterThan(col, 33L),
+                STRUCT,
+                true))
+        .as("Should detect >= to > equivalence: " + col)
+        .isTrue();
+  }
+
   @Test
-  public void testInequalityEquivalence() {
-    String[] cols = new String[] {"id", "val", "ts", "date", "time"};
-
-    for (String col : cols) {
-      assertThat(
-              ExpressionUtil.equivalent(
-                  Expressions.lessThan(col, 34L),
-                  Expressions.lessThanOrEqual(col, 33L),
-                  STRUCT,
-                  true))
-          .as("Should detect < to <= equivalence: " + col)
-          .isTrue();
-      assertThat(
-              ExpressionUtil.equivalent(
-                  Expressions.lessThanOrEqual(col, 34L),
-                  Expressions.lessThan(col, 35L),
-                  STRUCT,
-                  true))
-          .as("Should detect <= to < equivalence: " + col)
-          .isTrue();
-      assertThat(
-              ExpressionUtil.equivalent(
-                  Expressions.greaterThan(col, 34L),
-                  Expressions.greaterThanOrEqual(col, 35L),
-                  STRUCT,
-                  true))
-          .as("Should detect > to >= equivalence: " + col)
-          .isTrue();
-      assertThat(
-              ExpressionUtil.equivalent(
-                  Expressions.greaterThanOrEqual(col, 34L),
-                  Expressions.greaterThan(col, 33L),
-                  STRUCT,
-                  true))
-          .as("Should detect >= to > equivalence: " + col)
-          .isTrue();
-    }
-
+  public void inequalityEquivalenceRequiresSameColumnAndType() {
     assertThat(
             ExpressionUtil.equivalent(
                 Expressions.lessThan("val", 34L),

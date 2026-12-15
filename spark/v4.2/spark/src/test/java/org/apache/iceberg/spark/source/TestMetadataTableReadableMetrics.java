@@ -29,8 +29,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotChanges;
@@ -50,10 +48,8 @@ import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
 
   private static final Types.StructType LEAF_STRUCT_TYPE =
@@ -79,7 +75,6 @@ public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
           optional(8, "fixedCol", Types.FixedType.ofLength(3)),
           optional(9, "binaryCol", Types.BinaryType.get()));
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -198,7 +193,7 @@ public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
     return record;
   }
 
-  @TestTemplate
+  @Test
   public void testPrimitiveColumns() throws Exception {
     Table table = createPrimitiveTable();
     DataFile dataFile =
@@ -298,7 +293,7 @@ public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
     assertEquals("Row should match for entries table", expected, entriesReadableMetrics);
   }
 
-  @TestTemplate
+  @Test
   public void testSelectPrimitiveValues() throws Exception {
     createPrimitiveTable();
 
@@ -337,7 +332,7 @@ public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
         sql("SELECT readable_metrics.longCol.value_count, status FROM %s.entries", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectNestedValues() throws Exception {
     createNestedTable();
 
@@ -358,7 +353,7 @@ public class TestMetadataTableReadableMetrics extends TestBaseWithCatalog {
         entriesReadableMetrics);
   }
 
-  @TestTemplate
+  @Test
   public void testNestedValues() throws Exception {
     Pair<Table, DataFile> table = createNestedTable();
     int longColId =

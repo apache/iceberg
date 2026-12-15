@@ -27,31 +27,28 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.NamespaceNotEmptyException;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name =
+        "catalogName = {0}, implementation = {1}, config = {2}, fullNameSpace = {3}, isHadoopCatalog = {4}")
 public class TestNamespaceSQL extends CatalogTestBase {
   private static final Namespace NS = Namespace.of("db");
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String fullNamespace;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private boolean isHadoopCatalog;
 
-  @Parameters(
-      name =
-          "catalogName = {0}, implementation = {1}, config = {2}, fullNameSpace = {3}, isHadoopCatalog = {4}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -84,7 +81,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     sql("DROP NAMESPACE IF EXISTS %s", fullNamespace);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespace() {
     assertThat(validationNamespaceCatalog.namespaceExists(NS))
         .as("Namespace should not already exist")
@@ -97,7 +94,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultNamespace() {
     assumeThat(isHadoopCatalog).as("Hadoop has no default namespace configured").isFalse();
 
@@ -111,7 +108,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testDropEmptyNamespace() {
     assertThat(validationNamespaceCatalog.namespaceExists(NS))
         .as("Namespace should not already exist")
@@ -130,7 +127,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testDropNonEmptyNamespace() {
     assumeThat(catalogName).as("Session catalog has flaky behavior").isNotEqualTo("spark_catalog");
 
@@ -155,7 +152,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     sql("DROP TABLE %s.table", fullNamespace);
   }
 
-  @TestTemplate
+  @Test
   public void testListTables() {
     assertThat(validationNamespaceCatalog.namespaceExists(NS))
         .as("Namespace should not already exist")
@@ -180,7 +177,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testListNamespace() {
     assertThat(validationNamespaceCatalog.namespaceExists(NS))
         .as("Namespace should not already exist")
@@ -214,7 +211,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     assertThat(nestedNamespaces).as("Should not have nested namespaces").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithMetadata() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
 
@@ -233,7 +230,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("prop", "value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithComment() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
 
@@ -252,7 +249,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("comment", "namespace doc");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateNamespaceWithLocation() throws Exception {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
 
@@ -274,7 +271,7 @@ public class TestNamespaceSQL extends CatalogTestBase {
     assertThat(nsMetadata).containsEntry("location", "file:" + location.getPath());
   }
 
-  @TestTemplate
+  @Test
   public void testSetProperties() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support namespace metadata").isFalse();
 

@@ -21,6 +21,7 @@ package org.apache.iceberg.flink.maintenance.operator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -56,6 +57,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.slf4j.Logger;
@@ -754,7 +756,7 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     pendingStagingSnapshotId = stagingSnapshot.snapshotId();
 
     emitDeletePhase(inputs.eqDeleteFiles());
-    emitSnapshotDataPhase(inputs.newDataFiles());
+    emitSnapshotDataPhase(inputs.newDataFiles(), inputs.stagingDVFiles());
 
     LOG.info(
         "Emitted read commands for {} new data files from staging branch '{}'.",
@@ -890,17 +892,26 @@ public class EqualityConvertPlanner extends AbstractStreamOperator<ReadCommand>
     advancePhase();
   }
 
-  private void emitSnapshotDataPhase(List<DataFile> snapshotDataFiles) {
+  private void emitSnapshotDataPhase(
+      List<DataFile> snapshotDataFiles, List<DeleteFile> stagingDVFiles) {
     // Shared-branch skip: when stagingBranch == targetBranch, these files are already on target
     // and were indexed by bootstrap/reindex. Re-emitting would duplicate entries in
     // dataRowPositions.
     if (!stagingOnTargetBranch) {
+      // Rows the writer's DV deletes are never the live row of a key, so the reader skips them.
+      Map<String, DeleteFile> dvByDataFile = Maps.newHashMap();
+      for (DeleteFile dv : stagingDVFiles) {
+        dvByDataFile.put(dv.referencedDataFile(), dv);
+      }
+
       for (DataFile dataFile : snapshotDataFiles) {
         PartitionSpec spec = table.specs().get(dataFile.specId());
+        DeleteFile dv = dvByDataFile.get(dataFile.location());
+        List<DeleteFile> deletes = dv != null ? List.of(dv) : List.of();
         output.collect(
             new StreamRecord<>(
                 ReadCommand.stagingDataFile(
-                    new FlinkAddedRowsScanTask(dataFile, spec),
+                    new FlinkAddedRowsScanTask(dataFile, spec, deletes),
                     indexSnapshotId,
                     indexGeneration,
                     dataSequenceNumber(dataFile)),

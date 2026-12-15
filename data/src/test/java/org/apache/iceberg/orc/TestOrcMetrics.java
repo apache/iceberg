@@ -30,7 +30,6 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestMetrics;
 import org.apache.iceberg.data.GenericRecord;
@@ -45,11 +44,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /** Test Metrics for ORC. */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestOrcMetrics extends TestMetrics {
 
   static final ImmutableSet<Object> BINARY_TYPES =
@@ -113,7 +110,7 @@ public class TestOrcMetrics extends TestMetrics {
     return BINARY_TYPES.contains(type.typeId());
   }
 
-  @TestTemplate
+  @Test
   public void timestampNanoBoundsKeepNanoPrecision() throws IOException {
     Types.TimestampNanoType nanoType = Types.TimestampNanoType.withoutZone();
     Schema schema = new Schema(Types.NestedField.optional(1, "tsNano", nanoType));

@@ -58,7 +58,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFlinkCatalogTable extends CatalogTestBase {
 
@@ -79,7 +79,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testGetTable() {
     sql("CREATE TABLE tl(id BIGINT, strV STRING)");
 
@@ -93,7 +93,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .isEqualTo(iSchema.toString());
   }
 
-  @TestTemplate
+  @Test
   public void testRenameTable() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support rename table").isFalse();
     final Schema tableSchema =
@@ -109,7 +109,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(tableSchema.asStruct()).isEqualTo(actualSchema.asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTable() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT)");
 
@@ -125,7 +125,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithPrimaryKey() throws Exception {
     sql("CREATE TABLE tl(id BIGINT, data STRING, key STRING PRIMARY KEY NOT ENFORCED)");
 
@@ -140,7 +140,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(uniqueConstraintOptional.get().getColumnNames()).containsExactly("key");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithMultiColumnsInPrimaryKey() throws Exception {
     sql(
         "CREATE TABLE tl(id BIGINT, data STRING, CONSTRAINT pk_constraint PRIMARY KEY(data, id) NOT ENFORCED)");
@@ -159,7 +159,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(uniqueConstraintOptional.get().getColumnNames()).containsExactly("id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableIfNotExists() {
     sql("CREATE TABLE tl(id BIGINT)");
 
@@ -181,7 +181,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(table("tl").properties()).containsEntry("key", "value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLike() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT)");
     sql("CREATE TABLE tl2 LIKE tl");
@@ -198,7 +198,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLikeInDiffIcebergCatalog() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT)");
 
@@ -217,7 +217,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     dropCatalog(catalog2, true);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLikeInFlinkCatalog() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT)");
 
@@ -241,14 +241,14 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .doesNotContain("extra-catalog-prop", "extra-value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithTableComment() {
     // create table with comment
     sql("CREATE TABLE tl(id BIGINT) COMMENT 'table comment'");
     assertThat(table("tl").properties()).containsEntry(TableProperties.COMMENT, "table comment");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyTableComment() {
     // create table with comment
     sql("CREATE TABLE tl(id BIGINT) COMMENT 'table comment'");
@@ -259,7 +259,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(table("tl").properties()).containsEntry(TableProperties.COMMENT, "new comment");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLocation() {
     assumeThat(isHadoopCatalog)
         .as("HadoopCatalog does not support creating table with location")
@@ -273,7 +273,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(table.location()).isEqualTo("file:///tmp/location");
   }
 
-  @TestTemplate
+  @Test
   public void testCreatePartitionTable() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT, dt STRING) PARTITIONED BY(dt)");
 
@@ -296,7 +296,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(catalogTable.getPartitionKeys()).isEqualTo(Collections.singletonList("dt"));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithColumnComment() {
     sql("CREATE TABLE tl(id BIGINT COMMENT 'comment - id', data STRING COMMENT 'comment - data')");
 
@@ -309,7 +309,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithFormatV2ThroughTableProperty() throws Exception {
     sql("CREATE TABLE tl(id BIGINT) WITH ('format-version'='2')");
 
@@ -317,7 +317,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(((BaseTable) table).operations().current().formatVersion()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testUpgradeTableWithFormatV2ThroughTableProperty() throws Exception {
     sql("CREATE TABLE tl(id BIGINT) WITH ('format-version'='1')");
 
@@ -332,7 +332,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDowngradeTableToFormatV1ThroughTablePropertyFails() throws Exception {
     sql("CREATE TABLE tl(id BIGINT) WITH ('format-version'='2')");
 
@@ -347,7 +347,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .hasMessage("Cannot downgrade v2 table to v1");
   }
 
-  @TestTemplate
+  @Test
   public void testLoadTransformPartitionTable() throws TableNotExistException {
     Schema schema = new Schema(Types.NestedField.optional(0, "id", Types.LongType.get()));
     validationCatalog.createTable(
@@ -364,7 +364,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(catalogTable.getPartitionKeys()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableProperties() throws TableNotExistException {
     sql("CREATE TABLE tl(id BIGINT) WITH ('oldK'='oldV')");
     Map<String, String> properties = Maps.newHashMap();
@@ -386,7 +386,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(table("tl").properties()).containsAllEntriesOf(properties);
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableAddColumn() {
     sql("CREATE TABLE tl(id BIGINT)");
     Schema schemaBefore = table("tl").schema();
@@ -420,7 +420,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .hasMessageContaining("Try to add a column `id` which already exists in the table.");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableAddColumnPosition() {
     sql("CREATE TABLE tl(id BIGINT, name STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -445,7 +445,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableDropColumn() {
     sql("CREATE TABLE tl(id BIGINT, dt STRING, col1 STRING, col2 BIGINT)");
     Schema schemaBefore = table("tl").schema();
@@ -483,7 +483,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .hasMessageContaining("The column `dt` does not exist in the base table.");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyColumnName() {
     sql("CREATE TABLE tl(id BIGINT, dt STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -503,7 +503,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyColumnType() {
     sql("CREATE TABLE tl(id INTEGER, dt STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -531,7 +531,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .hasRootCauseMessage("Cannot change column type: dt: string -> int");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyColumnNullability() {
     sql("CREATE TABLE tl(id INTEGER NOT NULL, dt STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -553,7 +553,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyColumnPosition() {
     sql("CREATE TABLE tl(id BIGINT, dt STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -595,7 +595,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
             "Referenced column `non_existing` by 'AFTER' does not exist in the table.");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableModifyColumnComment() {
     sql("CREATE TABLE tl(id BIGINT, dt STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -617,7 +617,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableConstraint() {
     sql("CREATE TABLE tl(id BIGINT NOT NULL, dt STRING NOT NULL, col1 STRING)");
     Schema schemaBefore = table("tl").schema();
@@ -677,7 +677,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
         .hasRootCauseMessage("Unsupported table change: DropConstraint.");
   }
 
-  @TestTemplate
+  @Test
   public void testRelocateTable() {
     assumeThat(isHadoopCatalog).as("HadoopCatalog does not support relocate table").isFalse();
     sql("CREATE TABLE tl(id BIGINT)");
@@ -685,7 +685,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(table("tl").location()).isEqualTo("file:///tmp/location");
   }
 
-  @TestTemplate
+  @Test
   public void testSetCurrentAndCherryPickSnapshotId() {
     sql("CREATE TABLE tl(c1 INT, c2 STRING, c3 STRING) PARTITIONED BY (c1)");
 
@@ -747,7 +747,7 @@ public class TestFlinkCatalogTable extends CatalogTestBase {
     assertThat(actualFilePaths).as("Files should match").isEqualTo(expectedFilePaths);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateMaterializedTableIsUnsupported() {
     CatalogMaterializedTable materializedTable =
         CatalogMaterializedTable.newBuilder()

@@ -28,7 +28,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.variant.BinaryVariant;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -46,7 +45,7 @@ import org.apache.iceberg.variants.VariantMetadata;
 import org.apache.iceberg.variants.VariantPrimitive;
 import org.apache.iceberg.variants.Variants;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class TestFlinkVariantType extends CatalogTestBase {
@@ -55,7 +54,6 @@ class TestFlinkVariantType extends CatalogTestBase {
   private Table icebergTable;
   @TempDir private Path warehouseDir;
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     return Arrays.asList(
         // For now hive metadata is not supported variant, so we only test hadoop catalog
@@ -76,7 +74,7 @@ class TestFlinkVariantType extends CatalogTestBase {
     icebergTable = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   @SuppressWarnings("unchecked")
   public void testInsertVariantFromFlink() throws Exception {
     sql("INSERT INTO %s VALUES (1, PARSE_JSON('%s'))", TABLE_NAME, "{\"KeyA\":\"city\"}");
@@ -90,7 +88,7 @@ class TestFlinkVariantType extends CatalogTestBase {
         .isEqualTo("city");
   }
 
-  @TestTemplate
+  @Test
   public void testReadVariantFromFlink() throws Exception {
     ImmutableList.Builder<Record> builder = ImmutableList.builder();
     VariantMetadata metadata = Variants.metadata("name", "age");

@@ -55,7 +55,7 @@ public class TestContentStatsStruct {
 
   private static final FieldStats<Long> ID_STATS =
       new FieldStatsStruct<>(
-          CONTENT_STATS_STRUCT.field("id").type().asStructType(), 0L, 25L, 26L, 0L, 0L, 0L);
+          CONTENT_STATS_STRUCT.field("id").type().asStructType(), 0L, 25L, 26L, 0L, 0L, null);
   private static final FieldStats<String> DATA_STATS =
       new FieldStatsStruct<>(
           CONTENT_STATS_STRUCT.field("data").type().asStructType(), "a", "z", 26L, 0L, 0L, 2L);
@@ -96,7 +96,7 @@ public class TestContentStatsStruct {
     ContentStatsStruct stats = new ContentStatsStruct(CONTENT_STATS_STRUCT);
 
     FieldStats<Integer> fieldStats =
-        new FieldStatsStruct<>(UNKNOWN_FIELD_STATS_STRUCT, 0, 10, 8, 3, 0, 23L);
+        new FieldStatsStruct<>(UNKNOWN_FIELD_STATS_STRUCT, 0, 10, 8L, 3L, 0L, null);
 
     assertThatThrownBy(() -> stats.setStats(4, fieldStats))
         .hasMessage("Cannot set stats for unknown field ID: 4")

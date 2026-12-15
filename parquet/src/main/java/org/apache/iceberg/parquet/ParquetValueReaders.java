@@ -26,7 +26,6 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -37,7 +36,6 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.data.GenericRecord;
@@ -46,7 +44,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.column.ColumnDescriptor;
@@ -262,15 +259,18 @@ public class ParquetValueReaders {
     }
 
     ParquetValueReader<T> reader = newStructReader.apply(readers);
-    ColumnDescriptor presence =
-        presenceColumn(
-            fileSchema,
-            structPath,
-            constantDefinitionLevel,
-            expectedFields,
-            readersById,
-            idToConstant);
+    boolean hasRealFieldReader =
+        expectedFields.stream()
+            .anyMatch(
+                field ->
+                    readersById.containsKey(field.fieldId())
+                        && !idToConstant.containsKey(field.fieldId()));
+    if (hasRealFieldReader) {
+      return reader;
+    }
 
+    ColumnDescriptor presence =
+        ParquetSchemaUtil.presenceColumn(fileSchema, structPath, expectedFields);
     return presence == null
         ? reader
         : new PresenceReader<>(reader, presence, fileSchema.getMaxRepetitionLevel(structPath));
@@ -291,41 +291,6 @@ public class ParquetValueReaders {
     }
 
     throw new IllegalArgumentException(String.format("Missing required field: %s", field.name()));
-  }
-
-  /**
-   * Returns the column whose definition level shows whether the struct is present on each row, or
-   * null if a field reader already reads one or the struct can never be null.
-   */
-  private static ColumnDescriptor presenceColumn(
-      MessageType fileSchema,
-      String[] structPath,
-      int structDefinitionLevel,
-      List<Types.NestedField> expectedFields,
-      Map<Integer, ParquetValueReader<?>> readersById,
-      Map<Integer, ?> idToConstant) {
-    boolean hasRealFieldReader =
-        expectedFields.stream()
-            .anyMatch(
-                field ->
-                    readersById.containsKey(field.fieldId())
-                        && !idToConstant.containsKey(field.fieldId()));
-    if (hasRealFieldReader || structDefinitionLevel <= 0) {
-      return null;
-    }
-
-    ColumnDescriptor presence =
-        ParquetSchemaUtil.selectPresenceColumn(
-            fileSchema, structPath, TypeUtil.getProjectedIds(new Schema(expectedFields)));
-    Preconditions.checkState(
-        presence != null || !hasInitialDefault(expectedFields),
-        "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
-        Arrays.toString(structPath));
-    return presence;
-  }
-
-  private static boolean hasInitialDefault(List<Types.NestedField> fields) {
-    return fields.stream().anyMatch(field -> field.initialDefault() != null);
   }
 
   private static class NullReader<T> implements ParquetValueReader<T> {
@@ -381,8 +346,9 @@ public class ParquetValueReaders {
   }
 
   /**
-   * Wraps a struct reader whose fields all read constants, so the struct still has a real column to
-   * report its definition level from. Values come from the wrapped reader.
+   * Wraps a struct reader whose fields all read constants or that has no fields, so the struct
+   * still has a real column to report its definition level from. Values come from the wrapped
+   * reader.
    */
   private static class PresenceReader<T> implements ParquetValueReader<T> {
     private final ParquetValueReader<T> reader;

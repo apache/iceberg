@@ -41,6 +41,7 @@ import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -181,5 +182,129 @@ public class TestResolvingIO {
     assertThat(roundTripSerializer.apply(resolvingFileIO).credentials())
         .isEqualTo(storageCredentials)
         .isEqualTo(resolvingFileIO.credentials());
+  }
+
+  @Test
+  void delegateKeepsItsRefreshedCredentials() {
+    List<StorageCredential> initial =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "initial")));
+    List<StorageCredential> refreshed =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "refreshed")));
+    ResolvingFileIO resolvingFileIO = resolvingFileIOWithCredentialsDelegate();
+    resolvingFileIO.setCredentials(initial);
+
+    FileIOWithCredentials delegate = (FileIOWithCredentials) resolvingFileIO.io("delegate://file");
+    assertThat(delegate.credentials()).isEqualTo(initial);
+
+    // the delegate refreshes its credentials without going through ResolvingFileIO
+    delegate.refreshCredentials(refreshed);
+    resolvingFileIO.newInputFile("delegate://file");
+
+    assertThat(resolvingFileIO.io("delegate://file")).isSameAs(delegate);
+    assertThat(delegate.credentials()).isEqualTo(refreshed);
+  }
+
+  @Test
+  void setCredentialsUpdatesExistingDelegates() {
+    List<StorageCredential> initial =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "initial")));
+    List<StorageCredential> updated =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "updated")));
+    ResolvingFileIO resolvingFileIO = resolvingFileIOWithCredentialsDelegate();
+    resolvingFileIO.setCredentials(initial);
+    FileIOWithCredentials delegate = (FileIOWithCredentials) resolvingFileIO.io("delegate://file");
+
+    resolvingFileIO.setCredentials(updated);
+
+    assertThat(delegate.credentials()).isEqualTo(updated);
+    assertThat(resolvingFileIO.credentials()).isEqualTo(updated);
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  void refreshedDelegateCredentialsSurviveSerialization(
+      TestHelpers.RoundTripSerializer<ResolvingFileIO> roundTripSerializer)
+      throws IOException, ClassNotFoundException {
+    List<StorageCredential> initial =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "initial")));
+    List<StorageCredential> refreshed =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "refreshed")));
+    ResolvingFileIO resolvingFileIO = resolvingFileIOWithCredentialsDelegate();
+    resolvingFileIO.setCredentials(initial);
+    FileIOWithCredentials delegate = (FileIOWithCredentials) resolvingFileIO.io("delegate://file");
+    delegate.refreshCredentials(refreshed);
+
+    ResolvingFileIO copy = spy(roundTripSerializer.apply(resolvingFileIO));
+    doReturn(FileIOWithCredentials.class.getName()).when(copy).implFromLocation(any());
+
+    assertThat(copy.credentials()).isEqualTo(initial);
+    assertThat(((FileIOWithCredentials) copy.io("delegate://file")).credentials())
+        .isEqualTo(refreshed);
+  }
+
+  @Test
+  void setCredentialsKeepsDelegatesWithoutStorageCredentials() {
+    List<StorageCredential> updated =
+        ImmutableList.of(StorageCredential.create("prefix", Map.of("key", "updated")));
+    ResolvingFileIO resolvingFileIO = new ResolvingFileIO();
+    resolvingFileIO.setConf(new Configuration());
+    resolvingFileIO.initialize(ImmutableMap.of());
+    DelegateFileIO delegate = resolvingFileIO.io(temp.toString());
+    assertThat(delegate).isInstanceOf(HadoopFileIO.class);
+
+    resolvingFileIO.setCredentials(updated);
+
+    assertThat(resolvingFileIO.credentials()).isEqualTo(updated);
+    assertThat(resolvingFileIO.io(temp.toString())).isSameAs(delegate);
+  }
+
+  private static ResolvingFileIO resolvingFileIOWithCredentialsDelegate() {
+    ResolvingFileIO resolvingFileIO = spy(new ResolvingFileIO());
+    resolvingFileIO.setConf(new Configuration());
+    resolvingFileIO.initialize(ImmutableMap.of());
+    doReturn(FileIOWithCredentials.class.getName()).when(resolvingFileIO).implFromLocation(any());
+    return resolvingFileIO;
+  }
+
+  public static class FileIOWithCredentials implements DelegateFileIO, SupportsStorageCredentials {
+    private List<StorageCredential> storageCredentials = Lists.newArrayList();
+
+    void refreshCredentials(List<StorageCredential> credentials) {
+      this.storageCredentials = Lists.newArrayList(credentials);
+    }
+
+    @Override
+    public void setCredentials(List<StorageCredential> credentials) {
+      this.storageCredentials = Lists.newArrayList(credentials);
+    }
+
+    @Override
+    public List<StorageCredential> credentials() {
+      return storageCredentials;
+    }
+
+    @Override
+    public InputFile newInputFile(String path) {
+      return null;
+    }
+
+    @Override
+    public OutputFile newOutputFile(String path) {
+      return null;
+    }
+
+    @Override
+    public void deleteFile(String path) {}
+
+    @Override
+    public Iterable<FileInfo> listPrefix(String prefix) {
+      return ImmutableList.of();
+    }
+
+    @Override
+    public void deletePrefix(String prefix) {}
+
+    @Override
+    public void deleteFiles(Iterable<String> pathsToDelete) {}
   }
 }

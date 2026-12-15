@@ -144,7 +144,8 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
     if (tableKeyId != null) {
       Preconditions.checkArgument(
           keyManagementClient != null,
-          "Cannot create encryption manager without a key management client. Consider setting the '%s' catalog property",
+          "Cannot create encryption manager without a key management client. Consider setting the '%s' or '%s' catalog property",
+          CatalogProperties.ENCRYPTION_KMS_TYPE,
           CatalogProperties.ENCRYPTION_KMS_IMPL);
 
       Map<String, String> encryptionProperties =
@@ -297,6 +298,11 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
         Preconditions.checkArgument(
             !removedProps.contains(TableProperties.ENCRYPTION_TABLE_KEY),
             "Cannot remove key ID from an encrypted table");
+
+        Preconditions.checkArgument(
+            base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
+                || !metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY),
+            "Cannot add key ID to an existing table");
 
         Preconditions.checkArgument(
             Objects.equals(
