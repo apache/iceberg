@@ -67,8 +67,8 @@ public class EncryptingFileIO implements FileIO, Serializable {
   }
 
   /**
-   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #batchDecrypt(Iterable)}
-   *     (Iterable)} instead.
+   * @deprecated since 1.13.0, will be removed in 2.0.0; use {@link #batchDecrypt(Iterable)}
+   *     instead.
    */
   @Deprecated
   public Map<String, InputFile> bulkDecrypt(Iterable<? extends ContentFile<?>> files) {
