@@ -1071,7 +1071,7 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
 
     When a leaf manifest is removed from the root manifest, the writer must produce a DELETED entry for it. Its `manifest_info`, including `manifest_info.dv`, must not change. The DELETED entry can also produce DELETED and REPLACED entries for the leaf manifest's live entries by setting their positions in `tracking.deleted_positions` and `tracking.replaced_positions`. In that case, its `modified_snapshot_id` must record the snapshot instead of being preserved.
 
-    The data file changes in a snapshot are its ADDED, DELETED, and REPLACED entries whose `snapshot_id` is the snapshot, its MODIFIED entries whose `modified_snapshot_id` is the snapshot, and a DELETED or REPLACED entry for each position set in `tracking.deleted_positions` or `tracking.replaced_positions` of a live or DELETED leaf manifest whose `modified_snapshot_id` is the snapshot. A DELETED leaf manifest does not produce DELETED entries for its other live entries.
+    The data file changes in a snapshot are its ADDED, DELETED, and REPLACED entries whose `snapshot_id` is the snapshot, its MODIFIED entries whose `modified_snapshot_id` is the snapshot, and a DELETED or REPLACED entry for each position set in `tracking.deleted_positions` or `tracking.replaced_positions` of a leaf manifest whose `modified_snapshot_id` is the snapshot.
 
 ##### Field-level Metrics and Statistics
 
