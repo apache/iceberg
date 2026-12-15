@@ -74,10 +74,8 @@ class TestSparkChangelog extends TestBaseWithCatalog {
 
   @Test
   void exposesNativeScanSchema() {
-    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
-    ScanBuilder builder = changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
-    ((SupportsPushDownRequiredColumns) builder).pruneColumns(new StructType());
-    Scan scan = builder.build();
+    Scan scan =
+        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
     assertThat(scan.readSchema().fieldNames())
         .containsExactly(
             "id",
@@ -89,24 +87,53 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   }
 
   @Test
-  void leavesNativePredicatesForSpark() {
-    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
-    SupportsPushDownV2Filters builder =
-        (SupportsPushDownV2Filters) changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
-    Predicate predicate =
-        new Predicate("=", new Expression[] {Expressions.column("id"), Expressions.literal(1L)});
+  void prunesColumnsAndPreservesRequiredRowLineage() {
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('format-version'='3')", tableName);
+    SparkChangelog changelog =
+        new SparkChangelog(
+            validationCatalog.loadTable(tableIdent),
+            new ChangelogContext(
+                new ChangelogRange.UnboundedRange(), DeduplicationMode.NONE, true));
+    StructType schema = changelog.sparkSchema();
+    StructType requested =
+        new StructType()
+            .add(schema.apply("_row_id"))
+            .add(schema.apply("_last_updated_sequence_number"))
+            .add(schema.apply("_commit_version"));
+    ScanBuilder builder = changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+    ((SupportsPushDownRequiredColumns) builder).pruneColumns(requested);
 
-    assertThat(builder.pushPredicates(new Predicate[] {predicate})).containsExactly(predicate);
-    assertThat(builder.pushedPredicates()).isEmpty();
+    assertThat(builder.build().readSchema()).isEqualTo(requested);
   }
 
   @Test
-  void leavesNativeLimitForSpark() {
+  void pushesDataPredicatesAndLeavesCommitPredicatesForSpark() {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    sql("INSERT INTO %s VALUES (2)", tableName);
+    SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
+    SupportsPushDownV2Filters builder =
+        (SupportsPushDownV2Filters) changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
+    Predicate data =
+        new Predicate("=", new Expression[] {Expressions.column("id"), Expressions.literal(1L)});
+    Predicate commit =
+        new Predicate(
+            "=", new Expression[] {Expressions.column("_commit_version"), Expressions.literal(1L)});
+
+    assertThat(builder.pushPredicates(new Predicate[] {data, commit}))
+        .containsExactlyInAnyOrder(data, commit);
+    assertThat(builder.pushedPredicates()).containsExactly(data);
+    assertThat(((SupportsReportStatistics) builder.build()).estimateStatistics().numRows())
+        .hasValue(1L);
+  }
+
+  @Test
+  void partiallyPushesLimit() {
     SparkChangelog changelog = rawChangelog(new ChangelogRange.UnboundedRange());
     SupportsPushDownLimit builder =
         (SupportsPushDownLimit) changelog.newScanBuilder(CaseInsensitiveStringMap.empty());
 
-    assertThat(builder.pushLimit(1)).isFalse();
+    assertThat(builder.pushLimit(1)).isTrue();
+    assertThat(builder.isPartiallyPushed()).isTrue();
   }
 
   @ParameterizedTest

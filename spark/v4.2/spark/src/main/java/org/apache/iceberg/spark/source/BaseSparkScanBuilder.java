@@ -133,7 +133,8 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
     List<StructField> dataFields = Lists.newArrayList();
 
     for (StructField field : requestedType.fields()) {
-      if (MetadataColumns.isMetadataColumn(field.name())) {
+      if (MetadataColumns.isMetadataColumn(field.name())
+          && schema.findField(field.name()) == null) {
         metaFieldNames.add(field.name());
       } else {
         dataFields.add(field);

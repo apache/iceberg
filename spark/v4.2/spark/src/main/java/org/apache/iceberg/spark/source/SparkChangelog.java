@@ -19,17 +19,21 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.Arrays;
+import java.util.List;
+import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.spark.Spark3Util;
+import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.spark.sql.connector.catalog.Changelog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
 import org.apache.spark.sql.connector.catalog.Column;
 import org.apache.spark.sql.connector.expressions.NamedReference;
+import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
@@ -103,6 +107,11 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
         table(),
         changelogSchema(),
         options,
-        SparkChangelogSnapshotRange.fromContext(table(), context.range(), requiresRowLineage));
+        SparkChangelogSnapshotRange.fromContext(table(), context.range(), requiresRowLineage)) {
+      @Override
+      Scan newScan(Schema projection, List<IncrementalChangelogScan> scans) {
+        return new SparkNativeChangelogScan(SparkSchemaUtil.convert(projection), scans);
+      }
+    };
   }
 }
