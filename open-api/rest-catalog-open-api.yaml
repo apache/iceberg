@@ -1104,9 +1104,7 @@ paths:
         The catalog configuration may contain credentials that should be used for subsequent requests for the
         table. The configuration key "token" is used to pass an access token to be used as a bearer token
         for table requests. Otherwise, a token may be passed using a RFC 8693 token type as a configuration
-        key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>". Servers should not return
-        these tokens in the configuration, and clients should authenticate table requests the same way as
-        their other catalog requests.
+        key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>".
 
 
         The response may include a read-restrictions field. A reader that supports read
@@ -1833,9 +1831,7 @@ paths:
         The catalog configuration may contain credentials that should be used for subsequent requests for the
         view. The configuration key "token" is used to pass an access token to be used as a bearer token
         for view requests. Otherwise, a token may be passed using a RFC 8693 token type as a configuration
-        key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>". Servers should not return
-        these tokens in the configuration, and clients should authenticate view requests the same way as
-        their other catalog requests.
+        key. For example, "urn:ietf:params:oauth:token-type:jwt=<JWT-token>".
       parameters:
         - $ref: '#/components/parameters/referenced-by'
       responses:
@@ -4304,7 +4300,7 @@ components:
 
         ## General Configurations
 
-        - `token` **DEPRECATED**: Authorization bearer token to use for table requests if OAuth2 security is enabled. Servers should not return it, and clients should authenticate table requests the same way as their other catalog requests.
+        - `token` **DEPRECATED**: Authorization bearer token to use for table requests if OAuth2 security is enabled. The catalog API should not be a channel for issuing tokens.
         - `scan-planning-mode`: Communicates to clients the supported planning mode. Clients should use this value to fail fast if the supported scanning mode is not available on the client. Valid values:
           - `client`: Clients MUST use client-side scan planning
           - `server`: Clients MUST use server-side scan planning via the `planTableScan` endpoint
@@ -4645,7 +4641,7 @@ components:
 
         ## General Configurations
 
-        - `token` **DEPRECATED**: Authorization bearer token to use for view requests if OAuth2 security is enabled. Servers should not return it, and clients should authenticate view requests the same way as their other catalog requests.
+        - `token` **DEPRECATED**: Authorization bearer token to use for view requests if OAuth2 security is enabled. The catalog API should not be a channel for issuing tokens.
       type: object
       required:
         - metadata-location
