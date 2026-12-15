@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.Maps;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -152,7 +153,7 @@ public class TestCachingCatalogInvalidationRace {
 
   /** In-memory catalog returning a real {@link BaseTable} and a metadata-table wrapper. */
   static class FakeCatalog implements Catalog {
-    private final Map<TableIdentifier, Table> tables = new ConcurrentHashMap<>();
+    private final Map<TableIdentifier, Table> tables = Maps.newConcurrentMap<>();
     private final StubTableOperations baseOps;
 
     FakeCatalog(CountDownLatch windowOpen, CountDownLatch releaseWindow) {
@@ -272,7 +273,7 @@ public class TestCachingCatalogInvalidationRace {
     }
 
     @Override
-    public void commit(TableMetadata base, TableMetadata metadata) {
+    public void commit(TableMetadata base, TableMetadata newMetadata) {
       throw new UnsupportedOperationException("not needed for this test");
     }
 
