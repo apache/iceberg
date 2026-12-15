@@ -140,7 +140,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   private final Mode mode;
   private final Long changeSnapshotId;
   private final ScanMetrics scanMetrics;
-  private final boolean isManifestDeleted;
   private final ManifestBitmap deletedPositions;
   private final ManifestBitmap replacedPositions;
 
@@ -180,9 +179,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
             "Cannot read changes from a replaced manifest: " + manifest.path());
       }
 
-      this.isManifestDeleted =
-          tracking.status() == EntryStatus.DELETED
-              && changeSnapshotId.equals(tracking.snapshotId());
       // the position bitmaps record the changes made in the reference's modified snapshot
       if (changeSnapshotId.equals(tracking.modifiedSnapshotId())) {
         this.deletedPositions = tracking.deletedPositions();
@@ -192,7 +188,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         this.replacedPositions = null;
       }
     } else {
-      this.isManifestDeleted = false;
       this.deletedPositions = null;
       this.replacedPositions = null;
     }
@@ -317,11 +312,6 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   }
 
   private boolean isChange(TrackedFile file) {
-    if (isManifestDeleted) {
-      // deleting a manifest deletes each of its live entries
-      return isLive(file);
-    }
-
     Tracking tracking = file.tracking();
     int pos = Math.toIntExact(tracking.manifestPos());
     if (isMarkedDeleted(pos) || isMarkedReplaced(pos)) {
@@ -362,7 +352,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     }
 
     int pos = Math.toIntExact(tracking.manifestPos());
-    if (isManifestDeleted || isMarkedDeleted(pos)) {
+    if (isMarkedDeleted(pos)) {
       tracking.markDeleted(changeSnapshotId);
     } else if (isMarkedReplaced(pos)) {
       tracking.markReplaced(changeSnapshotId);

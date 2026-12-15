@@ -939,60 +939,45 @@ class TestV4ManifestReader {
 
   @ParameterizedTest
   @FieldSource("MANIFEST_FORMATS")
-  public void changesEmitsLiveEntriesOfDeletedReference(FileFormat format) throws IOException {
-    long deletionSnapshotId = 99L;
+  public void changesEmitsMarkedEntriesOfDeletedReference(FileFormat format) throws IOException {
     List<TrackedFile> files =
         List.of(
-            // position 0: live and not removed by the manifest DV, so deleted with the manifest
+            // position 0: deleted in snapshot 99
             dataFile(
                 new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
-                "s3://bucket/live-a.parquet"),
-            // position 1: live but removed earlier by the cumulative manifest DV, so not a change
-            dataFile(
-                new TrackingStruct(
-                    EntryStatus.EXISTING, 40L, 2L, 2L, null, 1_000L, null, null, null),
-                "s3://bucket/removed-by-mdv.parquet"),
-            // position 2: already deleted in an earlier snapshot, so not a change
-            dataFile(
-                new TrackingStruct(
-                    EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null, null),
-                "s3://bucket/deleted-earlier.parquet"),
-            // position 3: live and not removed by the manifest DV, so deleted with the manifest
-            dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null, null),
-                "s3://bucket/live-b.parquet"),
-            // position 4: a modified file with a row-level DV, live and not removed, so deleted
-            // with the manifest while keeping its modification snapshot and deletion vector
+                "s3://bucket/deleted.parquet"),
+            // position 1: replaced in snapshot 99
             dataFileWithDV(
                 new TrackingStruct(
                     EntryStatus.MODIFIED, 42L, 8L, 8L, 41L, 8_000L, null, null, null),
-                "s3://bucket/modified-with-dv.parquet",
-                DV));
+                "s3://bucket/replaced.parquet",
+                DV),
+            // position 2: moved to another manifest in snapshot 99
+            dataFile(
+                new TrackingStruct(EntryStatus.ADDED, 42L, 7L, 7L, null, 7_000L, null, null, null),
+                "s3://bucket/moved.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
     when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotId()).thenReturn(deletionSnapshotId);
     when(manifest.tracking())
         .thenReturn(
             new TrackingStruct(
                 EntryStatus.DELETED,
-                deletionSnapshotId,
-                MANIFEST_SEQ,
-                MANIFEST_SEQ,
-                null,
-                null,
-                null, // deleted positions
-                positions(4), // replaced positions
-                null)); // snapshot timestamp
-    when(manifest.manifestDeletionVector())
-        .thenReturn(MumblingTestUtil.bitmap(MumblingTestUtil.sparse(1)));
+                99L, // snapshotId
+                MANIFEST_SEQ, // dataSequenceNumber
+                MANIFEST_SEQ, // fileSequenceNumber
+                99L, // modifiedSnapshotId
+                null, // firstRowId
+                positions(0), // deletedPositions
+                positions(1), // replacedPositions
+                null)); // snapshotTimestampMicros
 
     List<TrackedFile> expected =
         List.of(
             dataFile(
                 new TrackingStruct(
                     EntryStatus.DELETED,
-                    deletionSnapshotId,
+                    99L,
                     5L,
                     5L,
                     null,
@@ -1000,23 +985,11 @@ class TestV4ManifestReader {
                     null,
                     null,
                     MANIFEST_SNAPSHOT_TS),
-                "s3://bucket/live-a.parquet"),
-            dataFile(
-                new TrackingStruct(
-                    EntryStatus.DELETED,
-                    deletionSnapshotId,
-                    7L,
-                    7L,
-                    null,
-                    7_000L,
-                    null,
-                    null,
-                    MANIFEST_SNAPSHOT_TS),
-                "s3://bucket/live-b.parquet"),
+                "s3://bucket/deleted.parquet"),
             dataFileWithDV(
                 new TrackingStruct(
-                    EntryStatus.DELETED,
-                    deletionSnapshotId,
+                    EntryStatus.REPLACED,
+                    99L,
                     8L,
                     8L,
                     41L,
@@ -1024,71 +997,16 @@ class TestV4ManifestReader {
                     null,
                     null,
                     MANIFEST_SNAPSHOT_TS),
-                "s3://bucket/modified-with-dv.parquet",
+                "s3://bucket/replaced.parquet",
                 DV));
 
     V4ManifestReader.Builder builder =
-        V4ManifestReader.changes(
-            manifest, deletionSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
+        V4ManifestReader.changes(manifest, 99L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
 
     assertThat(read(builder))
-        .as("every surviving entry is deleted, ignoring stale change bitmaps")
+        .as("a deleted manifest records changes only for the positions set in its bitmaps")
         .usingComparatorForType(FILE_AND_TRACKING_COMPARATOR, TrackedFile.class)
-        .containsExactly(expected.get(0), expected.get(1), expected.get(2));
-  }
-
-  @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  public void changesEmitsAllLiveEntriesWithoutManifestDV(FileFormat format) throws IOException {
-    long deletionSnapshotId = 77L;
-    List<TrackedFile> files =
-        List.of(
-            dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
-                "s3://bucket/live.parquet"),
-            dataFile(
-                new TrackingStruct(
-                    EntryStatus.DELETED, 40L, 3L, 3L, null, 2_000L, null, null, null),
-                "s3://bucket/deleted-earlier.parquet"));
-
-    ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
-    when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotId()).thenReturn(deletionSnapshotId);
-    when(manifest.tracking())
-        .thenReturn(
-            new TrackingStruct(
-                EntryStatus.DELETED,
-                deletionSnapshotId,
-                MANIFEST_SEQ,
-                MANIFEST_SEQ,
-                null,
-                null,
-                null,
-                null,
-                null));
-
-    TrackedFile expected =
-        dataFile(
-            new TrackingStruct(
-                EntryStatus.DELETED,
-                deletionSnapshotId,
-                5L,
-                5L,
-                null,
-                5_000L,
-                null,
-                null,
-                MANIFEST_SNAPSHOT_TS),
-            "s3://bucket/live.parquet");
-
-    V4ManifestReader.Builder builder =
-        V4ManifestReader.changes(
-            manifest, deletionSnapshotId, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
-
-    assertThat(read(builder))
-        .as("every live entry is deleted when there is no manifest DV")
-        .usingComparatorForType(FILE_AND_TRACKING_COMPARATOR, TrackedFile.class)
-        .containsExactly(expected);
+        .containsExactly(expected.get(0), expected.get(1));
   }
 
   @ParameterizedTest
@@ -1182,41 +1100,6 @@ class TestV4ManifestReader {
 
     assertThat(read(builder))
         .as("bitmaps written in an earlier snapshot record no changes in this snapshot")
-        .isEmpty();
-  }
-
-  @ParameterizedTest
-  @FieldSource("MANIFEST_FORMATS")
-  public void changesIgnoresReferenceDeletedInOtherSnapshot(FileFormat format) throws IOException {
-    ManifestFile manifest =
-        writeManifest(
-            format,
-            UNPARTITIONED_TYPE,
-            List.of(
-                dataFile(
-                    new TrackingStruct(
-                        EntryStatus.ADDED, 42L, 5L, 5L, null, 5_000L, null, null, null),
-                    "s3://bucket/live.parquet")));
-    when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotId()).thenReturn(98L);
-    when(manifest.tracking())
-        .thenReturn(
-            new TrackingStruct(
-                EntryStatus.DELETED,
-                98L,
-                MANIFEST_SEQ,
-                MANIFEST_SEQ,
-                null,
-                null,
-                null,
-                null,
-                null));
-
-    V4ManifestReader.Builder builder =
-        V4ManifestReader.changes(manifest, 99L, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS);
-
-    assertThat(read(builder))
-        .as("a reference deleted in an earlier snapshot records no changes in this snapshot")
         .isEmpty();
   }
 
