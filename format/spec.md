@@ -991,8 +991,8 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
     | _optional_ | 3        | **`sequence_number`**         | `long`                                                              | Data sequence number of the file. Inherited when null. See [Sequence Number Inheritance](#sequence-number-inheritance). |
     | _optional_ | 4        | **`file_sequence_number`**    | `long`                                                              | File sequence number indicating when the file was added. Inherited when null. See [Sequence Number Inheritance](#sequence-number-inheritance). |
     | _optional_ | 142      | **`first_row_id`**            | `long`                                                              | Base row ID for assigning `_row_id` values. See [First Row ID Inheritance](#first-row-id-inheritance). |
-    | _optional_ | 6        | **`deleted_positions`**       | `binary`                                                            | Positions deleted via manifest DV in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
-    | _optional_ | 7        | **`replaced_positions`**      | `binary`                                                            | Positions replaced via manifest DV in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
+    | _optional_ | 6        | **`deleted_positions`**       | `binary`                                                            | Positions deleted in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
+    | _optional_ | 7        | **`replaced_positions`**      | `binary`                                                            | Positions replaced in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
 
     <a id="deletion-vector-fields"></a>
     The `deletion_vector` struct has the following fields:
@@ -1065,9 +1065,13 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
 
     When a data file's deletion vector or column files are updated, the writer must produce two entries: a MODIFIED entry for the updated live version and a REPLACED entry with the previous metadata (for change detection). The MODIFIED entry's `modified_snapshot_id` must record the snapshot ID in which the change occurred. The REPLACED entry can be produced in place by setting its position in the leaf manifest's [`manifest_info.dv`](#manifest-deletion-vectors) (to remove it from planning) and `tracking.replaced_positions` (for change detection). The REPLACED entry's `snapshot_id` must record the snapshot where the entry was replaced. For an entry replaced using `tracking.replaced_positions`, the snapshot where it was replaced is the leaf manifest's `modified_snapshot_id`. When writing an existing file to a new manifest or marking an existing file as deleted, its `modified_snapshot_id` must be preserved.
 
-    When a file is deleted from the dataset, the deletion must be recorded in the snapshot that deletes the file with a DELETED entry that sets `snapshot_id` to the snapshot in which the file was deleted. The DELETED entry can be produced by setting its position in the leaf manifest's `tracking.deleted_positions` and [`manifest_info.dv`](#manifest-deletion-vectors) and updating the leaf manifest's `tracking.modified_snapshot_id` to the new snapshot ID. The DELETED entries for all live entries of a leaf manifest can also be produced by marking the leaf manifest DELETED and keeping its `manifest_info.dv`. A leaf manifest must not be marked DELETED if any of its live entries are written to another manifest.
+    When a file is deleted from the dataset, the deletion must be recorded in the snapshot that deletes the file with a DELETED entry that sets `snapshot_id` to the snapshot in which the file was deleted. The DELETED entry can be produced by setting its position in the leaf manifest's `tracking.deleted_positions` and [`manifest_info.dv`](#manifest-deletion-vectors) and updating the leaf manifest's `tracking.modified_snapshot_id` to the new snapshot ID.
 
-    A leaf manifest whose `manifest_info.dv` changed must have status MODIFIED and record the snapshot in its `modified_snapshot_id`. When new positions are set in `manifest_info.dv`, those positions must be set in either `tracking.deleted_positions` or `tracking.replaced_positions` to record what the entry's state changed to in the snapshot identified by `modified_snapshot_id`. Deleted and replaced bitmaps may be removed when the manifest metadata is copied to a new root.
+    A leaf manifest whose `manifest_info.dv` changed must have status MODIFIED and record the snapshot in its `modified_snapshot_id`. When new positions are set in `manifest_info.dv`, those positions must be set in either `tracking.deleted_positions` or `tracking.replaced_positions` to record what the entry's state changed to in the snapshot identified by `modified_snapshot_id`, unless the entry was moved to another manifest as an EXISTING entry. Deleted and replaced bitmaps may be removed when the manifest metadata is copied to a new root.
+
+    When a leaf manifest is removed from the root manifest, the writer must produce a DELETED entry for it. The DELETED entry can also produce DELETED and REPLACED entries for the leaf manifest's live entries by setting their positions in `tracking.deleted_positions` and `tracking.replaced_positions`. In that case, its `modified_snapshot_id` must record the snapshot instead of being preserved.
+
+    The data file changes in a snapshot are its ADDED, DELETED, and REPLACED entries whose `snapshot_id` is the snapshot, its MODIFIED entries whose `modified_snapshot_id` is the snapshot, and a DELETED or REPLACED entry for each position set in `tracking.deleted_positions` or `tracking.replaced_positions` of a live or DELETED leaf manifest whose `modified_snapshot_id` is the snapshot. A DELETED leaf manifest does not produce DELETED entries for its other live entries.
 
 ##### Field-level Metrics and Statistics
 
@@ -1776,9 +1780,9 @@ At most one deletion vector is allowed per data file in a snapshot. If a DV is w
 
 #### Manifest Deletion Vectors
 
-Manifest deletion vectors identify entries of a leaf manifest that are no longer live by encoding their positions in a bitmap. A set bit at position P indicates that the entry at position P in the leaf manifest was either deleted or replaced.
+Manifest deletion vectors identify entries of a leaf manifest that are no longer live by encoding their positions in a bitmap. A set bit at position P indicates that the entry at position P in the leaf manifest was deleted, replaced, or moved to another manifest.
 
-Manifest deletion vectors are encoded using the [Mumbling bitmap spec][mumbling-spec] and stored inline on the root manifest entry that references the leaf manifest. The snapshot in which the vector last changed is recorded in `tracking.modified_snapshot_id`; the three bitmaps are:
+Manifest deletion vectors are encoded using the [Mumbling bitmap spec][mumbling-spec] and stored inline on the root manifest entry that references the leaf manifest. The snapshot in which the bitmaps last changed is recorded in `tracking.modified_snapshot_id`; the three bitmaps are:
 
 * `manifest_info.dv`: every position in the leaf manifest that is not live.
 * `tracking.deleted_positions`: the positions deleted in the `modified_snapshot_id` snapshot.
