@@ -47,6 +47,7 @@ import software.amazon.awssdk.utils.cache.RefreshResult;
 
 public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAutoCloseable {
   public static final String URI = "credentials.uri";
+  // Internal: set by S3FileIO on clients created for a vended credential; not a user property
   static final String STORAGE_PREFIX = "s3.credentials.storage-prefix";
   private volatile HTTPClient client;
   private final Map<String, String> properties;
@@ -158,8 +159,10 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
             .collect(Collectors.toList());
 
     Preconditions.checkState(!s3Credentials.isEmpty(), "Invalid S3 Credentials: empty");
-    String storagePrefix = properties.get(STORAGE_PREFIX);
-    if (storagePrefix != null) {
+    if (s3Credentials.size() > 1) {
+      String storagePrefix = properties.get(STORAGE_PREFIX);
+      Preconditions.checkState(
+          storagePrefix != null, "Invalid S3 Credentials: only one S3 credential should exist");
       s3Credentials =
           s3Credentials.stream()
               .filter(c -> storagePrefix.startsWith(c.prefix()))
@@ -169,14 +172,12 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
           !s3Credentials.isEmpty(),
           "Invalid S3 Credentials: no credential matches storage prefix %s",
           storagePrefix);
+      // matching prefixes of equal length are identical, so a tie means duplicate credentials
       Preconditions.checkState(
           s3Credentials.size() == 1
               || s3Credentials.get(0).prefix().length() > s3Credentials.get(1).prefix().length(),
-          "Invalid S3 Credentials: multiple credentials match storage prefix %s",
-          storagePrefix);
-    } else {
-      Preconditions.checkState(
-          s3Credentials.size() == 1, "Invalid S3 Credentials: only one S3 credential should exist");
+          "Invalid S3 Credentials: multiple credentials for prefix %s",
+          s3Credentials.get(0).prefix());
     }
 
     Credential s3Credential = s3Credentials.get(0);

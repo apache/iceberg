@@ -43,6 +43,7 @@ import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 
 public class OAuth2RefreshCredentialsHandler
     implements OAuth2CredentialsWithRefresh.OAuth2RefreshHandler, AutoCloseable {
+  // Internal: set by GCSFileIO on clients created for a vended credential; not a user property
   static final String STORAGE_PREFIX = "gcs.oauth2.credentials.storage-prefix";
   private final Map<String, String> properties;
   private final String credentialsEndpoint;
@@ -75,8 +76,10 @@ public class OAuth2RefreshCredentialsHandler
             .collect(Collectors.toList());
 
     Preconditions.checkState(!gcsCredentials.isEmpty(), "Invalid GCS Credentials: empty");
-    String storagePrefix = properties.get(STORAGE_PREFIX);
-    if (storagePrefix != null) {
+    if (gcsCredentials.size() > 1) {
+      String storagePrefix = properties.get(STORAGE_PREFIX);
+      Preconditions.checkState(
+          storagePrefix != null, "Invalid GCS Credentials: only one GCS credential should exist");
       gcsCredentials =
           gcsCredentials.stream()
               .filter(c -> storagePrefix.startsWith(c.prefix()))
@@ -86,15 +89,12 @@ public class OAuth2RefreshCredentialsHandler
           !gcsCredentials.isEmpty(),
           "Invalid GCS Credentials: no credential matches storage prefix %s",
           storagePrefix);
+      // matching prefixes of equal length are identical, so a tie means duplicate credentials
       Preconditions.checkState(
           gcsCredentials.size() == 1
               || gcsCredentials.get(0).prefix().length() > gcsCredentials.get(1).prefix().length(),
-          "Invalid GCS Credentials: multiple credentials match storage prefix %s",
-          storagePrefix);
-    } else {
-      Preconditions.checkState(
-          gcsCredentials.size() == 1,
-          "Invalid GCS Credentials: only one GCS credential should exist");
+          "Invalid GCS Credentials: multiple credentials for prefix %s",
+          gcsCredentials.get(0).prefix());
     }
 
     Credential gcsCredential = gcsCredentials.get(0);

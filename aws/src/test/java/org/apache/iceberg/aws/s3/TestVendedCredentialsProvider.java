@@ -611,8 +611,21 @@ public class TestVendedCredentialsProvider {
 
   @ParameterizedTest
   @ValueSource(strings = {"s3://another-bucket/", "s3://bucket/table/child/"})
-  void noCredentialForPrefix(String credentialPrefix) {
-    respondWithCredentials(credential(credentialPrefix, "unrelated"));
+  void singleCredentialIgnoresPrefix(String credentialPrefix) {
+    Credential single = credential(credentialPrefix, "single");
+    respondWithCredentials(single);
+
+    try (VendedCredentialsProvider provider =
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
+      verifyCredentials(provider.resolveCredentials(), single);
+    }
+  }
+
+  @Test
+  void noCredentialForPrefix() {
+    respondWithCredentials(
+        credential("s3://another-bucket/", "unrelated"),
+        credential("s3://bucket/table/child/", "child"));
 
     try (VendedCredentialsProvider provider =
         VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
@@ -631,11 +644,10 @@ public class TestVendedCredentialsProvider {
         credential("s3://bucket/table/", "second"));
 
     try (VendedCredentialsProvider provider =
-        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/data/"))) {
       assertThatThrownBy(provider::resolveCredentials)
           .isInstanceOf(IllegalStateException.class)
-          .hasMessage(
-              "Invalid S3 Credentials: multiple credentials match storage prefix s3://bucket/table/");
+          .hasMessage("Invalid S3 Credentials: multiple credentials for prefix s3://bucket/table/");
     }
   }
 

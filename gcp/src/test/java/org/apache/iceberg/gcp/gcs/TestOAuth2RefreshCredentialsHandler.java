@@ -303,8 +303,22 @@ public class TestOAuth2RefreshCredentialsHandler {
 
   @ParameterizedTest
   @ValueSource(strings = {"gs://another-bucket/", "gs://bucket/table/child/"})
-  void noCredentialForPrefix(String credentialPrefix) {
-    respondWithCredentials(credential(credentialPrefix, "unrelated"));
+  void singleCredentialIgnoresPrefix(String credentialPrefix) {
+    Credential single = credential(credentialPrefix, "single");
+    respondWithCredentials(single);
+
+    try (OAuth2RefreshCredentialsHandler handler =
+        OAuth2RefreshCredentialsHandler.create(propertiesForPrefix("gs://bucket/table/"))) {
+      assertThat(handler.refreshAccessToken().getTokenValue())
+          .isEqualTo(single.config().get(GCPProperties.GCS_OAUTH2_TOKEN));
+    }
+  }
+
+  @Test
+  void noCredentialForPrefix() {
+    respondWithCredentials(
+        credential("gs://another-bucket/", "unrelated"),
+        credential("gs://bucket/table/child/", "child"));
 
     try (OAuth2RefreshCredentialsHandler handler =
         OAuth2RefreshCredentialsHandler.create(propertiesForPrefix("gs://bucket/table/"))) {
@@ -323,11 +337,11 @@ public class TestOAuth2RefreshCredentialsHandler {
         credential("gs://bucket/table/", "second"));
 
     try (OAuth2RefreshCredentialsHandler handler =
-        OAuth2RefreshCredentialsHandler.create(propertiesForPrefix("gs://bucket/table/"))) {
+        OAuth2RefreshCredentialsHandler.create(propertiesForPrefix("gs://bucket/table/data/"))) {
       assertThatThrownBy(handler::refreshAccessToken)
           .isInstanceOf(IllegalStateException.class)
           .hasMessage(
-              "Invalid GCS Credentials: multiple credentials match storage prefix gs://bucket/table/");
+              "Invalid GCS Credentials: multiple credentials for prefix gs://bucket/table/");
     }
   }
 
