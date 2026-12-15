@@ -139,7 +139,6 @@ For example:
 ```sql
 USE prod.default
 ```
-
 ```sql
 CREATE OR REPLACE VIEW event_agg (
     event_count COMMENT 'Count of events',
@@ -272,7 +271,6 @@ Imagine the following sequence of operations:
 ```sql
 USE prod.default
 ```
-
 ```sql
 CREATE OR REPLACE VIEW event_agg (
     event_count COMMENT 'Count of events',
