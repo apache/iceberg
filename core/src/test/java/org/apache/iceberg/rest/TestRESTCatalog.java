@@ -4348,7 +4348,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
                           TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
                       .withProperty(TableProperties.ENCRYPTION_DEK_LENGTH, "17")
                       .createTransaction())
-          .isInstanceOf(IllegalStateException.class)
+          .isInstanceOf(IllegalArgumentException.class)
           .hasMessage("Invalid data key length: 17 (must be 16, 24, or 32)");
     }
   }
