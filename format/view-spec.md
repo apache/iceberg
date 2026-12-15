@@ -97,7 +97,7 @@ Each version in `versions` is a struct with the following fields:
 
 When `default-catalog` is `null` or not set, the catalog in which the view is stored must be used as the default catalog.
 
-When `storage-table` is `null` or not set, the entity is a common view, otherwise it is a materialized view. The storage table must be in the same catalog as the materialized view.
+When `storage-table` is `null` or not set, the entity is a common view, otherwise it is a materialized view. The storage table is in the same catalog as the materialized view.
 
 #### Summary
 
