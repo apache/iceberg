@@ -61,12 +61,12 @@ The full set of changes are listed in [Appendix E](#version-3).
 
 Version 4 of the Iceberg spec restructures metadata for improved performance and new capabilities:
 
-* Support for an [adaptive metadata tree](#manifests), enabling efficient small commits, column updates, and columnar statistics representation
+* Support for an [adaptive metadata tree](#manifests), enabling efficient small commits, column files, and columnar statistics representation
 * Data files and their corresponding deletion vector are stored in a combined entry, removing the need for two-phase planning
 * Support for [relative locations](#file-locations-in-metadata) in metadata fields
 * Writing new [equality deletes](#equality-delete-files) is no longer allowed
 * Writing new [ORC](#orc) files is no longer allowed
-* New data type: `file`
+* New data types: `file` and `vector`
 * Support for table [constraints](#constraints)
 * [Default value expressions](#default-values) for write defaults
 
@@ -90,7 +90,7 @@ This table format tracks individual data files in a table instead of directories
 
 Table state is maintained in metadata files. All changes to table state create a new metadata file and replace the old metadata with an atomic swap. The table metadata file tracks the table schema, partitioning config, custom properties, and snapshots of the table contents. A snapshot represents the state of a table at some time and is used to access the complete set of data files in the table.
 
-Data files in snapshots are tracked by one or more manifest files that contain a row for each data file in the table, the file's partition data, an optional colocated deletion vector (v4), and its metrics. The data in a snapshot is the union of all live files in its manifests; each live file may only appear once (see [Content file uniqueness](#content-file-uniqueness)). Manifest files are reused across snapshots to avoid rewriting metadata that is slow-changing. Manifests can track data files with any subset of a table and are not associated with partitions.
+Data files in snapshots are tracked by one or more manifest files that contain a row for each data file in the table. The data in a snapshot is the union of all live files in its manifests; each live file may only appear once (see [Content file uniqueness](#content-file-uniqueness)). Manifest files are reused across snapshots to avoid rewriting metadata that is slow-changing. Manifests can track data files with any subset of a table and are not associated with partitions.
 
 In v1-v3, the manifests that make up a snapshot are stored in a manifest list file. Each manifest list stores metadata about manifests, including partition stats and data file counts. These stats are used to avoid reading manifests that are not required for an operation. Starting in v4, manifest lists are replaced by a single root manifest per snapshot, which can contain references to data files, data manifests, and delete manifests in a unified structure.
 
@@ -161,6 +161,7 @@ Version 4 of the Iceberg spec adds support for relative locations in metadata, e
 * **Delete manifest** -- A file that lists delete files to be associated with data files at planning time.
 * **Data file** -- A file that contains rows of a table.
 * **Delete file** -- A file that encodes rows of a table that are deleted by position or data values.
+* **Column file** -- A file that stores replacement or additional fields for a data file or a leaf manifest file.
 * **Absolute path** -- A path string that includes a [URI](https://datatracker.ietf.org/doc/html/rfc3986#section-3.1) scheme and can be used directly.
 * **Relative path** -- A path string without a URI scheme that must be [resolved](#path-resolution) against the table location.
 
@@ -298,6 +299,7 @@ Supported primitive types are defined in the table below. Primitive types added 
 |                  | **`binary`**       | Arbitrary-length byte array                                              |                                                  |
 | [v3](#version-3) | **`geometry(C)`**  | Geospatial features from [OGC – Simple feature access][1001]. Edge-interpolation is always linear/planar. See [Appendix G](#appendix-g-geospatial-notes). Parameterized by CRS C. If not specified, C is `OGC:CRS84`. |                                                        |
 | [v3](#version-3) | **`geography(C, A)`**  | Geospatial features from [OGC – Simple feature access][1001]. See [Appendix G](#appendix-g-geospatial-notes). Parameterized by CRS C and edge-interpolation algorithm A. If not specified, C is `OGC:CRS84` and A is `spherical`. |
+| [v4](#version-4) | **`vector(E, D)`** | Fixed-length collection of D finite numeric values with element type E | E must be a [vector element type](#vector); D must be positive |
 
 Notes:
 
@@ -308,6 +310,28 @@ Notes:
 For details on how to serialize a schema to JSON, see Appendix C.
 
 [1001]: <https://portal.ogc.org/files/?artifact_id=25355> "OGC Simple feature access"
+
+##### Vector
+
+A `vector(E, D)` contains exactly `D` elements of element type `E`, where every element is non-null and finite.
+
+E must be one of the following vector element types:
+
+| Element type  | Element values |
+|---------------|----------------|
+| **`int8`**    | 8-bit signed integers |
+| **`int16`**   | 16-bit signed integers |
+| **`int32`**   | 32-bit signed integers |
+| **`int64`**   | 64-bit signed integers |
+| **`float16`** | 16-bit IEEE 754 floating point |
+| **`float32`** | 32-bit IEEE 754 floating point |
+| **`float64`** | 64-bit IEEE 754 floating point |
+
+Vector element types are used only inside a `vector`; note that they are not primitive types and cannot be used as the type of a field.
+
+Floating-point elements must be finite: `NaN`, `+Infinity`, and `-Infinity` are invalid.
+
+A `list` is not a `vector(E, D)`, even if every list instance contains exactly D elements that satisfy the vector element requirements.
 
 ##### CRS
 
@@ -385,7 +409,7 @@ Starting in v4, a field's `write-default` may be a [value expression](expression
 
 The `initial-default` must always be a literal value. A literal is itself a value expression, so existing `write-default` values remain valid value expressions.
 
-All columns of `unknown`, `variant`, `geometry`, `geography`, and `file` types must default to null. Non-null values for `initial-default` or `write-default` are invalid.
+All columns of `unknown`, `variant`, `geometry`, `geography`, `file`, and `vector` types must default to null. Non-null values for `initial-default` or `write-default` are invalid.
 
 Default values for the fields of a struct are tracked as `initial-default` and `write-default` at the field level. Default values for fields that are nested structs must not contain default values for the struct's fields (sub-fields). Sub-field defaults are tracked in sub-field's metadata. As a result, the default stored for a nested struct may be either null or a non-null struct with no field values. The effective default value is produced by setting each fields' default in a new struct.
 
@@ -534,6 +558,7 @@ The set of metadata columns is:
 | **`2147483541  _commit_snapshot_id`**             | `long`        | The snapshot ID in which the change occurred                                                                 |
 | **`2147483540  _row_id`**                         | `long`        | A unique long assigned for row lineage, see [Row Lineage](#row-lineage)                                  |
 | **`2147483539  _last_updated_sequence_number`**   | `long`        | The sequence number which last updated this row, see [Row Lineage](#row-lineage)              |
+| **`2147483538  _last_updated_timestamp`**         | `timestamptz` | The timestamp of the snapshot which last updated this row, see [Row Lineage](#row-lineage) |
 
 #### Row Lineage
 
@@ -541,28 +566,33 @@ In v3 and later, an Iceberg table must track row lineage fields for all newly cr
 
 * `_row_id` a unique long identifier for every row within the table. The value is assigned via inheritance when a row is first added to the table.
 * `_last_updated_sequence_number` the sequence number of the commit that last updated a row. The value is inherited when a row is first added or modified.
+* `_last_updated_timestamp` (v4 and later) the timestamp of the snapshot that last updated a row. The value is inherited when a row is first added or modified.
 
-These fields are assigned and updated by inheritance because the commit sequence number and starting row ID are not assigned until the snapshot is successfully committed. Inheritance is used to allow writing data and manifest files before values are known so that it is not necessary to rewrite data and manifest files when an optimistic commit is retried.
+These fields are assigned and updated by inheritance because the commit sequence number, snapshot timestamp, and starting row ID are not assigned until the snapshot is successfully committed. Inheritance is used to allow writing data and manifest files before values are known so that it is not necessary to rewrite data and manifest files when an optimistic commit is retried.
 
 Row lineage does not track lineage for rows updated via [Equality Deletes](#equality-delete-files), because engines using equality deletes avoid reading existing data before writing changes and can't provide the original row ID for the new rows. These updates are always treated as if the existing row was completely removed and a unique new row was added.
 
 ##### Row lineage assignment
 
-When a row is added or modified, the `_last_updated_sequence_number` field is set to `null` so that it is inherited when reading. Similarly, the `_row_id` field for an added row is set to `null` and assigned when reading.
+When a row is added or modified, the `_last_updated_sequence_number` and `_last_updated_timestamp` fields are set to `null` so that they are inherited when reading. Similarly, the `_row_id` field for an added row is set to `null` and assigned when reading.
 
-A data file with only new rows for the table may omit the `_last_updated_sequence_number` and `_row_id`. If the columns are missing, readers should treat both columns as if they exist and are set to null for all rows.
+A data file with only new rows for the table may omit the `_last_updated_sequence_number`, `_last_updated_timestamp`, and `_row_id`. If the columns are missing, readers should treat these columns as if they exist and are set to null for all rows.
 
 On read, if `_last_updated_sequence_number` is `null` it is assigned the `sequence_number` of the data file's manifest entry. The data sequence number of a data file is documented in [Sequence Number Inheritance](#sequence-number-inheritance).
 
+On read, if `_last_updated_timestamp` is `null` it is assigned the `snapshot_timestamp` of the data file's tracking metadata, documented in [Snapshot Timestamp Inheritance](#snapshot-timestamp-inheritance).
+
 When `null`, a row's `_row_id` field is assigned to the `first_row_id` from its containing data file plus the row position in that data file (`_pos`). A data file's `first_row_id` field is assigned using inheritance and is documented in [First Row ID Inheritance](#first-row-id-inheritance). A manifest's `first_row_id` is assigned when writing the snapshot root file and is documented in [Snapshot Root File First Row ID Assignment](#snapshot-root-file-first-row-id-assignment). Starting in v4, a data file in the root manifest is assigned a `first_row_id` in the same way. A snapshot's `first-row-id` is set to the table's `next-row-id` and is documented in [Snapshot Row IDs](#snapshot-row-ids).
 
-When an existing row is moved to a different data file for any reason, writers should write `_row_id` and `_last_updated_sequence_number` according to the following rules:
+When an existing row is moved to a different data file for any reason, writers should write `_row_id`, `_last_updated_sequence_number`, and `_last_updated_timestamp` according to the following rules:
 
 1. The row's existing non-null `_row_id` must be copied into the new data file
-2. If the write has modified the row, the `_last_updated_sequence_number` field must be set to `null` (so that the modification's sequence number replaces the current value)
-3. If the write has not modified the row, the existing non-null `_last_updated_sequence_number` value must be copied to the new data file
+2. If the write has modified the row, the `_last_updated_sequence_number` and `_last_updated_timestamp` fields must be set to `null` (so that the modification's sequence number and snapshot timestamp replace the current values)
+3. If the write has not modified the row, the existing non-null `_last_updated_sequence_number` and `_last_updated_timestamp` values must be copied to the new data file
 
 Engines may model operations as deleting/inserting rows or as modifications to rows that preserve row ids.
+
+When column files update the rows of a data file, `_last_updated_sequence_number` and `_last_updated_timestamp` must also be updated: they must be `null` for each row the column files modify, and the existing non-null values must be copied for every other live row.
 
 ##### Row lineage example
 
@@ -621,6 +651,8 @@ Note that:
 * Snapshots created before upgrading to v3 do not have row IDs.
 * After upgrading, new snapshots in different branches will assign disjoint ID ranges to existing data files, based on the table's `next-row-id` when the snapshot is committed. For a data file in multiple branches, a writer may write the `first_row_id` from another branch or may assign a new `first_row_id` to the data file (to avoid large metadata rewrites).
 * Existing rows will inherit `_last_updated_sequence_number` from their containing data file.
+
+When a table is upgraded to v4, existing manifest lists and manifests are not rewritten. Manifest lists and manifests written before the upgrade do not have a `snapshot_timestamp` field so its value remains null. When reading a manifest list written before v4, each manifest's `snapshot_timestamp` remains unset or null so that the `_last_updated_timestamp` is null for all rows in pre-v4 snapshots. In the first v4 commit, the `snapshot_timestamp` of each existing manifest or data file written to the root manifest must be set to the parent snapshot's timestamp so that all existing rows have a `_last_updated_timestamp` from the last snapshot before the upgrade.
 
 ### Partitioning
 
@@ -768,6 +800,7 @@ The `field-ids` of a `unique` or `primary-key` constraint:
 * Must not reference fields of type `geometry` or `geography`, because Iceberg does not define equality for them
 * Must not reference fields of type `unknown`, because their values are always null
 * Must not reference fields of type `file` or their sub-fields
+* Must not reference fields of type `vector`
 
 A table may have at most one `primary-key` constraint. The fields of a `primary-key` constraint must be `required` and must not be nested in an optional struct, so that the schema rejects null keys even when the constraint is not enforced. The fields of a `unique` constraint may be optional or nested in optional structs, because a row in which any field is null is not compared.
 
@@ -838,7 +871,7 @@ Each manifest type contains the following content:
 | v1-v3   | Data manifest   | Data files                                      | Avro |
 | v2-v3   | Delete manifest | Delete files                                    | Avro |
 | v4      | Root manifest   | Leaf manifests, data files, or v1-v3 manifests  | Parquet |
-| v4      | Leaf manifest   | Data files and their colocated deletion vectors | Parquet |
+| v4      | Leaf manifest   | Data files                                      | Parquet |
 
 - v1-v3: All entries in a manifest use the same partition spec, because the manifest's partition struct schema is derived from that spec.
 - v4: A manifest may store files written with different partition specs.
@@ -964,6 +997,7 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
     | _optional_ | 5        | **`modified_snapshot_id`**    | `long`                                                              | Snapshot ID where the file was last modified. |
     | _optional_ | 3        | **`sequence_number`**         | `long`                                                              | Data sequence number of the file. Inherited when null. See [Sequence Number Inheritance](#sequence-number-inheritance). |
     | _optional_ | 4        | **`file_sequence_number`**    | `long`                                                              | File sequence number indicating when the file was added. Inherited when null. See [Sequence Number Inheritance](#sequence-number-inheritance). |
+    | _optional_ | 8        | **`snapshot_timestamp`**      | `timestamptz`                                                       | Timestamp of the snapshot that added or last modified the file's data. Inherited when null. See [Snapshot Timestamp Inheritance](#snapshot-timestamp-inheritance). |
     | _optional_ | 142      | **`first_row_id`**            | `long`                                                              | Base row ID for assigning `_row_id` values. See [First Row ID Inheritance](#first-row-id-inheritance). |
     | _optional_ | 6        | **`deleted_positions`**       | `binary`                                                            | Positions deleted via manifest DV in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
     | _optional_ | 7        | **`replaced_positions`**      | `binary`                                                            | Positions replaced via manifest DV in the `modified_snapshot_id` snapshot. See [Manifest Deletion Vectors](#manifest-deletion-vectors). |
@@ -1107,13 +1141,14 @@ IDs in the range `10_000` (inclusive) to `200_000_000` (exclusive) are reserved 
 |---------------------------------|------------|-----------|-----------|
 | `_last_updated_sequence_number` | 2147483539 | 9000      | 9199 |
 | `_row_id`                       | 2147483540 | 9200      | 9399 |
+| `_last_updated_timestamp`       | 2147483538 | 9400      | 9599 |
 
 Each stats struct holds statistics for one table field. It may contain the following metrics:
 
 | Requirement | Offset | Name                      | Type                      | Included for                                  | Description |
 |-------------|--------|---------------------------|---------------------------|-----------------------------------------------|-------------|
-| _optional_  | 1      | `lower_bound`             | Field type or `geo_lower` | all primitives or `variant`                   | Lower bound stored as the field's type, or `geo_lower` for geo types |
-| _optional_  | 2      | `upper_bound`             | Field type or `geo_upper` | all primitives or `variant`                   | Upper bound stored as the field's type, or `geo_upper` for geo types |
+| _optional_  | 1      | `lower_bound`             | Field type or `geo_lower` | `variant` or all primitives except `vector`    | Lower bound stored as the field's type, or `geo_lower` for geo types |
+| _optional_  | 2      | `upper_bound`             | Field type or `geo_upper` | `variant` or all primitives except `vector`    | Upper bound stored as the field's type, or `geo_upper` for geo types |
 | _optional_  | 3      | `value_count`             | `long`                    | all                                           | Number of values in the column (including null and NaN values) |
 | _optional_  | 4      | `null_value_count`        | `long`                    | optional fields                               | Number of null values in the column |
 | _optional_  | 5      | `nan_value_count`         | `long`                    | `float`, `double`                             | Number of NaN values in the column |
@@ -1231,23 +1266,38 @@ A simple (and recommended) way for writers to adapt existing metadata for table 
 
 #### Inheritance
 
-Values for `snapshot_id`, `sequence_number`, and `file_sequence_number` are inherited from manifest metadata when `null`. That is, if the field is `null` for an entry, then the entry must inherit its value from the manifest file's metadata, stored in the snapshot root file.
+Values for `snapshot_id`, `sequence_number`, `file_sequence_number`, and `snapshot_timestamp` are inherited from manifest metadata when `null`. That is, if the field is `null` for an entry, then the entry must inherit its value from the manifest file's metadata, stored in the snapshot root file.
 
 ##### Sequence Number Inheritance
 
 Manifests track the sequence number when a data or delete file was added to the table.
 
-The `sequence_number` field represents the data sequence number. It is set when a file is added to the dataset and must not change unless a column file is added. The data sequence number represents a relative age of the file content and should be used for planning which delete files apply to a data file.
+The `sequence_number` field represents the data sequence number. It is set when a file is added to the dataset or when a column file modifies the rows of a data file, and must not change otherwise. The data sequence number is inherited to the row level as `_last_updated_sequence_number`. A data file's sequence number is also used to determine which delete files apply to a data file.
 The `file_sequence_number` field represents the sequence number of the snapshot that added the file and must also remain unchanged upon assigning at commit. The file sequence number can't be used for pruning delete files as the data within the file may have an older data sequence number.
 
 When adding a new file to a leaf manifest, its data and file sequence numbers are set to `null` because the snapshot's sequence number is not assigned until the snapshot is successfully committed. When reading, sequence numbers are inherited by replacing `null` with the manifest's sequence number from the snapshot root file.
 It is also possible to add a new file with data that logically belongs to an older sequence number. In that case, the data sequence number must be provided explicitly and not inherited. However, the file sequence number must be always assigned when the snapshot is successfully committed.
 
-The data sequence number is inherited only if the entry status is ADDED, or MODIFIED by adding a column file. The file sequence number is inherited only if the entry status is ADDED. When writing an existing file to a new manifest or marking an existing file as deleted, the data and file sequence numbers must be non-null and set to the original values that were either inherited or provided at the commit time.
+The data sequence number is inherited only if the entry status is ADDED or MODIFIED. The file sequence number is inherited only if the entry status is ADDED. When writing an existing file to a new manifest or marking an existing file as deleted, the data and file sequence numbers must be non-null and set to the original values that were either inherited or provided at the commit time. When writing a MODIFIED data file whose rows were changed by a column file, its data sequence number is set to `null` (inherit) in a leaf manifest, or to the new snapshot's sequence number in the root manifest.
 
 Inheriting sequence numbers through the metadata tree allows writing a new manifest without a known sequence number, so that a manifest can be written once and reused in commit retries. To change a sequence number for a retry, only the snapshot root file must be rewritten.
 
 Inheritance does not apply to v1, which does not have inherited fields like sequence number. When reading v1 manifests with no sequence number column, sequence numbers for all files must default to 0.
+
+##### Snapshot Timestamp Inheritance
+
+The `snapshot_timestamp` tracking field records the `timestamp-ms` of the snapshot that added or last modified a file's data, converted to microseconds. It is used to assign `_last_updated_timestamp` for [row lineage](#row-lineage).
+
+When writing a manifest or a leaf manifest's column files, writers must set `snapshot_timestamp` as follows:
+
+* ADDED entries must set the value to `null` (inherit).
+* MODIFIED entries must set the value to `null` when data in live rows is updated (e.g. adding a column file).
+* MODIFIED entries must preserve the original non-null value if data in live rows is not changed (e.g. updating the file's DV).
+* Any other entry written to a new manifest must have a non-null `snapshot_timestamp` (inherited or previously persisted).
+
+When reading, `snapshot_timestamp` is inherited by replacing `null` with the value from the entry's parent: entries in the root manifest inherit the snapshot's `timestamp-ms` converted to microseconds, and entries in a leaf manifest inherit the `snapshot_timestamp` of the leaf manifest's entry in the root manifest. Any null `snapshot_timestamp` must be inherited, even if the file is existing. Existing files can only have a null value in manifests written before v4, so this ensures that timestamps are assigned to existing files in upgraded tables in the first commit after upgrading to v4.
+
+Inheriting `snapshot_timestamp` from the snapshot allows a catalog to change the snapshot's `timestamp-ms` at commit without rewriting the root manifest.
 
 ##### First Row ID Inheritance
 
@@ -1285,11 +1335,13 @@ A snapshot consists of the following fields:
     | _required_ | **`sequence-number`**        | A monotonically increasing long that tracks the order of changes to a table |
     | _required_ | **`timestamp-ms`**           | A timestamp when the snapshot was created, used for garbage collection and table inspection |
     | _required_ | **`root-manifest`**          | The location of the root manifest for this snapshot |
+    | _required_ | **`root-size-in-bytes`**     | Size of the root manifest file in bytes |
     | _required_ | **`summary`**                | A string map that summarizes the snapshot changes, including `operation` as a _required_ field (see below) |
     | _optional_ | **`schema-id`**              | ID of the table's current schema when the snapshot was created |
     | _required_ | **`first-row-id`**           | The first `_row_id` assigned to the first row in the first data file in the first manifest, see [Row Lineage](#row-lineage) |
     | _required_ | **`added-rows`**             | The upper bound of the number of rows with assigned row IDs, see [Row Lineage](#row-lineage) |
-    | _optional_ | **`key-id`**                 | ID of the encryption key that encrypts the root manifest key metadata |
+    | _optional_ | **`encrypted-key-metadata`** | Encrypted key and metadata used to encrypt the root manifest, base64 encoded |
+    | _optional_ | **`encrypted-by-id`**        | ID of the key used to encrypt or wrap `encrypted-key-metadata` |
     | _optional_ | **`constraint-statuses`**    | A struct that records the status of the table's constraints for the snapshot, see [Constraint Status](#constraint-status) |
 
 When committed while the table is at version 4 or higher, a snapshot's `timestamp-ms` must be strictly greater than its parent snapshot's `timestamp-ms` on the same branch. Snapshots with no parent, and snapshots that were committed before a table was upgraded to v4 or higher, do not have this requirement.
@@ -1302,6 +1354,8 @@ The snapshot summary's `operation` field is used by some operations, like snapsh
 * `delete` -- Data files were removed and their contents logically deleted and/or delete files were added to delete rows.
 
 For other optional snapshot summary fields, see [Appendix F](#optional-snapshot-summary-fields).
+
+`encrypted-by-id` may only be set when `encrypted-key-metadata` is set.
 
 Data and delete files for a snapshot can be stored in more than one manifest. This enables:
 
@@ -1468,11 +1522,12 @@ When expiring snapshots, retention policies in table and snapshot references are
 
 #### Deleting Files
 
-A file may be deleted from the file system when the snapshot in which it was deleted is garbage collected, assuming that the file is not live in any remaining snapshot [1].
+A file may be deleted from the file system when the snapshot in which it was deleted is garbage collected, assuming that the file is not live in any remaining snapshot [1], [2]. A Puffin file that stores deletion vectors is live while any of its deletion vectors is live.
 
 Notes:
 
 1. Technically, data files can be deleted when the last snapshot that contains the file as "live" data is garbage collected. But this is harder to detect and requires finding the diff of multiple snapshots. When all snapshots are ancestors of a single branch, it is easier to track what files are deleted in a snapshot and delete them when that snapshot expires.  It is not recommended to add a deleted file back to a table. Adding a deleted file can lead to edge cases where incremental deletes can break table snapshots.
+2. Column files and deletion vector files (in v4 and later) are referenced from data file and leaf manifest metadata and are not tracked by their own manifest entries. Such a file is live in a snapshot if a live entry in that snapshot references it, including through a leaf manifest's column files. It may be deleted when it is not live in any remaining snapshot.
 
 ### Table Metadata
 
@@ -1791,7 +1846,9 @@ The rows in the delete file must be sorted by `file_path` then `pos` to optimize
 
 Equality delete files identify deleted rows in a collection of data files by one or more column values, and may optionally contain additional columns of the deleted row.
 
-Equality delete files must not be added to v4 tables. Equality deletes cannot be added as an entry to a v4 manifest. Equality delete files referenced by v2 or v3 delete manifests must still be applied in a v4 table.
+Equality delete files must not be added to v4 tables and cannot be written to new v4 leaf manifests. Equality delete files tracked by existing v2 or v3 delete manifests must still be applied in a v4 table.
+
+When column files change the rows of a data file, it gets a new data sequence number. As a result, equality deletes that applied to the data file no longer apply, and they must be rewritten into a deletion vector.
 
 Equality delete files store any subset of a table's columns and use the table's field ids. The _delete columns_ are the columns of the delete file used to match data rows. Delete columns are identified by id in the delete file [metadata column `equality_ids`](#manifests). The column restrictions for columns used in equality delete files are the same as those for [identifier fields](#identifier-field-ids) with the exception that optional columns and columns nested under optional structs are allowed (if a parent struct column is null it implies the leaf column is null).
 
@@ -1844,6 +1901,46 @@ If a delete column in an equality delete file is later dropped from the table, i
 
 Manifests hold the same statistics for delete files and data files. For delete files, the metrics describe the values that were deleted.
 
+### Column Files
+
+In v4 and later, a data file or leaf manifest tracked in `tracked_file` may store fields in column files listed in [`column_files`](#column-file-fields). The `tracked_file` is referred to as the _base file_.
+
+A column file can use any supported Iceberg file format and must have the same row count as its base file. Its rows are aligned with the base file's rows by position, including deleted rows.
+
+A column file stores fields identified by field ID. Column files must store field IDs, and name mapping does not apply to them. If a field's ID is in a column file's `field_ids`, that column file is _responsible_ for the field and all fields nested in it unless a nested field is in a different `field_ids` list. The base file is responsible for every field that no column file is responsible for. A field ID may be in the `field_ids` of at most one column file. `_row_id` must not be in any column file's `field_ids`. For example, a column file with `field_ids = [3, 5]`, where both fields are primitive, is responsible for fields 3 and 5.
+
+List, map, and file type fields are identified by their own ID and must be fully contained in the base file or a single column file. IDs of fields nested in these types, such as a list's element ID or a map's key ID, or any nested struct field IDs, must not be in `field_ids`. For example, for `8: tags list<9: string>`, `field_ids` may have 8 but not 9.
+
+When a struct's ID is in a column file's `field_ids`, the ID of a field nested in it may be in another column file's `field_ids`. That column file is then responsible for the nested field instead. For example, for `4: address struct<5: street, 6: city>`, if one column file stores all of `address` with `field_ids = [4]` and another's is `[5]`, the second file is responsible for `street` and the first for `address` and `city`.
+
+Every file that is responsible for part of a struct, including the base file, must store the same null state for that struct in each row. For example, for `4: address struct<5: street, 6: city>`, if one column file's `field_ids` is `[4]` and another's is `[5]`, and the first stores `address` as null in a row, the second must also store `address` as null in that row. If an update changes a struct from null to non-null (or vice versa), all fields of the struct must be replaced by new column files.
+
+#### Writing Column Files
+
+A column file stores a value for every row of its base file, including rows whose values did not change. Values for deleted rows should be null. A column file may write a field as optional even if that field is required in the table schema.
+
+#### Reading Column Files
+
+Readers must read each leaf field from the file responsible for it, which is the first of:
+
+1. The column file whose `field_ids` has the field's ID.
+2. The column file whose `field_ids` has the ID of the field's nearest listed ancestor.
+3. The base file.
+
+Readers must ignore all fields stored in a column file for which the column file is not responsible.
+
+Because writers will produce null values in deleted row positions, readers should accept null values when deletion vectors are present for the base file.
+
+Readers may ignore column files that contain unprojected fields of a partially projected struct because structs must be null or non-null across all column files and the base file.
+
+#### Tracking Column File Changes
+
+When a writer adds column files to a data file, the writer must produce a MODIFIED entry and a REPLACED entry as described in [Updating Tracking Metadata](#updating-tracking-metadata). The MODIFIED entry holds the new metadata. The REPLACED entry holds the previous metadata and may be produced in place using the leaf manifest's `manifest_info.dv` and `tracking.replaced_positions`.
+
+When a writer adds column files to a leaf manifest itself, replacing fields of the entries it tracks such as their `deletion_vector`, the writer must produce a MODIFIED entry and a REPLACED entry for the leaf manifest in the root manifest. The same commit may also change the leaf manifest's `manifest_info.dv`.
+
+The MODIFIED entry's metadata must be correct for the data after the update.
+
 ## Appendix A: Format-specific Requirements
 
 ### Avro
@@ -1879,6 +1976,7 @@ Maps with non-string keys must use an array representation with the `map` logica
 |**`binary`**|`bytes`||
 |**`struct`**|`record`||
 |**`list`**|`array`||
+|**`vector(E, D)`**|`array`|Array elements must use the Avro type for E listed in the vector element table below and must not be null. Writers must write exactly D elements that satisfy the vector element constraints.|
 |**`map`**|`array` of key-value records, or `map` when keys are strings (optional).|Array storage must use logical type name `map` and must store elements that are 2-field records. The first field is a non-null key and the second field is the value.|
 |**`variant`**|`record` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs and the fields are accessed through names. |Shredding is not supported in Avro.|
 |**`geometry`**|`bytes`|WKB format, see [Appendix G](#appendix-g-geospatial-notes)|
@@ -1889,6 +1987,18 @@ Notes:
 
 1. Avro type annotation `adjust-to-utc` is an Iceberg convention; default value is `false` if not present.
 2. Avro logical type `timestamp-nanos` is an Iceberg convention; the Avro specification does not define this type.
+
+Vector elements must be written to Avro using the following types:
+
+| Element type  | Avro type |
+|---------------|-----------|
+| **`int8`**    | `int` |
+| **`int16`**   | `int` |
+| **`int32`**   | `int` |
+| **`int64`**   | `long` |
+| **`float16`** | `float` |
+| **`float32`** | `float` |
+| **`float64`** | `double` |
 
 **Field IDs**
 
@@ -1914,6 +2024,8 @@ Values should be stored in Parquet using the types and logical type annotations 
 
 Lists must use the [3-level representation](https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#lists).
 
+Vectors must use the [`FINITE_VECTOR` representation](https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#finite-vectors), with `num_elements` set to D.
+
 | Type               | Parquet physical type                                                                                                                        | Logical type                                | Notes                                                          |
 |--------------------|----------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------|----------------------------------------------------------------|
 | **`unknown`**      | None                                                                                                                                         |                                             | Omit from data files                                           |
@@ -1935,11 +2047,24 @@ Lists must use the [3-level representation](https://github.com/apache/parquet-fo
 | **`binary`**       | `binary`                                                                                                                                     |                                             |                                                                |
 | **`struct`**       | `group`                                                                                                                                      |                                             |                                                                |
 | **`list`**         | `3-level list`                                                                                                                               | `LIST`                                      | See Parquet docs for 3-level representation.                   |
+| **`vector(E, D)`** | `3-level list`                                                                                                                               | `FINITE_VECTOR(D)`                          | The `element` field must use the Parquet type for E listed in the vector element table below. |
 | **`map`**          | `3-level map`                                                                                                                                | `MAP`                                       | See Parquet docs for 3-level representation.                   |
 | **`variant`**      | `group` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs and the fields are accessed through names. | `VARIANT`                                   | See Parquet docs for [Variant encoding](https://github.com/apache/parquet-format/blob/master/VariantEncoding.md) and [Variant shredding encoding](https://github.com/apache/parquet-format/blob/master/VariantShredding.md). |
 | **`geometry`**     | `binary`                                                                                                                                     | `GEOMETRY`                                  | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                             |
 | **`geography`**    | `binary`                                                                                                                                     | `GEOGRAPHY`                                 | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                             |
 | **`file`**         | `group` with the `file` sub-fields. Sub-fields must be assigned field IDs.                                                                   | `FILE`                                      | See Parquet docs for the [`FILE` type](https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#file) and [File Type](#file-type). |
+
+Vector elements must be written to Parquet using the following types:
+
+| Element type  | Parquet physical type     | Logical type |
+|---------------|---------------------------|--------------|
+| **`int8`**    | `int32`                   | `INT(8, true)` |
+| **`int16`**   | `int32`                   | `INT(16, true)` |
+| **`int32`**   | `int32`                   | |
+| **`int64`**   | `int64`                   | |
+| **`float16`** | `fixed_len_byte_array[2]` | `FLOAT16` |
+| **`float32`** | `float`                   | |
+| **`float64`** | `double`                  | |
 
 When reading an `unknown` column, any corresponding column must be ignored and replaced with `null` values.
 
@@ -1974,6 +2099,7 @@ ORC files must not be written or added to v4 tables. Existing ORC files added in
 | **`variant`**      | `struct` with `metadata` and `value` fields. `metadata` and `value` must not be assigned field IDs. |  `iceberg.struct-type`=`VARIANT`   | Shredding is not supported in ORC.                                                 |
 | **`geometry`**     | `binary`            | `iceberg.binary-type`=`GEOMETRY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
 | **`geography`**    | `binary`            | `iceberg.binary-type`=`GEOGRAPHY`                     | WKB format, see [Appendix G](#appendix-g-geospatial-notes).                                                      |
+| **`vector(E, D)`** | Not supported       |                                                      | |
 
 Notes:
 
@@ -2066,6 +2192,7 @@ Types are serialized according to this table:
 |**`fixed(L)`**|`JSON string: "fixed[<L>]"`|`"fixed[16]"`|
 |**`binary`**|`JSON string: "binary"`|`"binary"`|
 |**`decimal(P, S)`**|`JSON string: "decimal(<P>, <S>)"`|`"decimal(9, 2)"`|
+|**`vector(E, D)`**|`JSON string: "vector(<E>, <D>)"`|`"vector(float32, 768)"`|
 |**`struct`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "struct",`<br />&nbsp;&nbsp;`"fields": [ {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": <field id int>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": <name string>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": <boolean>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": <type JSON>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"doc": <comment string>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"initial-default": <JSON encoding of default value>,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"write-default": <JSON encoding of default value or value expression>`<br />&nbsp;&nbsp;&nbsp;&nbsp;`}, ...`<br />&nbsp;&nbsp;`] }`|`{`<br />&nbsp;&nbsp;`"type": "struct",`<br />&nbsp;&nbsp;`"fields": [ {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": 1,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": "id",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": true,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": "uuid",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"initial-default": "0db3e2a8-9d1d-42b9-aa7b-74ebe558dceb",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"write-default": "ec5911be-b0a7-458c-8438-c9a3e53cffae"`<br />&nbsp;&nbsp;`}, {`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"id": 2,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"name": "data",`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"required": false,`<br />&nbsp;&nbsp;&nbsp;&nbsp;`"type": {`<br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`...`<br />&nbsp;&nbsp;&nbsp;&nbsp;`}`<br />&nbsp;&nbsp;`} ]`<br />`}`|
 |**`list`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;`"element-id": <id int>,`<br />&nbsp;&nbsp;`"element-required": <bool>`<br />&nbsp;&nbsp;`"element": <type JSON>`<br />`}`|`{`<br />&nbsp;&nbsp;`"type": "list",`<br />&nbsp;&nbsp;`"element-id": 3,`<br />&nbsp;&nbsp;`"element-required": true,`<br />&nbsp;&nbsp;`"element": "string"`<br />`}`|
 |**`map`**|`JSON object: {`<br />&nbsp;&nbsp;`"type": "map",`<br />&nbsp;&nbsp;`"key-id": <key id int>,`<br />&nbsp;&nbsp;`"key": <type JSON>,`<br />&nbsp;&nbsp;`"value-id": <val id int>,`<br />&nbsp;&nbsp;`"value-required": <bool>`<br />&nbsp;&nbsp;`"value": <type JSON>`<br />`}`|`{`<br />&nbsp;&nbsp;`"type": "map",`<br />&nbsp;&nbsp;`"key-id": 4,`<br />&nbsp;&nbsp;`"key": "string",`<br />&nbsp;&nbsp;`"value-id": 5,`<br />&nbsp;&nbsp;`"value-required": false,`<br />&nbsp;&nbsp;`"value": "double"`<br />`}`|
@@ -2231,6 +2358,7 @@ This serialization scheme is for storing single values as individual binary valu
 | **`decimal(P, S)`**          | Stores unscaled value as two’s-complement big-endian binary, using the minimum number of bytes for the value |
 | **`struct`**                 | Not supported                                                                                                |
 | **`list`**                   | Not supported                                                                                                |
+| **`vector(E, D)`**           | Not supported                                                                                                |
 | **`map`**                    | Not supported                                                                                                |
 | **`variant`**                | Not supported                                                                                                |
 | **`geometry`**               | WKB format, see [Appendix G](#appendix-g-geospatial-notes)                                                   |
@@ -2281,7 +2409,7 @@ The binary single-value serialization can be used to store the lower and upper b
 
 Default value expressions are added in v4. A field's `write-default` may be a [value expression](expressions-spec.md) (see [Default values](#default-values)).
 
-The `file` type is added in v4.
+The `file` and `vector` types are added in v4.
 
 Relative path support is added in v4.
 
@@ -2310,6 +2438,10 @@ Snapshot timestamp changes:
 * When committed while the table is at version 4 or higher, a snapshot's `timestamp-ms` must be strictly greater than its parent snapshot's `timestamp-ms` on the same branch.
 * Snapshots with no parent and snapshots that existed before a table was upgraded to v4 are not constrained.
 
+Snapshot encryption key changes:
+
+* Writers must store the root manifest's encryption key metadata directly in a snapshot's `encrypted-key-metadata`. The key metadata may be encrypted by the key identified by `encrypted-by-id`
+
 Equality deletes are prohibited in v4.
 
 * Writers must not add equality delete files to v4 tables; equality deletes cannot be added as an entry to a v4 manifest
@@ -2327,6 +2459,15 @@ Constraints are added in v4:
 * Table metadata may contain `constraints` and `last-constraint-id`
 * Snapshots may contain `constraint-statuses`
 * Upgrading a v2 or v3 table to v4 rewrites the table's `identifier-field-ids` as a `primary-key` constraint that is not enforced, unless a field cannot be used in a `primary-key` constraint
+
+Column files are added in v4.
+
+* Data files and leaf manifests may have column files that store a set of their fields (see [Column Files](#column-files))
+
+Row lineage changes:
+
+* Tracking metadata has a `snapshot_timestamp` field, inherited when `null`
+* Row lineage has a `_last_updated_timestamp` metadata column, inherited from the data file's `snapshot_timestamp`
 
 ### Version 3
 

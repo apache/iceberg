@@ -994,9 +994,8 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThatThrownBy(restartedQuery::processAllAvailable)
         .hasCauseInstanceOf(IllegalStateException.class)
         .hasMessageContaining(
-            String.format(
-                "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
-                firstSnapshotid));
+            "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
+            firstSnapshotid);
   }
 
   @Test

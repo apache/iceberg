@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.parquet;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.mapping.NameMapping;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
@@ -143,8 +145,9 @@ public class ParquetSchemaUtil {
   public static MessageType pruneColumns(MessageType fileSchema, Schema expectedSchema) {
     // column order must match the incoming type, so it doesn't matter that the ids are unordered
     Set<Integer> selectedIds = Sets.newHashSet(TypeUtil.getProjectedIds(expectedSchema));
-    // retain one real leaf under each struct that projects only constants like default values,
-    // so its definition level still shows whether the struct is present
+    // retain one real leaf under each struct that projects no file columns, only constants like
+    // default values or no fields at all, so its definition level still shows whether the struct
+    // is present
     TypeWithSchemaVisitor.visit(
         expectedSchema.asStruct(), fileSchema, new PresenceColumnSelector(fileSchema, selectedIds));
     return (MessageType)
@@ -153,9 +156,9 @@ public class ParquetSchemaUtil {
   }
 
   /**
-   * Adds one leaf id under each projected struct whose fields are all constants and would otherwise
-   * retain no file leaf. That leaf's definition level is what still shows whether the struct is
-   * present.
+   * Adds one leaf id under each projected struct that would otherwise retain no file leaf, because
+   * its fields are all constants or it has no fields. That leaf's definition level is what still
+   * shows whether the struct is present.
    */
   private static class PresenceColumnSelector extends TypeWithSchemaVisitor<Void> {
     private final MessageType fileSchema;
@@ -168,8 +171,8 @@ public class ParquetSchemaUtil {
 
     @Override
     public Void struct(Types.StructType expected, GroupType struct, List<Void> fields) {
-      // nothing projected under this struct, so there is nothing to track
-      if (expected == null || expected.fields().isEmpty()) {
+      // the struct is not projected, so there is nothing to track
+      if (expected == null) {
         return null;
       }
 
@@ -193,9 +196,36 @@ public class ParquetSchemaUtil {
     }
   }
 
-  /** Shallowest leaf under path; its definition level shows whether the struct is present. */
-  static ColumnDescriptor selectPresenceColumn(MessageType fileSchema, String[] path) {
-    return selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+  /**
+   * Returns the leaf column whose definition level shows whether the struct at a path is present.
+   * Call it only when none of the struct's projected fields is read from the file.
+   *
+   * <p>The column can be under a nested struct, list, or map. Under a list or map it can hold
+   * several values for one struct value, and the first value's definition level gives the struct's
+   * presence.
+   *
+   * @param fileSchema a Parquet file schema
+   * @param path the path of the struct in the file schema
+   * @param expectedFields the struct's projected fields
+   * @return the presence column, or null if the struct and every group above it are required, or if
+   *     no leaf column under it has a field ID
+   * @throws IllegalStateException if the struct can be null, there is no presence column, and a
+   *     field has an initial default
+   */
+  public static ColumnDescriptor presenceColumn(
+      MessageType fileSchema, String[] path, List<Types.NestedField> expectedFields) {
+    if (fileSchema.getMaxDefinitionLevel(path) <= 0) {
+      return null;
+    }
+
+    ColumnDescriptor presence =
+        selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+    Preconditions.checkState(
+        presence != null
+            || expectedFields.stream().noneMatch(field -> field.initialDefault() != null),
+        "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
+        Arrays.toString(path));
+    return presence;
   }
 
   private static ColumnDescriptor selectPresenceColumn(
