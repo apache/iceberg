@@ -46,14 +46,14 @@ import org.junit.jupiter.api.Test;
  *
  * <ol>
  *   <li>a loader thread starts {@code loadTable(table.partitions)}: the metadata-table wrapper is
- *       built and cached, then the underlying data table is cached;</li>
+ *       built and cached, then the underlying data table is cached;
  *   <li>building the final wrapper instance (via {@code
  *       MetadataTableUtils.createMetadataTableInstance}) calls {@code TableOperations.current()},
- *       which the stub parks on a latch — the cache now holds the metadata-table entry, the load
- *       is still in flight and no cache lock is held;</li>
+ *       which the stub parks on a latch — the cache now holds the metadata-table entry, the load is
+ *       still in flight and no cache lock is held;
  *   <li>the main thread invalidates the metadata-table entry while the loader is parked and waits
- *       until the invalidation completed;</li>
- *   <li>only then is the loader released to publish its result.</li>
+ *       until the invalidation completed;
+ *   <li>only then is the loader released to publish its result.
  * </ol>
  *
  * <p>Before the fix, the unconditional {@code tableCache.put()} resurrects the entry that the
@@ -219,10 +219,10 @@ public class TestCachingCatalogInvalidationRace {
   /**
    * Minimal {@link TableOperations} backed by immutable in-memory metadata.
    *
-   * <p>{@link #armParkOnce()} makes the next {@link #current()} call park on a latch. The test
-   * arms it when the data-table load starts, so the parked call is the one made by {@code
-   * CachingCatalog.loadTable()} while building the final metadata-table wrapper: at that point
-   * both cache entries exist and no cache lock is held, which is exactly the window in which the
+   * <p>{@link #armParkOnce()} makes the next {@link #current()} call park on a latch. The test arms
+   * it when the data-table load starts, so the parked call is the one made by {@code
+   * CachingCatalog.loadTable()} while building the final metadata-table wrapper: at that point both
+   * cache entries exist and no cache lock is held, which is exactly the window in which the
    * original unconditional {@code put()} raced with {@code invalidateTable()}.
    */
   static class StubTableOperations implements TableOperations {

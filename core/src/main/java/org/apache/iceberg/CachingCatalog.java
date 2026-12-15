@@ -172,9 +172,9 @@ public class CachingCatalog implements Catalog {
         // between the load and the put (issue #17338), the put would resurrect the stale entry
         // and keep serving it until the cache TTL expires. If the entry is gone (invalidated or
         // expired), leave the cache empty so the next loadTable() reloads it.
-        tableCache.asMap().compute(
-            canonicalized,
-            (key, current) -> (current == table) ? metadataTable : current);
+        tableCache
+            .asMap()
+            .compute(canonicalized, (key, current) -> (current == table) ? metadataTable : current);
         return metadataTable;
       }
     }
