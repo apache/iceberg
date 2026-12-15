@@ -115,7 +115,11 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       Preconditions.checkArgument(timeTravel == null, "Cannot use time travel in incremental scan");
       Pair<Long, Long> boundaries = readConf().incrementalAppendScanBoundaries();
       this.startSnapshotId = boundaries.first();
-      this.endSnapshotId = boundaries.second();
+      if (boundaries.second() == null && branch != null && snapshot != null) {
+        this.endSnapshotId = snapshot.snapshotId();
+      } else {
+        this.endSnapshotId = boundaries.second();
+      }
     } else {
       this.startSnapshotId = null;
       this.endSnapshotId = null;
@@ -336,6 +340,10 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
     if (withStats) {
       scan = scan.includeColumnStats();
+    }
+
+    if (branch != null) {
+      scan = scan.useBranch(branch);
     }
 
     if (endSnapshotId != null) {
