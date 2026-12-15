@@ -106,6 +106,7 @@ class TestMetadataTableUtils {
             base.currentSchemaId(),
             null,
             "file:/nonexistent/root-manifest.parquet",
+            1024L,
             base.nextRowId(),
             0L,
             null);

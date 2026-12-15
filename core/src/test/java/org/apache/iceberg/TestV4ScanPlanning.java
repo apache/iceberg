@@ -117,6 +117,7 @@ class TestV4ScanPlanning {
             table.schema().schemaId(),
             /* manifestList= */ null,
             rootLocation,
+            out.toInputFile().getLength(),
             0L,
             addedRows,
             null);

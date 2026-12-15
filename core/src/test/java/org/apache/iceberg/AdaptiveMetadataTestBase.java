@@ -146,7 +146,7 @@ public class AdaptiveMetadataTestBase {
   }
 
   protected static List<TrackedFile> readRoot(Table table, Snapshot snapshot) throws IOException {
-    ManifestFile root = RootManifestFile.from(snapshot, table.location(), table.io());
+    ManifestFile root = RootManifestFile.from(snapshot, table.location());
     try (V4ManifestReader reader =
         V4ManifestReader.builder(root, table.io(), table.schema(), table.specs())
             .metricsConfig(MetricsConfig.forTable(table))

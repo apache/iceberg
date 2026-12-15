@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.util.LocationUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -106,6 +107,17 @@ public class TestAppend extends AdaptiveMetadataTestBase {
         statuses(EntryStatus.ADDED, EntryStatus.ADDED));
 
     validateBranchFiles(defaultTable, branch, FILE_A, FILE_B);
+  }
+
+  @Test
+  public void rootManifestSizeMatchesWrittenFile() {
+    defaultTable.newAppend().appendFile(FILE_A).commit();
+    Snapshot snapshot = defaultTable.currentSnapshot();
+
+    String rootLocation =
+        LocationUtil.resolveLocation(defaultTable.location(), snapshot.rootManifestLocation());
+    assertThat(snapshot.rootSizeInBytes())
+        .isEqualTo(defaultTable.io().newInputFile(rootLocation).getLength());
   }
 
   @Test
