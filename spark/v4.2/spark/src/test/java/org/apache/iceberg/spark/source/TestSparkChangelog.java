@@ -25,11 +25,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
@@ -84,6 +86,14 @@ class TestSparkChangelog extends TestBaseWithCatalog {
             "_change_type",
             "_commit_version",
             "_commit_timestamp");
+  }
+
+  @Test
+  void exposesDataColumnsNamedLikeHiddenTableMetadata() {
+    sql("ALTER TABLE %s ADD COLUMN _file STRING", tableName);
+    Scan scan =
+        buildScan(validationCatalog.loadTable(tableIdent), new ChangelogRange.UnboundedRange());
+    assertThat(scan.readSchema().fieldNames()).contains("_file");
   }
 
   @Test
@@ -226,6 +236,48 @@ class TestSparkChangelog extends TestBaseWithCatalog {
     assertThatThrownBy(() -> buildScan(table, range))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot find Iceberg snapshot with sequence number: 1");
+  }
+
+  @Test
+  void distinguishesCommitRanges() {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    String first = Long.toString(table.currentSnapshot().sequenceNumber());
+    sql("INSERT INTO %s VALUES (2)", tableName);
+    table.refresh();
+    String second = Long.toString(table.currentSnapshot().sequenceNumber());
+
+    ChangelogRange firstCommit =
+        new ChangelogRange.VersionRange(first, Optional.of(first), true, true);
+    ChangelogRange secondCommit =
+        new ChangelogRange.VersionRange(second, Optional.of(second), true, true);
+    assertThat(buildScan(table, firstCommit))
+        .isEqualTo(buildScan(table, firstCommit))
+        .isNotEqualTo(buildScan(table, secondCommit));
+  }
+
+  @Test
+  void distinguishesChangelogSourcesWithTheSameProjection() {
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    ScanBuilder cdc =
+        rawChangelog(new ChangelogRange.UnboundedRange())
+            .newScanBuilder(CaseInsensitiveStringMap.empty());
+    ScanBuilder changes =
+        new SparkChangelogTable(table)
+            .newScanBuilder(
+                new CaseInsensitiveStringMap(
+                    Map.of(
+                        SparkReadOptions.END_SNAPSHOT_ID,
+                        Long.toString(table.currentSnapshot().snapshotId()))));
+    StructType projection = new StructType().add("_change_type", "string", false);
+    ((SupportsPushDownRequiredColumns) cdc).pruneColumns(projection);
+    ((SupportsPushDownRequiredColumns) changes).pruneColumns(projection);
+
+    Scan cdcScan = cdc.build();
+    Scan tableScan = changes.build();
+    assertThat(cdcScan.readSchema()).isEqualTo(tableScan.readSchema());
+    assertThat(cdcScan).isNotEqualTo(tableScan);
   }
 
   @Test

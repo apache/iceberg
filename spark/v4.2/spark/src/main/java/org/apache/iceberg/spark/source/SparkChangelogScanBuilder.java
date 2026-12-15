@@ -22,11 +22,9 @@ import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.Schema;
-import org.apache.iceberg.Table;
-import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
-import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Scan;
@@ -38,21 +36,21 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     implements SupportsPushDownV2Filters, SupportsPushDownRequiredColumns, SupportsPushDownLimit {
 
+  private final SparkChangelogBase changelog;
   private final List<SparkChangelogSnapshotRange> ranges;
 
-  SparkChangelogScanBuilder(
-      SparkSession spark, Table table, Schema schema, CaseInsensitiveStringMap options) {
-    super(spark, table, schema, options);
-    this.ranges = SparkChangelogSnapshotRange.fromOptions(table, readConf());
+  SparkChangelogScanBuilder(SparkChangelogBase changelog, CaseInsensitiveStringMap options) {
+    super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
+    this.changelog = changelog;
+    this.ranges = SparkChangelogSnapshotRange.fromOptions(table(), readConf());
   }
 
   SparkChangelogScanBuilder(
-      SparkSession spark,
-      Table table,
-      Schema schema,
+      SparkChangelogBase changelog,
       CaseInsensitiveStringMap options,
       List<SparkChangelogSnapshotRange> ranges) {
-    super(spark, table, schema, options);
+    super(changelog.spark(), changelog.table(), changelog.changelogSchema(), options);
+    this.changelog = changelog;
     this.ranges = ranges;
   }
 
@@ -90,17 +88,14 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
   @Override
   public Scan build() {
     Schema projection = projectionWithMetadataColumns();
-    List<IncrementalChangelogScan> scans = Lists.newArrayListWithExpectedSize(ranges.size());
+    ImmutableMap.Builder<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans =
+        ImmutableMap.builder();
     for (SparkChangelogSnapshotRange range : ranges) {
-      scans.add(buildIcebergScan(projection, range));
+      scans.put(range, buildIcebergScan(projection, range));
     }
 
-    return newScan(projection, scans);
-  }
-
-  Scan newScan(Schema projection, List<IncrementalChangelogScan> scans) {
-    IncrementalChangelogScan scan = Iterables.getOnlyElement(scans, null);
-    return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
+    return new SparkChangelogScan(
+        changelog, scans.buildOrThrow(), readConf(), projection, filters());
   }
 
   private IncrementalChangelogScan buildIcebergScan(

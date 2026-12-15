@@ -63,7 +63,7 @@ public class SparkChangelogTable extends SparkChangelogBase
 
   @Override
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
-    return new SparkChangelogScanBuilder(spark(), table(), schema, options);
+    return new SparkChangelogScanBuilder(this, options);
   }
 
   @Override

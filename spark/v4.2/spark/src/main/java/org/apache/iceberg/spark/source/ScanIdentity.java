@@ -93,9 +93,9 @@ sealed interface ScanIdentity {
   record Changelog(
       String tableName,
       UUID tableUuid,
+      Class<? extends SparkChangelogBase> source,
       StructType readSchema,
       String filtersDesc,
-      Long startSnapshotId,
-      Long endSnapshotId)
+      Set<SparkChangelogSnapshotRange> ranges)
       implements ScanIdentity {}
 }

@@ -23,6 +23,7 @@ import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.apache.iceberg.ChangelogScanTask;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.ScanTaskGroup;
@@ -30,13 +31,15 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.api.java.JavaSparkContext;
-import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
+import org.apache.spark.sql.connector.catalog.TableCapability;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.Statistics;
@@ -47,40 +50,32 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
 
   private static final Types.StructType EMPTY_GROUPING_KEY_TYPE = Types.StructType.of();
 
-  private final JavaSparkContext sparkContext;
-  private final Table table;
-  private final IncrementalChangelogScan scan;
+  private final SparkChangelogBase changelog;
+  private final Map<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans;
   private final SparkReadConf readConf;
   private final Schema projection;
   private final List<Expression> filters;
-  private final Long startSnapshotId;
-  private final Long endSnapshotId;
 
   // lazy variables
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups = null;
   private StructType expectedSparkType = null;
 
   SparkChangelogScan(
-      SparkSession spark,
-      Table table,
-      IncrementalChangelogScan scan,
+      SparkChangelogBase changelog,
+      Map<SparkChangelogSnapshotRange, IncrementalChangelogScan> scans,
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters) {
 
-    SparkSchemaUtil.validateMetadataColumnReferences(table.schema(), projection);
+    if (changelog instanceof SupportsMetadataColumns) {
+      SparkSchemaUtil.validateMetadataColumnReferences(changelog.table().schema(), projection);
+    }
 
-    this.sparkContext = JavaSparkContext.fromSparkContext(spark.sparkContext());
-    this.table = table;
-    this.scan = scan;
+    this.changelog = changelog;
+    this.scans = scans;
     this.readConf = readConf;
     this.projection = projection;
-    this.filters = filters != null ? filters : Collections.emptyList();
-    this.startSnapshotId = readConf.startSnapshotId();
-    this.endSnapshotId = readConf.endSnapshotId();
-    if (scan == null) {
-      this.taskGroups = Collections.emptyList();
-    }
+    this.filters = List.copyOf(filters);
   }
 
   @Override
@@ -101,8 +96,14 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
 
   @Override
   public Batch toBatch() {
+    if (!changelog.capabilities().contains(TableCapability.BATCH_READ)) {
+      throw new UnsupportedOperationException("Spark CDC batch reading is not implemented");
+    }
+
+    Table table = changelog.table();
+    IncrementalChangelogScan scan = Iterables.getOnlyElement(scans.values(), null);
     return new SparkBatch(
-        sparkContext,
+        JavaSparkContext.fromSparkContext(changelog.spark().sparkContext()),
         table,
         null != scan ? scan.fileIO() : table::io,
         readConf,
@@ -114,11 +115,16 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
 
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups() {
     if (taskGroups == null) {
-      try (CloseableIterable<ScanTaskGroup<ChangelogScanTask>> groups = scan.planTasks()) {
-        this.taskGroups = Lists.newArrayList(groups);
-      } catch (IOException e) {
-        throw new UncheckedIOException("Failed to close changelog scan: " + scan, e);
+      List<ScanTaskGroup<ChangelogScanTask>> planned = Lists.newArrayList();
+      for (IncrementalChangelogScan scan : scans.values()) {
+        try (CloseableIterable<ScanTaskGroup<ChangelogScanTask>> groups = scan.planTasks()) {
+          groups.forEach(planned::add);
+        } catch (IOException e) {
+          throw new UncheckedIOException("Failed to close changelog scan: " + scan, e);
+        }
       }
+
+      this.taskGroups = planned;
     }
 
     return taskGroups;
@@ -128,10 +134,9 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
   public String description() {
     return String.format(
         Locale.ROOT,
-        "IcebergChangelogScan(table=%s, fromSnapshotId=%d, toSnapshotId=%d, filters=%s)",
-        table,
-        startSnapshotId,
-        endSnapshotId,
+        "IcebergChangelogScan(table=%s, ranges=%s, filters=%s)",
+        changelog.table(),
+        scans.keySet(),
         filtersDesc());
   }
 
@@ -155,8 +160,14 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
   }
 
   private ScanIdentity identity() {
+    Table table = changelog.table();
     return new ScanIdentity.Changelog(
-        table.name(), table.uuid(), readSchema(), filtersDesc(), startSnapshotId, endSnapshotId);
+        table.name(),
+        table.uuid(),
+        changelog.getClass(),
+        readSchema(),
+        filtersDesc(),
+        scans.keySet());
   }
 
   private String filtersDesc() {
