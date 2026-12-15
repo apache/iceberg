@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Iterator;
 import java.util.List;
+import org.apache.avro.file.DataFileWriter;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.TimestampData;
@@ -46,11 +47,15 @@ import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestFlinkAvroReaderWriter extends DataTestBase {
 
   private static final int NUM_RECORDS = 100;
+
+  private static final List<Types.TimestampNanoType> TIMESTAMP_NANO_TYPES =
+      List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone());
 
   @Override
   protected boolean supportsDefaultValues() {
@@ -143,16 +148,25 @@ public class TestFlinkAvroReaderWriter extends DataTestBase {
     }
   }
 
-  @Test
-  public void testTimestampNanosOverflow() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      assertThatThrownBy(() -> writeTimestampNanos(type, -9223372036855L, 224191))
-          .hasRootCauseInstanceOf(ArithmeticException.class);
+  @ParameterizedTest
+  @FieldSource("TIMESTAMP_NANO_TYPES")
+  public void testTimestampNanosOverflow(Types.TimestampNanoType type) {
+    long minMillis = Math.floorDiv(Long.MIN_VALUE, 1_000_000L);
+    int minNanos = (int) Math.floorMod(Long.MIN_VALUE, 1_000_000L);
+    long maxMillis = Math.floorDiv(Long.MAX_VALUE, 1_000_000L);
+    int maxNanos = (int) Math.floorMod(Long.MAX_VALUE, 1_000_000L);
 
-      assertThatThrownBy(() -> writeTimestampNanos(type, 9223372036854L, 775808))
-          .hasRootCauseInstanceOf(ArithmeticException.class);
-    }
+    assertThatThrownBy(() -> writeTimestampNanos(type, minMillis, minNanos - 1))
+        .isInstanceOf(DataFileWriter.AppendWriteException.class)
+        .rootCause()
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
+
+    assertThatThrownBy(() -> writeTimestampNanos(type, maxMillis, maxNanos + 1))
+        .isInstanceOf(DataFileWriter.AppendWriteException.class)
+        .rootCause()
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
   }
 
   private void writeTimestampNanos(Types.TimestampNanoType type, long millis, int nanos)
@@ -169,27 +183,27 @@ public class TestFlinkAvroReaderWriter extends DataTestBase {
     }
   }
 
-  @Test
-  public void testTimestampNanosRoundTrip() throws IOException {
-    for (Types.TimestampNanoType type :
-        List.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone())) {
-      Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
+  @ParameterizedTest
+  @FieldSource("TIMESTAMP_NANO_TYPES")
+  public void testTimestampNanosRoundTrip(Types.TimestampNanoType type) throws IOException {
+    Schema schema = new Schema(Types.NestedField.required(1, "ts", type));
+    List<Record> records = Lists.newArrayList();
 
-      for (long nanos : new long[] {Long.MIN_VALUE, Long.MAX_VALUE}) {
-        Instant instant =
-            Instant.ofEpochSecond(
-                Math.floorDiv(nanos, 1_000_000_000L), Math.floorMod(nanos, 1_000_000_000L));
+    for (long nanos : new long[] {Long.MIN_VALUE, Long.MAX_VALUE}) {
+      Instant instant =
+          Instant.ofEpochSecond(
+              Math.floorDiv(nanos, 1_000_000_000L), Math.floorMod(nanos, 1_000_000_000L));
 
-        GenericRecord record = GenericRecord.create(schema);
+      GenericRecord record = GenericRecord.create(schema);
+      record.setField(
+          "ts",
+          type.shouldAdjustToUTC()
+              ? instant.atOffset(ZoneOffset.UTC)
+              : LocalDateTime.ofInstant(instant, ZoneOffset.UTC));
 
-        record.setField(
-            "ts",
-            type.shouldAdjustToUTC()
-                ? instant.atOffset(ZoneOffset.UTC)
-                : LocalDateTime.ofInstant(instant, ZoneOffset.UTC));
-
-        writeAndValidate(schema, List.of(record));
-      }
+      records.add(record);
     }
+
+    writeAndValidate(schema, records);
   }
 }
