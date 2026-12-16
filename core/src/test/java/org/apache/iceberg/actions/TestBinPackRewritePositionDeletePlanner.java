@@ -148,7 +148,6 @@ class TestBinPackRewritePositionDeletePlanner {
     // null partition values coerce to the same partition in the unified partition type
     table
         .newRowDelta()
-        .addRows(newDataFile(oldSpec, "data_bucket=0"))
         .addDeletes(newDeleteFile(oldSpec, new PartitionData(oldSpec.partitionType()), 10))
         .addDeletes(newDeleteFile(oldSpec, new PartitionData(oldSpec.partitionType()), 10))
         .commit();
@@ -158,7 +157,6 @@ class TestBinPackRewritePositionDeletePlanner {
     assertThat(newSpec.specId()).isNotEqualTo(oldSpec.specId());
     table
         .newRowDelta()
-        .addRows(newDataFile(newSpec, "data_bucket=0/id=1"))
         .addDeletes(newDeleteFile(newSpec, new PartitionData(newSpec.partitionType()), 10))
         .addDeletes(newDeleteFile(newSpec, new PartitionData(newSpec.partitionType()), 10))
         .commit();
