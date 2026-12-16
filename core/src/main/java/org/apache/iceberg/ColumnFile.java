@@ -34,10 +34,10 @@ interface ColumnFile {
           "Live field IDs in this column file");
   Types.NestedField FILE_SIZE_IN_BYTES =
       Types.NestedField.required(
-          163, "file_size_in_bytes", Types.LongType.get(), "Total column file size in bytes");
+          164, "file_size_in_bytes", Types.LongType.get(), "Total column file size in bytes");
   Types.NestedField KEY_METADATA =
       Types.NestedField.optional(
-          164,
+          165,
           "key_metadata",
           Types.BinaryType.get(),
           "Key metadata for encryption; specific to the encryption scheme.");
