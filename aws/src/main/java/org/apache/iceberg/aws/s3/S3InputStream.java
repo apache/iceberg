@@ -86,6 +86,19 @@ class S3InputStream extends SeekableInputStream implements RangeReadable {
           .withMaxRetries(3)
           .build();
 
+  // a range read uses its own request, so a retry does not reopen the stream
+  private final RetryPolicy<Object> rangeReadRetryPolicy =
+      RetryPolicy.builder()
+          .handle(RETRYABLE_EXCEPTIONS)
+          .onRetry(e -> LOG.warn("Retrying range read from S3 (attempt {})", e.getAttemptCount()))
+          .onFailure(
+              e ->
+                  LOG.error(
+                      "Failed to read range from S3 after exhausting all retries",
+                      e.getException()))
+          .withMaxRetries(3)
+          .build();
+
   S3InputStream(S3Client s3, S3URI location) {
     this(s3, location, new S3FileIOProperties(), MetricsContext.nullMetrics());
   }
@@ -173,12 +186,25 @@ class S3InputStream extends SeekableInputStream implements RangeReadable {
 
     String range = String.format("bytes=%s-%s", position, position + length - 1);
 
-    try (InputStream rangeStream = readRange(range)) {
-      IOUtil.readFully(rangeStream, buffer, offset, length);
-      if (length > 0) {
-        readBytes.increment(length);
-        readOperations.increment();
+    try {
+      Failsafe.with(rangeReadRetryPolicy)
+          .run(
+              () -> {
+                try (InputStream rangeStream = readRange(range)) {
+                  IOUtil.readFully(rangeStream, buffer, offset, length);
+                }
+              });
+    } catch (FailsafeException ex) {
+      if (ex.getCause() instanceof IOException) {
+        throw (IOException) ex.getCause();
       }
+
+      throw ex;
+    }
+
+    if (length > 0) {
+      readBytes.increment(length);
+      readOperations.increment();
     }
   }
 
@@ -192,13 +218,27 @@ class S3InputStream extends SeekableInputStream implements RangeReadable {
 
     String range = String.format("bytes=-%s", length);
 
-    try (InputStream rangeStream = readRange(range)) {
-      int bytesRead = IOUtil.readRemaining(rangeStream, buffer, offset, length);
+    try {
+      int bytesRead =
+          Failsafe.with(rangeReadRetryPolicy)
+              .get(
+                  () -> {
+                    try (InputStream rangeStream = readRange(range)) {
+                      return IOUtil.readRemaining(rangeStream, buffer, offset, length);
+                    }
+                  });
       if (bytesRead > 0) {
         readBytes.increment(bytesRead);
         readOperations.increment();
       }
+
       return bytesRead;
+    } catch (FailsafeException ex) {
+      if (ex.getCause() instanceof IOException) {
+        throw (IOException) ex.getCause();
+      }
+
+      throw ex;
     }
   }
 
