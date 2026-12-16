@@ -248,20 +248,15 @@ A source view record captures the state of a source view at the time of the refr
 | _required_  | `uuid`       | The uuid of the source view |
 | _required_  | `version-id` | The version-id of the source view that was read during the refresh operation |
 
-#### Storage table creation and configuration
+#### Storage table
 
-When processing a `CREATE MATERIALIZED VIEW` statement, query engines should:
-
-1. Create the storage table as a regular Iceberg table with specified configurations (partitioning, sort order, compression, etc.).
-2. Create the materialized view metadata with a `storage-table` reference pointing to the created storage table.
-
-The storage table must exist and be accessible before or at the time the materialized view metadata is committed.
+The storage table must exist before or at the time the materialized view metadata that references it is committed.
 
 The storage table schema is independent of the view schema: field IDs are not shared, and the storage table may contain fields that are not in the view schema.
 
-When a new view version references a different storage table than the previous version, writers should create the new storage table with the configuration of the previous storage table (table properties, partitioning, sort order, encryption, etc.), unless the user explicitly requests a change (e.g., `CREATE OR REPLACE MATERIALIZED VIEW`).
+When a new view version references a different storage table than the previous version, writers should create the new storage table with the configuration of the previous storage table (table properties, partitioning, sort order, encryption, etc.), unless a change is explicitly requested.
 
-A storage table that has not yet been refreshed has no snapshots. After a refresh, even if the query result is empty, the storage table will contain a snapshot with the `refresh-state` property in its summary. Readers can use the presence of a snapshot with `refresh-state` to distinguish a never-refreshed storage table from one that was refreshed with an empty result.
+A refresh must commit a snapshot with `refresh-state` even if the query result is empty, so that readers can distinguish a never-refreshed storage table from an empty one.
 
 ## Appendix A: Examples
 
