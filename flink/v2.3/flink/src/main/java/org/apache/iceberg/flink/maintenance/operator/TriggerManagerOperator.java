@@ -302,7 +302,12 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
       output.collect(
           new StreamRecord<>(
               Trigger.create(lastEmittedTimestamp, taskToStart), lastEmittedTimestamp));
-      LOG.debug("Fired event with time: {}, collected: {} for {}", current, change, tableName);
+      LOG.debug(
+          "Fired event with time: {}, processing time: {}, collected: {} for {}",
+          lastEmittedTimestamp,
+          current,
+          change,
+          tableName);
       triggerCounters.get(taskToStart).inc();
       accumulatedChanges.set(taskToStart, TableChange.empty());
       lastTriggerTimes.set(taskToStart, current);

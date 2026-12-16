@@ -251,7 +251,12 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
       // the processing time goes backwards.
       this.lastEmittedTimestamp = Math.max(current, lastEmittedTimestamp + 1);
       out.collect(Trigger.create(lastEmittedTimestamp, taskToStart));
-      LOG.debug("Fired event with time: {}, collected: {} for {}", current, change, tableName);
+      LOG.debug(
+          "Fired event with time: {}, processing time: {}, collected: {} for {}",
+          lastEmittedTimestamp,
+          current,
+          change,
+          tableName);
       triggerCounters.get(taskToStart).inc();
       accumulatedChanges.set(taskToStart, TableChange.empty());
       lastTriggerTimes.set(taskToStart, current);
