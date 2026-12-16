@@ -208,12 +208,16 @@ class MapBackedContentStats implements ContentStats {
     Integer identityPosition = identityPosition(partitionPositions);
     boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
 
-    // the presence of bounds means non-null values, so don't infer all-null or all-NaN counts
+    // the presence of bounds means non-null values, which disagrees with null or NaN partitions
     boolean hasColumnBounds =
         bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
-    Long allValuesCount = hasColumnBounds ? null : recordCount;
-    Long inferredNullCount = allNull ? allValuesCount : Long.valueOf(0L);
-    Long inferredNanCount = allNaN ? allValuesCount : zeroIfFloatingPoint(sourceType);
+    boolean statsDisagree = (allNull || allNaN) && hasColumnBounds;
+    Long inferredNullCount = null;
+    Long inferredNanCount = null;
+    if (!statsDisagree) {
+      inferredNullCount = allNull ? recordCount : 0L;
+      inferredNanCount = allNaN ? Long.valueOf(recordCount) : zeroIfFloatingPoint(sourceType);
+    }
 
     StatsUtil.PartitionSourceBounds<T> bounds = noBounds();
     if (!allNull && !allNaN) {
@@ -260,15 +264,18 @@ class MapBackedContentStats implements ContentStats {
       partitionBounds = narrowest(comparator, partitionBounds, partitionFieldBounds(position));
     }
 
-    StatsUtil.PartitionSourceBounds<T> columnBounds = columnBounds(sourceId, sourceType);
+    T columnLower = Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId));
+    T columnUpper = Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId));
     // string and binary column bounds may be truncated, so the truncate partition may be narrower
     if (sourceType.typeId() == Type.TypeID.STRING || sourceType.typeId() == Type.TypeID.BINARY) {
-      return narrowest(comparator, columnBounds, partitionBounds);
+      return new StatsUtil.PartitionSourceBounds<>(
+          nonNullOrMax(comparator, columnLower, partitionBounds.lower()),
+          nonNullOrMin(comparator, columnUpper, partitionBounds.upper()));
     }
 
     return new StatsUtil.PartitionSourceBounds<>(
-        columnBounds.lower() != null ? columnBounds.lower() : partitionBounds.lower(),
-        columnBounds.upper() != null ? columnBounds.upper() : partitionBounds.upper());
+        columnLower != null ? columnLower : partitionBounds.lower(),
+        columnUpper != null ? columnUpper : partitionBounds.upper());
   }
 
   private boolean hasTimeTransform(List<Integer> partitionPositions) {
@@ -318,12 +325,6 @@ class MapBackedContentStats implements ContentStats {
   @SuppressWarnings("unchecked")
   private static <T> StatsUtil.PartitionSourceBounds<T> noBounds() {
     return (StatsUtil.PartitionSourceBounds<T>) NO_BOUNDS;
-  }
-
-  private <T> StatsUtil.PartitionSourceBounds<T> columnBounds(int sourceId, Type sourceType) {
-    return new StatsUtil.PartitionSourceBounds<>(
-        Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId)),
-        Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId)));
   }
 
   private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
