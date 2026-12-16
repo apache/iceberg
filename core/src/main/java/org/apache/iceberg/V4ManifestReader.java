@@ -214,7 +214,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
     if (statsFilter != null) {
       // Aggregate bounds on a manifest reference cover only live entries, so they cannot prune
-      // a reference when reading changes: a non-live change may lie outside those bounds.
+      // a reference when reading changes. This is because a non-live change may lie outside those
+      // bounds.
       files =
           CloseableIterable.filter(
               this::incrementSkipCount,

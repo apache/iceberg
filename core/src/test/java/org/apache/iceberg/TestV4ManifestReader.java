@@ -169,7 +169,6 @@ class TestV4ManifestReader {
   private static final List<FileFormat> MANIFEST_FORMATS =
       ImmutableList.of(FileFormat.AVRO, FileFormat.PARQUET);
 
-  // each manifest format with no row filter and with a filter a file without stats may match
   private static final List<Arguments> FORMATS_AND_FILTERS =
       ImmutableList.of(
           Arguments.of(FileFormat.AVRO, Expressions.alwaysTrue()),
