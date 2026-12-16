@@ -89,6 +89,17 @@ public class TestIcebergSinkConfig {
   }
 
   @Test
+  void emptyCdcFieldIsAccepted() {
+    Map<String, String> props =
+        ImmutableMap.of(
+            "topics", "source-topic",
+            "iceberg.catalog.type", "rest",
+            "iceberg.tables", "db.landing",
+            "iceberg.tables.cdc-field", "");
+    assertThatCode(() -> new IcebergSinkConfig(props)).doesNotThrowAnyException();
+  }
+
+  @Test
   public void testGetDefault() {
     Map<String, String> props =
         ImmutableMap.of(
