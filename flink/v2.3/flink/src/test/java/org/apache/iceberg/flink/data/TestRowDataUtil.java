@@ -117,6 +117,28 @@ public class TestRowDataUtil {
     assertThat(result).isSameAs(alreadyConverted);
   }
 
+  /**
+   * Test 6: a StructLike whose size is smaller than the struct type. Trailing fields that the
+   * source does not carry must be padded with null rather than throwing an index-out-of-bounds.
+   */
+  @Test
+  public void testStructConversionWithFewerSourceFieldsThanType() {
+    // Build a one-field struct type to act as the "source" (older schema).
+    Types.StructType oneFieldType =
+        Types.StructType.of(Types.NestedField.required(1, "x", Types.IntegerType.get()));
+    StructLike oneField = GenericRecord.create(oneFieldType);
+    oneField.set(0, 7);
+
+    // Convert it against POINT_TYPE which has two fields: x and y.
+    Object result = RowDataUtil.convertConstant(POINT_TYPE, oneField);
+
+    assertThat(result).isInstanceOf(GenericRowData.class);
+    GenericRowData rowData = (GenericRowData) result;
+    assertThat(rowData.getArity()).isEqualTo(2);
+    assertThat(rowData.getField(0)).isEqualTo(7);
+    assertThat(rowData.isNullAt(1)).isTrue();
+  }
+
   /** Existing primitive conversions must continue to work after the STRUCT case is added. */
   @Test
   public void testPrimitiveConversionsUnaffected() {
