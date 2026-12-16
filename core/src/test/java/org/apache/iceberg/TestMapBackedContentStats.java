@@ -377,19 +377,19 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void doesNotInferNullCountWhenColumnHasBounds() {
-    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("id").build();
+  void doesNotInferCountsForNullPartitionWithColumnBounds() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("score").build();
     DataFile file =
         dataFile(
             spec,
             Row.of((Object) null),
-            boundsMetrics(ID_FIELD_ID, Types.IntegerType.get(), 12, 15));
+            boundsMetrics(SCORE_FIELD_ID, Types.FloatType.get(), 1.0f, 2.0f));
 
-    FieldStats<?> idStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, ID_FIELD_ID);
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
-    assertThat(idStats.hasNullValueCount()).isFalse();
-    assertThat(idStats.hasNanValueCount()).isFalse();
-    assertBounds(idStats, null, null);
+    FieldStats<?> scoreStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, SCORE_FIELD_ID);
+    assertThat(scoreStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(scoreStats.hasNullValueCount()).isFalse();
+    assertThat(scoreStats.hasNanValueCount()).isFalse();
+    assertBounds(scoreStats, null, null);
   }
 
   private static Stream<Arguments> floatingPointPartitionValues() {
@@ -416,7 +416,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void doesNotInferNaNCountWhenColumnHasBounds() {
+  void doesNotInferCountsForNaNPartitionWithColumnBounds() {
     Schema schema = new Schema(optional(1, "value", Types.FloatType.get()));
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("value").build();
     DataFile file =
@@ -424,7 +424,7 @@ class TestMapBackedContentStats {
 
     FieldStats<?> valueStats = partitionSourceStats(schema, spec, file, 1);
     assertThat(valueStats.valueCount()).isEqualTo(RECORD_COUNT);
-    assertThat(valueStats.nullValueCount()).isZero();
+    assertThat(valueStats.hasNullValueCount()).isFalse();
     assertThat(valueStats.hasNanValueCount()).isFalse();
     assertBounds(valueStats, null, null);
   }
