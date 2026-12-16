@@ -1007,8 +1007,8 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
     |------------|----------|--------------------------|------------------|-------------|
     | _required_ | 160      | **`location`**           | `string`         | Location of the column file. |
     | _required_ | 161      | **`field_ids`**          | `list<162: int>` | Live field IDs stored in this column file. |
-    | _required_ | 163      | **`file_size_in_bytes`** | `long`           | Total column file size in bytes. |
-    | _optional_ | 164      | **`key_metadata`**       | `binary`         | Key metadata for encryption; specific to the encryption scheme. |
+    | _required_ | 164      | **`file_size_in_bytes`** | `long`           | Total column file size in bytes. |
+    | _optional_ | 165      | **`key_metadata`**       | `binary`         | Key metadata for encryption; specific to the encryption scheme. |
 
     <a id="tracked-file-requirements"></a>
     Tracked files must meet the following requirements:
