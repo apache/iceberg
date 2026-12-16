@@ -39,18 +39,13 @@ class SparkOrderingUtil {
   private SparkOrderingUtil() {}
 
   static int reportablePrefixLength(SortOrder sortOrder, Schema tableSchema, Schema projection) {
-    if (sortOrder.isUnsorted()) {
-      LOG.debug("Cannot report ordering: table is unsorted");
-      return 0;
-    }
-
     if (!hasMergeableSortKeys(sortOrder, tableSchema)) {
       return 0;
     }
 
     int prefixLength = countReportableFields(sortOrder, projection);
     if (prefixLength == 0) {
-      LOG.debug("Cannot report ordering: first sort key is not projected or not identity");
+      LOG.debug("Cannot report ordering: no leading sort key is a projected identity field");
     }
 
     return prefixLength;
@@ -100,10 +95,6 @@ class SparkOrderingUtil {
       }
 
       Types.NestedField field = schema.findField(sortField.sourceId());
-      if (field == null) {
-        LOG.debug("Cannot report ordering: sort key not in schema");
-        return false;
-      }
 
       if (MergingSortedRowDataReader.isUuid(sortField, field)) {
         LOG.debug("Cannot report ordering: UUID sort key");

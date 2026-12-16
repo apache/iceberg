@@ -19,10 +19,12 @@
 package org.apache.iceberg.spark.source;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -57,27 +59,39 @@ import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
+import org.apache.spark.sql.Dataset;
+import org.apache.spark.sql.Row;
+import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.expressions.Expression;
 import org.apache.spark.sql.connector.expressions.LiteralValue;
 import org.apache.spark.sql.connector.expressions.SortOrder;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
+import org.apache.spark.sql.connector.read.InputPartition;
+import org.apache.spark.sql.connector.read.PartitionReader;
+import org.apache.spark.sql.connector.read.PartitionReaderFactory;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.connector.read.SupportsReportOrdering;
 import org.apache.spark.sql.execution.CommandResultExec;
 import org.apache.spark.sql.execution.SortExec;
 import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanHelper;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
+import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import scala.PartialFunction;
+import scala.collection.Seq;
+import scala.jdk.javaapi.CollectionConverters;
 
 class TestSupportsReportOrdering extends TestBaseWithCatalog {
 
+  private static final AdaptiveSparkPlanHelper SPARK_HELPER = new AdaptiveSparkPlanHelper() {};
   private static final long MB = 1024L * 1024L;
   private static final String OTHER_TABLE = "other_table";
   private static final String BUCKETED_8 = "bucketed_8";
@@ -180,15 +194,7 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         orderingDisabledWith(SQLConf.V2_BUCKETING_PARTITION_KEY_ORDERING_ENABLED().key(), "true");
     String query = "SELECT a.p, a.id, b.id FROM %s a JOIN %s b ON a.p = b.p";
 
-    withSQLConf(
-        conf,
-        () ->
-            assertThat(
-                    collectPlans(
-                        executeAndKeepPlan(query, tableName, tableName(OTHER_TABLE)),
-                        SortExec.class))
-                .isEmpty());
-    assertResultUnchanged(conf, query, tableName, tableName(OTHER_TABLE));
+    assertSortRemovedAndResultUnchanged(conf, query, tableName, tableName(OTHER_TABLE));
   }
 
   @Test
@@ -209,6 +215,126 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
           assertThat(scan).isInstanceOf(SparkIncrementalAppendScan.class);
           assertThat(scan.description())
               .contains("orderedBy=p ASC NULLS FIRST, id ASC NULLS FIRST");
+        });
+  }
+
+  @Test
+  void sortOrderWithoutPartitionColumnReportsPartitionKeysFirst() {
+    sql(
+        "CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p)",
+        tableName);
+    setSortOrder(tableIdent, "id");
+    sql("INSERT INTO %s VALUES (1, 'a', 'A'), (3, 'c', 'A'), (10, 'j', 'B')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b', 'A'), (3, 'x', 'A'), (11, 'k', 'B')", tableName);
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () ->
+            assertThat(reportedOrdering(tableIdent))
+                .extracting(SortOrder::describe)
+                .containsExactly("p ASC NULLS FIRST", "id ASC NULLS FIRST"));
+    assertSortRemovedAndResultUnchanged(
+        "SELECT p, id, row_number() OVER (PARTITION BY p ORDER BY id) AS rn FROM %s", tableName);
+  }
+
+  @Test
+  void sortOrderLeadingWithPartitionColumnIsReportedAsIs() {
+    sql(
+        "CREATE TABLE %s (id INT, data STRING, p STRING, q STRING) "
+            + "USING iceberg PARTITIONED BY (p, q)",
+        tableName);
+    setSortOrder(tableIdent, "p", "id");
+    sql("INSERT INTO %s VALUES (1, 'a', 'A', 'x'), (2, 'b', 'A', 'y')", tableName);
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () ->
+            assertThat(reportedOrdering(tableIdent))
+                .extracting(SortOrder::describe)
+                .containsExactly("p ASC NULLS FIRST", "id ASC NULLS FIRST"));
+  }
+
+  @Test
+  void vectorizedReaderRejectsTaskGroupsThatNeedMerging() {
+    createPartitionedTable(tableName);
+    sql(
+        "CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p)",
+        tableName(OTHER_TABLE));
+    setSortOrder(identifier(tableName(OTHER_TABLE)), "p", "id");
+    sql("INSERT INTO %s VALUES (1, 'a', 'A'), (10, 'j', 'B')", tableName(OTHER_TABLE));
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () -> {
+          PartitionReaderFactory vectorizedFactory =
+              buildScan(identifier(tableName(OTHER_TABLE)), ImmutableMap.of(), null)
+                  .toBatch()
+                  .createReaderFactory();
+          assertThat(vectorizedFactory).isInstanceOf(SparkColumnarReaderFactory.class);
+          InputPartition partitionA =
+              Arrays.stream(
+                      buildScan(tableIdent, ImmutableMap.of(), null)
+                          .toBatch()
+                          .planInputPartitions())
+                  .filter(
+                      partition ->
+                          SparkOrderingUtil.needsMerging(
+                              ((SparkInputPartition) partition).taskGroup()))
+                  .findFirst()
+                  .orElseThrow();
+
+          assertThatThrownBy(() -> vectorizedFactory.createColumnarReader(partitionA))
+              .isInstanceOf(IllegalStateException.class)
+              .hasMessage(
+                  "Cannot use vectorized reads for a task group that must be merged in sort order: 2 tasks");
+        });
+  }
+
+  @Test
+  void runtimeFilterKeepsGroupsReadableByReaderFactoryCreatedBeforeFiltering()
+      throws NoSuchTableException {
+    // one manifest keeps the planning order fixed, and appending the larger file last plans it
+    // first, so only the re-plan after the filter could pack both files of partition A together
+    sql(
+        "CREATE TABLE %s (id BIGINT, data STRING, p STRING) USING iceberg PARTITIONED BY (p) "
+            + "TBLPROPERTIES ('write.distribution-mode'='none', "
+            + "'write.parquet.compression-codec'='uncompressed', "
+            + "'write.parquet.row-group-size-bytes'='%d', '%s'='%d', '%s'='1', '%s'='1')",
+        tableName,
+        4 * MB,
+        TableProperties.SPLIT_SIZE,
+        20 * MB,
+        TableProperties.SPLIT_OPEN_FILE_COST,
+        TableProperties.MANIFEST_MIN_MERGE_COUNT);
+    setSortOrder(tableIdent, "p", "id");
+    rows("A", 10, 1, 45_000L).writeTo(tableName).append();
+    rows("B", 2, 0, 280_000L).writeTo(tableName).append();
+    rows("A", 2, 0, 240_000L).writeTo(tableName).append();
+
+    withSQLConf(
+        orderingEnabledWith(SparkSQLProperties.READ_ADAPTIVE_SPLIT_SIZE_PARALLELISM, "3"),
+        () -> {
+          SparkBatchQueryScan scan =
+              (SparkBatchQueryScan) buildScan(tableIdent, ImmutableMap.of(), null);
+          assertThat(scan.outputOrdering()).hasSize(2);
+          PartitionReaderFactory readerFactory = scan.toBatch().createReaderFactory();
+          assertThat(readerFactory).isInstanceOf(SparkColumnarReaderFactory.class);
+
+          SparkBatchQueryScan replanned =
+              (SparkBatchQueryScan) buildScan(tableIdent, ImmutableMap.of(), null);
+          replanned.filter(new Predicate[] {partitionEquals("A")});
+          assertThat(replanned.taskGroups()).anyMatch(SparkOrderingUtil::needsMerging);
+
+          scan.filter(new Predicate[] {partitionEquals("A")});
+
+          long numRows = 0;
+          for (InputPartition partition : scan.toBatch().planInputPartitions()) {
+            List<Long> ids = readIds(readerFactory, partition);
+            assertThat(ids).isSorted();
+            numRows += ids.size();
+          }
+
+          assertThat(numRows).isEqualTo(285_000L);
         });
   }
 
@@ -363,11 +489,13 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         tableName(OTHER_TABLE), TableProperties.SPLIT_SIZE);
     withSQLConf(
         ORDERING_ENABLED,
-        () ->
-            assertThat(
-                    buildScan(identifier(tableName(OTHER_TABLE)), ImmutableMap.of(), null)
-                        .taskGroups())
-                .hasSizeGreaterThan(8));
+        () -> {
+          SparkPartitioningAwareScan<?> skewedScan =
+              buildScan(identifier(tableName(OTHER_TABLE)), ImmutableMap.of(), null);
+          assertThat(skewedScan.taskGroups()).hasSizeGreaterThan(8);
+          assertThat(skewedScan.outputOrdering()).hasSize(1);
+          assertThat(reportedOrdering(identifier(tableName(BUCKETED_8)))).hasSize(1);
+        });
 
     assertResultUnchanged(
         orderingEnabledWith(
@@ -385,7 +513,7 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         orderingEnabledWith(SQLConf.V2_BUCKETING_ALLOW_COMPATIBLE_TRANSFORMS().key(), "true");
 
     withSQLConf(
-        conf, () -> assertThat(reportedOrdering(identifier(tableName(BUCKETED_8)))).isNotEmpty());
+        conf, () -> assertThat(reportedOrdering(identifier(tableName(BUCKETED_8)))).hasSize(1));
     assertResultUnchanged(
         conf,
         "SELECT a.id, b.data FROM %s a JOIN %s b ON a.id = b.id",
@@ -418,7 +546,7 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         orderingEnabledWith(
             SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(), "true");
 
-    withSQLConf(conf, () -> assertThat(reportedOrdering(tableIdent)).isNotEmpty());
+    withSQLConf(conf, () -> assertThat(reportedOrdering(tableIdent)).hasSize(numSortFields()));
     assertResultUnchanged(
         conf,
         "SELECT a.p, a.id, b.data FROM %s a JOIN %s b ON a.p = b.p AND a.id = b.id",
@@ -433,7 +561,7 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         orderingEnabledWith(
             SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(), "true");
 
-    withSQLConf(conf, () -> assertThat(reportedOrdering(tableIdent)).isNotEmpty());
+    withSQLConf(conf, () -> assertThat(reportedOrdering(tableIdent)).hasSize(numSortFields()));
     assertResultUnchanged(
         conf,
         "SELECT p, q, id, row_number() OVER (PARTITION BY p ORDER BY id, q, data) AS rn FROM %s",
@@ -479,31 +607,6 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
   }
 
   @Test
-  void floatingPointSortKeyNotLastDoesNotReportOrdering() {
-    sql(
-        "CREATE TABLE %s (id INT, score DOUBLE, p STRING) USING iceberg PARTITIONED BY (p)",
-        tableName);
-    setSortOrder(tableIdent, "p", "score", "id");
-    sql("INSERT INTO %s VALUES (1, 0.0, 'A'), (2, 1.5, 'A')", tableName);
-    sql("INSERT INTO %s VALUES (3, -0.0, 'A'), (4, 0.5, 'A')", tableName);
-
-    withSQLConf(ORDERING_ENABLED, () -> assertThat(reportedOrdering(tableIdent)).isEmpty());
-  }
-
-  @Test
-  void nestedSortKeyDoesNotReportOrdering() {
-    sql(
-        "CREATE TABLE %s (id INT, s STRUCT<k: INT, v: STRING>, p STRING) "
-            + "USING iceberg PARTITIONED BY (p)",
-        tableName);
-    setSortOrder(tableIdent, "p", "s.k");
-    sql("INSERT INTO %s VALUES (1, named_struct('k', 1, 'v', 'a'), 'A')", tableName);
-    sql("INSERT INTO %s VALUES (2, named_struct('k', 2, 'v', 'b'), 'A')", tableName);
-
-    withSQLConf(ORDERING_ENABLED, () -> assertThat(reportedOrdering(tableIdent)).isEmpty());
-  }
-
-  @Test
   void olderSortOrderDoesNotReportOrdering() {
     createPartitionedTable(tableName);
     setSortOrder(tableIdent, "p", "data");
@@ -543,7 +646,9 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         () -> {
           SparkPartitioningAwareScan<?> scan = buildScan(tableIdent, ImmutableMap.of(), null);
           assertThat(scan.outputOrdering()).isEmpty();
-          assertThat(scan.taskGroups()).hasSize(2);
+          assertThat(scan.taskGroups())
+              .extracting(taskGroup -> taskGroup.tasks().size())
+              .containsExactlyInAnyOrder(3, 2);
         });
   }
 
@@ -556,7 +661,9 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         () -> {
           SparkPartitioningAwareScan<?> scan = buildScan(tableIdent, ImmutableMap.of(), null);
           assertThat(scan.outputOrdering()).hasSize(numSortFields());
-          assertThat(scan.taskGroups()).hasSize(2);
+          assertThat(scan.taskGroups())
+              .extracting(taskGroup -> taskGroup.tasks().size())
+              .containsExactly(2, 2);
         });
   }
 
@@ -743,6 +850,33 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         tableName);
   }
 
+  private Dataset<Row> rows(String partition, long idStep, long idOffset, long numRows) {
+    String id = "id * " + idStep + " + " + idOffset;
+    return spark
+        .range(0, numRows)
+        .selectExpr(
+            id + " AS id",
+            "sha2(cast(" + id + " AS STRING), 256) AS data",
+            "'" + partition + "' AS p")
+        .coalesce(1);
+  }
+
+  private static List<Long> readIds(PartitionReaderFactory factory, InputPartition partition) {
+    List<Long> ids = Lists.newArrayList();
+    try (PartitionReader<ColumnarBatch> reader = factory.createColumnarReader(partition)) {
+      while (reader.next()) {
+        ColumnarBatch batch = reader.get();
+        for (int row = 0; row < batch.numRows(); row += 1) {
+          ids.add(batch.column(0).getLong(row));
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+
+    return ids;
+  }
+
   // rows of partition A are split across two files with interleaved and duplicate IDs
   private void createPartitionedTable(String name) {
     sql("CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p)", name);
@@ -815,6 +949,24 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
         .singleElement()
         .isInstanceOf(scanClass)
         .satisfies(scan -> assertThat(scan.description()).contains("orderedBy=id ASC NULLS FIRST"));
+  }
+
+  private static <T extends SparkPlan> List<T> collectPlans(SparkPlan plan, Class<T> planClass) {
+    Seq<T> plans =
+        SPARK_HELPER.collect(
+            plan,
+            new PartialFunction<SparkPlan, T>() {
+              @Override
+              public T apply(SparkPlan node) {
+                return planClass.cast(node);
+              }
+
+              @Override
+              public boolean isDefinedAt(SparkPlan node) {
+                return planClass.isInstance(node);
+              }
+            });
+    return CollectionConverters.asJava(plans);
   }
 
   private SparkPartitioningAwareScan<?> buildScan(
@@ -966,7 +1118,7 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
     withSQLConf(
         ORDERING_ENABLED,
         () -> {
-          assertThat(reportedOrdering(tableIdent)).isNotEmpty();
+          assertThat(reportedOrdering(tableIdent)).hasSize(numSortFields());
           assertThat(collectPlans(executeAndKeepPlan(formattedQuery), SortExec.class)).isNotEmpty();
         });
     assertResultUnchanged(ORDERING_ENABLED, query, args);

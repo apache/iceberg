@@ -270,7 +270,9 @@ public class Spark3Util {
     return toOrdering(sortOrder, sortOrder.schema());
   }
 
-  /** Converts a sort order to a Spark ordering that names columns as they are in the schema. */
+  /**
+   * Converts a sort order to a Spark ordering that names columns as they are in the given schema.
+   */
   public static SortOrder[] toOrdering(org.apache.iceberg.SortOrder sortOrder, Schema schema) {
     SortOrderToSpark visitor = new SortOrderToSpark(schema);
     List<SortOrder> ordering = SortOrderVisitor.visit(sortOrder, visitor);

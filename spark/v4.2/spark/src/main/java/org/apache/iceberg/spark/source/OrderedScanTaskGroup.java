@@ -18,13 +18,19 @@
  */
 package org.apache.iceberg.spark.source;
 
+import java.util.Collection;
 import org.apache.iceberg.BaseScanTaskGroup;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
+import org.apache.iceberg.StructLike;
 
 /** A task group of a scan that reports an ordering, so its tasks must be merged in that order. */
 class OrderedScanTaskGroup<T extends ScanTask> extends BaseScanTaskGroup<T> {
   OrderedScanTaskGroup(ScanTaskGroup<T> taskGroup) {
-    super(taskGroup.groupingKey(), taskGroup.tasks());
+    this(taskGroup.groupingKey(), taskGroup.tasks());
+  }
+
+  OrderedScanTaskGroup(StructLike groupingKey, Collection<T> tasks) {
+    super(groupingKey, tasks);
   }
 }

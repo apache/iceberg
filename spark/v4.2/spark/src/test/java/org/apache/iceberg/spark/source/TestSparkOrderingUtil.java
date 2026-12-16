@@ -29,6 +29,7 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.MockFileScanTask;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Schema;
@@ -195,10 +196,7 @@ class TestSparkOrderingUtil {
   private static FileScanTask fileTask(Integer sortOrderId, DeleteFile... deletes) {
     DataFile file = mock(DataFile.class);
     when(file.sortOrderId()).thenReturn(sortOrderId);
-    FileScanTask task = mock(FileScanTask.class);
-    when(task.file()).thenReturn(file);
-    when(task.deletes()).thenReturn(ImmutableList.copyOf(deletes));
-    return task;
+    return new MockFileScanTask(file, deletes);
   }
 
   private static DeleteFile deleteFile(FileContent content) {
