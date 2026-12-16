@@ -48,15 +48,38 @@ public class TestRangeReadable {
     assertThat(readRange(allocate)).containsExactly(2, 3, 4);
   }
 
+  @Test
+  public void readVectoredWithNonZeroPositionHeapBuffer() throws IOException {
+    IntFunction<ByteBuffer> allocate = length -> ByteBuffer.wrap(new byte[length + 4], 2, length);
+    assertThat(readRange(allocate, 2)).containsExactly(2, 3, 4);
+  }
+
+  @Test
+  public void readVectoredWithNonZeroPositionDirectBuffer() throws IOException {
+    IntFunction<ByteBuffer> allocate =
+        length -> {
+          ByteBuffer buffer = ByteBuffer.allocateDirect(length + 4);
+          buffer.position(2);
+          return buffer;
+        };
+    assertThat(readRange(allocate, 2)).containsExactly(2, 3, 4);
+  }
+
   private static int[] readRange(IntFunction<ByteBuffer> allocate) throws IOException {
+    return readRange(allocate, 0);
+  }
+
+  // the range must be written from the buffer's position, and the position must be left unchanged
+  private static int[] readRange(IntFunction<ByteBuffer> allocate, int position)
+      throws IOException {
     CompletableFuture<ByteBuffer> future = new CompletableFuture<>();
     new InMemoryRangeReadable().readVectored(List.of(new FileRange(future, 2, 3)), allocate);
 
     ByteBuffer result = future.join();
-    assertThat(result.position()).isEqualTo(0);
+    assertThat(result.position()).isEqualTo(position);
     int[] values = new int[3];
     for (int i = 0; i < values.length; i += 1) {
-      values[i] = result.get(i);
+      values[i] = result.get(position + i);
     }
 
     return values;
