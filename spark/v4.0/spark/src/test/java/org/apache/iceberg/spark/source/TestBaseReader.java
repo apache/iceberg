@@ -258,11 +258,6 @@ public class TestBaseReader {
     }
 
     @Override
-    protected Stream<ContentFile<?>> referencedFiles(FileScanTask task) {
-      return Stream.of();
-    }
-
-    @Override
     protected CloseableIterator<Integer> open(FileScanTask task) {
       pause(openPauseNanos);
       return pausing(IntStream.range(0, (int) task.file().recordCount()).iterator(), rowPauseNanos);
@@ -276,11 +271,6 @@ public class TestBaseReader {
       super(
           table, table.io(), new BaseCombinedScanTask(tasks), null, null, false, null, null, true);
       this.batchPauseNanos = batchPauseNanos;
-    }
-
-    @Override
-    protected Stream<ContentFile<?>> referencedFiles(FileScanTask task) {
-      return Stream.of();
     }
 
     @Override
