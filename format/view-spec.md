@@ -204,6 +204,7 @@ The refresh state has the following fields:
 | Requirement | Field name                   | Description |
 |-------------|------------------------------|-------------|
 | _required_  | `refresh-start-timestamp-ms` | Timestamp when the refresh operation was started (ms from epoch) |
+| _required_  | `view-uuid`                  | The `view-uuid` of the materialized view when the refresh operation was performed |
 | _required_  | `view-version-id`            | The `version-id` of the materialized view when the refresh operation was performed |
 | _required_  | `source-states`              | A list of [source state](#source-state) records capturing the dependencies the writer chose to record; may be empty |
 
@@ -517,6 +518,7 @@ The following is an example of the `refresh-state` JSON value stored in the snap
 
 ```json
 {
+  "view-uuid" : "b2a12651-3038-4a72-8a31-5027ab84da35",
   "view-version-id" : 1,
   "refresh-start-timestamp-ms" : 1573518435000,
   "source-states" : [ {
@@ -575,6 +577,7 @@ Recorded state: the criteria never inspect sources, so `source-states` is empty.
 
 ```json
 {
+  "view-uuid": "3f8a1c2e-5b7d-4e9f-a6c1-2d4b8e7f9a03",
   "view-version-id": 1,
   "refresh-start-timestamp-ms": 1736899200000,
   "source-states": []
@@ -589,6 +592,7 @@ Recorded state: `event_agg_30_day_mv` records `event_agg_mv` by its view `versio
 
 ```json
 {
+  "view-uuid": "3f8a1c2e-5b7d-4e9f-a6c1-2d4b8e7f9a03",
   "view-version-id": 1,
   "refresh-start-timestamp-ms": 1736899200000,
   "source-states": [
