@@ -259,7 +259,12 @@ class RemoveSnapshots implements ExpireSnapshots {
                       .map(ManifestFile::partitionSpecId)
                       .forEach(reachableSpecs::add);
                 }
-                reachableSchemas.add(snapshot.schemaId());
+
+                // a snapshot without a schema ID is read with the current schema, which is
+                // already reachable
+                if (snapshot.schemaId() != null) {
+                  reachableSchemas.add(snapshot.schemaId());
+                }
               });
 
       Set<Integer> specsToRemove =

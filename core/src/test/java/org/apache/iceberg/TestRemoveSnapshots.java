@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.times;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -57,6 +58,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
@@ -1842,6 +1844,36 @@ public class TestRemoveSnapshots extends TestBase {
                 meta ->
                     meta.changes().stream()
                         .anyMatch(u -> u instanceof MetadataUpdate.RemoveSchemas)));
+  }
+
+  @Test
+  void cleanExpiredMetadataWithNullSnapshotSchemaId() throws IOException {
+    table.newAppend().appendFile(FILE_A).commit();
+    Snapshot firstSnapshot = table.currentSnapshot();
+
+    waitUntilAfter(table.currentSnapshot().timestampMillis());
+
+    table.newAppend().appendFile(FILE_B).commit();
+    long currentSnapshotId = table.currentSnapshot().snapshotId();
+    long expireAfter = waitUntilAfter(table.currentSnapshot().timestampMillis());
+
+    // snapshots written by old writers do not record the schema id
+    ObjectNode node =
+        (ObjectNode) JsonUtil.mapper().readTree(TableMetadataParser.toJson(table.ops().current()));
+    node.get("snapshots").forEach(snapshot -> ((ObjectNode) snapshot).remove("schema-id"));
+    TableMetadata metadata = TableMetadataParser.fromJson(node);
+    assertThat(metadata.snapshots())
+        .allSatisfy(snapshot -> assertThat(snapshot.schemaId()).isNull());
+
+    table.ops().commit(table.ops().current(), metadata);
+
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+
+    removeSnapshots(table).expireOlderThan(expireAfter).cleanExpiredMetadata(true).commit();
+
+    assertThat(table.snapshot(firstSnapshot.snapshotId())).isNull();
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(currentSnapshotId);
+    assertThat(table.schemas().values()).containsExactly(table.schema());
   }
 
   @Test
