@@ -184,7 +184,6 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
       // register the recover lock
       this.lockTime = current;
       this.shouldRestoreTasks = true;
-      // The recovery trigger is the first trigger after a restore
       this.lastEmittedTimestamp = current;
       output.collect(new StreamRecord<>(Trigger.recovery(current), current));
       if (nextEvaluationTime == null) {

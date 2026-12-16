@@ -415,7 +415,6 @@ class TestTriggerManagerOperator extends OperatorTestBase {
       testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
       operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
 
-      // Let the rate limiter timer fire, so the next change is evaluated immediately
       testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
 
       testHarness.setProcessingTime(EVENT_TIME);
@@ -449,7 +448,6 @@ class TestTriggerManagerOperator extends OperatorTestBase {
       testHarness.open();
       operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
 
-      // Let the rate limiter timer fire, so the next change is evaluated immediately
       testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
 
       testHarness.setProcessingTime(EVENT_TIME);

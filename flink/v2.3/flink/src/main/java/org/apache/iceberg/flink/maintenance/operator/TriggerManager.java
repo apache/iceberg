@@ -306,7 +306,6 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
         // in the end. The result of the 'tryLock' is ignored as an already existing lock prevents
         // collisions as well.
         recoveryLock.tryLock();
-        // The recovery trigger is the first trigger after a restore
         this.lastEmittedTimestamp = current;
         out.collect(Trigger.recovery(current));
         if (nextEvaluationTime == null) {
