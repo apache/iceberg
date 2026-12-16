@@ -427,6 +427,27 @@ class TestTriggerManagerOperator extends OperatorTestBase {
   }
 
   @Test
+  void releaseOfPreviousTriggerKeepsLockWhenProcessingTimeGoesBackwards() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().commitCount(2).build(), new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      assertThat(operator.lockTime()).isNotNull();
+    }
+  }
+
+  @Test
   void triggerTimestampIncreasesAfterRecoveryWhenProcessingTimeGoesBackwards() throws Exception {
     OperatorSubtaskState state;
     try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
