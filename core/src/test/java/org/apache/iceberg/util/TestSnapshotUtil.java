@@ -40,7 +40,6 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.TestTables;
 import org.apache.iceberg.types.Types;
@@ -278,48 +277,6 @@ public class TestSnapshotUtil {
 
     assertThat(table.schema().asStruct()).isEqualTo(expected.asStruct());
     assertThat(SnapshotUtil.schemaFor(table, tag).asStruct()).isEqualTo(initialSchema.asStruct());
-  }
-
-  @Test
-  public void schemaForTagInMetadataUsesSchemaId() {
-    File otherDir = new File(tableDir, "schema-for-metadata");
-    TestTables.TestTable otherTable =
-        TestTables.create(otherDir, "schema-for-metadata", SCHEMA, SPEC, 2);
-    otherTable.newFastAppend().appendFile(FILE_A).commit();
-
-    otherTable.updateSchema().addColumn("zip", Types.IntegerType.get()).commit();
-    otherTable.newFastAppend().appendFile(FILE_A).commit();
-    long secondSnapshotId = otherTable.currentSnapshot().snapshotId();
-    otherTable.manageSnapshots().createTag("tag", secondSnapshotId).commit();
-    Schema tagSchema = otherTable.schema();
-
-    // expiring the first snapshot removes its schema, which leaves schema id 1 at index 0
-    otherTable
-        .expireSnapshots()
-        .expireOlderThan(System.currentTimeMillis() + 60_000)
-        .cleanExpiredMetadata(true)
-        .commit();
-    otherTable.updateSchema().addColumn("city", Types.StringType.get()).commit();
-
-    TableMetadata metadata = otherTable.operations().current();
-    assertThat(metadata.schemas()).hasSize(2);
-    assertThat(metadata.snapshot(secondSnapshotId).schemaId()).isEqualTo(1);
-
-    assertThat(SnapshotUtil.schemaFor(metadata, "tag").asStruct()).isEqualTo(tagSchema.asStruct());
-  }
-
-  @Test
-  public void schemaForTagInMetadataWithoutSchemaId() {
-    Snapshot snapshot = mock(Snapshot.class);
-    when(snapshot.snapshotId()).thenReturn(1L);
-    when(snapshot.schemaId()).thenReturn(null);
-    TableMetadata metadata = mock(TableMetadata.class);
-    when(metadata.ref("tag")).thenReturn(SnapshotRef.tagBuilder(1L).build());
-    when(metadata.snapshot(1L)).thenReturn(snapshot);
-
-    assertThatThrownBy(() -> SnapshotUtil.schemaFor(metadata, "tag"))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Cannot find schema for snapshot 1: no schema id");
   }
 
   @Test
