@@ -109,8 +109,8 @@ class TestMetadataTableUtils {
             base.nextRowId(),
             0L,
             null,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     ops.commit(
         base,
         TableMetadata.buildFrom(base).setBranchSnapshot(rootManifestSnapshot, branch).build());

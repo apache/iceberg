@@ -71,60 +71,60 @@ public class TestRowLineageMetadata {
   public void testSnapshotRowIDValidation() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            null /* firstRowId */,
-            null /* addedRows */,
-            null /* keyId */,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            null, // firstRowId
+            null, // addedRows
+            null, // keyId
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     assertThat(snapshot.firstRowId()).isNull();
     assertThat(snapshot.addedRows()).isNull();
 
     // added-rows will be set to null if first-row-id is null
     snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            null /* firstRowId */,
-            10L /* addedRows */,
-            null /* keyId */,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            null, // firstRowId
+            10L, // addedRows
+            null, // keyId
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     assertThat(snapshot.firstRowId()).isNull();
     assertThat(snapshot.addedRows()).isNull();
 
     // added-rows and first-row-id can be 0
     snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            0L /* firstRowId */,
-            0L /* addedRows */,
-            null /* keyId */,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            0L, // firstRowId
+            0L, // addedRows
+            null, // keyId
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     assertThat(snapshot.firstRowId()).isEqualTo(0);
     assertThat(snapshot.addedRows()).isEqualTo(0);
 
@@ -143,48 +143,48 @@ public class TestRowLineageMetadata {
                     10L,
                     null,
                     null,
-                    null /* encryptedKeyMetadata */,
-                    null /* encryptedById */))
+                    null, // encryptedKeyMetadata
+                    null)) // encryptedById
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid added-rows (required when first-row-id is set): null");
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    0L /* firstRowId */,
-                    -1L /* addedRows */,
-                    null /* keyId */,
-                    null /* encryptedKeyMetadata */,
-                    null /* encryptedById */))
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    0L, // firstRowId
+                    -1L, // addedRows
+                    null, // keyId
+                    null, // encryptedKeyMetadata
+                    null)) // encryptedById
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid added-rows (cannot be negative): -1");
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    -1L /* firstRowId */,
-                    1L /* addedRows */,
-                    null /* keyId */,
-                    null /* encryptedKeyMetadata */,
-                    null /* encryptedById */))
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    -1L, // firstRowId
+                    1L, // addedRows
+                    null, // keyId
+                    null, // encryptedKeyMetadata
+                    null)) // encryptedById
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid first-row-id (cannot be negative): -1");
   }
@@ -247,20 +247,20 @@ public class TestRowLineageMetadata {
 
     Snapshot invalidLastRow =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "foo" /* manifestList */,
-            null /* rootManifest */,
-            null /* firstRowId */,
+            null, // summary
+            1, // schemaId
+            "foo", // manifestList
+            null, // rootManifest
+            null, // firstRowId
             newRows,
-            null /* keyId */,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // keyId
+            null, // encryptedKeyMetadata
+            null); // encryptedById
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(base).addSnapshot(invalidLastRow))
         .isInstanceOf(ValidationException.class)
@@ -281,8 +281,8 @@ public class TestRowLineageMetadata {
             base.nextRowId(),
             newRows,
             null,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     TableMetadata added = TableMetadata.buildFrom(base).addSnapshot(addRows).build();
 
     Snapshot invalidNewRows =
@@ -299,8 +299,8 @@ public class TestRowLineageMetadata {
             added.nextRowId() - 1,
             10L,
             null,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
 
     assertThatThrownBy(() -> TableMetadata.buildFrom(added).addSnapshot(invalidNewRows))
         .isInstanceOf(ValidationException.class)

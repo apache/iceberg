@@ -35,100 +35,100 @@ public class TestSnapshot extends TestBase {
   public void snapshotValueMethodsIncludeMetadataFields() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            10L /* firstRowId */,
-            5L /* addedRows */,
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            10L, // firstRowId
+            5L, // addedRows
             "key-1",
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     Snapshot same =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            10L /* firstRowId */,
-            5L /* addedRows */,
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            10L, // firstRowId
+            5L, // addedRows
             "key-1",
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     Snapshot differentFirstRowId =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            11L /* firstRowId */,
-            5L /* addedRows */,
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            11L, // firstRowId
+            5L, // addedRows
             "key-1",
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     Snapshot differentAddedRows =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            10L /* firstRowId */,
-            6L /* addedRows */,
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            10L, // firstRowId
+            6L, // addedRows
             "key-1",
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     Snapshot differentKeyId =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            10L /* firstRowId */,
-            5L /* addedRows */,
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            10L, // firstRowId
+            5L, // addedRows
             "key-2",
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // encryptedKeyMetadata
+            null); // encryptedById
     Snapshot withoutMetadataFields =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            "ml.avro" /* manifestList */,
-            null /* rootManifest */,
-            null /* firstRowId */,
-            null /* addedRows */,
-            null /* keyId */,
-            null /* encryptedKeyMetadata */,
-            null /* encryptedById */);
+            null, // summary
+            1, // schemaId
+            "ml.avro", // manifestList
+            null, // rootManifest
+            null, // firstRowId
+            null, // addedRows
+            null, // keyId
+            null, // encryptedKeyMetadata
+            null); // encryptedById
 
     assertThat(snapshot).isEqualTo(same);
     assertThat(snapshot.hashCode()).isEqualTo(same.hashCode());
@@ -143,66 +143,66 @@ public class TestSnapshot extends TestBase {
   void snapshotValueMethodsIncludeEncryptionFields() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
             "root-manifest.parquet",
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
+            10L, // firstRowId
+            5L, // addedRows
+            null, // keyId
             KEY_METADATA,
             "kek-1");
     Snapshot same =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
             "root-manifest.parquet",
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
+            10L, // firstRowId
+            5L, // addedRows
+            null, // keyId
             ByteBuffer.wrap(new byte[] {1, 2, 3}),
             "kek-1");
     Snapshot differentKeyMetadata =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
-            "root-manifest.parquet" /* rootManifest */,
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
+            "root-manifest.parquet", // rootManifest
+            10L, // firstRowId
+            5L, // addedRows
+            null, // keyId
             ByteBuffer.wrap(new byte[] {4, 5, 6}),
             "kek-1");
     Snapshot differentEncryptedById =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
             "root-manifest.parquet",
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
+            10L, // firstRowId
+            5L, // addedRows
+            null, // keyId
             KEY_METADATA,
             "kek-2");
 
@@ -311,20 +311,20 @@ public class TestSnapshot extends TestBase {
   void rootManifestWithEncryptedKeyMetadataWithoutEncryptedById() {
     Snapshot snapshot =
         new BaseSnapshot(
-            0 /* sequenceNumber */,
-            1 /* snapshotId */,
-            null /* parentId */,
-            0 /* timestampMillis */,
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
             DataOperations.APPEND,
-            null /* summary */,
-            1 /* schemaId */,
-            null /* manifestList */,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
             "root-manifest.parquet",
-            10L /* firstRowId */,
-            5L /* addedRows */,
-            null /* keyId */,
+            10L, // firstRowId
+            5L, // addedRows
+            null, // keyId
             KEY_METADATA,
-            null /* encryptedById */);
+            null); // encryptedById
 
     assertThat(snapshot.encryptedKeyMetadata()).isEqualTo(KEY_METADATA);
     assertThat(snapshot.encryptedById()).isNull();
@@ -335,20 +335,20 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    null /* manifestList */,
+                    null, // summary
+                    1, // schemaId
+                    null, // manifestList
                     "root-manifest.parquet",
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
+                    10L, // firstRowId
+                    5L, // addedRows
                     "key-1",
-                    null /* encryptedKeyMetadata */,
-                    null /* encryptedById */))
+                    null, // encryptedKeyMetadata
+                    null)) // encryptedById
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid key-id (only allowed with a manifest list): key-1");
   }
@@ -358,20 +358,20 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
-                    null /* keyId */,
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    10L, // firstRowId
+                    5L, // addedRows
+                    null, // keyId
                     KEY_METADATA,
-                    null /* encryptedById */))
+                    null)) // encryptedById
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid encrypted-key-metadata (only allowed with a root manifest)");
   }
@@ -381,19 +381,19 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    null /* manifestList */,
-                    "root-manifest.parquet" /* rootManifest */,
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
-                    null /* keyId */,
-                    null /* encryptedKeyMetadata */,
+                    null, // summary
+                    1, // schemaId
+                    null, // manifestList
+                    "root-manifest.parquet", // rootManifest
+                    10L, // firstRowId
+                    5L, // addedRows
+                    null, // keyId
+                    null, // encryptedKeyMetadata
                     "kek-1"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid encrypted-by-id (only allowed with encrypted-key-metadata): kek-1");
