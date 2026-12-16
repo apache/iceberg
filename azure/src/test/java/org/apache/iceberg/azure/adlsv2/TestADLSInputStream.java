@@ -19,8 +19,10 @@
 package org.apache.iceberg.azure.adlsv2;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +40,9 @@ import org.apache.iceberg.metrics.MetricsContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -126,6 +131,51 @@ class TestADLSInputStream {
     adlsInputStream.readTail(new byte[0], 0, 0);
 
     verify(inputStream).close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, 2 * 1024 * 1024})
+  void seekClosesThePreviousStream(long position) throws IOException {
+    when(inputStream.read()).thenReturn(1);
+    InputStream reopened = mock(InputStream.class);
+    InternalDataLakeFileOpenInputStreamResult result =
+        new InternalDataLakeFileOpenInputStreamResult(reopened, mock());
+    when(fileClient.openInputStream(any())).thenReturn(result);
+
+    try (ADLSInputStream in = adlsInputStream) {
+      in.read();
+      in.seek(position);
+      in.read();
+
+      verify(inputStream).close();
+      verify(reopened, never()).close();
+    }
+
+    verify(inputStream).close();
+    verify(reopened).close();
+  }
+
+  @Test
+  void retryAfterFailedSeekReadsAtRequestedPosition() throws IOException {
+    when(inputStream.read()).thenReturn(1, 2, 3);
+    InternalDataLakeFileOpenInputStreamResult result =
+        new InternalDataLakeFileOpenInputStreamResult(
+            new ByteArrayInputStream(new byte[] {2, 3}), mock());
+    when(fileClient.openInputStream(
+            ArgumentMatchers.argThat(options -> options.getRange().getOffset() == 1)))
+        .thenThrow(new RuntimeException("Failed to open"))
+        .thenReturn(result);
+
+    try (ADLSInputStream in = adlsInputStream) {
+      assertThat(in.read()).isEqualTo(1);
+      assertThat(in.read()).isEqualTo(2);
+      in.seek(1);
+
+      assertThatThrownBy(in::read)
+          .isInstanceOf(RuntimeException.class)
+          .hasMessage("Failed to open");
+      assertThat(in.read()).isEqualTo(2);
+    }
   }
 
   @Test
