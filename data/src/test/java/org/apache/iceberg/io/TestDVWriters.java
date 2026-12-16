@@ -33,8 +33,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Snapshot;
@@ -60,15 +58,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestDVWriters<T> extends WriterTestBase<T> {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> parameters() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V2_AND_V3;
   }
 
   private OutputFileFactory fileFactory = null;
@@ -89,7 +84,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
         OutputFileFactory.builderFor(table, 1, 1).format(FileFormat.PARQUET).build();
   }
 
-  @TestTemplate
+  @Test
   public void testDVWriterUsesNativeEncryptionKeyMetadataWithFileSize() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -109,7 +104,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertThat(decode(deleteFile.keyMetadata())).isEqualTo(fileSize);
   }
 
-  @TestTemplate
+  @Test
   public void testDVWriterPreservesNonNativeEncryptionKeyMetadata() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -127,7 +122,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertThat(decode(deleteFile.keyMetadata())).isEqualTo(456L);
   }
 
-  @TestTemplate
+  @Test
   public void testBasicDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -170,7 +165,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertRows(ImmutableList.of(toRow(11, "aaa"), toRow(12, "aaa")));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -229,7 +224,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertRows(ImmutableList.of(toRow(1, "aaa")));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteFileScopedPositionDeletes() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -276,7 +271,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertRows(ImmutableList.of(toRow(3, "aaa")));
   }
 
-  @TestTemplate
+  @Test
   public void testNoPuffinFileCreatedWhenNoDeletesWritten() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -298,7 +293,7 @@ public abstract class TestDVWriters<T> extends WriterTestBase<T> {
     assertThat(dir).doesNotExist();
   }
 
-  @TestTemplate
+  @Test
   public void testApplyPartitionScopedPositionDeletes() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
 

@@ -184,6 +184,10 @@ public class TableProperties {
       "write.parquet.bloom-filter-max-bytes";
   public static final int PARQUET_BLOOM_FILTER_MAX_BYTES_DEFAULT = 1024 * 1024;
 
+  public static final String PARQUET_BLOOM_FILTER_ADAPTIVE_ENABLED =
+      "write.parquet.bloom-filter-adaptive-enabled";
+  public static final boolean PARQUET_BLOOM_FILTER_ADAPTIVE_ENABLED_DEFAULT = false;
+
   public static final String PARQUET_BLOOM_FILTER_COLUMN_FPP_PREFIX =
       "write.parquet.bloom-filter-fpp.column.";
   public static final double PARQUET_BLOOM_FILTER_COLUMN_FPP_DEFAULT = 0.01;
@@ -196,6 +200,15 @@ public class TableProperties {
 
   public static final String PARQUET_COLUMN_STATS_ENABLED_PREFIX =
       "write.parquet.stats-enabled.column.";
+
+  public static final String PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX =
+      "write.parquet.compression-codec.column.";
+
+  public static final String PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX =
+      "write.parquet.compression-level.column.";
+
+  public static final String PARQUET_DICT_ENCODING_ENABLED_COLUMN_PREFIX =
+      "write.parquet.dict-encoding-enabled.column.";
 
   public static final String AVRO_COMPRESSION = "write.avro.compression-codec";
   public static final String DELETE_AVRO_COMPRESSION = "write.delete.avro.compression-codec";
@@ -282,7 +295,7 @@ public class TableProperties {
   public static final String OBJECT_STORE_ENABLED = "write.object-storage.enabled";
   public static final boolean OBJECT_STORE_ENABLED_DEFAULT = false;
 
-  // Excludes the partition values in the path when set to true and object store is enabled
+  // Includes the partition values in the path when set to true and object store is enabled
   public static final String WRITE_OBJECT_STORE_PARTITIONED_PATHS =
       "write.object-storage.partitioned-paths";
   public static final boolean WRITE_OBJECT_STORE_PARTITIONED_PATHS_DEFAULT = true;
@@ -313,16 +326,6 @@ public class TableProperties {
   public static final String WRITE_PARTITION_SUMMARY_LIMIT = "write.summary.partition-limit";
   public static final int WRITE_PARTITION_SUMMARY_LIMIT_DEFAULT = 0;
 
-  /**
-   * @deprecated will be removed in 1.12.0, writing manifest lists is always enabled
-   */
-  @Deprecated public static final String MANIFEST_LISTS_ENABLED = "write.manifest-lists.enabled";
-
-  /**
-   * @deprecated will be removed in 1.12.0, writing manifest lists is always enabled
-   */
-  @Deprecated public static final boolean MANIFEST_LISTS_ENABLED_DEFAULT = true;
-
   public static final String METADATA_COMPRESSION = "write.metadata.compression-codec";
   public static final String METADATA_COMPRESSION_DEFAULT = "none";
 
@@ -343,6 +346,23 @@ public class TableProperties {
   public static final String DEFAULT_WRITE_METRICS_MODE = "write.metadata.metrics.default";
   public static final String DEFAULT_WRITE_METRICS_MODE_DEFAULT = "truncate(16)";
 
+  /**
+   * Prefixes of table properties that are keyed by column name.
+   *
+   * <p>Properties with these prefixes are renamed or removed when the column is renamed or dropped.
+   * New per-column properties must be added to this set.
+   */
+  public static final Set<String> COLUMN_PROPERTY_PREFIXES =
+      ImmutableSet.of(
+          METRICS_MODE_COLUMN_CONF_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_FPP_PREFIX,
+          PARQUET_BLOOM_FILTER_COLUMN_NDV_PREFIX,
+          PARQUET_COLUMN_STATS_ENABLED_PREFIX,
+          PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX,
+          PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX,
+          PARQUET_DICT_ENCODING_ENABLED_COLUMN_PREFIX);
+
   public static final String DEFAULT_NAME_MAPPING = "schema.name-mapping.default";
 
   public static final String WRITE_AUDIT_PUBLISH_ENABLED = "write.wap.enabled";
@@ -354,16 +374,51 @@ public class TableProperties {
   public static final String DELETE_TARGET_FILE_SIZE_BYTES = "write.delete.target-file-size-bytes";
   public static final long DELETE_TARGET_FILE_SIZE_BYTES_DEFAULT = 64 * 1024 * 1024; // 64 MB
 
+  /**
+   * @deprecated will be removed in 1.14.0, use
+   *     SparkTableProperties.WRITE_PARTITIONED_FANOUT_ENABLED in iceberg-spark instead.
+   */
+  @Deprecated
   public static final String SPARK_WRITE_PARTITIONED_FANOUT_ENABLED = "write.spark.fanout.enabled";
-  public static final boolean SPARK_WRITE_PARTITIONED_FANOUT_ENABLED_DEFAULT = false;
 
+  /**
+   * @deprecated will be removed in 1.14.0, use
+   *     SparkTableProperties.WRITE_PARTITIONED_FANOUT_ENABLED_DEFAULT in iceberg-spark instead.
+   */
+  @Deprecated public static final boolean SPARK_WRITE_PARTITIONED_FANOUT_ENABLED_DEFAULT = false;
+
+  /**
+   * @deprecated will be removed in 1.14.0, use SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA in
+   *     iceberg-spark instead.
+   */
+  @Deprecated
   public static final String SPARK_WRITE_ACCEPT_ANY_SCHEMA = "write.spark.accept-any-schema";
-  public static final boolean SPARK_WRITE_ACCEPT_ANY_SCHEMA_DEFAULT = false;
 
+  /**
+   * @deprecated will be removed in 1.14.0, use SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA_DEFAULT
+   *     in iceberg-spark instead.
+   */
+  @Deprecated public static final boolean SPARK_WRITE_ACCEPT_ANY_SCHEMA_DEFAULT = false;
+
+  /**
+   * @deprecated will be removed in 1.14.0, use SparkTableProperties.WRITE_AUTO_SCHEMA_EVOLUTION in
+   *     iceberg-spark instead.
+   */
+  @Deprecated
   public static final String SPARK_WRITE_AUTO_SCHEMA_EVOLUTION =
       "write.spark.auto-schema-evolution.enabled";
-  public static final boolean SPARK_WRITE_AUTO_SCHEMA_EVOLUTION_DEFAULT = true;
 
+  /**
+   * @deprecated will be removed in 1.14.0, use
+   *     SparkTableProperties.WRITE_AUTO_SCHEMA_EVOLUTION_DEFAULT in iceberg-spark instead.
+   */
+  @Deprecated public static final boolean SPARK_WRITE_AUTO_SCHEMA_EVOLUTION_DEFAULT = true;
+
+  /**
+   * @deprecated will be removed in 1.14.0, use
+   *     SparkTableProperties.WRITE_ADVISORY_PARTITION_SIZE_BYTES in iceberg-spark instead.
+   */
+  @Deprecated
   public static final String SPARK_WRITE_ADVISORY_PARTITION_SIZE_BYTES =
       "write.spark.advisory-partition-size-bytes";
 

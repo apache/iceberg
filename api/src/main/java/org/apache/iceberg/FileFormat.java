@@ -31,17 +31,23 @@ public enum FileFormat {
   METADATA("metadata.json", false);
 
   private final String ext;
+  private final String metadataValue;
   private final boolean splittable;
 
   private static final FileFormat[] VALUES = values();
 
   FileFormat(String ext, boolean splittable) {
     this.ext = "." + ext;
+    this.metadataValue = name().toLowerCase(Locale.ROOT);
     this.splittable = splittable;
   }
 
   public boolean isSplittable() {
     return splittable;
+  }
+
+  String metadataValue() {
+    return metadataValue;
   }
 
   /**
@@ -78,7 +84,7 @@ public enum FileFormat {
   public static FileFormat fromString(String fileFormat) {
     Preconditions.checkArgument(null != fileFormat, "Invalid file format: null");
     try {
-      return FileFormat.valueOf(fileFormat.toUpperCase(Locale.ENGLISH));
+      return FileFormat.valueOf(fileFormat.toUpperCase(Locale.ROOT));
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(String.format("Invalid file format: %s", fileFormat), e);
     }

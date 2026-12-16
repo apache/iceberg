@@ -37,10 +37,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructProjection;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableScanTestBase {
 
   @BeforeEach
@@ -67,8 +65,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
         .commit();
   }
 
-  @TestTemplate
-  public void testManifestsTableWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void manifestsTableWithAddPartitionOnNestedField() throws IOException {
     Table manifestsTable = new ManifestsTable(table);
     TableScan scan = manifestsTable.newScan();
 
@@ -78,8 +76,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testDataFilesTableWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void dataFilesTableWithAddPartitionOnNestedField() throws IOException {
     Table dataFilesTable = new DataFilesTable(table);
     TableScan scan = dataFilesTable.newScan();
 
@@ -89,8 +87,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testManifestEntriesWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void manifestEntriesWithAddPartitionOnNestedField() throws IOException {
     Table manifestEntriesTable = new ManifestEntriesTable(table);
     TableScan scan = manifestEntriesTable.newScan();
 
@@ -100,8 +98,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testAllDataFilesTableWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void allDataFilesTableWithAddPartitionOnNestedField() throws IOException {
     Table allDataFilesTable = new AllDataFilesTable(table);
     TableScan scan = allDataFilesTable.newScan();
 
@@ -111,8 +109,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testAllEntriesTableWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void allEntriesTableWithAddPartitionOnNestedField() throws IOException {
     Table allEntriesTable = new AllEntriesTable(table);
     TableScan scan = allEntriesTable.newScan();
 
@@ -122,8 +120,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testAllManifestsTableWithAddPartitionOnNestedField() throws IOException {
+  @Test
+  public void allManifestsTableWithAddPartitionOnNestedField() throws IOException {
     Table allManifestsTable = new AllManifestsTable(table);
     TableScan scan = allManifestsTable.newScan();
 
@@ -133,8 +131,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testPartitionsTableScanWithAddPartitionOnNestedField() {
+  @Test
+  public void partitionsTableScanWithAddPartitionOnNestedField() {
     Table partitionsTable = new PartitionsTable(table);
     Types.StructType idPartition =
         new Schema(
@@ -159,8 +157,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     validatePartition(entries, 1, 3);
   }
 
-  @TestTemplate
-  public void testPositionDeletesPartitionSpecRemoval() {
+  @Test
+  public void positionDeletesPartitionSpecRemoval() {
     assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isEqualTo(2);
     table.updateSpec().removeField("id").commit();
 
@@ -213,8 +211,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
         .containsEntry(MetadataColumns.FILE_PATH.fieldId(), deleteFile.location());
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionSourceFieldMissing() throws IOException {
+  @Test
+  public void partitionSpecEvolutionSourceFieldMissing() throws IOException {
     // Drop partition field
     table.updateSpec().removeField("id").commit();
 
@@ -229,8 +227,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionToUnpartitioned() throws IOException {
+  @Test
+  public void partitionSpecEvolutionToUnpartitioned() throws IOException {
     // Remove all the partition fields
     table.updateSpec().removeField("id").removeField("nested.id").commit();
 
@@ -261,8 +259,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
     }
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionNullValues() throws IOException {
+  @Test
+  public void partitionSpecEvolutionNullValues() throws IOException {
     Schema schema =
         new Schema(
             required(1, "company_id", Types.IntegerType.get()),
@@ -292,8 +290,8 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
         "company_id=null/dept_id=null/team_id=null");
   }
 
-  @TestTemplate
-  public void testPartitionSpecRenameFields() throws IOException {
+  @Test
+  public void partitionSpecRenameFields() throws IOException {
     Schema schema =
         new Schema(
             required(1, "data", Types.StringType.get()),

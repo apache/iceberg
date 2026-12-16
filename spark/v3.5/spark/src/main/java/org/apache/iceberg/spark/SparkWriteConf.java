@@ -41,6 +41,7 @@ import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.IsolationLevel;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.Table;
@@ -168,8 +169,11 @@ public class SparkWriteConf {
         confParser.intConf().option(SparkWriteOptions.OUTPUT_SORT_ORDER_ID).parseOptional();
 
     if (explicitId != null) {
+      // order id 0 is reserved for unsorted order, which is a valid output for any table
+      // whether or not the table contains a sort order with that id
       Preconditions.checkArgument(
-          table.sortOrders().containsKey(explicitId),
+          explicitId == SortOrder.unsorted().orderId()
+              || table.sortOrders().containsKey(explicitId),
           "Cannot use output sort order id %s because the table does not contain a sort order with that id",
           explicitId);
       return explicitId;
@@ -228,8 +232,16 @@ public class SparkWriteConf {
     return confParser
         .booleanConf()
         .option(SparkWriteOptions.FANOUT_ENABLED)
-        .tableProperty(TableProperties.SPARK_WRITE_PARTITIONED_FANOUT_ENABLED)
+        .tableProperty(SparkTableProperties.WRITE_PARTITIONED_FANOUT_ENABLED)
         .defaultValue(defaultValue)
+        .parse();
+  }
+
+  public boolean useMergeAppendForStreaming() {
+    return confParser
+        .booleanConf()
+        .option(SparkWriteOptions.USE_MERGE_APPEND_FOR_STREAMING)
+        .defaultValue(SparkWriteOptions.USE_MERGE_APPEND_FOR_STREAMING_DEFAULT)
         .parse();
   }
 
@@ -272,6 +284,10 @@ public class SparkWriteConf {
   public Map<String, String> extraSnapshotMetadata() {
     Map<String, String> extraSnapshotMetadata = Maps.newHashMap();
 
+    // Add session configuration properties with SNAPSHOT_PROPERTY_PREFIX if necessary
+    extraSnapshotMetadata.putAll(SparkUtil.sessionSnapshotProperties(spark));
+
+    // Add write options, overriding session configuration if necessary
     writeOptions.forEach(
         (key, value) -> {
           if (key.startsWith(SnapshotSummary.EXTRA_METADATA_PREFIX)) {
@@ -296,12 +312,17 @@ public class SparkWriteConf {
       return SparkWriteRequirements.EMPTY;
     }
 
+    PartitionSpec spec = outputSpec();
     return SparkWriteUtil.writeRequirements(
-        table, distributionMode(), fanoutWriterEnabled(), dataAdvisoryPartitionSize());
+        table, spec, distributionMode(spec), fanoutWriterEnabled(), dataAdvisoryPartitionSize());
   }
 
   @VisibleForTesting
   DistributionMode distributionMode() {
+    return distributionMode(outputSpec());
+  }
+
+  private DistributionMode distributionMode(PartitionSpec spec) {
     String modeName =
         confParser
             .stringConf()
@@ -312,26 +333,26 @@ public class SparkWriteConf {
 
     if (modeName != null) {
       DistributionMode mode = DistributionMode.fromName(modeName);
-      return adjustWriteDistributionMode(mode);
+      return adjustWriteDistributionMode(mode, spec);
     } else {
-      return defaultWriteDistributionMode();
+      return defaultWriteDistributionMode(spec);
     }
   }
 
-  private DistributionMode adjustWriteDistributionMode(DistributionMode mode) {
-    if (mode == RANGE && table.spec().isUnpartitioned() && table.sortOrder().isUnsorted()) {
+  private DistributionMode adjustWriteDistributionMode(DistributionMode mode, PartitionSpec spec) {
+    if (mode == RANGE && spec.isUnpartitioned() && table.sortOrder().isUnsorted()) {
       return NONE;
-    } else if (mode == HASH && table.spec().isUnpartitioned()) {
+    } else if (mode == HASH && spec.isUnpartitioned()) {
       return NONE;
     } else {
       return mode;
     }
   }
 
-  private DistributionMode defaultWriteDistributionMode() {
+  private DistributionMode defaultWriteDistributionMode(PartitionSpec spec) {
     if (table.sortOrder().isSorted()) {
       return RANGE;
-    } else if (table.spec().isPartitioned()) {
+    } else if (spec.isPartitioned()) {
       return HASH;
     } else {
       return NONE;
@@ -429,13 +450,13 @@ public class SparkWriteConf {
 
     if (mergeModeName != null) {
       DistributionMode mergeMode = DistributionMode.fromName(mergeModeName);
-      return adjustWriteDistributionMode(mergeMode);
+      return adjustWriteDistributionMode(mergeMode, table.spec());
 
     } else if (table.spec().isPartitioned()) {
       return HASH;
 
     } else {
-      return distributionMode();
+      return distributionMode(table.spec());
     }
   }
 
@@ -717,7 +738,7 @@ public class SparkWriteConf {
         .longConf()
         .option(SparkWriteOptions.ADVISORY_PARTITION_SIZE)
         .sessionConf(SparkSQLProperties.ADVISORY_PARTITION_SIZE)
-        .tableProperty(TableProperties.SPARK_WRITE_ADVISORY_PARTITION_SIZE_BYTES)
+        .tableProperty(SparkTableProperties.WRITE_ADVISORY_PARTITION_SIZE_BYTES)
         .defaultValue(defaultValue)
         .parse();
   }
@@ -735,6 +756,10 @@ public class SparkWriteConf {
 
   private double shuffleCompressionRatio(FileFormat outputFileFormat, String outputCodec) {
     return SparkCompressionUtil.shuffleCompressionRatio(spark, outputFileFormat, outputCodec);
+  }
+
+  private PartitionSpec outputSpec() {
+    return table.specs().get(outputSpecId());
   }
 
   public DeleteGranularity deleteGranularity() {

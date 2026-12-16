@@ -149,7 +149,8 @@ class SparkBatch implements Batch {
 
   // conditions for using Parquet batch reads:
   // - Parquet vectorization is enabled
-  // - only primitives or metadata columns are projected
+  // - only primitives, variant, metadata columns, or structs of these with no nested variant are
+  //   projected
   // - all tasks are of FileScanTask type and read only Parquet files
   private boolean useParquetBatchReads() {
     return readConf.parquetVectorizationEnabled()
@@ -172,7 +173,16 @@ class SparkBatch implements Batch {
   }
 
   private boolean supportsParquetBatchReads(Types.NestedField field) {
-    return field.type().isPrimitiveType() || MetadataColumns.isMetadataColumn(field.fieldId());
+    return field.type().isPrimitiveType()
+        || field.type().isVariantType()
+        || (field.type().isStructType() && supportsParquetBatchReads(field.type().asStructType()))
+        || MetadataColumns.isMetadataColumn(field.fieldId());
+  }
+
+  // a variant child cannot supply struct nulls yet, so structs holding one use the row reader
+  private boolean supportsParquetBatchReads(Types.StructType struct) {
+    return struct.fields().stream()
+        .allMatch(child -> !child.type().isVariantType() && supportsParquetBatchReads(child));
   }
 
   // conditions for using ORC batch reads:

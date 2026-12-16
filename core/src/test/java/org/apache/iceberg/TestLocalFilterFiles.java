@@ -18,18 +18,19 @@
  */
 package org.apache.iceberg;
 
-import static org.apache.iceberg.TestHelpers.ALL_VERSIONS;
+import static org.apache.iceberg.TestHelpers.V3_AND_BELOW;
 
 import java.util.List;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestLocalFilterFiles
     extends FilterFilesTestBase<TableScan, FileScanTask, CombinedScanTask> {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
-    return ALL_VERSIONS;
+    return V3_AND_BELOW;
   }
 
   @Override

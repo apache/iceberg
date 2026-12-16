@@ -29,7 +29,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
-import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.auth.AuthManager;
@@ -48,11 +47,11 @@ import software.amazon.awssdk.utils.cache.RefreshResult;
 public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAutoCloseable {
   public static final String URI = "credentials.uri";
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private final Map<String, String> properties;
   private final CachedSupplier<AwsCredentials> credentialCache;
   private final String catalogEndpoint;
   private final String credentialsEndpoint;
-  private final String planId;
   private AuthManager authManager;
   private AuthSession authSession;
 
@@ -68,7 +67,6 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
             .build();
     this.catalogEndpoint = properties.get(CatalogProperties.URI);
     this.credentialsEndpoint = properties.get(URI);
-    this.planId = properties.getOrDefault(RESTCatalogProperties.REST_SCAN_PLAN_ID, null);
   }
 
   @Override
@@ -81,6 +79,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
     IoUtils.closeQuietlyV2(authSession, null);
     IoUtils.closeQuietlyV2(authManager, null);
     IoUtils.closeQuietlyV2(client, null);
+    IoUtils.closeQuietlyV2(rootClient, null);
     IoUtils.closeQuietlyV2(credentialCache, null);
   }
 
@@ -93,13 +92,13 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("s3-credentials-refresh", properties);
-          HTTPClient httpClient =
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }
@@ -111,7 +110,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
     return httpClient()
         .get(
             credentialsEndpoint,
-            null != planId ? Map.of("planId", planId) : null,
+            RESTUtil.credentialsQueryParams(properties),
             LoadCredentialsResponse.class,
             Map.of(),
             ErrorHandlers.defaultErrorHandler());

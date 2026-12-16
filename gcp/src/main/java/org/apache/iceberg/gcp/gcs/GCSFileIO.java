@@ -23,6 +23,7 @@ import com.google.api.client.util.Maps;
 import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.StorageException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -34,6 +35,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.common.DynConstructors;
@@ -51,6 +53,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.SerializableSupplier;
 import org.apache.iceberg.util.ThreadPools;
@@ -84,6 +87,8 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   private volatile List<StorageCredential> storageCredentials = Lists.newArrayList();
   private transient volatile Map<String, PrefixedStorage> storageByPrefix;
   private transient volatile ScheduledFuture<?> refreshFuture;
+  // don't schedule refresh on deserialized copies
+  private transient boolean refreshCredentialsInBackground;
 
   /**
    * No-arg constructor to load the FileIO dynamically.
@@ -163,6 +168,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   @Override
   public void initialize(Map<String, String> props) {
     this.properties = SerializableMap.copyOf(props);
+    this.refreshCredentialsInBackground = true;
     initMetrics(properties);
   }
 
@@ -220,6 +226,15 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   }
 
   private void scheduleCredentialRefresh() {
+    if (!refreshCredentialsInBackground) {
+      return;
+    }
+
+    if (!PropertyUtil.propertyAsBoolean(
+        properties, GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENABLED, true)) {
+      return;
+    }
+
     storageCredentials.stream()
         .map(
             storageCredential ->
@@ -327,16 +342,28 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
 
   @SuppressWarnings("resource")
   private void internalDeleteFiles(Stream<BlobId> blobIdsToDelete) {
+    AtomicInteger failureCount = new AtomicInteger();
     Streams.stream(
             Iterators.partition(
                 blobIdsToDelete.iterator(),
                 clientForStoragePath(ROOT_STORAGE_PREFIX).gcpProperties().deleteBatchSize()))
         .forEach(
             batch -> {
-              if (!batch.isEmpty()) {
-                clientForStoragePath(batch.get(0).toGsUtilUri()).storage().delete(batch);
+              if (batch.isEmpty()) {
+                return;
+              }
+              Storage storage = clientForStoragePath(batch.get(0).toGsUtilUri()).storage();
+              try {
+                storage.delete(batch);
+              } catch (StorageException e) {
+                LOG.warn("Encountered failure when deleting GCS batch", e);
+                failureCount.addAndGet(batch.size());
               }
             });
+
+    if (failureCount.get() > 0) {
+      throw new BulkDeletionFailureException(failureCount.get());
+    }
   }
 
   @Override

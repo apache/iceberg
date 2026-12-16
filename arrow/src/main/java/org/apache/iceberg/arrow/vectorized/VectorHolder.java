@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.arrow.vectorized;
 
+import java.util.List;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -183,6 +184,60 @@ public class VectorHolder {
     @Override
     public int numValues() {
       return numRows;
+    }
+  }
+
+  public static class VariantVectorHolder extends VectorHolder {
+    private final VectorHolder metadataHolder;
+    private final VectorHolder valueHolder;
+    private final int numRows;
+
+    public VariantVectorHolder(
+        Types.NestedField icebergField,
+        int numRows,
+        VectorHolder metadataHolder,
+        VectorHolder valueHolder) {
+      super(icebergField);
+      this.numRows = numRows;
+      this.metadataHolder = metadataHolder;
+      this.valueHolder = valueHolder;
+    }
+
+    @Override
+    public int numValues() {
+      return numRows;
+    }
+
+    public VectorHolder metadataHolder() {
+      return metadataHolder;
+    }
+
+    public VectorHolder valueHolder() {
+      return valueHolder;
+    }
+  }
+
+  public static class StructVectorHolder extends VectorHolder {
+    private final int numRows;
+    private final List<VectorHolder> childHolders;
+
+    public StructVectorHolder(
+        Types.NestedField icebergField,
+        int numRows,
+        List<VectorHolder> childHolders,
+        NullabilityHolder structNulls) {
+      super(null, icebergField, structNulls);
+      this.numRows = numRows;
+      this.childHolders = childHolders;
+    }
+
+    @Override
+    public int numValues() {
+      return numRows;
+    }
+
+    public List<VectorHolder> childHolders() {
+      return childHolders;
     }
   }
 }

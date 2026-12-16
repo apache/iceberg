@@ -18,11 +18,14 @@
  */
 package org.apache.iceberg.spark.actions;
 
+import static org.apache.iceberg.actions.RewriteTablePathResultAssert.assertThat;
 import static org.apache.iceberg.spark.actions.RewriteTablePathSparkAction.NOT_APPLICABLE;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -30,9 +33,9 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -41,19 +44,25 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.ExpireSnapshots.CleanupLevel;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
+import org.apache.iceberg.ManifestFile;
+import org.apache.iceberg.ManifestFiles;
+import org.apache.iceberg.ManifestReader;
 import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.RewriteTablePathUtil;
+import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.StaticTableOperations;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.Transaction;
 import org.apache.iceberg.actions.ActionsProvider;
 import org.apache.iceberg.actions.ExpireSnapshots;
 import org.apache.iceberg.actions.RewriteManifests;
@@ -62,14 +71,20 @@ import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
-import org.apache.iceberg.deletes.PositionDelete;
+import org.apache.iceberg.deletes.BaseDVFileWriter;
+import org.apache.iceberg.deletes.DVFileWriter;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.OutputFileFactory;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.source.ThreeColumnRecord;
@@ -88,12 +103,15 @@ import org.apache.spark.storage.BlockManager;
 import org.apache.spark.storage.BroadcastBlockId;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 import scala.Tuple2;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestRewriteTablePathsAction extends TestBase {
 
   @TempDir private Path staging;
@@ -101,9 +119,8 @@ public class TestRewriteTablePathsAction extends TestBase {
   @TempDir private Path newTableDir;
   @TempDir private Path targetTableDir;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V3_AND_BELOW;
   }
 
   @Parameter private int formatVersion;
@@ -184,7 +201,48 @@ public class TestRewriteTablePathsAction extends TestBase {
     sql("DROP DATABASE IF EXISTS %s CASCADE", backupNs);
   }
 
-  @TestTemplate
+  @Test
+  void positionDeleteWithRowIsRejected() throws Exception {
+    assumeThat(formatVersion).as("Only v2 position deletes could carry row data").isEqualTo(2);
+
+    String dataFileLocation =
+        SnapshotChanges.builderFor(table).build().addedDataFiles().iterator().next().location();
+    OutputFile deleteFile =
+        table
+            .io()
+            .newOutputFile(
+                new File(removePrefix(table.location() + "/data/deeply/nested/deletes.parquet"))
+                    .toURI()
+                    .toString());
+
+    GenericRecord row = GenericRecord.create(table.schema());
+    row.set(0, 1);
+    row.set(1, "AAAAAAAAAA");
+    row.set(2, "AAAA");
+    GenericRecord posDelete =
+        GenericRecord.create(DeleteSchemaUtil.posDeleteSchema(table.schema()));
+    posDelete.set(0, dataFileLocation);
+    posDelete.set(1, 0L);
+    posDelete.set(2, row);
+
+    DeleteFile positionDeleteWithRow =
+        FileHelpers.testOnlyPosDeleteFileWithRow(
+            table, deleteFile, null, ImmutableList.of(posDelete));
+    table.newRowDelta().addDeletes(positionDeleteWithRow).commit();
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .stagingLocation(stagingLocation())
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .execute())
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot rewrite position delete file with row data for");
+  }
+
+  @Test
   public void testRewritePath() throws Exception {
     String targetTableLocation = targetTableLocation();
 
@@ -206,12 +264,17 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion("v3.metadata.json")
             .execute();
 
-    assertThat(result.latestVersion()).isEqualTo("v3.metadata.json");
-
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasLatestVersion("v3.metadata.json")
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation));
 
     // verify the data file path after the rebuild
     List<String> validDataFilesAfterRebuilt =
@@ -232,7 +295,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows should match after copy", expected, actual);
   }
 
-  @TestTemplate
+  @Test
   public void testSameLocations() {
     assertThatThrownBy(
             () ->
@@ -245,7 +308,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasMessageContaining("Source prefix cannot be the same as target prefix");
   }
 
-  @TestTemplate
+  @Test
   public void testStartVersion() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -254,7 +317,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v2.metadata.json")
             .execute();
 
-    checkFileNum(1, 1, 1, 4, result);
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     List<Tuple2<String, String>> paths = readPathPairList(result.fileListLocation());
 
@@ -269,7 +337,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalRewrite() throws Exception {
     String location = newTableLocation();
     Table sourceTable =
@@ -316,7 +384,497 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows should match after copy", expected, actual);
   }
 
-  @TestTemplate
+  @Test
+  void incrementalCopyOfManifestFromSnapshotExpiredBeforeStart() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 2);
+    Snapshot expiredSnapshot = sourceTable.snapshot(sourceTable.currentSnapshot().parentId());
+    ManifestFile expiredSnapshotManifest =
+        Iterables.getOnlyElement(expiredSnapshot.dataManifests(sourceTable.io()));
+    DataFile expiredSnapshotFile =
+        Iterables.getOnlyElement(
+            SnapshotChanges.builderFor(sourceTable)
+                .snapshot(expiredSnapshot)
+                .build()
+                .addedDataFiles());
+    actions().expireSnapshots(sourceTable).expireSnapshotId(expiredSnapshot.snapshotId()).execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    List<ThreeColumnRecord> records =
+        Lists.newArrayList(new ThreeColumnRecord(2, "BBBBBBBBBB", "BBBB"));
+    spark
+        .createDataFrame(records, ThreeColumnRecord.class)
+        .coalesce(1)
+        .select("c1", "c2", "c3")
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .save(location);
+    sourceTable.refresh();
+    Snapshot appendSnapshot = sourceTable.currentSnapshot();
+    ManifestFile appendManifest = addedManifest(sourceTable, appendSnapshot.snapshotId());
+    DataFile appendedFile =
+        Iterables.getOnlyElement(SnapshotChanges.builderFor(sourceTable).build().addedDataFiles());
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    List<String> copiedTargets =
+        readPathPairList(result.fileListLocation()).stream()
+            .map(Tuple2::_2)
+            .collect(Collectors.toList());
+    assertThat(copiedTargets)
+        .as("The new append's manifest and data file are copied")
+        .contains(
+            targetPath(sourceTable, appendManifest.path()),
+            targetPath(sourceTable, appendedFile.location()));
+    assertThat(copiedTargets)
+        .as("The expired snapshot's manifest and file are already in the target")
+        .doesNotContain(
+            targetPath(sourceTable, expiredSnapshotManifest.path()),
+            targetPath(sourceTable, expiredSnapshotFile.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void committedAfterDecidesTiedManifestSequenceNumbersBySnapshot() {
+    ManifestFile manifest = mock(ManifestFile.class);
+    when(manifest.sequenceNumber()).thenReturn(2L);
+    when(manifest.snapshotId()).thenReturn(1L);
+
+    assertThat(RewriteTablePathSparkAction.committedAfter(manifest, 2L, Set.of(1L)))
+        .as("A manifest added by a start version snapshot is already in the target")
+        .isFalse();
+    assertThat(RewriteTablePathSparkAction.committedAfter(manifest, 2L, Set.of()))
+        .as("A manifest added by another snapshot at the start's sequence number is copied")
+        .isTrue();
+  }
+
+  @Test
+  void incrementalCopyIncludesDeleteFileAddedAfterStart() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 2);
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    DataFile dataFile =
+        SnapshotChanges.builderFor(sourceTable).build().addedDataFiles().iterator().next();
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(
+                sourceTable,
+                sourceTable
+                    .io()
+                    .newOutputFile(sourceTable.locationProvider().newDataLocation("deletes")),
+                Lists.newArrayList(Pair.of((CharSequence) dataFile.location(), 0L)),
+                formatVersion)
+            .first();
+    sourceTable.newRowDelta().addDeletes(deleteFile).commit();
+    ManifestFile deleteManifest =
+        Iterables.getOnlyElement(sourceTable.currentSnapshot().deleteManifests(sourceTable.io()));
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("The new delete manifest and delete file are copied")
+        .contains(
+            targetPath(sourceTable, deleteManifest.path()),
+            targetPath(sourceTable, deleteFile.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyAfterMaintenanceCopiesEveryNewFile() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable =
+        TABLES.create(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
+            location);
+
+    DataFile fileA = appendDataFile(sourceTable, "a.parquet", 1);
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileB = appendDataFile(sourceTable, "b.parquet", 2);
+    long snapshotB = sourceTable.currentSnapshot().snapshotId();
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    DataFile fileC = appendDataFile(sourceTable, "c.parquet", 3);
+    long snapshotC = sourceTable.currentSnapshot().snapshotId();
+    appendDataFile(sourceTable, "f.parquet", 6);
+    actions()
+        .expireSnapshots(sourceTable)
+        .expireSnapshotId(snapshotA)
+        .expireSnapshotId(snapshotB)
+        .expireSnapshotId(snapshotC)
+        .execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    DataFile fileD = appendDataFile(sourceTable, "d.parquet", 4);
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    long rewriteSnapshot = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileE = appendDataFile(sourceTable, "e.parquet", 5);
+    long snapshotE = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileG = writeDataFile(sourceTable, "g.parquet", 7);
+    DataFile fileH = writeDataFile(sourceTable, "h.parquet", 8);
+    Transaction txn = sourceTable.newTransaction();
+    txn.newFastAppend().appendFile(fileG).commit();
+    long snapshotG = txn.table().currentSnapshot().snapshotId();
+    txn.newFastAppend().appendFile(fileH).commit();
+    long snapshotH = txn.table().currentSnapshot().snapshotId();
+    txn.expireSnapshots().expireSnapshotId(snapshotG).cleanupLevel(CleanupLevel.NONE).commit();
+    txn.commitTransaction();
+    sourceTable.refresh();
+    ExpireSnapshots expire = actions().expireSnapshots(sourceTable);
+    for (Snapshot snapshot : sourceTable.snapshots()) {
+      if (snapshot.snapshotId() != snapshotE && snapshot.snapshotId() != snapshotH) {
+        expire = expire.expireSnapshotId(snapshot.snapshotId());
+      }
+    }
+
+    expire.execute();
+    sourceTable.refresh();
+    List<String> newManifests =
+        Lists.newArrayList(
+            targetPath(sourceTable, addedManifest(sourceTable, rewriteSnapshot).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotE).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotG).path()),
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotH).path()));
+    // every start snapshot has expired, so v1 cannot tell which files the target already has
+    List<DataFile> copiedFiles =
+        formatVersion == 1
+            ? Lists.newArrayList(fileA, fileB, fileC, fileD, fileE, fileG, fileH)
+            : Lists.newArrayList(fileD, fileE, fileG, fileH);
+    List<String> expectedTargets = Lists.newArrayList(newManifests);
+    for (DataFile file : copiedFiles) {
+      expectedTargets.add(targetPath(sourceTable, file.location()));
+    }
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(2)
+        .hasManifests(newManifests.size())
+        .hasContentFiles(copiedFiles.size())
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as(
+            "Every new manifest and file is copied, and v1 also copies files whose snapshot expired")
+        .containsAll(expectedTargets);
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyIncludesFileAddedBySnapshotMissingFromMetadataLog() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 2);
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    // the appending snapshot is added and expired in one commit, so no version file lists it
+    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
+    Transaction txn = sourceTable.newTransaction();
+    txn.newFastAppend().appendFile(fileC).commit();
+    long appendSnapshotId = txn.table().currentSnapshot().snapshotId();
+    txn.rewriteManifests().clusterBy(file -> "all").commit();
+    txn.expireSnapshots().expireSnapshotId(appendSnapshotId).cleanExpiredFiles(false).commit();
+    txn.commitTransaction();
+    sourceTable.refresh();
+    ManifestFile rewrittenManifest =
+        Iterables.getOnlyElement(sourceTable.currentSnapshot().dataManifests(sourceTable.io()));
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("The rewritten manifest and the file only it references are copied")
+        .contains(
+            targetPath(sourceTable, rewrittenManifest.path()),
+            targetPath(sourceTable, fileC.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyIncludesManifestAddedBySnapshotMissingFromMetadataLog() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 2);
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    // the snapshot that added the first manifest is added and expired in one commit
+    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
+    DataFile fileD = writeDataFile(sourceTable, "d.parquet", 4);
+    Transaction txn = sourceTable.newTransaction();
+    txn.newFastAppend().appendFile(fileC).commit();
+    long appendSnapshotId = txn.table().currentSnapshot().snapshotId();
+    txn.newFastAppend().appendFile(fileD).commit();
+    txn.expireSnapshots().expireSnapshotId(appendSnapshotId).cleanExpiredFiles(false).commit();
+    txn.commitTransaction();
+    sourceTable.refresh();
+    ManifestFile expiredSnapshotManifest = addedManifest(sourceTable, appendSnapshotId);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("The manifest added by the expired snapshot is copied with both new files")
+        .contains(
+            targetPath(sourceTable, expiredSnapshotManifest.path()),
+            targetPath(sourceTable, fileC.location()),
+            targetPath(sourceTable, fileD.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyOfManifestFromRewriteExpiredBeforeStart() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 0);
+    DataFile fileA = appendDataFile(sourceTable, "a.parquet", 1);
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    long rewriteSnapshot = sourceTable.currentSnapshot().snapshotId();
+    ManifestFile rewrittenManifest = addedManifest(sourceTable, rewriteSnapshot);
+    appendDataFile(sourceTable, "b.parquet", 2);
+    actions()
+        .expireSnapshots(sourceTable)
+        .expireSnapshotId(snapshotA)
+        .expireSnapshotId(rewriteSnapshot)
+        .execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    DataFile fileC = appendDataFile(sourceTable, "c.parquet", 3);
+    long snapshotC = sourceTable.currentSnapshot().snapshotId();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    // the start version lists the rewritten manifest, whose snapshot and a's snapshot both expired
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("Only c's manifest and file are copied")
+        .contains(
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotC).path()),
+            targetPath(sourceTable, fileC.location()))
+        .doesNotContain(
+            targetPath(sourceTable, rewrittenManifest.path()),
+            targetPath(sourceTable, fileA.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyAfterMergeAppendSkipsFilesAlreadyInTarget() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable =
+        createTableWithSnapshots(
+            location, 0, ImmutableMap.of(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2"));
+    DataFile fileA = writeDataFile(sourceTable, "a.parquet", 1);
+    sourceTable.newAppend().appendFile(fileA).commit();
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileB = writeDataFile(sourceTable, "b.parquet", 2);
+    sourceTable.newAppend().appendFile(fileB).commit();
+    actions().expireSnapshots(sourceTable).expireSnapshotId(snapshotA).execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    // the merge moves a into a new manifest, where its entry keeps the expired snapshot's ID
+    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
+    sourceTable.newAppend().appendFile(fileC).commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .contains(targetPath(sourceTable, fileC.location()))
+        .doesNotContain(
+            targetPath(sourceTable, fileA.location()), targetPath(sourceTable, fileB.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  private DataFile appendDataFile(Table tbl, String fileName, int value) throws IOException {
+    DataFile file = writeDataFile(tbl, fileName, value);
+    tbl.newFastAppend().appendFile(file).commit();
+    return file;
+  }
+
+  private DataFile writeDataFile(Table tbl, String fileName, int value) throws IOException {
+    Record record = GenericRecord.create(SCHEMA);
+    return FileHelpers.writeDataFile(
+        tbl,
+        tbl.io().newOutputFile(tbl.locationProvider().newDataLocation(fileName)),
+        ImmutableList.of(record.copy(ImmutableMap.of("c1", value, "c2", "X", "c3", "Y"))));
+  }
+
+  private ManifestFile addedManifest(Table tbl, long snapshotId) {
+    return Iterables.getOnlyElement(
+        tbl.currentSnapshot().dataManifests(tbl.io()).stream()
+            .filter(manifest -> manifest.snapshotId() == snapshotId)
+            .collect(Collectors.toList()));
+  }
+
+  private String targetPath(Table sourceTable, String sourceLocation) throws IOException {
+    return RewriteTablePathUtil.newPath(
+        sourceLocation, sourceTable.location(), targetTableLocation());
+  }
+
+  @Test
   public void testTableWith3Snapshots(@TempDir Path location1, @TempDir Path location2)
       throws Exception {
     String location = newTableLocation();
@@ -328,7 +886,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v2.metadata.json")
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // start from the first version
     RewriteTablePath.Result result1 =
@@ -338,10 +901,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v1.metadata.json")
             .execute();
 
-    checkFileNum(3, 3, 3, 12, result1);
+    assertThat(result1)
+        .hasVersionFiles(3)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testFullTableRewritePath() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -349,10 +917,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(tableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testManifestRewriteAndIncrementalCopy() throws Exception {
     RewriteTablePath.Result initialResult =
         actions()
@@ -360,7 +933,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), targetTableLocation())
             .stagingLocation(stagingLocation())
             .execute();
-    checkFileNum(3, 2, 2, 9, initialResult);
+    assertThat(initialResult)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // rewrite manifest without change data files
     RewriteManifests.Result rewriteManifestResult = actions().rewriteManifests(table).execute();
@@ -376,10 +954,14 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // no data files need to move
-    checkFileNum(1, 1, addedManifest, 3, postReweiteResult);
+    assertThat(postReweiteResult)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(addedManifest)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteDataFile() throws Exception {
     List<String> validDataFiles =
         spark
@@ -399,10 +981,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .stagingLocation(stagingLocation())
             .execute();
 
-    checkFileNum(4, 3, 3, 12, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     // verify data rows
     Dataset<Row> resultDF = spark.read().format("iceberg").load(targetTableLocation());
@@ -411,22 +999,26 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesParquet() throws Exception {
     runPositionDeletesTest("parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesAvro() throws Exception {
     runPositionDeletesTest("avro");
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesOrc() throws Exception {
     runPositionDeletesTest("orc");
   }
 
   private void runPositionDeletesTest(String fileFormat) throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Table tableWithPosDeletes =
         createTableWithSnapshots(
             tableDir.toFile().toURI().toString().concat("tableWithPosDeletes").concat(fileFormat),
@@ -470,63 +1062,23 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     // We have one more snapshot, an additional manifest list, and a new (delete) manifest,
     // and an additional position delete
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     // Positional delete affects a single row, so only one row must remain
     assertThat(spark.read().format("iceberg").load(targetTableLocation()).collectAsList())
         .hasSize(1);
   }
 
-  @TestTemplate
-  public void testPositionDeleteWithRow() throws Exception {
-    String dataFileLocation =
-        SnapshotChanges.builderFor(table).build().addedDataFiles().iterator().next().location();
-    List<PositionDelete<?>> deletes = Lists.newArrayList();
-    OutputFile deleteFile =
-        table
-            .io()
-            .newOutputFile(
-                new File(removePrefix(table.location() + "/data/deeply/nested/deletes.parquet"))
-                    .toURI()
-                    .toString());
-    deletes.add(positionDelete(SCHEMA, dataFileLocation, 0L, 1, "AAAAAAAAAA", "AAAA"));
-    DeleteFile positionDeletes =
-        FileHelpers.writePosDeleteFile(table, deleteFile, null, deletes, formatVersion);
-    table.newRowDelta().addDeletes(positionDeletes).commit();
-
-    assertThat(spark.read().format("iceberg").load(table.location()).collectAsList()).hasSize(1);
-
-    RewriteTablePath.Result result =
-        actions()
-            .rewriteTablePath(table)
-            .stagingLocation(stagingLocation())
-            .rewriteLocationPrefix(table.location(), targetTableLocation())
-            .execute();
-
-    // We have one more snapshot, an additional manifest list, and a new (delete) manifest,
-    // and an additional position delete
-    checkFileNum(4, 3, 3, 13, result);
-
-    // copy the metadata files and data files
-    copyTableFiles(result);
-
-    // check copied position delete row - only v2 stores row data with position deletes
-    // v3+ uses Deletion Vectors (DV) which only store position information
-    if (formatVersion == 2) {
-      Object[] deletedRow = (Object[]) rows(targetTableLocation() + "#position_deletes").get(0)[2];
-      assertEquals(
-          "Position deletes should be equal", new Object[] {1, "AAAAAAAAAA", "AAAA"}, deletedRow);
-    }
-
-    // Positional delete affects a single row, so only one row must remain
-    assertThat(spark.read().format("iceberg").load(targetTableLocation()).collectAsList())
-        .hasSize(1);
-  }
-
-  @TestTemplate
+  @Test
   public void testPositionDeletesAcrossFiles() throws Exception {
     assumeThat(formatVersion)
         .as("Can't write multiple deletes into a single v3 delete file")
@@ -567,10 +1119,16 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     // We have one more snapshot, an additional manifest list, and a new (delete) manifest,
     // and an additional position delete
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     assertThat(spark.read().format("iceberg").load(targetTableLocation()).collectAsList())
         .isEmpty();
@@ -588,7 +1146,7 @@ public class TestRewriteTablePathsAction extends TestBase {
    * causing it to appear in multiple manifest entries. When these manifests are processed, the same
    * delete file is returned as different object instances which need proper deduplication.
    */
-  @TestTemplate
+  @Test
   public void testPositionDeletesDeduplication() throws Exception {
     // Format versions 3 and 4 use Deletion Vectors stored in Puffin files, which have different
     // validation rules that prevent adding the same delete file multiple times
@@ -629,12 +1187,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     // in a new manifest, which will cause duplicate DeleteFile objects when processing
     tableWithPosDeletes.newRowDelta().addDeletes(positionDeletes).commit();
 
-    // This should NOT throw AlreadyExistsException - the fix uses DeleteFileSet to deduplicate
-    // Without the fix (using Collectors.toSet()), this would fail because:
-    // 1. Both manifests contain entries for the same delete file
-    // 2. Processing returns two different DeleteFile objects for the same file
-    // 3. HashSet doesn't deduplicate them (DeleteFile doesn't override equals())
-    // 4. rewritePositionDeletes tries to write the same file twice -> AlreadyExistsException
+    // This should NOT throw AlreadyExistsException
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(tableWithPosDeletes)
@@ -642,15 +1195,309 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(tableWithPosDeletes.location(), targetTableLocation())
             .execute();
 
-    // Verify the rewrite completed successfully - should have rewritten exactly 1 delete file
-    // (the duplicate should be deduplicated by DeleteFileSet)
-    assertThat(result.rewrittenDeleteFilePathsCount())
+    assertThat(result)
         .as("Should have rewritten exactly 1 delete file after deduplication")
-        .isEqualTo(1);
+        .hasRewrittenDeleteFilePaths(1);
   }
 
-  @TestTemplate
+  // Regression test: when the same position delete file is referenced from manifests in different
+  // snapshots, it must be rewritten once and the resulting size stamped consistently into every
+  // manifest that references it. The delete file is enumerated and deduped by path before the
+  // rewrite, so its measured size is shared across all referencing delete manifests.
+  @Test
+  public void testSharedDeleteFileSizeAcrossManifests() throws Exception {
+    assumeThat(formatVersion)
+        .as("Format versions 3+ use DVs with different validation rules")
+        .isEqualTo(2);
+
+    Table tableWithPosDeletes =
+        createTableWithSnapshots(
+            tableDir.toFile().toURI().toString().concat("tableWithSharedDelete"),
+            1,
+            Map.of(TableProperties.DELETE_DEFAULT_FILE_FORMAT, "parquet"));
+
+    DataFile dataFile =
+        tableWithPosDeletes
+            .currentSnapshot()
+            .addedDataFiles(tableWithPosDeletes.io())
+            .iterator()
+            .next();
+
+    List<Pair<CharSequence, Long>> deletes = Lists.newArrayList(Pair.of(dataFile.location(), 0L));
+    File deleteFile =
+        new File(
+            removePrefix(tableWithPosDeletes.location() + "/data/deeply/nested/deletes.parquet"));
+    DeleteFile positionDeletes =
+        FileHelpers.writeDeleteFile(
+                tableWithPosDeletes,
+                tableWithPosDeletes.io().newOutputFile(deleteFile.toURI().toString()),
+                deletes,
+                formatVersion)
+            .first();
+
+    tableWithPosDeletes.newRowDelta().addDeletes(positionDeletes).commit();
+    tableWithPosDeletes.newRowDelta().addDeletes(positionDeletes).commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(tableWithPosDeletes)
+            .stagingLocation(stagingLocation())
+            .rewriteLocationPrefix(tableWithPosDeletes.location(), targetTableLocation())
+            .execute();
+    copyTableFiles(result);
+
+    Table targetTable = TABLES.load(targetTableLocation());
+    assertManifestLengthsMatchOnDisk(targetTable);
+    List<ManifestFile> deleteManifests =
+        targetTable.currentSnapshot().deleteManifests(targetTable.io());
+    assertThat(deleteManifests)
+        .as("Expected the shared delete file to be referenced by multiple manifests")
+        .hasSizeGreaterThanOrEqualTo(2);
+    for (ManifestFile manifest : deleteManifests) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, targetTable.io(), targetTable.specs())) {
+        for (DeleteFile df : reader) {
+          long manifestSize = df.fileSizeInBytes();
+          long actualSize = targetTable.io().newInputFile(df.location()).getLength();
+          assertThat(manifestSize)
+              .as(
+                  "file_size_in_bytes in rewritten manifest should match actual file size for %s",
+                  df.location())
+              .isEqualTo(actualSize);
+        }
+      }
+    }
+  }
+
+  // Regression test: a single delete manifest can reference multiple distinct position delete
+  // files, and each entry must be stamped with its own rewritten size. The two delete files carry
+  // a different number of records so they rewrite to different sizes, which catches a per-path size
+  // map that collapses entries to a single size or falls back to the stale original size.
+  @Test
+  public void testMultipleDistinctDeleteFileSizesAfterRewrite() throws Exception {
+    assumeThat(formatVersion)
+        .as("Format versions 3+ use DVs with different validation rules")
+        .isEqualTo(2);
+
+    Table tableWithPosDeletes =
+        createTableWithSnapshots(
+            tableDir.toFile().toURI().toString().concat("tableWithDistinctDeletes"),
+            2,
+            Map.of(TableProperties.DELETE_DEFAULT_FILE_FORMAT, "parquet"));
+
+    List<DataFile> dataFiles = Lists.newArrayList();
+    tableWithPosDeletes
+        .snapshots()
+        .forEach(
+            snapshot -> snapshot.addedDataFiles(tableWithPosDeletes.io()).forEach(dataFiles::add));
+    assertThat(dataFiles).as("Expected two data files to reference from deletes").hasSize(2);
+
+    // One delete file holds a single record, the other holds two, so they rewrite to distinct
+    // on-disk sizes.
+    File smallDeleteFile =
+        new File(
+            removePrefix(
+                tableWithPosDeletes.location() + "/data/deeply/nested/deletes-small.parquet"));
+    DeleteFile smallDelete =
+        FileHelpers.writeDeleteFile(
+                tableWithPosDeletes,
+                tableWithPosDeletes.io().newOutputFile(smallDeleteFile.toURI().toString()),
+                Lists.newArrayList(Pair.of(dataFiles.get(0).location(), 0L)),
+                formatVersion)
+            .first();
+
+    File largeDeleteFile =
+        new File(
+            removePrefix(
+                tableWithPosDeletes.location() + "/data/deeply/nested/deletes-large.parquet"));
+    DeleteFile largeDelete =
+        FileHelpers.writeDeleteFile(
+                tableWithPosDeletes,
+                tableWithPosDeletes.io().newOutputFile(largeDeleteFile.toURI().toString()),
+                Lists.newArrayList(
+                    Pair.of(dataFiles.get(0).location(), 0L),
+                    Pair.of(dataFiles.get(1).location(), 0L)),
+                formatVersion)
+            .first();
+
+    tableWithPosDeletes.newRowDelta().addDeletes(smallDelete).addDeletes(largeDelete).commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(tableWithPosDeletes)
+            .stagingLocation(stagingLocation())
+            .rewriteLocationPrefix(tableWithPosDeletes.location(), targetTableLocation())
+            .execute();
+    copyTableFiles(result);
+
+    Table targetTable = TABLES.load(targetTableLocation());
+    assertManifestLengthsMatchOnDisk(targetTable);
+    List<Long> rewrittenSizes = Lists.newArrayList();
+    for (ManifestFile manifest : targetTable.currentSnapshot().deleteManifests(targetTable.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, targetTable.io(), targetTable.specs())) {
+        for (DeleteFile df : reader) {
+          long manifestSize = df.fileSizeInBytes();
+          long actualSize = targetTable.io().newInputFile(df.location()).getLength();
+          assertThat(manifestSize)
+              .as(
+                  "file_size_in_bytes in rewritten manifest should match actual file size for %s",
+                  df.location())
+              .isEqualTo(actualSize);
+          rewrittenSizes.add(manifestSize);
+        }
+      }
+    }
+
+    assertThat(rewrittenSizes)
+        .as(
+            "The two distinct delete files should rewrite to distinct, independently recorded sizes")
+        .hasSize(2)
+        .doesNotHaveDuplicates();
+  }
+
+  // Regression test: rewriting delete file paths changes the file size (since the
+  // embedded data file paths may differ in length), but file_size_in_bytes in the rewritten
+  // manifest was not updated. Readers that use file_size_in_bytes to elide a stat() call may
+  // fail.
+  @Test
+  public void testDeleteFileSizeInBytesAfterRewrite() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    List<Pair<CharSequence, Long>> deletes =
+        Lists.newArrayList(
+            Pair.of(
+                SnapshotChanges.builderFor(table)
+                    .build()
+                    .addedDataFiles()
+                    .iterator()
+                    .next()
+                    .location(),
+                0L));
+
+    File file = new File(removePrefix(table.location() + "/data/deeply/nested/deletes.parquet"));
+    DeleteFile positionDeletes =
+        FileHelpers.writeDeleteFile(
+                table, table.io().newOutputFile(file.toURI().toString()), deletes, formatVersion)
+            .first();
+    table.newRowDelta().addDeletes(positionDeletes).commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(table)
+            .stagingLocation(stagingLocation())
+            .rewriteLocationPrefix(table.location(), targetTableLocation())
+            .execute();
+    copyTableFiles(result);
+
+    Table targetTable = TABLES.load(targetTableLocation());
+    assertManifestLengthsMatchOnDisk(targetTable);
+    for (ManifestFile manifest : targetTable.currentSnapshot().deleteManifests(targetTable.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, targetTable.io(), targetTable.specs())) {
+        for (DeleteFile df : reader) {
+          long manifestSize = df.fileSizeInBytes();
+          long actualSize = targetTable.io().newInputFile(df.location()).getLength();
+          assertThat(manifestSize)
+              .as(
+                  "file_size_in_bytes in rewritten manifest should match actual file size for %s",
+                  df.location())
+              .isEqualTo(actualSize);
+        }
+      }
+    }
+  }
+
+  // Regression test: a single Puffin file can hold multiple DVs (one blob per data file)
+  // referenced by distinct DeleteFile entries that share the same location. The rewrite must
+  // rewrite
+  // the physical Puffin file once (rather than colliding on the staging path) and stamp the
+  // rewritten size into every referencing manifest entry.
+  @Test
+  public void testSharedPuffinDeleteFileSizeAfterRewrite() throws Exception {
+    assumeThat(formatVersion)
+        .as("DVs are introduced in v3; v4 writes parquet manifests the test setup cannot read")
+        .isEqualTo(3);
+
+    Table tableWithDVs =
+        createTableWithSnapshots(
+            tableDir.toFile().toURI().toString().concat("tableWithSharedPuffin"), 2);
+
+    List<String> dataFilePaths = Lists.newArrayList();
+    tableWithDVs
+        .snapshots()
+        .forEach(
+            snapshot ->
+                snapshot
+                    .addedDataFiles(tableWithDVs.io())
+                    .forEach(dataFile -> dataFilePaths.add(dataFile.location())));
+    assertThat(dataFilePaths).as("Expected two data files to back two DVs").hasSize(2);
+
+    List<DeleteFile> dvs = writeDVsForDataFiles(tableWithDVs, dataFilePaths);
+    assertThat(dvs)
+        .as("Both DVs should live in a single Puffin file")
+        .hasSize(2)
+        .allSatisfy(dv -> assertThat(dv.location()).isEqualTo(dvs.get(0).location()));
+
+    RowDelta rowDelta = tableWithDVs.newRowDelta();
+    dvs.forEach(rowDelta::addDeletes);
+    rowDelta.commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(tableWithDVs)
+            .stagingLocation(stagingLocation())
+            .rewriteLocationPrefix(tableWithDVs.location(), targetTableLocation())
+            .execute();
+    assertThat(result)
+        .as("Two DVs are two delete files with rewritten paths")
+        .hasRewrittenDeleteFilePaths(2);
+    copyTableFiles(result);
+
+    Table targetTable = TABLES.load(targetTableLocation());
+    assertManifestLengthsMatchOnDisk(targetTable);
+    Set<String> rewrittenLocations = Sets.newHashSet();
+    for (ManifestFile manifest : targetTable.currentSnapshot().deleteManifests(targetTable.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, targetTable.io(), targetTable.specs())) {
+        for (DeleteFile df : reader) {
+          rewrittenLocations.add(df.location());
+          long actualSize = targetTable.io().newInputFile(df.location()).getLength();
+          assertThat(df.fileSizeInBytes())
+              .as("file_size_in_bytes should match the rewritten Puffin size for %s", df.location())
+              .isEqualTo(actualSize);
+        }
+      }
+    }
+    assertThat(rewrittenLocations)
+        .as("Both DVs should point at the single rewritten Puffin file")
+        .hasSize(1);
+  }
+
+  // Writes one DV per data file path into a single Puffin file, returning the resulting DeleteFiles
+  // (which share a location but carry distinct blob offsets).
+  private List<DeleteFile> writeDVsForDataFiles(Table targetTable, List<String> dataFilePaths)
+      throws IOException {
+    OutputFileFactory fileFactory =
+        OutputFileFactory.builderFor(targetTable, 1, 1).format(FileFormat.PUFFIN).build();
+    DVFileWriter writer = new BaseDVFileWriter(fileFactory, p -> null);
+    try (DVFileWriter closeableWriter = writer) {
+      for (String path : dataFilePaths) {
+        closeableWriter.delete(path, 0L, targetTable.spec(), (StructLike) null);
+      }
+    }
+
+    return writer.result().deleteFiles();
+  }
+
+  @Test
   public void testEqualityDeletes() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Table sourceTable = createTableWithSnapshots(newTableLocation(), 1);
 
     // Add more varied data
@@ -694,17 +1541,23 @@ public class TestRewriteTablePathsAction extends TestBase {
     // We have four metadata files: for the table creation, for the initial snapshot, for the
     // second append here, and for commit with equality deletes. Thus, we have three manifest lists.
     // We have a data file for each snapshot (two with data, one with equality deletes)
-    checkFileNum(4, 3, 3, 13, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     // Equality deletes affect three rows, so just two rows must remain
     assertThat(spark.read().format("iceberg").load(targetTableLocation()).collectAsList())
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testFullTableRewritePathWithDeletedVersionFiles() throws Exception {
     String location = newTableLocation();
     Table sourceTable = createTableWithSnapshots(location, 2);
@@ -733,8 +1586,8 @@ public class TestRewriteTablePathsAction extends TestBase {
     // the first snapshot
     // from the version file history
     int missingVersionFile = 1;
-    // since first snapshot cannot be found, first data files will also be skipped
-    int missingDataFile = 1;
+    // the first snapshot cannot be found, but its data file is still live and is copied
+    int missingDataFile = 0;
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(sourceTable)
@@ -742,15 +1595,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(location, targetTableLocation())
             .execute();
 
-    checkFileNum(
-        totalIteration - missingVersionFile,
-        totalIteration - expiredManifestListCount,
-        totalIteration,
-        totalIteration * 4 - missingVersionFile - expiredManifestListCount - missingDataFile,
-        result);
+    assertThat(result)
+        .hasVersionFiles(totalIteration - missingVersionFile)
+        .hasManifestLists(totalIteration - expiredManifestListCount)
+        .hasManifests(totalIteration)
+        .hasContentFiles(totalIteration - missingDataFile)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithoutSnapshot() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -760,10 +1613,10 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // the only rebuilt file is v1.metadata.json since it contains no snapshot
-    checkFileNum(1, 0, 0, 1, result);
+    assertThat(result).hasVersionFiles(1).hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testExpireSnapshotBeforeRewrite() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -775,10 +1628,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), targetTableLocation())
             .execute();
 
-    checkFileNum(4, 1, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(1)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithNonLiveEntry() throws Exception {
     String location = newTableLocation();
     // first overwrite generate 1 manifest and 1 data file
@@ -817,10 +1675,16 @@ public class TestRewriteTablePathsAction extends TestBase {
     // 5 version files include 1 table creation 3 overwrite and 1 snapshot expiration
     // 3 overwrites generate 3 manifest list and 5 manifests with 3 data files
     // snapshot expiration removed 1 of each
-    checkFileNum(5, 2, 4, 13, result);
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(2)
+        .hasManifests(4)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // copy the metadata files and data files
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     // expect deleted data file is excluded from rewrite and copy
     List<String> copiedDataFiles =
@@ -846,7 +1710,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(copiedEntries).contains(deletedDataFilePathInTargetLocation);
   }
 
-  @TestTemplate
+  @Test
   public void testStartSnapshotWithoutValidSnapshot() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -862,10 +1726,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // 2 metadata.json, 1 manifest list file, 1 manifest files
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMoveTheVersionExpireSnapshot() throws Exception {
     // expire one snapshot
     actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
@@ -880,13 +1749,14 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // only v4.metadata.json needs to move
-    checkFileNum(1, 0, 0, 1, result);
+    assertThat(result).hasVersionFiles(1).hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMoveVersionWithInvalidSnapshots() {
     // expire one snapshot
-    actions().expireSnapshots(table).expireSnapshotId(table.currentSnapshot().parentId()).execute();
+    Snapshot expiredSnapshot = table.snapshot(table.currentSnapshot().parentId());
+    actions().expireSnapshots(table).expireSnapshotId(expiredSnapshot.snapshotId()).execute();
 
     assertThatThrownBy(
             () ->
@@ -896,13 +1766,12 @@ public class TestRewriteTablePathsAction extends TestBase {
                     .stagingLocation(stagingLocation())
                     .endVersion("v3.metadata.json")
                     .execute())
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessageContaining(
-            "Unable to build the manifest files dataframe. The end version in use may contain invalid snapshots. "
-                + "Please choose an earlier version without invalid snapshots.");
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("Failed to open input stream for file")
+        .hasMessageContaining(fileName(expiredSnapshot.manifestListLocation()));
   }
 
-  @TestTemplate
+  @Test
   public void testRollBack() throws Exception {
     long secondSnapshotId = table.currentSnapshot().snapshotId();
 
@@ -926,10 +1795,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(table.location(), newTableLocation())
             .stagingLocation(stagingLocation())
             .execute();
-    checkFileNum(6, 3, 3, 15, result);
+    assertThat(result)
+        .hasVersionFiles(6)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testWriteAuditPublish() throws Exception {
     // enable WAP
     table.updateProperties().set(TableProperties.WRITE_AUDIT_PUBLISH_ENABLED, "true").commit();
@@ -951,10 +1825,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // There are 3 snapshots in total, although the current snapshot is the second one.
-    checkFileNum(5, 3, 3, 14, result);
+    assertThat(result)
+        .hasVersionFiles(5)
+        .hasManifestLists(3)
+        .hasManifests(3)
+        .hasContentFiles(3)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaChange() throws Exception {
     // change the schema
     table.updateSchema().addColumn("c4", Types.StringType.get()).commit();
@@ -968,10 +1847,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     // check the result
-    checkFileNum(4, 2, 2, 10, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotIdInheritanceEnabled() throws Exception {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties = Maps.newHashMap();
@@ -986,10 +1870,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataCompression() throws Exception {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties = Maps.newHashMap();
@@ -1003,7 +1892,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion("v2.gz.metadata.json")
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     result =
         actions()
@@ -1012,10 +1906,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion("v1.gz.metadata.json")
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidArgs() {
     RewriteTablePath actions = actions().rewriteTablePath(table);
 
@@ -1048,7 +1947,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasMessageContaining("End version('null') cannot be empty");
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithManyPartitionStatisticFile() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1073,14 +1972,17 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteTablePath(sourceTable)
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation)
             .execute();
-    checkFileNum(
-        iterations * 2 + 1, iterations, iterations, 0, iterations, iterations * 6 + 1, result);
-
-    findAndAssertFileInFileList(
-        result, "partition-stats", sourceTableLocation, targetTableLocation);
+    assertThat(result)
+        .hasVersionFiles(iterations * 2 + 1)
+        .hasManifestLists(iterations)
+        .hasManifests(iterations)
+        .hasPartitionStatisticsFiles(iterations)
+        .hasContentFiles(iterations)
+        .hasPartitionStatisticsFilesCopiedAsIs(sourceTableLocation, targetTableLocation)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testTableWithManyStatisticFiles() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1105,11 +2007,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
             .execute();
 
-    checkFileNum(
-        iterations * 2 + 1, iterations, iterations, iterations, iterations * 6 + 1, result);
+    assertThat(result)
+        .hasVersionFiles(iterations * 2 + 1)
+        .hasManifestLists(iterations)
+        .hasManifests(iterations)
+        .hasStatisticsFiles(iterations)
+        .hasContentFiles(iterations)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testStatisticsFileSourcePath() throws IOException {
     String sourceTableLocation = newTableLocation();
     Map<String, String> properties =
@@ -1132,12 +2039,141 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourceTableLocation, targetTableLocation)
             .execute();
 
-    checkFileNum(3, 1, 1, 1, 7, result);
-
-    findAndAssertFileInFileList(result, ".stats", sourceTableLocation, targetTableLocation);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasStatisticsFiles(1)
+        .hasContentFiles(1)
+        .hasStatisticsFilesCopiedAsIs(sourceTableLocation, targetTableLocation)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
+  void incrementalRewriteSkipsStatisticsFilesOfStartVersion() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithstartstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    sql("insert into hive.default.%s values (1, 'AAAAAAAAAA', 'AAAA')", tableName);
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void incrementalRewriteIncludesNewStatisticsFilesOfExistingSnapshot() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithnewstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasStatisticsFiles(1)
+        .hasPartitionStatisticsFiles(1)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void rewriteSkipsStatisticsFilesOfExpiredSnapshots() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithexpiredstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1, "c1");
+    actions().computeTableStats(sourceTable).execute();
+    actions().computePartitionStats(sourceTable).execute();
+
+    sql("insert into hive.default.%s values (1, 'AAAAAAAAAA', 'AAAA')", tableName);
+    sourceTable.refresh();
+    actions()
+        .expireSnapshots(sourceTable)
+        .retainLast(1)
+        .expireOlderThan(sourceTable.currentSnapshot().timestampMillis())
+        .execute();
+    sourceTable.refresh();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(6)
+        .hasManifestLists(1)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
+  }
+
+  @Test
+  void rewriteSkipsReplacedStatisticsFiles() throws IOException {
+    String sourceTableLocation = newTableLocation();
+    Map<String, String> properties =
+        ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    String tableName = String.format("v%stblwithreplacedstats", formatVersion);
+    Table sourceTable =
+        createMetastoreTable(sourceTableLocation, properties, "default", tableName, 1);
+    actions().computeTableStats(sourceTable).execute();
+    actions().computeTableStats(sourceTable).execute();
+    sourceTable.refresh();
+    String currentStatisticsFile = Iterables.getOnlyElement(sourceTable.statisticsFiles()).path();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTableLocation, targetTableLocation())
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasStatisticsFiles(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_1)
+        .contains(currentStatisticsFile);
+  }
+
+  @Test
   public void testMetadataCompressionWithMetastoreTable() throws Exception {
     Map<String, String> properties = Maps.newHashMap();
     properties.put(TableProperties.METADATA_COMPRESSION, "gzip");
@@ -1160,7 +2196,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion(endVersion)
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     // set the first version as the lastCopiedVersion
     String firstVersion = fileName(currentMetadata.previousFiles().get(0).file());
@@ -1171,11 +2212,16 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(firstVersion)
             .execute();
 
-    checkFileNum(2, 2, 2, 8, result);
+    assertThat(result)
+        .hasVersionFiles(2)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
   }
 
   // Metastore table tests
-  @TestTemplate
+  @Test
   public void testMetadataLocationChange() throws Exception {
     String tableName = String.format("v%stblWithLocation", formatVersion);
     Table sourceTable =
@@ -1198,7 +2244,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(newTableLocation(), targetTableLocation())
             .execute();
 
-    checkFileNum(4, 2, 2, 10, result);
+    assertThat(result)
+        .hasVersionFiles(4)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
 
     // pick up a version from the old metadata dir as the end version
     RewriteTablePath.Result result1 =
@@ -1208,7 +2259,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .endVersion(fileName(metadataFilePath))
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result1);
+    assertThat(result1)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
 
     // pick up a version from the old metadata dir as the last copied version
     RewriteTablePath.Result result2 =
@@ -1218,11 +2274,20 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(fileName(metadataFilePath))
             .execute();
 
-    checkFileNum(2, 1, 1, 5, result2);
+    assertThat(result2)
+        .hasVersionFiles(2)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFrom() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
     Map<String, String> properties =
         ImmutableMap.of(
             TableProperties.FORMAT_VERSION,
@@ -1270,7 +2335,12 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(newTableLocation(), targetTableLocation())
             .execute();
 
-    checkFileNum(3, 2, 2, 9, result);
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
     // one data and one metadata file
     copyTableFiles(result);
 
@@ -1280,6 +2350,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     String targetTableName = String.format("copiedV%sTable", formatVersion);
     TableIdentifier tableIdentifier = TableIdentifier.of("default", targetTableName);
     catalog.registerTable(tableIdentifier, targetTableLocation() + "/metadata/" + versionFile);
+    assertManifestLengthsMatchOnDisk(catalog.loadTable(tableIdentifier));
 
     List<Object[]> copiedData =
         rowsToJava(
@@ -1293,7 +2364,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertEquals("Rows must match", originalData, copiedData);
   }
 
-  @TestTemplate
+  @Test
   public void testKryoDeserializeBroadcastValues() {
     sparkContext.getConf().set("spark.serializer", "org.apache.spark.serializer.KryoSerializer");
     RewriteTablePathSparkAction action =
@@ -1304,7 +2375,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(tableBroadcast.getValue().uuid()).isEqualTo(table.uuid());
   }
 
-  @TestTemplate
+  @Test
   public void testNestedDirectoryStructurePreservation() throws Exception {
     assumeThat(formatVersion)
         .as("Can't add multiple DVs for the same data file in v3")
@@ -1359,6 +2430,7 @@ public class TestRewriteTablePathsAction extends TestBase {
 
     // Copy the files and verify structure is preserved
     copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetTableLocation()));
 
     // Read the file paths from the rewritten result to verify directory structure
     List<Tuple2<String, String>> filePaths = readPathPairList(result.fileListLocation());
@@ -1387,7 +2459,7 @@ public class TestRewriteTablePathsAction extends TestBase {
     assertThat(targetPath2).startsWith(targetTableLocation());
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithoutCreateFileList() throws Exception {
     String targetTableLocation = targetTableLocation();
 
@@ -1398,14 +2470,13 @@ public class TestRewriteTablePathsAction extends TestBase {
             .createFileList(false) // Disable file list creation
             .execute();
 
-    assertThat(result.latestVersion()).isEqualTo("v3.metadata.json");
-
-    assertThat(result.fileListLocation())
+    assertThat(result)
+        .hasLatestVersion("v3.metadata.json")
         .as("File list location should not be set when createFileList is false")
-        .isEqualTo(NOT_APPLICABLE);
+        .hasFileListLocation(NOT_APPLICABLE);
   }
 
-  @TestTemplate
+  @Test
   public void testRewritePathWithExecutorService() throws Exception {
     String sourceLocation = newTableLocation();
     Table sourceTable = createTableWithSnapshots(sourceLocation, 50);
@@ -1421,74 +2492,15 @@ public class TestRewriteTablePathsAction extends TestBase {
               .executeWith(service)
               .execute();
 
-      checkFileNum(50, 50, 50, 200, result);
+      assertThat(result)
+          .hasVersionFiles(50)
+          .hasManifestLists(50)
+          .hasManifests(50)
+          .hasContentFiles(50)
+          .hasNoOtherFiles();
     } finally {
       service.shutdown();
     }
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    checkFileNum(versionFileCount, manifestListCount, manifestFileCount, 0, 0, totalCount, result);
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int statisticsFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    checkFileNum(
-        versionFileCount,
-        manifestListCount,
-        manifestFileCount,
-        statisticsFileCount,
-        0,
-        totalCount,
-        result);
-  }
-
-  protected void checkFileNum(
-      int versionFileCount,
-      int manifestListCount,
-      int manifestFileCount,
-      int statisticsFileCount,
-      int partitionFileCount,
-      int totalCount,
-      RewriteTablePath.Result result) {
-    List<String> filesToMove =
-        spark
-            .read()
-            .format("text")
-            .load(result.fileListLocation())
-            .as(Encoders.STRING())
-            .collectAsList();
-    Predicate<String> isManifest =
-        f -> f.contains("optimized-m-") || f.contains("-m0.") || f.contains("-m1.");
-    Predicate<String> isManifestList = f -> f.contains("snap-") && f.endsWith(".avro");
-    Predicate<String> isMetadataJSON = f -> f.endsWith(".metadata.json");
-
-    assertThat(filesToMove.stream().filter(isMetadataJSON))
-        .as("Wrong rebuilt version file count")
-        .hasSize(versionFileCount);
-    assertThat(filesToMove.stream().filter(isManifestList))
-        .as("Wrong rebuilt Manifest list file count")
-        .hasSize(manifestListCount);
-    assertThat(filesToMove.stream().filter(isManifest))
-        .as("Wrong rebuilt Manifest file file count")
-        .hasSize(manifestFileCount);
-    assertThat(filesToMove.stream().filter(f -> f.endsWith(".stats")))
-        .as("Wrong rebuilt Statistic file count")
-        .hasSize(statisticsFileCount);
-    assertThat(filesToMove.stream().filter(f -> f.contains("partition-stats")))
-        .as("Wrong rebuilt Partition Statistic file count")
-        .hasSize(partitionFileCount);
-    assertThat(filesToMove).as("Wrong total file count").hasSize(totalCount);
   }
 
   protected String newTableLocation() throws IOException {
@@ -1505,6 +2517,20 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   protected String toAbsolute(Path relative) {
     return relative.toFile().toURI().toString();
+  }
+
+  private void assertManifestLengthsMatchOnDisk(Table targetTable) {
+    FileIO io = targetTable.io();
+    for (Snapshot snapshot : targetTable.snapshots()) {
+      for (ManifestFile manifest : snapshot.allManifests(io)) {
+        assertThat(manifest.length())
+            .as(
+                "manifest_length in the rewritten manifest list of snapshot %s must match the"
+                    + " on-disk size of %s",
+                snapshot.snapshotId(), manifest.path())
+            .isEqualTo(io.newInputFile(manifest.path()).getLength());
+      }
+    }
   }
 
   private void copyTableFiles(RewriteTablePath.Result result) throws Exception {
@@ -1637,17 +2663,6 @@ public class TestRewriteTablePathsAction extends TestBase {
     return rowsToJava(spark.read().format("iceberg").load(location).sort(sortCol).collectAsList());
   }
 
-  private PositionDelete<GenericRecord> positionDelete(
-      Schema tableSchema, CharSequence path, Long position, Object... values) {
-    PositionDelete<GenericRecord> posDelete = PositionDelete.create();
-    GenericRecord nested = GenericRecord.create(tableSchema);
-    for (int i = 0; i < values.length; i++) {
-      nested.set(i, values[i]);
-    }
-    posDelete.set(path, position, nested);
-    return posDelete;
-  }
-
   private void removeBroadcastValuesFromLocalBlockManager(long id) {
     BlockId blockId = new BroadcastBlockId(id, "");
     SparkEnv env = SparkEnv.get();
@@ -1657,37 +2672,5 @@ public class TestRewriteTablePathsAction extends TestBase {
     blockInfoManager.lockForWriting(blockId, true);
     blockInfoManager.removeBlock(blockId);
     blockManager.memoryStore().remove(blockId);
-  }
-
-  private void findAndAssertFileInFileList(
-      RewriteTablePath.Result result,
-      String fileIdentifier,
-      String sourceTableLocation,
-      String targetTableLocation) {
-
-    List<Tuple2<String, String>> filesToMove = readPathPairList(result.fileListLocation());
-
-    // Find the file path pair that contains the specified file identifier
-    Tuple2<String, String> filePathPair =
-        filesToMove.stream()
-            .filter(pair -> pair._1().contains(fileIdentifier))
-            .findFirst()
-            .orElse(null);
-
-    // Assert that the file was found in the list
-    assertThat(filePathPair).as("Should find " + fileIdentifier + " file in file list").isNotNull();
-
-    // Validate source path: should point to source table location, contain metadata, and not
-    // staging
-    assertThat(filePathPair._1())
-        .as(fileIdentifier + " source should point to source table location and NOT staging")
-        .startsWith(sourceTableLocation)
-        .contains("/metadata/")
-        .doesNotContain("staging");
-
-    // Validate target path: should point to target table location
-    assertThat(filePathPair._2())
-        .as(fileIdentifier + " target should point to target table location")
-        .startsWith(targetTableLocation);
   }
 }

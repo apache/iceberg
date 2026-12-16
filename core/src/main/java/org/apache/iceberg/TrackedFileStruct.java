@@ -21,25 +21,22 @@ package org.apache.iceberg;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import org.apache.iceberg.avro.SupportsIndexProjection;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.MoreObjects;
-import org.apache.iceberg.types.Type;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.ByteBuffers;
+import org.apache.iceberg.util.StructLikeUtil;
+import org.apache.iceberg.util.StructProjection;
 
 /** Mutable {@link StructLike} implementation of {@link TrackedFile}. */
 class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, Serializable {
   private static final Types.StructType EMPTY_STRUCT_TYPE = Types.StructType.of();
-  private static final PartitionData EMPTY_PARTITION_DATA =
-      new PartitionData(EMPTY_STRUCT_TYPE) {
-        @Override
-        public PartitionData copy() {
-          return this; // this does not change
-        }
-      };
 
   private static final Types.StructType BASE_TYPE =
       Types.StructType.of(
@@ -50,7 +47,7 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
           TrackedFile.RECORD_COUNT,
           TrackedFile.FILE_SIZE_IN_BYTES,
           TrackedFile.SPEC_ID,
-          Types.NestedField.required(
+          Types.NestedField.optional(
               TrackedFile.PARTITION_ID,
               TrackedFile.PARTITION_NAME,
               EMPTY_STRUCT_TYPE,
@@ -60,39 +57,38 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
               TrackedFile.CONTENT_STATS_NAME,
               EMPTY_STRUCT_TYPE,
               TrackedFile.CONTENT_STATS_DOC),
+          TrackedFile.TIGHT_STATS,
           TrackedFile.SORT_ORDER_ID,
           TrackedFile.DELETION_VECTOR,
           TrackedFile.MANIFEST_INFO,
           TrackedFile.KEY_METADATA,
           TrackedFile.SPLIT_OFFSETS,
-          TrackedFile.EQUALITY_IDS);
+          TrackedFile.COLUMN_FILES);
 
   private FileContent contentType = null;
   private String location = null;
   private FileFormat fileFormat = null;
+  private Tracking tracking = null;
   private long recordCount = -1L;
   private long fileSizeInBytes = -1L;
-  private Integer specId = null;
-  private PartitionData partitionData = EMPTY_PARTITION_DATA;
+  private StructLike partition = null;
 
   // optional fields
-  private Tracking tracking = null;
+  private Integer specId = null;
   private ContentStats contentStats = null;
+  private boolean tightStats = false;
   private Integer sortOrderId = null;
   private DeletionVector deletionVector = null;
   private ManifestInfo manifestInfo = null;
   private byte[] keyMetadata = null;
   private long[] splitOffsets = null;
-  private int[] equalityIds = null;
+  private List<ColumnFile> columnFiles = null;
+
+  private transient StructProjection partitionProjection = null;
 
   /** Used by internal readers to instantiate this class with a projection schema. */
   TrackedFileStruct(Types.StructType projection) {
     super(BASE_TYPE, projection);
-    // partition type may be null if the field was not projected
-    Type partType = projection.fieldType("partition");
-    if (partType != null) {
-      this.partitionData = new PartitionData(partType.asNestedType().asStructType());
-    }
   }
 
   /** No-projection constructor for direct construction. */
@@ -100,15 +96,23 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
     super(BASE_TYPE.fields().size());
   }
 
-  /** Constructor that accepts required fields. */
   TrackedFileStruct(
       Tracking tracking,
       FileContent contentType,
       String location,
       FileFormat fileFormat,
-      PartitionData partition,
       long recordCount,
-      long fileSizeInBytes) {
+      long fileSizeInBytes,
+      Integer specId,
+      StructLike partition,
+      ContentStats contentStats,
+      boolean tightStats,
+      Integer sortOrderId,
+      DeletionVector deletionVector,
+      ManifestInfo manifestInfo,
+      ByteBuffer keyMetadata,
+      List<Long> splitOffsets,
+      List<ColumnFile> columnFiles) {
     super(BASE_TYPE.fields().size());
     this.tracking = tracking;
     this.contentType = contentType;
@@ -116,13 +120,21 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
     this.fileFormat = fileFormat;
     this.recordCount = recordCount;
     this.fileSizeInBytes = fileSizeInBytes;
-    if (partition != null) {
-      this.partitionData = partition;
-    }
+    this.specId = specId;
+    this.partition = partition;
+    this.contentStats = contentStats;
+    this.tightStats = tightStats;
+    this.sortOrderId = sortOrderId;
+    this.deletionVector = deletionVector;
+    this.manifestInfo = manifestInfo;
+    this.keyMetadata = ByteBuffers.toByteArray(keyMetadata);
+    this.splitOffsets = ArrayUtil.toLongArray(splitOffsets);
+    this.columnFiles = columnFiles != null ? Lists.newArrayList(columnFiles) : null;
   }
 
   /** Copy constructor. */
-  private TrackedFileStruct(TrackedFileStruct toCopy, boolean withStats, Set<Integer> statsIds) {
+  @SuppressWarnings("CyclomaticComplexity")
+  private TrackedFileStruct(TrackedFileStruct toCopy, Set<Integer> statsIds) {
     super(toCopy);
     this.contentType = toCopy.contentType;
     this.location = toCopy.location;
@@ -130,16 +142,18 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
     this.recordCount = toCopy.recordCount;
     this.fileSizeInBytes = toCopy.fileSizeInBytes;
     this.specId = toCopy.specId;
-    this.partitionData = toCopy.partitionData.copy();
+    this.partition = toCopy.partition == null ? null : StructLikeUtil.copy(toCopy.partition());
     this.tracking = toCopy.tracking != null ? toCopy.tracking.copy() : null;
     this.sortOrderId = toCopy.sortOrderId;
     this.deletionVector = toCopy.deletionVector != null ? toCopy.deletionVector.copy() : null;
 
-    if (withStats && toCopy.contentStats != null) {
-      ContentStats filtered = BaseContentStats.buildFrom(toCopy.contentStats, statsIds).build();
-      this.contentStats = filtered.fieldStats().isEmpty() ? null : filtered;
+    if (toCopy.contentStats != null && (statsIds == null || !statsIds.isEmpty())) {
+      this.contentStats =
+          statsIds != null ? toCopy.contentStats.copy(statsIds) : toCopy.contentStats.copy();
+      this.tightStats = toCopy.tightStats;
     } else {
       this.contentStats = null;
+      this.tightStats = false;
     }
 
     this.manifestInfo = toCopy.manifestInfo != null ? toCopy.manifestInfo.copy() : null;
@@ -151,10 +165,14 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
         toCopy.splitOffsets != null
             ? Arrays.copyOf(toCopy.splitOffsets, toCopy.splitOffsets.length)
             : null;
-    this.equalityIds =
-        toCopy.equalityIds != null
-            ? Arrays.copyOf(toCopy.equalityIds, toCopy.equalityIds.length)
-            : null;
+    if (toCopy.columnFiles != null) {
+      this.columnFiles = Lists.newArrayListWithCapacity(toCopy.columnFiles.size());
+      for (ColumnFile columnFile : toCopy.columnFiles) {
+        this.columnFiles.add(columnFile.copy());
+      }
+    } else {
+      this.columnFiles = null;
+    }
   }
 
   @Override
@@ -172,6 +190,12 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
     return location;
   }
 
+  // Package-private only so the manifest reader can store the location resolved against the
+  // table location; other callers must go through construction.
+  void setLocation(String newLocation) {
+    this.location = newLocation;
+  }
+
   @Override
   public FileFormat fileFormat() {
     return fileFormat;
@@ -187,6 +211,15 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
     return fileSizeInBytes;
   }
 
+  void setPartitionProjection(StructProjection projection) {
+    this.partitionProjection = projection;
+  }
+
+  void clearPartition() {
+    this.partition = null;
+    this.partitionProjection = null;
+  }
+
   @Override
   public Integer specId() {
     return specId;
@@ -194,12 +227,22 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
 
   @Override
   public StructLike partition() {
-    return partitionData;
+    if (partition == null) {
+      ValidationException.check(specId == null, "Missing partition for spec %s", specId);
+      return null;
+    }
+
+    return partitionProjection != null ? partitionProjection.wrap(partition) : partition;
   }
 
   @Override
   public ContentStats contentStats() {
     return contentStats;
+  }
+
+  @Override
+  public boolean tightStats() {
+    return tightStats;
   }
 
   @Override
@@ -228,18 +271,18 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
   }
 
   @Override
-  public List<Integer> equalityIds() {
-    return equalityIds != null ? ArrayUtil.toUnmodifiableIntList(equalityIds) : null;
+  public List<ColumnFile> columnFiles() {
+    return columnFiles != null ? Collections.unmodifiableList(columnFiles) : null;
   }
 
   @Override
   public TrackedFile copy() {
-    return new TrackedFileStruct(this, true, null);
+    return new TrackedFileStruct(this, null);
   }
 
   @Override
   public TrackedFile copyWithStats(Set<Integer> requestedColumnIds) {
-    return new TrackedFileStruct(this, true, requestedColumnIds);
+    return new TrackedFileStruct(this, requestedColumnIds);
   }
 
   @Override
@@ -248,93 +291,51 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
   }
 
   private Object getByPos(int pos) {
-    switch (pos) {
-      case 0:
-        return tracking;
-      case 1:
-        return contentType != null ? contentType.id() : null;
-      case 2:
-        return location;
-      case 3:
-        return fileFormat != null ? fileFormat.toString() : null;
-      case 4:
-        return recordCount;
-      case 5:
-        return fileSizeInBytes;
-      case 6:
-        return specId;
-      case 7:
-        return partitionData;
-      case 8:
-        return contentStats;
-      case 9:
-        return sortOrderId;
-      case 10:
-        return deletionVector;
-      case 11:
-        return manifestInfo;
-      case 12:
-        return keyMetadata();
-      case 13:
-        return splitOffsets();
-      case 14:
-        return equalityIds();
-      default:
-        throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
-    }
+    return switch (pos) {
+      case 0 -> tracking;
+      case 1 -> contentType != null ? contentType.id() : null;
+      case 2 -> location;
+      case 3 -> fileFormat != null ? fileFormat.metadataValue() : null;
+      case 4 -> recordCount;
+      case 5 -> fileSizeInBytes;
+      case 6 -> specId;
+      case 7 -> partition;
+      case 8 -> contentStats;
+      case 9 -> tightStats;
+      case 10 -> sortOrderId;
+      case 11 -> deletionVector;
+      case 12 -> manifestInfo;
+      case 13 -> keyMetadata();
+      case 14 -> splitOffsets();
+      case 15 -> columnFiles();
+      default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
+    };
   }
 
   @Override
   protected <T> void internalSet(int pos, T value) {
     switch (pos) {
-      case 0:
-        this.tracking = (Tracking) value;
-        break;
-      case 1:
-        this.contentType = FileContent.fromId((Integer) value);
-        break;
-      case 2:
-        // always coerce to String for Serializable
-        this.location = value.toString();
-        break;
-      case 3:
-        this.fileFormat = FileFormat.fromString(value.toString());
-        break;
-      case 4:
-        this.recordCount = (Long) value;
-        break;
-      case 5:
-        this.fileSizeInBytes = (Long) value;
-        break;
-      case 6:
-        this.specId = (Integer) value;
-        break;
-      case 7:
-        this.partitionData = (PartitionData) value;
-        break;
-      case 8:
-        this.contentStats = (ContentStats) value;
-        break;
-      case 9:
-        this.sortOrderId = (Integer) value;
-        break;
-      case 10:
-        this.deletionVector = (DeletionVector) value;
-        break;
-      case 11:
-        this.manifestInfo = (ManifestInfo) value;
-        break;
-      case 12:
-        this.keyMetadata = ByteBuffers.toByteArray((ByteBuffer) value);
-        break;
-      case 13:
-        this.splitOffsets = ArrayUtil.toLongArray((List<Long>) value);
-        break;
-      case 14:
-        this.equalityIds = ArrayUtil.toIntArray((List<Integer>) value);
-        break;
-      default:
+      case 0 -> this.tracking = (Tracking) value;
+      case 1 -> this.contentType = FileContent.fromId((Integer) value);
+      case 2 ->
+          // always coerce to String for Serializable
+          this.location = value.toString();
+      case 3 -> this.fileFormat = FileFormat.fromString(value.toString());
+      case 4 -> this.recordCount = (long) value;
+      case 5 -> this.fileSizeInBytes = (long) value;
+      case 6 -> this.specId = (Integer) value;
+      case 7 -> this.partition = (StructLike) value;
+      case 8 -> this.contentStats = (ContentStats) value;
+      case 9 -> this.tightStats = value != null && (Boolean) value;
+      case 10 -> this.sortOrderId = (Integer) value;
+      case 11 -> this.deletionVector = (DeletionVector) value;
+      case 12 -> this.manifestInfo = (ManifestInfo) value;
+      case 13 -> this.keyMetadata = ByteBuffers.toByteArray((ByteBuffer) value);
+      case 14 -> this.splitOffsets = ArrayUtil.toLongArray((List<Long>) value);
+      case 15 -> this.columnFiles = (List<ColumnFile>) value;
+      default -> {
         // ignore the object, it must be from a newer version of the format
+      }
     }
   }
 
@@ -347,15 +348,16 @@ class TrackedFileStruct extends SupportsIndexProjection implements TrackedFile, 
         .add("record_count", recordCount)
         .add("file_size_in_bytes", fileSizeInBytes)
         .add("spec_id", specId())
-        .add("partition", partitionData)
+        .add("partition", partition)
         .add("tracking", tracking)
         .add("content_stats", contentStats)
+        .add("tight_stats", tightStats)
         .add("sort_order_id", sortOrderId)
         .add("deletion_vector", deletionVector)
         .add("manifest_info", manifestInfo)
         .add("key_metadata", keyMetadata == null ? "null" : "(redacted)")
         .add("split_offsets", splitOffsets == null ? "null" : splitOffsets())
-        .add("equality_ids", equalityIds == null ? "null" : equalityIds())
+        .add("column_files", columnFiles)
         .toString();
   }
 }

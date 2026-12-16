@@ -20,19 +20,42 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.iceberg.avro.Avro;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.data.avro.DataWriter;
+import org.apache.iceberg.data.avro.PlannedDataReader;
+import org.apache.iceberg.deletes.PositionDelete;
+import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.DeleteSchemaUtil;
+import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathPreservesDirectoryStructure() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     String sourcePrefix = "/source/table";
     String stagingDir = "/staging/";
 
@@ -55,6 +78,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathBackwardCompatibility() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Test that the deprecated method still works
     String originalPath = "/some/path/file.parquet";
     String sourcePrefix = "/some/path";
@@ -67,6 +94,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathWithComplexPaths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     String sourcePrefix = "/warehouse/db/table";
     String stagingDir = "/tmp/staging/";
 
@@ -78,6 +109,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testStagingPathWithNoMiddlePart() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Test case where file is directly under source prefix (no middle directory structure)
     String sourcePrefix = "/source/table";
     String stagingDir = "/staging/";
@@ -90,6 +125,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRelativize() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: path is under prefix
     assertThat(RewriteTablePathUtil.relativize("/a/b/c", "/a")).isEqualTo("b/c");
     assertThat(RewriteTablePathUtil.relativize("/a/b", "/a")).isEqualTo("b");
@@ -107,6 +146,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testRelativizeInvalid() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Path does not start with prefix
     assertThatThrownBy(() -> RewriteTablePathUtil.relativize("/other/path", "/source/table"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -120,6 +163,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPath() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: path is under prefix
     assertThat(RewriteTablePathUtil.newPath("/src/data/file.parquet", "/src", "/tgt"))
         .isEqualTo("/tgt/data/file.parquet");
@@ -133,6 +180,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathEqualsPrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Issue #15172: path equals prefix (e.g., write.data.path = table location)
     // Result preserves the target prefix format (no trailing separator added)
     assertThat(RewriteTablePathUtil.newPath("/src", "/src", "/tgt")).isEqualTo("/tgt");
@@ -148,6 +199,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathTrailingSeparatorCombinations() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // All combinations of trailing separators should work consistently
     // Path equals prefix - result preserves target format
     assertThat(RewriteTablePathUtil.newPath("/src", "/src", "/tgt")).isEqualTo("/tgt");
@@ -166,6 +221,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathInvalid() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Path does not start with source prefix
     assertThatThrownBy(() -> RewriteTablePathUtil.newPath("/other/path", "/src", "/tgt"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -179,6 +238,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testNewPathBackupRestore() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Backup: rewriting to a subdirectory of the original location
     assertThat(RewriteTablePathUtil.newPath("/table/data/file.parquet", "/table", "/table/backup"))
         .isEqualTo("/table/backup/data/file.parquet");
@@ -195,7 +258,162 @@ public class TestRewriteTablePathUtil extends TestBase {
   }
 
   @Test
+  public void testReplacePathsTreatsPrefixAsLiteral() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // The '.' in the prefix is a literal character, not a regex wildcard; a location matching the
+    // prefix literally is rewritten to the target.
+    String sourcePrefix = "s3://bucket/warehouse.db/table";
+    String targetPrefix = "s3://bucket/restored.db/table";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+
+    assertThat(RewriteTablePathUtil.replacePaths(metadata, sourcePrefix, targetPrefix).location())
+        .isEqualTo(targetPrefix);
+  }
+
+  @Test
+  public void testReplacePathsRejectsRegexOnlyPrefixMatch() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // Read as a regex, "warehouse.db" would match "warehouseXdb" ('.' matches 'X'). As a literal
+    // prefix it must not, so a location that only matches under regex semantics is rejected.
+    String sourcePrefix = "s3://bucket/warehouse.db/table";
+    String targetPrefix = "s3://bucket/restored.db/table";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            "s3://bucket/warehouseXdb/table",
+            ImmutableMap.of());
+
+    assertThatThrownBy(
+            () -> RewriteTablePathUtil.replacePaths(metadata, sourcePrefix, targetPrefix))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("does not start with");
+  }
+
+  @Test
+  public void testReplacePathsTargetWithDollarSign() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // '$1' in the target is a literal path segment, not a regex replacement group reference
+    // (which previously threw IndexOutOfBoundsException: No group 1).
+    String sourcePrefix = "s3://bucket/db/table";
+    String targetPrefix = "s3://bucket/cost$1/table";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+
+    assertThat(RewriteTablePathUtil.replacePaths(metadata, sourcePrefix, targetPrefix).location())
+        .isEqualTo(targetPrefix);
+  }
+
+  @Test
+  public void testReplacePathsSourceWithUnbalancedBracket() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // An unbalanced '[' in the prefix would be an invalid regex (PatternSyntaxException); as a
+    // literal it matches itself.
+    String sourcePrefix = "s3://bucket/db/table[0";
+    String targetPrefix = "s3://bucket/db/restored";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+
+    assertThat(RewriteTablePathUtil.replacePaths(metadata, sourcePrefix, targetPrefix).location())
+        .isEqualTo(targetPrefix);
+  }
+
+  @Test
+  public void testReplacePathsSourceWithCharacterClass() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // '[0]' is a valid regex character class matching '0', so as a regex it silently missed the
+    // real directory "table[0]" (while matching an unrelated "table0"); as a literal prefix it
+    // must match "table[0]".
+    String sourcePrefix = "s3://bucket/db/table[0]";
+    String targetPrefix = "s3://bucket/db/restored";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+
+    assertThat(RewriteTablePathUtil.replacePaths(metadata, sourcePrefix, targetPrefix).location())
+        .isEqualTo(targetPrefix);
+  }
+
+  @Test
+  public void testReplacePathsWithTrailingSeparatorInPrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // A source prefix with a trailing separator still matches the table location.
+    String location = "s3://bucket/warehouse/table";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), location, ImmutableMap.of());
+
+    TableMetadata replaced =
+        RewriteTablePathUtil.replacePaths(metadata, location + "/", "s3://bucket/restored/table");
+    assertThat(replaced.location()).isEqualTo("s3://bucket/restored/table");
+  }
+
+  @Test
+  void replacePathsRewritesRootManifestLocation() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    String rootManifestPath = "/metadata/root-manifest.parquet";
+    String sourcePrefix = "s3://bucket/warehouse/table";
+    String targetPrefix = "s3://bucket/restored/table";
+    String sourceRootManifest = sourcePrefix + rootManifestPath;
+    String targetRootManifest = targetPrefix + rootManifestPath;
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), sourcePrefix, ImmutableMap.of());
+    Snapshot snapshot =
+        new BaseSnapshot(
+            1 /* sequenceNumber */,
+            1L /* snapshotId */,
+            null /* parentId */,
+            System.currentTimeMillis(),
+            DataOperations.APPEND,
+            null /* summary */,
+            metadata.currentSchemaId(),
+            null /* manifestList */,
+            sourceRootManifest,
+            null /* firstRowId */,
+            null /* addedRows */,
+            null /* keyId */);
+    TableMetadata withRootManifest =
+        TableMetadata.buildFrom(metadata).addSnapshot(snapshot).build();
+
+    TableMetadata replaced =
+        RewriteTablePathUtil.replacePaths(withRootManifest, sourcePrefix, targetPrefix);
+
+    assertThat(replaced.snapshot(snapshot.snapshotId()).rootManifestLocation())
+        .isEqualTo(targetRootManifest);
+  }
+
+  @Test
   public void testNewPathTableRename() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Rename /tableX to /table (target is substring of source name)
     assertThat(RewriteTablePathUtil.newPath("/tableX/data/file.parquet", "/tableX", "/table"))
         .isEqualTo("/table/data/file.parquet");
@@ -211,6 +429,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testCombinePaths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal case: adds separator between base and relative path
     assertThat(RewriteTablePathUtil.combinePaths("/base", "relative/path"))
         .isEqualTo("/base/relative/path");
@@ -237,6 +459,10 @@ public class TestRewriteTablePathUtil extends TestBase {
 
   @Test
   public void testFileName() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
     // Normal file paths
     assertThat(RewriteTablePathUtil.fileName("/path/to/file.parquet")).isEqualTo("file.parquet");
     assertThat(RewriteTablePathUtil.fileName("/a/b/c/data.json")).isEqualTo("data.json");
@@ -252,7 +478,262 @@ public class TestRewriteTablePathUtil extends TestBase {
     assertThat(RewriteTablePathUtil.fileName("file.parquet")).isEqualTo("file.parquet");
   }
 
-  @TestTemplate
+  @Test
+  void rewriteDataManifestCopiesEntriesAfterStartSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    // FILE_A predates the start; FILE_B is a later compaction with an old data sequence number
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, 1L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 1L, 3L, FILE_B),
+            manifestEntry(ManifestEntry.Status.DELETED, 3L, 3L, 3L, FILE_C));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            2L,
+            Set.of(2L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestFallsBackToSnapshotIdsWithoutFileSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    ManifestFile manifest =
+        writeManifest(
+            2L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, null, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 2L, 1L, null, FILE_B));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            5L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestDecidesTiedSequenceNumbersBySnapshot() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    // FILE_B was committed outside the start version at the start's sequence number
+    ManifestFile manifest =
+        writeManifest(
+            3L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 2L, 2L, FILE_A),
+            manifestEntry(ManifestEntry.Status.EXISTING, 3L, 2L, 2L, FILE_B));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            2L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
+  void rewriteDeleteManifestCopiesEntriesAfterStartSequenceNumber() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    ManifestFile manifest =
+        writeManifest(
+            2L,
+            manifestEntry(ManifestEntry.Status.EXISTING, 1L, 1L, 1L, FILE_A_DELETES),
+            manifestEntry(ManifestEntry.Status.EXISTING, 2L, 2L, 2L, FILE_A_EQUALITY_DELETES));
+
+    RewriteTablePathUtil.RewriteResult<DeleteFile> result =
+        RewriteTablePathUtil.rewriteDeleteManifest(
+            manifest,
+            1L,
+            Set.of(1L),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/",
+            "/staging/",
+            ImmutableMap.of());
+
+    assertThat(result.copyPlan())
+        .containsExactly(
+            Pair.of(
+                FILE_A_EQUALITY_DELETES.location(), "/path/new/data-a-equality-deletes.parquet"));
+  }
+
+  @Test
+  void rewriteDataManifestKeepsDataSequenceNumberOfAddedEntry() throws IOException {
+    assumeThat(formatVersion)
+        .as("Sequence numbers require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    table.newAppend().appendFile(FILE_A).commit();
+    long startSequenceNumber = table.currentSnapshot().sequenceNumber();
+    table.newAppend().appendFile(FILE_C).commit();
+    long appendSequenceNumber = table.currentSnapshot().sequenceNumber();
+    // FILE_B replaces FILE_A with the data sequence number at which the rewrite started
+    table
+        .newRewrite()
+        .deleteFile(FILE_A)
+        .addFile(FILE_B)
+        .dataSequenceNumber(startSequenceNumber)
+        .commit();
+    assertThat(table.currentSnapshot().sequenceNumber()).isGreaterThan(appendSequenceNumber);
+
+    Map<String, Long> dataSequenceNumbers = Maps.newHashMap();
+    for (ManifestFile manifest : table.currentSnapshot().dataManifests(table.io())) {
+      OutputFile output =
+          Files.localOutput(
+              FileFormat.AVRO.addExtension(
+                  temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+      RewriteTablePathUtil.rewriteDataManifest(
+          manifest,
+          0L,
+          Set.of(),
+          output,
+          table.io(),
+          formatVersion,
+          table.specs(),
+          "/path/to/",
+          "/path/new/");
+
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(rewrittenManifest(manifest, output), table.io(), table.specs())) {
+        for (ManifestEntry<DataFile> rewritten : reader.liveEntries()) {
+          dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+        }
+      }
+    }
+
+    assertThat(dataSequenceNumbers)
+        .as("An added entry should keep its data sequence number")
+        .containsOnly(
+            entry("/path/new/data-b.parquet", startSequenceNumber),
+            entry("/path/new/data-c.parquet", appendSequenceNumber));
+  }
+
+  @Test
+  void rewriteDeleteManifestKeepsDataSequenceNumberOfAddedEntry() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newRowDelta().addDeletes(FILE_A_EQUALITY_DELETES).commit();
+    long startSequenceNumber = table.currentSnapshot().sequenceNumber();
+    table.newAppend().appendFile(FILE_B).commit();
+    // the delete file is replaced by one that keeps its data sequence number
+    table
+        .newRewrite()
+        .deleteFile(FILE_A_EQUALITY_DELETES)
+        .addFile(FILE_B_EQUALITY_DELETES, startSequenceNumber)
+        .commit();
+    assertThat(table.currentSnapshot().sequenceNumber()).isGreaterThan(startSequenceNumber);
+
+    Map<String, Long> dataSequenceNumbers = Maps.newHashMap();
+    for (ManifestFile manifest : table.currentSnapshot().deleteManifests(table.io())) {
+      OutputFile output =
+          Files.localOutput(
+              FileFormat.AVRO.addExtension(
+                  temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+      RewriteTablePathUtil.rewriteDeleteManifest(
+          manifest,
+          0L,
+          Set.of(),
+          output,
+          table.io(),
+          formatVersion,
+          table.specs(),
+          "/path/to/",
+          "/path/new/",
+          "/staging/",
+          ImmutableMap.of());
+
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(
+              rewrittenManifest(manifest, output), table.io(), table.specs())) {
+        for (ManifestEntry<DeleteFile> rewritten : reader.liveEntries()) {
+          dataSequenceNumbers.put(rewritten.file().location(), rewritten.dataSequenceNumber());
+        }
+      }
+    }
+
+    assertThat(dataSequenceNumbers)
+        .as("An added entry should keep its data sequence number")
+        .containsOnly(entry("/path/new/data-b-equality-deletes.parquet", startSequenceNumber));
+  }
+
+  // the rewritten manifest as the manifest list of the copied table tracks it
+  private ManifestFile rewrittenManifest(ManifestFile source, OutputFile rewritten) {
+    InputFile input = rewritten.toInputFile();
+    ManifestFile copy = source.copy();
+    ((StructLike) copy).set(0, input.location());
+    ((StructLike) copy).set(1, input.getLength());
+    return copy;
+  }
+
+  @Test
+  void rewriteDataManifestWithoutStartSequenceNumberSkipsStartSnapshots() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.rewriteManifests().clusterBy(file -> "all").commit();
+    ManifestFile manifest =
+        Iterables.getOnlyElement(table.currentSnapshot().dataManifests(table.io()));
+
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            0L,
+            Set.of(startSnapshotId),
+            Files.localOutput(temp.resolve("rewritten.avro").toFile()),
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.copyPlan())
+        .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
+  }
+
+  @Test
   public void testRewritingMultiplePositionDeleteEntriesWithinManifestFile() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2")
@@ -265,20 +746,362 @@ public class TestRewriteTablePathUtil extends TestBase {
     ManifestFile manifest =
         writeDeleteManifest(formatVersion, 1000L, FILE_A_DELETES, FILE_B_DELETES);
 
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
     RewriteTablePathUtil.RewriteResult<DeleteFile> deleteFileRewriteResult =
         RewriteTablePathUtil.rewriteDeleteManifest(
             manifest,
             Set.of(1000L),
-            Files.localOutput(
-                FileFormat.AVRO.addExtension(
-                    temp.resolve("junit" + System.nanoTime()).toFile().toString())),
+            output,
             table.io(),
             formatVersion,
             table.specs(),
             sourcePrefix,
             targetPrefix,
-            stagingDir);
+            stagingDir,
+            ImmutableMap.of());
 
     assertThat(deleteFileRewriteResult.toRewrite()).hasSize(2);
+    assertThat(deleteFileRewriteResult.rewrittenManifestLengths())
+        .as("recorded length should be keyed by source path and match the rewritten manifest")
+        .containsExactly(entry(manifest.path(), output.toInputFile().getLength()));
+  }
+
+  // A position delete entry that is not rewritten (e.g. a DELETED entry not copied to the target)
+  // is absent from the measured-size map and must keep its original file_size_in_bytes.
+  @Test
+  public void testRewriteDeleteManifestFallsBackToOriginalSizeForDeletedEntries()
+      throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files only work for format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    String sourcePrefix = "/path/to/";
+    String targetPrefix = "/path/new/";
+    String stagingDir = "/staging/";
+
+    // FILE_A_DELETES is live, so its rewritten size is measured and supplied; FILE_B_DELETES is a
+    // DELETED entry, absent from the size map.
+    ManifestFile manifest = deleteManifestWithLiveAndDeletedEntry(FILE_A_DELETES, FILE_B_DELETES);
+
+    long measuredSizeForA = 9999L;
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    RewriteTablePathUtil.rewriteDeleteManifest(
+        manifest,
+        Set.of(1000L),
+        output,
+        table.io(),
+        formatVersion,
+        table.specs(),
+        sourcePrefix,
+        targetPrefix,
+        stagingDir,
+        ImmutableMap.of(FILE_A_DELETES.location(), measuredSizeForA));
+
+    InputFile rewrittenInput = output.toInputFile();
+    ManifestFile rewritten =
+        new GenericManifestFile(
+            rewrittenInput.location(),
+            rewrittenInput.getLength(),
+            SPEC.specId(),
+            ManifestContent.DELETES,
+            0L,
+            0L,
+            1000L,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    int seen = 0;
+    try (ManifestReader<DeleteFile> reader =
+        ManifestFiles.readDeleteManifest(rewritten, table.io(), table.specs())) {
+      for (ManifestEntry<DeleteFile> entry : reader.entries()) {
+        seen++;
+        if (entry.status() == ManifestEntry.Status.DELETED) {
+          assertThat(entry.file().fileSizeInBytes())
+              .as("DELETED entry should fall back to its original size")
+              .isEqualTo(FILE_B_DELETES.fileSizeInBytes());
+        } else {
+          assertThat(entry.file().fileSizeInBytes())
+              .as("Live entry should use the measured rewritten size")
+              .isEqualTo(measuredSizeForA);
+        }
+      }
+    }
+
+    assertThat(seen).as("Both the live and deleted entries should be present").isEqualTo(2);
+  }
+
+  private ManifestFile deleteManifestWithLiveAndDeletedEntry(DeleteFile live, DeleteFile deleted)
+      throws IOException {
+    OutputFile manifestFile =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    ManifestWriter<DeleteFile> writer =
+        ManifestFiles.writeDeleteManifest(formatVersion, SPEC, manifestFile, 1000L);
+    try {
+      writer.add(live);
+      writer.delete(deleted, 1, null);
+    } finally {
+      writer.close();
+    }
+
+    return writer.toManifestFile();
+  }
+
+  @Test
+  public void testRewriteManifestListStampsMeasuredManifestLengths() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.newFastAppend().appendFile(FILE_B).commit();
+    Snapshot snapshot = table.currentSnapshot();
+    List<ManifestFile> manifests = snapshot.allManifests(table.io());
+    assertThat(manifests).hasSize(2);
+    ManifestFile measured = manifests.get(0);
+    ManifestFile unmeasured = manifests.get(1);
+
+    String manifestPath = measured.path();
+    String sourcePrefix = manifestPath.substring(0, manifestPath.lastIndexOf("/metadata/"));
+    String targetPrefix = sourcePrefix + "/relocated";
+    String stagingDir = temp.resolve("staging").toString();
+    String outputPath = temp.resolve("rewritten-list-" + System.nanoTime() + ".avro").toString();
+
+    long rewrittenLength = measured.length() + 4242L;
+
+    RewriteTablePathUtil.RewriteResult<ManifestFile> result =
+        RewriteTablePathUtil.rewriteManifestList(
+            snapshot,
+            table.io(),
+            table.ops().current(),
+            ImmutableMap.of(measured.path(), rewrittenLength),
+            sourcePrefix,
+            targetPrefix,
+            stagingDir,
+            outputPath);
+
+    List<ManifestFile> rewritten = ManifestLists.read(table.io().newInputFile(outputPath));
+    assertThat(rewritten).hasSize(2);
+    Map<String, Long> lengthByPath =
+        rewritten.stream().collect(Collectors.toMap(ManifestFile::path, ManifestFile::length));
+
+    String measuredTargetPath =
+        RewriteTablePathUtil.newPath(measured.path(), sourcePrefix, targetPrefix);
+    String unmeasuredTargetPath =
+        RewriteTablePathUtil.newPath(unmeasured.path(), sourcePrefix, targetPrefix);
+    assertThat(lengthByPath)
+        .as("measured manifest should take the mapped length, keyed by its source path")
+        .containsEntry(measuredTargetPath, rewrittenLength);
+    assertThat(lengthByPath)
+        .as("unmeasured manifest should keep its source length")
+        .containsEntry(unmeasuredTargetPath, unmeasured.length());
+
+    assertThat(result.toRewrite())
+        .as("only manifests with a measured length should be rewritten")
+        .extracting(ManifestFile::path)
+        .containsExactly(measured.path());
+    assertThat(result.copyPlan())
+        .as("the copy plan should cover the staged copy of that manifest only")
+        .containsExactly(
+            Pair.of(
+                RewriteTablePathUtil.stagingPath(measured.path(), sourcePrefix, stagingDir),
+                measuredTargetPath));
+  }
+
+  @Test
+  public void testRewriteDataManifestRecordsRewrittenLength() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    ManifestFile manifest = table.currentSnapshot().allManifests(table.io()).get(0);
+
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    RewriteTablePathUtil.RewriteResult<DataFile> result =
+        RewriteTablePathUtil.rewriteDataManifest(
+            manifest,
+            Set.of(table.currentSnapshot().snapshotId()),
+            output,
+            table.io(),
+            formatVersion,
+            table.specs(),
+            "/path/to/",
+            "/path/new/");
+
+    assertThat(result.rewrittenManifestLengths())
+        .as("recorded length should be keyed by source path and match the rewritten manifest")
+        .containsExactly(entry(manifest.path(), output.toInputFile().getLength()));
+  }
+
+  @Test
+  public void testRewriteResultAppendMergesManifestLengths() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    RewriteTablePathUtil.RewriteResult<DataFile> first = new RewriteTablePathUtil.RewriteResult<>();
+    first.addRewrittenManifestLength("/path/to/m1.avro", 10L);
+    RewriteTablePathUtil.RewriteResult<DataFile> second =
+        new RewriteTablePathUtil.RewriteResult<>();
+    second.addRewrittenManifestLength("/path/to/m2.avro", 20L);
+
+    assertThat(first.append(second).rewrittenManifestLengths())
+        .containsExactlyInAnyOrderEntriesOf(
+            ImmutableMap.of("/path/to/m1.avro", 10L, "/path/to/m2.avro", 20L));
+    assertThat(first.rewrittenManifestLengths()).isUnmodifiable();
+  }
+
+  @Test
+  void rewritePositionDeleteRejectsRowData() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    // Simulates a position delete file written by 1.11 or earlier, which could carry the deleted
+    // row.
+    Schema posDeleteSchema = DeleteSchemaUtil.posDeleteReadSchema(SCHEMA);
+    GenericRecord deleteRecord = GenericRecord.create(posDeleteSchema);
+    deleteRecord.set(0, "/source/table/data/file.parquet");
+    deleteRecord.set(1, 0L);
+    deleteRecord.set(2, GenericRecord.create(SCHEMA));
+
+    DeleteFile deleteFile =
+        FileMetadata.deleteFileBuilder(PartitionSpec.unpartitioned())
+            .ofPositionDeletes()
+            .withPath("/source/table/data/deletes.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+
+    assertThatThrownBy(
+            () ->
+                RewriteTablePathUtil.rewritePositionDelete(
+                    deleteFile,
+                    Files.localOutput(java.io.File.createTempFile("junit", null, temp.toFile())),
+                    table.io(),
+                    PartitionSpec.unpartitioned(),
+                    "/source/table",
+                    "/target/table",
+                    new RowCarryingReaderWriter(deleteRecord)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot rewrite position delete file with row data for");
+  }
+
+  @Test
+  void rewritePositionDeleteWith2FieldReader() throws IOException {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    File sourceFile =
+        new File(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("source-pos-deletes-" + System.nanoTime()).toString()));
+    OutputFile sourceOutput = Files.localOutput(sourceFile);
+
+    String sourcePrefix = temp.toAbsolutePath().toString();
+    String targetPrefix = temp.resolve("target").toAbsolutePath().toString();
+    String dataFilePath = sourcePrefix + "/data/file.parquet";
+
+    try (PositionDeleteWriter<Void> writer =
+        Avro.writeDeletes(sourceOutput)
+            .createWriterFunc(DataWriter::create)
+            .overwrite()
+            .withSpec(PartitionSpec.unpartitioned())
+            .buildPositionWriter()) {
+      writer.write(PositionDelete.<Void>create().set(dataFilePath, 0L));
+    }
+
+    OutputFile targetOutput =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("target-pos-deletes-" + System.nanoTime()).toString()));
+
+    // Reader that projects only 2 fields (file_path + pos), simulating an impl that omits row data
+    RewriteTablePathUtil.PositionDeleteReaderWriter twoFieldReaderWriter =
+        new RewriteTablePathUtil.PositionDeleteReaderWriter() {
+          @Override
+          public CloseableIterable<Record> reader(
+              InputFile inputFile, FileFormat format, PartitionSpec spec) {
+            return Avro.read(inputFile)
+                .project(DeleteSchemaUtil.pathPosSchema())
+                .createResolvingReader(PlannedDataReader::create)
+                .build();
+          }
+
+          @Override
+          public PositionDeleteWriter<Record> writer(
+              OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition)
+              throws IOException {
+            return Avro.writeDeletes(outputFile)
+                .createWriterFunc(DataWriter::create)
+                .overwrite()
+                .withSpec(spec)
+                .buildPositionWriter();
+          }
+        };
+
+    DeleteFile deleteFile =
+        FileMetadata.deleteFileBuilder(PartitionSpec.unpartitioned())
+            .ofPositionDeletes()
+            .withFormat(FileFormat.AVRO)
+            .withPath(sourceFile.getAbsolutePath())
+            .withFileSizeInBytes(sourceFile.length())
+            .withRecordCount(1)
+            .build();
+
+    RewriteTablePathUtil.rewritePositionDelete(
+        deleteFile,
+        targetOutput,
+        table.io(),
+        PartitionSpec.unpartitioned(),
+        sourcePrefix,
+        targetPrefix,
+        twoFieldReaderWriter);
+
+    List<Record> records = Lists.newArrayList();
+    try (CloseableIterable<Record> reader =
+        Avro.read(targetOutput.toInputFile())
+            .project(DeleteSchemaUtil.pathPosSchema())
+            .createResolvingReader(PlannedDataReader::create)
+            .build()) {
+      reader.forEach(records::add);
+    }
+
+    assertThat(records).hasSize(1);
+    Record record = records.get(0);
+    assertThat(record.get(0)).asString().startsWith(targetPrefix).endsWith("data/file.parquet");
+    assertThat(record.get(1)).isEqualTo(0L);
+  }
+
+  /** Returns one position delete record that carries row data, as 1.11 and earlier could write. */
+  private static class RowCarryingReaderWriter
+      implements RewriteTablePathUtil.PositionDeleteReaderWriter {
+    private final Record record;
+
+    RowCarryingReaderWriter(Record record) {
+      this.record = record;
+    }
+
+    @Override
+    public CloseableIterable<Record> reader(
+        InputFile inputFile, FileFormat format, PartitionSpec spec) {
+      return CloseableIterable.withNoopClose(ImmutableList.of(record));
+    }
+
+    @Override
+    public PositionDeleteWriter<Record> writer(
+        OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition) {
+      throw new AssertionError("Should not open a writer for a file that carries row data");
+    }
   }
 }

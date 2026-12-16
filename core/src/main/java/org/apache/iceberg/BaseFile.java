@@ -48,13 +48,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
         Serializable {
 
   static final Types.StructType EMPTY_STRUCT_TYPE = Types.StructType.of();
-  static final PartitionData EMPTY_PARTITION_DATA =
-      new PartitionData(EMPTY_STRUCT_TYPE) {
-        @Override
-        public PartitionData copy() {
-          return this; // this does not change
-        }
-      };
 
   private Types.StructType partitionType;
 
@@ -69,6 +62,7 @@ abstract class BaseFile<F> extends SupportsIndexProjection
   private long fileSizeInBytes = -1L;
   private Long dataSequenceNumber = null;
   private Long fileSequenceNumber = null;
+  private Long lastUpdatedTimestampMicros = null;
 
   // optional fields
   private Map<Integer, Long> columnSizes = null;
@@ -171,8 +165,8 @@ abstract class BaseFile<F> extends SupportsIndexProjection
 
     // this constructor is used by DataFiles.Builder, which passes null for unpartitioned data
     if (partition == null) {
-      this.partitionData = EMPTY_PARTITION_DATA;
-      this.partitionType = EMPTY_PARTITION_DATA.getPartitionType();
+      this.partitionData = PartitionData.EMPTY;
+      this.partitionType = PartitionData.EMPTY.getPartitionType();
     } else {
       this.partitionData = partition;
       this.partitionType = partition.getPartitionType();
@@ -206,6 +200,14 @@ abstract class BaseFile<F> extends SupportsIndexProjection
    *     column stat is kept.
    */
   BaseFile(BaseFile<F> toCopy, boolean copyStats, Set<Integer> requestedColumnIds) {
+    this(toCopy, copyStats, requestedColumnIds, toCopy.referencedDataFile);
+  }
+
+  BaseFile(
+      BaseFile<F> toCopy,
+      boolean copyStats,
+      Set<Integer> requestedColumnIds,
+      String referencedDataFile) {
     super(toCopy);
     this.fileOrdinal = toCopy.fileOrdinal;
     this.manifestLocation = toCopy.manifestLocation;
@@ -247,8 +249,9 @@ abstract class BaseFile<F> extends SupportsIndexProjection
     this.sortOrderId = toCopy.sortOrderId;
     this.dataSequenceNumber = toCopy.dataSequenceNumber;
     this.fileSequenceNumber = toCopy.fileSequenceNumber;
+    this.lastUpdatedTimestampMicros = toCopy.lastUpdatedTimestampMicros;
     this.firstRowId = toCopy.firstRowId;
-    this.referencedDataFile = toCopy.referencedDataFile;
+    this.referencedDataFile = referencedDataFile;
     this.contentOffset = toCopy.contentOffset;
     this.contentSizeInBytes = toCopy.contentSizeInBytes;
   }
@@ -287,6 +290,15 @@ abstract class BaseFile<F> extends SupportsIndexProjection
 
   public void setFileSequenceNumber(Long fileSequenceNumber) {
     this.fileSequenceNumber = fileSequenceNumber;
+  }
+
+  @Override
+  public Long lastUpdatedTimestampMicros() {
+    return lastUpdatedTimestampMicros;
+  }
+
+  void setLastUpdatedTimestampMicros(Long lastUpdatedTimestampMicros) {
+    this.lastUpdatedTimestampMicros = lastUpdatedTimestampMicros;
   }
 
   @Override
@@ -663,6 +675,9 @@ abstract class BaseFile<F> extends SupportsIndexProjection
         .add("sort_order_id", sortOrderId)
         .add("data_sequence_number", dataSequenceNumber == null ? "null" : dataSequenceNumber)
         .add("file_sequence_number", fileSequenceNumber == null ? "null" : fileSequenceNumber)
+        .add(
+            "last_updated_timestamp_micros",
+            lastUpdatedTimestampMicros == null ? "null" : lastUpdatedTimestampMicros)
         .add("first_row_id", firstRowId == null ? "null" : firstRowId)
         .add("referenced_data_file", referencedDataFile == null ? "null" : referencedDataFile)
         .add("content_offset", contentOffset == null ? "null" : contentOffset)

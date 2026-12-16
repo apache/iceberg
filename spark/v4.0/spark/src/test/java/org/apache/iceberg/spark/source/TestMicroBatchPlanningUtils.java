@@ -20,17 +20,14 @@ package org.apache.iceberg.spark.source;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.spark.sql.connector.read.streaming.ReadLimit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMicroBatchPlanningUtils extends CatalogTestBase {
 
   private Table table;
@@ -52,7 +49,7 @@ public class TestMicroBatchPlanningUtils extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpackedLimitsCompositeChoosesMinimum() {
     ReadLimit[] limits =
         new ReadLimit[] {
@@ -68,7 +65,7 @@ public class TestMicroBatchPlanningUtils extends CatalogTestBase {
     assertThat(unpacked.getMaxFiles()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDetermineStartingOffsetWithTimestampBetweenSnapshots() {
     sql("INSERT INTO %s VALUES (1, 'one')", tableName);
     table.refresh();
@@ -85,7 +82,7 @@ public class TestMicroBatchPlanningUtils extends CatalogTestBase {
     assertThat(offset.shouldScanAllFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testAddedFilesCountUsesSummaryWhenPresent() {
     sql("INSERT INTO %s VALUES (1, 'one')", tableName);
     table.refresh();

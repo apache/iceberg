@@ -30,6 +30,8 @@ import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.ErrorHandlers;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.HttpMethod;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.Credential;
@@ -438,6 +440,36 @@ public class TestVendedCredentialsProvider {
   }
 
   @Test
+  public void closeClosesRootHttpClient() {
+    mockServer
+        .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder().build()))
+                .withStatusCode(200));
+
+    VendedCredentialsProvider provider = VendedCredentialsProvider.create(PROPERTIES);
+    provider.fetchCredentials();
+
+    HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
+
+    provider.close();
+
+    // the child client shares the root client's connection pool, which close must shut down
+    assertThatThrownBy(
+            () ->
+                client.get(
+                    CREDENTIALS_URI,
+                    Map.of(),
+                    LoadCredentialsResponse.class,
+                    Map.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Connection pool shut down");
+  }
+
+  @Test
   public void invalidTokenInProperties() {
     HttpRequest mockRequest = request("/v1/credentials").withMethod(HttpMethod.GET.name());
 
@@ -536,6 +568,53 @@ public class TestVendedCredentialsProvider {
     }
 
     mockServer.verify(mockRequest, VerificationTimes.exactly(2));
+  }
+
+  @Test
+  public void planIdAndReferencedByQueryParamsAreSent() {
+    String planId = "randomPlanId";
+    String encodedChain = "prod%1Fanalytics%1Fquarterly_view,prod%1Fanalytics%1Fmonthly_view";
+    String decodedChain =
+        "prod\u001Fanalytics\u001Fquarterly_view,prod\u001Fanalytics\u001Fmonthly_view";
+    HttpRequest mockRequest =
+        request("/v1/credentials")
+            .withMethod(HttpMethod.GET.name())
+            .withQueryStringParameter(RESTCatalogProperties.PLAN_ID_QUERY_PARAMETER, planId)
+            .withQueryStringParameter(
+                RESTCatalogProperties.REFERENCED_BY_QUERY_PARAMETER, decodedChain);
+    Credential credential =
+        ImmutableCredential.builder()
+            .prefix("s3")
+            .config(
+                ImmutableMap.of(
+                    S3FileIOProperties.ACCESS_KEY_ID,
+                    "randomAccessKey",
+                    S3FileIOProperties.SECRET_ACCESS_KEY,
+                    "randomSecretAccessKey",
+                    S3FileIOProperties.SESSION_TOKEN,
+                    "sessionToken",
+                    S3FileIOProperties.SESSION_TOKEN_EXPIRES_AT_MS,
+                    Long.toString(Instant.now().plus(1, ChronoUnit.MINUTES).toEpochMilli())))
+            .build();
+    LoadCredentialsResponse response =
+        ImmutableLoadCredentialsResponse.builder().addCredentials(credential).build();
+
+    mockServer
+        .when(mockRequest)
+        .respond(response(LoadCredentialsResponseParser.toJson(response)).withStatusCode(200));
+
+    Map<String, String> properties =
+        ImmutableMap.<String, String>builder()
+            .putAll(PROPERTIES)
+            .put(RESTCatalogProperties.REST_SCAN_PLAN_ID, planId)
+            .put(RESTCatalogProperties.REST_REFERENCED_BY, encodedChain)
+            .build();
+
+    try (VendedCredentialsProvider provider = VendedCredentialsProvider.create(properties)) {
+      verifyCredentials(provider.resolveCredentials(), credential);
+    }
+
+    mockServer.verify(mockRequest, VerificationTimes.once());
   }
 
   private void verifyCredentials(AwsCredentials awsCredentials, Credential credential) {

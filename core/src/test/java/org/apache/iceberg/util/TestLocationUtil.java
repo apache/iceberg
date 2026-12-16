@@ -22,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 public class TestLocationUtil {
 
@@ -48,15 +50,12 @@ public class TestLocationUtil {
         .isEmpty();
   }
 
-  @Test
-  public void testStripTrailingSlashWithInvalidPath() {
-    String[] invalidPaths = new String[] {null, ""};
-
-    for (String invalidPath : invalidPaths) {
-      assertThatThrownBy(() -> LocationUtil.stripTrailingSlash(invalidPath))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("path must not be null or empty");
-    }
+  @ParameterizedTest
+  @NullAndEmptySource
+  public void stripTrailingSlashWithInvalidPath(String invalidPath) {
+    assertThatThrownBy(() -> LocationUtil.stripTrailingSlash(invalidPath))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("path must not be null or empty");
   }
 
   @Test

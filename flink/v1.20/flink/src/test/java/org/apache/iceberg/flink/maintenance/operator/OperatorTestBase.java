@@ -177,12 +177,30 @@ public class OperatorTestBase {
   }
 
   protected static Table createTableWithDelete(int formatVersion) {
+    return createTableWithDelete(
+        formatVersion, SCHEMA_WITH_PRIMARY_KEY, PartitionSpec.unpartitioned());
+  }
+
+  protected static Table createTableWithDelete(
+      int formatVersion, Schema schema, PartitionSpec spec) {
+    return CATALOG_EXTENSION
+        .catalog()
+        .createTable(
+            TestFixtures.TABLE_IDENTIFIER,
+            schema,
+            spec,
+            null,
+            ImmutableMap.of(
+                "format-version", String.valueOf(formatVersion), "write.upsert.enabled", "true"));
+  }
+
+  protected static Table createPartitionedTableWithDelete(int formatVersion) {
     return CATALOG_EXTENSION
         .catalog()
         .createTable(
             TestFixtures.TABLE_IDENTIFIER,
             SCHEMA_WITH_PRIMARY_KEY,
-            PartitionSpec.unpartitioned(),
+            PartitionSpec.builderFor(SCHEMA_WITH_PRIMARY_KEY).identity("data").build(),
             null,
             ImmutableMap.of(
                 "format-version", String.valueOf(formatVersion), "write.upsert.enabled", "true"));
@@ -453,6 +471,19 @@ public class OperatorTestBase {
         SCHEMA_WITH_PRIMARY_KEY);
   }
 
+  protected DeleteFile writePosDeleteFile(Table table, String dataFilePath, long pos)
+      throws IOException {
+    File file = File.createTempFile("junit", null, warehouseDir.toFile());
+    assertThat(file.delete()).isTrue();
+    PositionDelete<GenericRecord> posDelete = PositionDelete.create();
+    GenericRecord nested = GenericRecord.create(table.schema());
+    nested.set(0, 1);
+    nested.set(1, "a");
+    posDelete.set(dataFilePath, pos);
+    return FileHelpers.writePosDeleteFile(
+        table, Files.localOutput(file), null, Lists.newArrayList(posDelete), 2);
+  }
+
   private DeleteFile writePosDelete(
       Table table, CharSequence path, Integer pos, Integer id, String oldData, int formatVersion)
       throws IOException {
@@ -462,7 +493,7 @@ public class OperatorTestBase {
     GenericRecord nested = GenericRecord.create(table.schema());
     nested.set(0, id);
     nested.set(1, oldData);
-    posDelete.set(path, pos, nested);
+    posDelete.set(path, pos);
     return FileHelpers.writePosDeleteFile(
         table, Files.localOutput(file), null, Lists.newArrayList(posDelete), formatVersion);
   }

@@ -24,10 +24,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.Spark3Util;
+import org.apache.iceberg.spark.SparkTableProperties;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
@@ -41,10 +40,8 @@ import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
   @BeforeEach
   public void createTable() {
@@ -56,11 +53,11 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaFailsWithoutWriterOption() throws Exception {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> twoColDF =
         jsonToDF(
@@ -88,7 +85,7 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
         .hasMessage("Field new_col not found in source schema");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaWithoutAcceptAnySchema() throws Exception {
     Dataset<Row> twoColDF =
         jsonToDF(
@@ -115,11 +112,11 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
             "Cannot write to `testhadoop`.`default`.`table`, the reason is too many data columns");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaSparkProperty() throws Exception {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> twoColDF =
         jsonToDF(
@@ -149,11 +146,11 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
         sql("select * from %s order by id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaIcebergProperty() throws Exception {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> twoColDF =
         jsonToDF(
@@ -183,14 +180,14 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
         sql("select * from %s order by id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteWithCaseSensitiveOption() throws NoSuchTableException, ParseException {
     SparkSession sparkSession = spark.cloneSession();
     sparkSession
         .sql(
             String.format(
                 "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-                tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA))
+                tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA))
         .collect();
 
     String schema = "ID bigint, DaTa string";
@@ -216,11 +213,11 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
     assertThat(fields).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaSparkConfiguration() throws Exception {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
     Dataset<Row> twoColDF =
         jsonToDF(
             "id bigint, data string",
@@ -251,11 +248,11 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
         sql("select * from %s order by id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaIgnoreCastingLongToInt() throws Exception {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> bigintDF =
         jsonToDF(
@@ -291,13 +288,13 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
     assertThat(idField.type().typeId()).isEqualTo(Type.TypeID.LONG);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaIgnoreCastingDoubleToFloat() throws Exception {
     removeTables();
     sql("CREATE TABLE %s (id double, data string) USING iceberg", tableName);
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> doubleDF =
         jsonToDF(
@@ -333,13 +330,13 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
     assertThat(idField.type().typeId()).isEqualTo(Type.TypeID.DOUBLE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeSchemaIgnoreCastingDecimalToDecimalWithNarrowerPrecision() throws Exception {
     removeTables();
     sql("CREATE TABLE %s (id decimal(6,2), data string) USING iceberg", tableName);
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('%s'='true')",
-        tableName, TableProperties.SPARK_WRITE_ACCEPT_ANY_SCHEMA);
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
 
     Dataset<Row> decimalPrecision6DF =
         jsonToDF(

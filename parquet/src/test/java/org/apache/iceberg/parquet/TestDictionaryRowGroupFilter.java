@@ -57,9 +57,6 @@ import java.util.stream.IntStream;
 import org.apache.avro.generic.GenericData.Record;
 import org.apache.avro.generic.GenericRecordBuilder;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -83,11 +80,14 @@ import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "writerVersion={0}")
+@MethodSource("parameters")
 public class TestDictionaryRowGroupFilter {
 
   private static final Types.StructType STRUCT_FIELD_TYPE =
@@ -163,7 +163,6 @@ public class TestDictionaryRowGroupFilter {
   private DictionaryPageReadStore dictionaryStore = null;
   @Parameter private WriterVersion writerVersion;
 
-  @Parameters(name = "writerVersion={0}")
   public static Collection<WriterVersion> parameters() {
     return Arrays.asList(WriterVersion.PARQUET_1_0, WriterVersion.PARQUET_2_0);
   }
@@ -225,7 +224,7 @@ public class TestDictionaryRowGroupFilter {
     dictionaryStore = reader.getNextDictionaryReader();
   }
 
-  @TestTemplate
+  @Test
   public void testAssumptions() {
     // this case validates that other cases don't need to test expressions with null literals.
     assertThatThrownBy(() -> equal("col", null))
@@ -251,7 +250,7 @@ public class TestDictionaryRowGroupFilter {
         .hasMessageContaining("Cannot create expression literal from null");
   }
 
-  @TestTemplate
+  @Test
   public void testAllNulls() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notNull("all_nulls"))
@@ -274,7 +273,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: dictionary filter doesn't help").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testNoNulls() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, isNull("all_nulls"))
@@ -297,7 +296,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: dictionary filter doesn't help").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testRequiredColumn() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notNull("required"))
@@ -310,7 +309,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: required columns are always non-null").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testIsNaNs() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, isNaN("all_nans"))
@@ -328,7 +327,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: no_nans column will not contain NaN").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testNotNaNs() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notNaN("all_nans"))
@@ -346,7 +345,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: no_nans column will contain non-NaN").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testNotNaNOnNaNsAndNulls() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, isNull("_nans_and_nulls"))
@@ -377,7 +376,7 @@ public class TestDictionaryRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStartsWith() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, startsWith("non_dict", "re"))
@@ -421,7 +420,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: no match in dictionary").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testNotStartsWith() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notStartsWith("non_dict", "re"))
@@ -462,15 +461,20 @@ public class TestDictionaryRowGroupFilter {
     shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notStartsWith("some_nulls", "some"))
             .shouldRead(parquetSchema, rowGroupMetadata, dictionaryStore);
-    assertThat(shouldRead).as("Should skip: no match in dictionary").isFalse();
+    assertThat(shouldRead).as("Should read: null values do not start with the prefix").isTrue();
 
     shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notStartsWith("no_nulls", "xxx"))
             .shouldRead(parquetSchema, rowGroupMetadata, dictionaryStore);
     assertThat(shouldRead).as("Should read: dictionary contains a matching entry").isTrue();
+
+    shouldRead =
+        new ParquetDictionaryRowGroupFilter(SCHEMA, notStartsWith("no_nulls", ""))
+            .shouldRead(parquetSchema, rowGroupMetadata, dictionaryStore);
+    assertThat(shouldRead).as("Should skip: no match in dictionary and no nulls").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testMissingColumn() {
     assertThatThrownBy(
             () ->
@@ -480,14 +484,19 @@ public class TestDictionaryRowGroupFilter {
         .isInstanceOf(ValidationException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnNotInFile() {
     Expression[] exprs =
         new Expression[] {
-          lessThan("not_in_file", 1.0f), lessThanOrEqual("not_in_file", 1.0f),
-          equal("not_in_file", 1.0f), greaterThan("not_in_file", 1.0f),
-          greaterThanOrEqual("not_in_file", 1.0f), notNull("not_in_file"),
-          isNull("not_in_file"), notEqual("not_in_file", 1.0f)
+          lessThan("not_in_file", 1.0f),
+          lessThanOrEqual("not_in_file", 1.0f),
+          equal("not_in_file", 1.0f),
+          greaterThan("not_in_file", 1.0f),
+          greaterThanOrEqual("not_in_file", 1.0f),
+          notNull("not_in_file"),
+          isNull("not_in_file"),
+          notEqual("not_in_file", 1.0f),
+          notNaN("not_in_file")
         };
 
     for (Expression expr : exprs) {
@@ -498,7 +507,7 @@ public class TestDictionaryRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testColumnFallbackOrNotDictionaryEncoded() {
     Expression[] exprs =
         new Expression[] {
@@ -515,7 +524,7 @@ public class TestDictionaryRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testMissingStats() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, equal("no_stats", "a"))
@@ -523,7 +532,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: stats are missing but dictionary is present").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testNot() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead =
@@ -537,7 +546,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: not(true)").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testAnd() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead =
@@ -566,7 +575,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: and(true, true)").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testOr() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead =
@@ -586,7 +595,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: or(false, true)").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerLt() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, lessThan("id", INT_MIN_VALUE - 25))
@@ -611,7 +620,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerLtEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, lessThanOrEqual("id", INT_MIN_VALUE - 25))
@@ -634,7 +643,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerGt() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, greaterThan("id", INT_MAX_VALUE + 6))
@@ -659,7 +668,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerGtEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, greaterThanOrEqual("id", INT_MAX_VALUE + 6))
@@ -682,7 +691,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, equal("id", INT_MIN_VALUE - 25))
@@ -720,7 +729,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should not read: id above upper bound").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notEqual("id", INT_MIN_VALUE - 25))
@@ -758,7 +767,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotEqRewritten() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, not(equal("id", INT_MIN_VALUE - 25)))
@@ -796,7 +805,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStringNotEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notEqual("some_nulls", "some"))
@@ -809,7 +818,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: contains only ''").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldLt() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -838,7 +847,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldLtEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -865,7 +874,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldGt() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -894,7 +903,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldGtEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -921,7 +930,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -966,7 +975,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should not read: id above upper bound").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldNotEq() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -1010,7 +1019,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testCaseInsensitive() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, notEqual("no_Nulls", ""), false)
@@ -1018,7 +1027,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should skip: contains only ''").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testMissingDictionaryPageForColumn() {
     assertThatThrownBy(
             () ->
@@ -1028,7 +1037,7 @@ public class TestDictionaryRowGroupFilter {
         .hasMessageContaining("Failed to read required dictionary page for id: 5");
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerIn() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -1128,7 +1137,7 @@ public class TestDictionaryRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotIn() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(
@@ -1231,7 +1240,7 @@ public class TestDictionaryRowGroupFilter {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testTypePromotion() {
     Schema promotedSchema = new Schema(required(1, "id", LongType.get()));
     boolean shouldRead =
@@ -1240,7 +1249,7 @@ public class TestDictionaryRowGroupFilter {
     assertThat(shouldRead).as("Should succeed with promoted schema").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testFixedLenByteArray() {
     // This test is to validate the handling of FIXED_LEN_BYTE_ARRAY Parquet type being dictionary
     // encoded.
@@ -1264,7 +1273,7 @@ public class TestDictionaryRowGroupFilter {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testTransformFilter() {
     boolean shouldRead =
         new ParquetDictionaryRowGroupFilter(SCHEMA, equal(truncate("required", 2), "some_value"))
@@ -1274,7 +1283,7 @@ public class TestDictionaryRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testUUID() {
     assumeThat(getColumnForName(rowGroupMetadata, "_uuid_col").getEncodings())
         .contains(Encoding.RLE_DICTIONARY);

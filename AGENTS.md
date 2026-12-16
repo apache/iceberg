@@ -21,6 +21,8 @@
 
 Project conventions, architecture, and coding patterns synthesized from 58,000+ review comments across 4,300+ merged PRs.
 
+Reviewer attention is the project's scarcest resource. When a rule below is ambiguous, pick the option that produces less for a reviewer to read.
+
 ## Security Model
 
 When assessing potential vulnerabilities or calibrating automated security findings, use [`SECURITY-THREAT-MODEL.md`](SECURITY-THREAT-MODEL.md) as the authoritative detailed description of Iceberg's security boundaries, trust assumptions, and non-boundaries.
@@ -89,11 +91,55 @@ The `api/` module has the strongest stability guarantees — breaking changes ar
 - 2 spaces indent, 4 spaces continuation. Empty newline after control flow blocks.
 - Use `this.` for instance field assignment. `Preconditions` calls first in methods.
 - No `final` on locals. No one-argument-per-line unless necessary.
-- Magic numbers should be named constants. No personal pronouns in comments.
-- Javadoc describes the function or purpose of a class or method, not the implementation. Only describe what callers need to use the component, as though it were defined by an interface. Don't leak implementation details — over-documenting creates churn when the implementation changes.
+- Magic numbers should be named constants.
 - `} else {` on same line. Minimize variable scope. `try-with-resources` for all `AutoCloseable`.
 - Prefer method references over lambdas. Wrap lines at the highest semantic level.
+- Prefer switch expressions (`case X -> ...`) over statement switches. Exhaustive enum switches need no `default`; others must have one.
 - Always use imports — never use fully-qualified class names inline.
+
+### Comments & Javadoc
+
+When writing new code, default to no comment and no Javadoc. Add one only when it states something the code does not. Leave existing comments and Javadoc as they are unless you are changing the code they describe or they have become wrong.
+
+**Check before adding:** if the comment or Javadoc you are about to write would need editing during a refactor that keeps behavior identical, it is describing internals — rewrite it or leave it out.
+
+**Comments**
+
+- Don't write a comment that restates the method name, the condition, or the next line.
+- Don't add commented-out code, section banners, or `// getter` / `// loop over files` narration.
+- No personal pronouns. Never describe how the code changed, what a PR did, or what the behavior used to be.
+
+**Javadoc**
+
+- Javadoc states the goal — what the method does for the caller — never how it does it. Strictest in `api/`.
+- Don't name internal fields, helper classes, data structures, caching, or algorithms. If you find yourself naming a type that isn't in the signature, you are documenting internals.
+- One sentence is usually enough. Longer is justified only by contract the caller must know: see `AppendFiles.appendManifest`, whose length is entirely about manifest lifecycle ownership on success and failure.
+- Document thrown exceptions, null behavior, and resource ownership (for example that a returned iterable must be closed).
+- Keep `@param` and `@return` tags in `api/` even when brief — `@return this for method chaining` is the established phrasing. Don't strip them.
+- Don't re-document an inherited contract; let overrides inherit unless they narrow or extend it.
+- Document `public` and `protected` members, interface methods, and anything designed to be overridden. `private` and package-private methods get none unless there is a caller obligation the signature can't express, such as a required lock or pre-sorted input.
+
+```java
+// Bad: documents the algorithm. The caller cannot rely on any of it.
+/**
+ * Plans files by opening each manifest in the current snapshot's manifest list, evaluating the
+ * filter expression against partition summaries to skip manifests, then reading the surviving
+ * manifests in parallel using the worker pool and wrapping each entry in a BaseFileScanTask.
+ *
+ * @return an iterable of scan tasks
+ */
+CloseableIterable<FileScanTask> planFiles();
+
+// Good: the goal, plus the one thing the caller must do.
+/**
+ * Plans the files that will be read by this scan.
+ *
+ * <p>The returned iterable holds open resources and must be closed by the caller.
+ *
+ * @return an iterable of scan tasks matching this scan's filters
+ */
+CloseableIterable<FileScanTask> planFiles();
+```
 
 ### Code Placement
 
@@ -135,11 +181,22 @@ The `api/` module has the strongest stability guarantees — breaking changes ar
 
 ### Testing
 
+**Write the test plan before the tests.** State in the PR description what behavior needs verifying and why each case matters — a few lines, not a document.
+
+- Test the behavior in the plan. Coverage is not a target.
+- Test the behavior this change adds or modifies. Don't assert the correctness of components this code merely calls.
+- One behavior per test method. No omnibus tests asserting several unrelated things.
+- A failing test must point to broken behavior. Don't add one that would fail only because an internal detail changed while the observable behavior is still correct.
+- Don't add tests for unreachable states, or tests that only restate the implementation.
 - Minimal test setup: `PartitionSpec.unpartitioned()` when partitioning isn't needed.
 - Test classes and methods should be package private unless required by inheritance.
 - Compute expected values, don't hardcode. Tests belong in the module that owns the code.
-- Write the most direct test for the bug. Parameterized tests for type variations.
-- JUnit 5 + AssertJ: `@Test` (no `test` prefix), `assertThat`, `assertThatThrownBy`.
+- Write the most direct test for the bug.
+- Use `@ParameterizedTest` instead of looping over inputs; a loop hides which input failed and skips the rest.
+- If a few inputs expect a different outcome, branch on the input rather than adding a separate test.
+- JUnit 5 + AssertJ: `@Test`, `assertThat`, `assertThatThrownBy`.
+- Pass format arguments directly to AssertJ message assertions and descriptions: `hasMessage("Invalid %s", value)` and `as("Invalid %s", value)`, not `hasMessage(String.format("Invalid %s", value))`.
+- Avoid using `test` prefixes for newly added tests.
 - `waitUntilAfter` for time-dependent tests. Separate tests over combined.
 
 ### REST / OpenAPI Spec
@@ -153,22 +210,39 @@ The `api/` module has the strongest stability guarantees — breaking changes ar
 - **Build (no tests):** `./gradlew build -x test -x integrationTest`
 - **Single test class:** `./gradlew :iceberg-core:test --tests org.apache.iceberg.TestTableMetadata`
 - **Single test method:** `./gradlew :iceberg-core:test --tests "org.apache.iceberg.TestTableMetadata.testJsonSerialization"`
-- **Spark-versioned module:** `./gradlew :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
+- **Spark-versioned module:** `./gradlew -DsparkVersions=4.1 :iceberg-spark:iceberg-spark-4.1_2.13:test --tests "org.apache.iceberg.spark.source.TestSparkReaderDeletes"`
 - **Format code:** `./gradlew spotlessApply`
 - **Check formatting:** `./gradlew spotlessCheck`
-- **API compatibility:** `./gradlew revApiCheck`
+- **Checkstyle (core module):** `./gradlew :iceberg-core:checkstyleMain :iceberg-core:checkstyleTest` (replace the module path for other modules).
+- **API compatibility:** `./gradlew revApi`
+
+## Review Skills
+
+Review skills distilled from PMC review history live in `.agents/skills/<name>/SKILL.md`. If your tool does not load skills automatically, read the `SKILL.md` and follow it. `iceberg-review` runs the applicable ones and merges the findings. The others are `pmc-review`, `rdblue-review` (Java code), `spec-review` (`format/`, `open-api/`), `test-review`, `revapi-review`, and `ai-slop-review`. `skeptical-review` verifies findings from any review by trying to disprove them against the code.
 
 ## PR & Commit Conventions
 
+- **Never open a PR generated from an issue without a human in the loop.**
+- Search open PRs and issues for the same problem before starting. Don't add a duplicate.
 - PR titles follow `Module: Description` format (e.g., `Core: Fix ...`, `Spark: Add ...`, `Docs: Update ...`).
 - One concern per PR. Unrelated whitespace, import, or formatting changes go in separate PRs.
 - Keep first version of a PR minimal — defer recovery, optimization, and edge cases to follow-ups.
+- Before opening a PR, run `./gradlew spotlessApply`, run `checkstyleMain` and `checkstyleTest` for the modules you changed, and build and test those modules (see Commands). Never submit code you have not compiled and run.
+- PR description is one paragraph, under 120 words: the problem, the approach, and anything a reviewer would not guess from the diff. Plus the issue link and the test plan. Nothing else.
+- Never restate the diff: no file-by-file walkthrough, no per-method summaries, no "Changes made" checklist, no "Summary", "Background", "Motivation", or "Testing" headings, no emoji.
 - Commit messages describe the *what* and *why*, not implementation details.
 - Apache License header required on all new files (enforced by spotless pre-commit hook).
 
+## AI-Generated Contributions
+
+- **Never auto-generate replies to review comments.**
+- AI-generated review comments **must** be reviewed for accuracy before posting. Auto-posting unreviewed AI comments is discouraged.
+
+See the [ASF generative tooling guidelines](https://www.apache.org/legal/generative-tooling.html) for additional policy on AI-generated contributions. Generated files must still follow Iceberg's Apache License header and license check requirements unless explicitly excluded by project policy. For commits authored using generative AI tooling, include a `Generated-by: <tool>` token in the commit message.
+
 ## Boundaries
 
-- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `versions.props` without explicit discussion.
+- **Never** modify `.asf.yaml`, `LICENSE`, `NOTICE`, or `gradle/libs.versions.toml` without explicit discussion.
 - **Never** add Jackson annotations to serialization classes — always use custom `XxxParser` classes.
 - **Never** break public API without an approved `revapi.yml` exception.
 - **Never** add Hadoop dependencies where `FileIO` abstractions exist.

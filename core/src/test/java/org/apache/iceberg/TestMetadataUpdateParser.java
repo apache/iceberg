@@ -48,6 +48,8 @@ import org.apache.iceberg.view.ImmutableViewVersion;
 import org.apache.iceberg.view.ViewVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestMetadataUpdateParser {
 
@@ -58,16 +60,12 @@ public class TestMetadataUpdateParser {
           Types.NestedField.required(1, "id", Types.IntegerType.get()),
           Types.NestedField.optional(2, "data", Types.StringType.get()));
 
-  @Test
-  public void testMetadataUpdateWithoutActionCannotDeserialize() {
-    List<String> invalidJson =
-        ImmutableList.of("{\"action\":null,\"format-version\":2}", "{\"format-version\":2}");
-
-    for (String json : invalidJson) {
-      assertThatThrownBy(() -> MetadataUpdateParser.fromJson(json))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("Cannot parse metadata update. Missing field: action");
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"{\"action\":null,\"format-version\":2}", "{\"format-version\":2}"})
+  public void metadataUpdateWithoutActionCannotDeserialize(String json) {
+    assertThatThrownBy(() -> MetadataUpdateParser.fromJson(json))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot parse metadata update. Missing field: action");
   }
 
   /** AssignUUID * */
@@ -381,6 +379,7 @@ public class TestMetadataUpdateParser {
             ImmutableMap.of("files-added", "4", "files-deleted", "100"),
             schemaId,
             manifestList,
+            null /* rootManifest */,
             firstRowId,
             addedRows,
             "key-1");
@@ -414,12 +413,43 @@ public class TestMetadataUpdateParser {
             summary,
             schemaId,
             manifestList,
+            null /* rootManifest */,
             lastRowId,
             addedRows,
             "key-1");
     String snapshotJson = SnapshotParser.toJson(snapshot, /* pretty */ false);
     String json = String.format("{\"action\":\"%s\",\"snapshot\":%s}", action, snapshotJson);
     MetadataUpdate expected = new MetadataUpdate.AddSnapshot(snapshot);
+    assertEquals(action, expected, MetadataUpdateParser.fromJson(json));
+  }
+
+  @Test
+  public void testAddSnapshotWithRootManifest() {
+    String action = MetadataUpdateParser.ADD_SNAPSHOT;
+    long snapshotId = 2;
+    String rootManifest = "root-manifest-2.parquet";
+
+    Snapshot snapshot =
+        new BaseSnapshot(
+            0 /* sequenceNumber */,
+            snapshotId,
+            null /* parentId */,
+            System.currentTimeMillis(),
+            DataOperations.APPEND,
+            ImmutableMap.of("files-added", "4") /* summary */,
+            3 /* schemaId */,
+            null /* manifestList */,
+            rootManifest,
+            0L /* firstRowId */,
+            10L /* addedRows */,
+            "key-1" /* keyId */);
+    String snapshotJson = SnapshotParser.toJson(snapshot, /* pretty */ false);
+    String json = String.format("{\"action\":\"%s\",\"snapshot\":%s}", action, snapshotJson);
+    assertThat(json).contains("\"root-manifest\":\"" + rootManifest + "\"");
+    assertThat(json).doesNotContain("manifest-list");
+
+    MetadataUpdate expected = new MetadataUpdate.AddSnapshot(snapshot);
+    assertThat(MetadataUpdateParser.toJson(expected)).isEqualTo(json);
     assertEquals(action, expected, MetadataUpdateParser.fromJson(json));
   }
 
@@ -1270,6 +1300,8 @@ public class TestMetadataUpdateParser {
     assertThat(actual.snapshot().snapshotId()).isEqualTo(expected.snapshot().snapshotId());
     assertThat(actual.snapshot().manifestListLocation())
         .isEqualTo(expected.snapshot().manifestListLocation());
+    assertThat(actual.snapshot().rootManifestLocation())
+        .isEqualTo(expected.snapshot().rootManifestLocation());
     assertThat(actual.snapshot().summary())
         .as("Snapshot summary should be equivalent")
         .containsExactlyEntriesOf(expected.snapshot().summary());

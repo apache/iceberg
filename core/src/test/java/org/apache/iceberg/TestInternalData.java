@@ -19,8 +19,10 @@
 package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -32,17 +34,13 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestInternalData {
 
-  @Parameter(index = 0)
-  private FileFormat format;
-
-  @Parameters(name = " format = {0}")
   protected static List<FileFormat> parameters() {
     return Arrays.asList(FileFormat.AVRO, FileFormat.PARQUET);
   }
@@ -66,8 +64,9 @@ public class TestInternalData {
 
   private final FileIO fileIO = new TestTables.LocalFileIO();
 
-  @TestTemplate
-  public void testCustomRootType() throws IOException {
+  @ParameterizedTest(name = "format = {0}")
+  @MethodSource("parameters")
+  public void testCustomRootType(FileFormat format) throws IOException {
     OutputFile outputFile = fileIO.newOutputFile(tempDir.resolve("test." + format).toString());
 
     List<Record> testData = RandomInternalData.generate(SIMPLE_SCHEMA, 1000, 1L);
@@ -101,8 +100,9 @@ public class TestInternalData {
     }
   }
 
-  @TestTemplate
-  public void testCustomTypeForNestedField() throws IOException {
+  @ParameterizedTest(name = "format = {0}")
+  @MethodSource("parameters")
+  public void testCustomTypeForNestedField(FileFormat format) throws IOException {
     OutputFile outputFile = fileIO.newOutputFile(tempDir.resolve("test." + format).toString());
 
     List<Record> testData = RandomInternalData.generate(NESTED_SCHEMA, 1000, 1L);
@@ -153,6 +153,60 @@ public class TestInternalData {
         assertThat(customRow.get(1, String.class))
             .isEqualTo(expectedRecord.get(1, String.class)); // inner_name
       }
+    }
+  }
+
+  @Test
+  public void registerToleratesMissingClass() {
+    assertThatNoException().isThrownBy(() -> register("org.apache.iceberg.DoesNotExist"));
+  }
+
+  @Test
+  public void registerToleratesNoClassDefFoundErrorOnInvoke() {
+    assertThatNoException().isThrownBy(() -> register(ThrowsOnInvoke.class.getName()));
+  }
+
+  @Test
+  public void registerToleratesExceptionInInitializerErrorOnInvoke() {
+    assertThatNoException().isThrownBy(() -> register(ThrowsInitErrorOnInvoke.class.getName()));
+  }
+
+  @Test
+  public void registerUsesIcebergClassLoader() throws Exception {
+    ClassLoader original = Thread.currentThread().getContextClassLoader();
+    Thread.currentThread().setContextClassLoader(null);
+    try {
+      Registrar.registered = false;
+      register(Registrar.class.getName());
+      assertThat(Registrar.registered).isTrue();
+    } finally {
+      Thread.currentThread().setContextClassLoader(original);
+    }
+  }
+
+  private static void register(String className) throws ReflectiveOperationException {
+    Method register = InternalData.class.getDeclaredMethod("register", String.class);
+    register.setAccessible(true);
+    register.invoke(null, className);
+  }
+
+  public static class Registrar {
+    private static boolean registered;
+
+    public static void register() {
+      registered = true;
+    }
+  }
+
+  public static class ThrowsOnInvoke {
+    public static void register() {
+      throw new NoClassDefFoundError("some/missing/TransitiveDependency");
+    }
+  }
+
+  public static class ThrowsInitErrorOnInvoke {
+    public static void register() {
+      throw new ExceptionInInitializerError(new RuntimeException("lazy init failed"));
     }
   }
 }

@@ -26,7 +26,6 @@ import java.io.IOException;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionStatistics;
 import org.apache.iceberg.PartitionStatsHandler;
 import org.apache.iceberg.Table;
@@ -34,15 +33,14 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -50,14 +48,14 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsInEmptyTable() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     List<Object[]> output = sql("CALL %s.system.rewrite_manifests('%s')", catalogName, tableIdent);
     assertEquals("Procedure output must match", ImmutableList.of(row(0, 0)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifests() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -82,7 +80,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsNoOp() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -106,7 +104,23 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
+  void rewriteManifestsWithSessionSnapshotProperty() {
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
+        tableName);
+    sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')", tableName);
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('commit.manifest.target-size-bytes' '1')", tableName);
+
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.SNAPSHOT_PROPERTY_PREFIX + "key", "session-value"),
+        () -> sql("CALL %s.system.rewrite_manifests('%s')", catalogName, tableIdent));
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot().summary()).containsEntry("key", "session-value");
+  }
+
+  @Test
   public void testRewriteLargeManifestsOnDatePartitionedTableWithJava8APIEnabled() {
     withSQLConf(
         ImmutableMap.of("spark.sql.datetime.java8API.enabled", "true"),
@@ -152,7 +166,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeManifestsOnTimestampPartitionedTableWithJava8APIEnabled() {
     withSQLConf(
         ImmutableMap.of("spark.sql.datetime.java8API.enabled", "true"),
@@ -202,7 +216,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsWithSnapshotIdInheritance() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -234,7 +248,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteSmallManifestsWithoutCaching() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -290,7 +304,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidRewriteManifestsCases() {
     assertThatThrownBy(
             () -> sql("CALL %s.system.rewrite_manifests('n', table => 't')", catalogName))
@@ -318,14 +332,14 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
             () -> sql("CALL %s.system.rewrite_manifests(table => 't', tAbLe => 't')", catalogName))
         .isInstanceOf(AnalysisException.class)
         .hasMessage(
-            "[UNRECOGNIZED_PARAMETER_NAME] Cannot invoke routine `rewrite_manifests` because the routine call included a named argument reference for the argument named `tAbLe`, but this routine does not include any signature containing an argument with this name. Did you mean one of the following? [`table` `spec_id` `use_caching`]. SQLSTATE: 4274K");
+            "[UNRECOGNIZED_PARAMETER_NAME] Cannot invoke routine `rewrite_manifests` because the routine call included a named argument reference for the argument named `tAbLe`, but this routine does not include any signature containing an argument with this name. Did you mean one of the following? [`table` `sort_by` `spec_id`]. SQLSTATE: 4274K");
 
     assertThatThrownBy(() -> sql("CALL %s.system.rewrite_manifests('')", catalogName))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitionField() {
     sql(
         "CREATE TABLE %s (id int, ts timestamp, day_of_ts date) USING iceberg PARTITIONED BY (day_of_ts)",
@@ -359,7 +373,7 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s WHERE ts < current_timestamp() order by 1 asc", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestWithSpecId() {
     sql(
         "CREATE TABLE %s (id int, dt string, hr string) USING iceberg PARTITIONED BY (dt)",
@@ -394,7 +408,102 @@ public class TestRewriteManifestsProcedure extends ExtensionsTestBase {
         sql("SELECT partition_spec_id FROM %s.manifests order by 1 asc", tableName));
   }
 
-  @TestTemplate
+  @Test
+  public void testRewriteManifestsWithSortBy() {
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string, category string) USING iceberg PARTITIONED BY (data, category)",
+        tableName);
+
+    sql("INSERT INTO TABLE %s VALUES (1, 'a', 'x')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (2, 'b', 'y')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (3, 'c', 'x')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (4, 'd', 'y')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    assertThat(table.currentSnapshot().allManifests(table.io()))
+        .as("Must have 4 manifests")
+        .hasSize(4);
+
+    List<Object[]> output =
+        sql(
+            "CALL %s.system.rewrite_manifests(table => '%s', sort_by => array('category', 'data'))",
+            catalogName, tableIdent);
+    assertEquals("Procedure output must match", ImmutableList.of(row(4, 1)), output);
+
+    table.refresh();
+
+    assertThat(table.currentSnapshot().allManifests(table.io()))
+        .as("Must have 1 manifest")
+        .hasSize(1);
+  }
+
+  @Test
+  public void testRewriteManifestsWithSortBySingleColumn() {
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string, category string) USING iceberg PARTITIONED BY (data, category)",
+        tableName);
+
+    sql("INSERT INTO TABLE %s VALUES (1, 'a', 'x')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (2, 'b', 'y')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (3, 'c', 'x')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (4, 'd', 'y')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    assertThat(table.currentSnapshot().allManifests(table.io()))
+        .as("Must have 4 manifests")
+        .hasSize(4);
+
+    List<Object[]> output =
+        sql(
+            "CALL %s.system.rewrite_manifests(table => '%s', sort_by => array('category'))",
+            catalogName, tableIdent);
+    assertEquals("Procedure output must match", ImmutableList.of(row(4, 1)), output);
+
+    table.refresh();
+
+    assertThat(table.currentSnapshot().allManifests(table.io()))
+        .as("Must have 1 manifest")
+        .hasSize(1);
+  }
+
+  @Test
+  public void testRewriteManifestsWithInvalidSortBy() {
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
+        tableName);
+
+    sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
+    sql("INSERT INTO TABLE %s VALUES (2, 'b')", tableName);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.rewrite_manifests(table => '%s', sort_by => array('nonexistent'))",
+                    catalogName, tableIdent))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not found in current partition spec");
+  }
+
+  @Test
+  public void testRewriteManifestsWithEmptySortBy() {
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
+        tableName);
+
+    sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.rewrite_manifests(table => '%s', sort_by => array())",
+                    catalogName, tableIdent))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("sort_by must not be empty when provided");
+  }
+
+  @Test
   public void testPartitionStatsIncrementalCompute() throws IOException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",

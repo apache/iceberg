@@ -24,6 +24,7 @@ import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.catalog.Catalog;
+import org.apache.iceberg.catalog.LoadContext;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.spark.source.HasIcebergCatalog;
 import org.apache.spark.sql.SparkSession;
@@ -46,6 +47,7 @@ import org.apache.spark.sql.connector.catalog.SupportsNamespaces;
 import org.apache.spark.sql.connector.catalog.Table;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.apache.spark.sql.connector.catalog.TableChange;
+import org.apache.spark.sql.connector.catalog.TableInfo;
 import org.apache.spark.sql.connector.catalog.View;
 import org.apache.spark.sql.connector.catalog.ViewCatalog;
 import org.apache.spark.sql.connector.catalog.ViewChange;
@@ -63,13 +65,13 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
  */
 public class SparkSessionCatalog<
         T extends TableCatalog & FunctionCatalog & SupportsNamespaces & ViewCatalog>
-    extends BaseCatalog implements CatalogExtension {
-  private static final String[] DEFAULT_NAMESPACE = new String[] {"default"};
+    extends BaseCatalog implements CatalogExtension, SparkSupportsLoadContext {
 
   private String catalogName = null;
   private TableCatalog icebergCatalog = null;
   private StagingTableCatalog asStagingCatalog = null;
   private ViewCatalog asViewCatalog = null;
+  private SparkSupportsLoadContext asLoadContextCatalog = null;
   private T sessionCatalog = null;
   private boolean createParquetAsIceberg = false;
   private boolean createAvroAsIceberg = false;
@@ -93,7 +95,7 @@ public class SparkSessionCatalog<
 
   @Override
   public String[] defaultNamespace() {
-    return DEFAULT_NAMESPACE;
+    return getSessionCatalog().defaultNamespace();
   }
 
   @Override
@@ -143,7 +145,17 @@ public class SparkSessionCatalog<
 
   @Override
   public Table loadTable(Identifier ident) throws NoSuchTableException {
+    return loadTable(ident, LoadContext.empty());
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, LoadContext context) throws NoSuchTableException {
     try {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
+        return asLoadContextCatalog.loadTable(ident, context);
+      }
+
+      checkLoadContextSupported("table", ident, context);
       return icebergCatalog.loadTable(ident);
     } catch (NoSuchTableException e) {
       return getSessionCatalog().loadTable(ident);
@@ -152,7 +164,18 @@ public class SparkSessionCatalog<
 
   @Override
   public Table loadTable(Identifier ident, String version) throws NoSuchTableException {
+    return loadTable(ident, version, LoadContext.empty());
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, String version, LoadContext context)
+      throws NoSuchTableException {
     try {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
+        return asLoadContextCatalog.loadTable(ident, version, context);
+      }
+
+      checkLoadContextSupported("table", ident, context);
       return icebergCatalog.loadTable(ident, version);
     } catch (NoSuchTableException e) {
       return getSessionCatalog().loadTable(ident, version);
@@ -161,7 +184,18 @@ public class SparkSessionCatalog<
 
   @Override
   public Table loadTable(Identifier ident, long timestamp) throws NoSuchTableException {
+    return loadTable(ident, timestamp, LoadContext.empty());
+  }
+
+  @Override
+  public Table loadTable(Identifier ident, long timestamp, LoadContext context)
+      throws NoSuchTableException {
     try {
+      if (asLoadContextCatalog != null && !context.referencedBy().isEmpty()) {
+        return asLoadContextCatalog.loadTable(ident, timestamp, context);
+      }
+
+      checkLoadContextSupported("table", ident, context);
       return icebergCatalog.loadTable(ident, timestamp);
     } catch (NoSuchTableException e) {
       return getSessionCatalog().loadTable(ident, timestamp);
@@ -181,28 +215,48 @@ public class SparkSessionCatalog<
     return icebergCatalog.tableExists(ident) || getSessionCatalog().tableExists(ident);
   }
 
+  /**
+   * @deprecated since 1.12.0, use {@link #createTable(Identifier, TableInfo)} instead.
+   */
+  @Deprecated
   @Override
   public Table createTable(
       Identifier ident, StructType schema, Transform[] partitions, Map<String, String> properties)
       throws TableAlreadyExistsException, NoSuchNamespaceException {
-    String provider = properties.get("provider");
+    return createTable(ident, Spark3Util.tableInfo(schema, partitions, properties));
+  }
+
+  @Override
+  public Table createTable(Identifier ident, TableInfo tableInfo)
+      throws TableAlreadyExistsException, NoSuchNamespaceException {
+    String provider = tableInfo.properties().get("provider");
     if (useIceberg(provider)) {
-      return icebergCatalog.createTable(ident, schema, partitions, properties);
+      return icebergCatalog.createTable(ident, tableInfo);
     } else {
       // delegate to the session catalog
-      return getSessionCatalog().createTable(ident, schema, partitions, properties);
+      return getSessionCatalog().createTable(ident, tableInfo);
     }
   }
 
+  /**
+   * @deprecated since 1.12.0, use {@link #stageCreate(Identifier, TableInfo)} instead.
+   */
+  @Deprecated
   @Override
   public StagedTable stageCreate(
       Identifier ident, StructType schema, Transform[] partitions, Map<String, String> properties)
       throws TableAlreadyExistsException, NoSuchNamespaceException {
-    String provider = properties.get("provider");
+    return stageCreate(ident, Spark3Util.tableInfo(schema, partitions, properties));
+  }
+
+  @Override
+  public StagedTable stageCreate(Identifier ident, TableInfo tableInfo)
+      throws TableAlreadyExistsException, NoSuchNamespaceException {
+    String provider = tableInfo.properties().get("provider");
     TableCatalog catalog;
     if (useIceberg(provider)) {
       if (asStagingCatalog != null) {
-        return asStagingCatalog.stageCreate(ident, schema, partitions, properties);
+        return asStagingCatalog.stageCreate(ident, tableInfo);
       }
       catalog = icebergCatalog;
     } else {
@@ -211,19 +265,29 @@ public class SparkSessionCatalog<
 
     // create the table with the session catalog, then wrap it in a staged table that will delete to
     // roll back
-    Table table = catalog.createTable(ident, schema, partitions, properties);
+    Table table = catalog.createTable(ident, tableInfo);
     return new RollbackStagedTable(catalog, ident, table);
   }
 
+  /**
+   * @deprecated since 1.12.0, use {@link #stageReplace(Identifier, TableInfo)} instead.
+   */
+  @Deprecated
   @Override
   public StagedTable stageReplace(
       Identifier ident, StructType schema, Transform[] partitions, Map<String, String> properties)
       throws NoSuchNamespaceException, NoSuchTableException {
-    String provider = properties.get("provider");
+    return stageReplace(ident, Spark3Util.tableInfo(schema, partitions, properties));
+  }
+
+  @Override
+  public StagedTable stageReplace(Identifier ident, TableInfo tableInfo)
+      throws NoSuchNamespaceException, NoSuchTableException {
+    String provider = tableInfo.properties().get("provider");
     TableCatalog catalog;
     if (useIceberg(provider)) {
       if (asStagingCatalog != null) {
-        return asStagingCatalog.stageReplace(ident, schema, partitions, properties);
+        return asStagingCatalog.stageReplace(ident, tableInfo);
       }
       catalog = icebergCatalog;
     } else {
@@ -238,24 +302,34 @@ public class SparkSessionCatalog<
     try {
       // create the table with the session catalog, then wrap it in a staged table that will delete
       // to roll back
-      Table table = catalog.createTable(ident, schema, partitions, properties);
+      Table table = catalog.createTable(ident, tableInfo);
       return new RollbackStagedTable(catalog, ident, table);
 
     } catch (TableAlreadyExistsException e) {
       // the table was deleted, but now already exists again. retry the replace.
-      return stageReplace(ident, schema, partitions, properties);
+      return stageReplace(ident, tableInfo);
     }
   }
 
+  /**
+   * @deprecated since 1.12.0, use {@link #stageCreateOrReplace(Identifier, TableInfo)} instead.
+   */
+  @Deprecated
   @Override
   public StagedTable stageCreateOrReplace(
       Identifier ident, StructType schema, Transform[] partitions, Map<String, String> properties)
       throws NoSuchNamespaceException {
-    String provider = properties.get("provider");
+    return stageCreateOrReplace(ident, Spark3Util.tableInfo(schema, partitions, properties));
+  }
+
+  @Override
+  public StagedTable stageCreateOrReplace(Identifier ident, TableInfo tableInfo)
+      throws NoSuchNamespaceException {
+    String provider = tableInfo.properties().get("provider");
     TableCatalog catalog;
     if (useIceberg(provider)) {
       if (asStagingCatalog != null) {
-        return asStagingCatalog.stageCreateOrReplace(ident, schema, partitions, properties);
+        return asStagingCatalog.stageCreateOrReplace(ident, tableInfo);
       }
       catalog = icebergCatalog;
     } else {
@@ -268,12 +342,12 @@ public class SparkSessionCatalog<
     try {
       // create the table with the session catalog, then wrap it in a staged table that will delete
       // to roll back
-      Table sessionCatalogTable = catalog.createTable(ident, schema, partitions, properties);
+      Table sessionCatalogTable = catalog.createTable(ident, tableInfo);
       return new RollbackStagedTable(catalog, ident, sessionCatalogTable);
 
     } catch (TableAlreadyExistsException e) {
       // the table was deleted, but now already exists again. retry the replace.
-      return stageCreateOrReplace(ident, schema, partitions, properties);
+      return stageCreateOrReplace(ident, tableInfo);
     }
   }
 
@@ -334,6 +408,10 @@ public class SparkSessionCatalog<
 
     if (icebergCatalog instanceof ViewCatalog) {
       this.asViewCatalog = (ViewCatalog) icebergCatalog;
+    }
+
+    if (icebergCatalog instanceof SparkSupportsLoadContext) {
+      this.asLoadContextCatalog = (SparkSupportsLoadContext) icebergCatalog;
     }
 
     this.createParquetAsIceberg = options.getBoolean("parquet-enabled", createParquetAsIceberg);
@@ -430,7 +508,7 @@ public class SparkSessionCatalog<
       if (null != asViewCatalog) {
         return asViewCatalog.listViews(namespace);
       } else if (isViewCatalog()) {
-        getSessionCatalog().listViews(namespace);
+        return getSessionCatalog().listViews(namespace);
       }
     } catch (NoSuchNamespaceException e) {
       throw new RuntimeException(e);
@@ -447,13 +525,39 @@ public class SparkSessionCatalog<
 
   @Override
   public View loadView(Identifier ident) throws NoSuchViewException {
-    if (null != asViewCatalog && asViewCatalog.viewExists(ident)) {
+    return loadView(ident, LoadContext.empty());
+  }
+
+  @Override
+  public View loadView(Identifier ident, LoadContext context) throws NoSuchViewException {
+    if (null != asViewCatalog
+        && null != asLoadContextCatalog
+        && !context.referencedBy().isEmpty()) {
+      try {
+        return asLoadContextCatalog.loadView(ident, context);
+      } catch (NoSuchViewException ignored) {
+        // not an Iceberg view, so check the session catalog below
+      }
+    } else if (null != asViewCatalog && asViewCatalog.viewExists(ident)) {
+      checkLoadContextSupported("view", ident, context);
       return asViewCatalog.loadView(ident);
-    } else if (isViewCatalog() && getSessionCatalog().viewExists(ident)) {
+    }
+
+    if (isViewCatalog() && getSessionCatalog().viewExists(ident)) {
       return getSessionCatalog().loadView(ident);
     }
 
     throw new NoSuchViewException(ident);
+  }
+
+  private void checkLoadContextSupported(
+      String relationType, Identifier ident, LoadContext context) {
+    if (!context.referencedBy().isEmpty()) {
+      throw new UnsupportedOperationException(
+          String.format(
+              "Cannot load %s %s with referenced-by: %s does not support load context",
+              relationType, ident, icebergCatalog.getClass().getName()));
+    }
   }
 
   @Override

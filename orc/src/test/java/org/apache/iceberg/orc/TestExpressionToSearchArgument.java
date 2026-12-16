@@ -27,10 +27,12 @@ import static org.apache.iceberg.expressions.Expressions.isNaN;
 import static org.apache.iceberg.expressions.Expressions.isNull;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
+import static org.apache.iceberg.expressions.Expressions.nanos;
 import static org.apache.iceberg.expressions.Expressions.notEqual;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
 import static org.apache.iceberg.expressions.Expressions.notNull;
+import static org.apache.iceberg.expressions.Expressions.predicate;
 import static org.apache.iceberg.expressions.Expressions.year;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
@@ -48,6 +50,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Expression;
@@ -61,6 +64,9 @@ import org.apache.orc.storage.ql.io.sarg.SearchArgument.TruthValue;
 import org.apache.orc.storage.ql.io.sarg.SearchArgumentFactory;
 import org.apache.orc.storage.serde2.io.HiveDecimalWritable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestExpressionToSearchArgument {
 
@@ -138,45 +144,44 @@ public class TestExpressionToSearchArgument {
     assertThat(actual.toString()).isEqualTo(expected.toString());
   }
 
-  @Test
-  public void testTimezoneSensitiveTypes() {
+  @ParameterizedTest
+  @ValueSource(strings = {"America/New_York", "Asia/Kolkata", "UTC/Greenwich"})
+  public void timezoneSensitiveTypes(String timezone) {
     TimeZone currentTz = TimeZone.getDefault();
     try {
-      for (String timezone : new String[] {"America/New_York", "Asia/Kolkata", "UTC/Greenwich"}) {
-        TimeZone.setDefault(TimeZone.getTimeZone(timezone));
-        OffsetDateTime tsTzPredicate = OffsetDateTime.parse("2019-10-02T00:47:28.207366Z");
-        OffsetDateTime tsPredicate = OffsetDateTime.parse("1968-01-16T13:07:59.048625Z");
-        OffsetDateTime epoch = Instant.ofEpochSecond(0).atOffset(ZoneOffset.UTC);
+      TimeZone.setDefault(TimeZone.getTimeZone(timezone));
+      OffsetDateTime tsTzPredicate = OffsetDateTime.parse("2019-10-02T00:47:28.207366Z");
+      OffsetDateTime tsPredicate = OffsetDateTime.parse("1968-01-16T13:07:59.048625Z");
+      OffsetDateTime epoch = Instant.ofEpochSecond(0).atOffset(ZoneOffset.UTC);
 
-        Schema schema =
-            new Schema(
-                required(1, "date", Types.DateType.get()),
-                required(2, "tsTz", Types.TimestampType.withZone()),
-                required(3, "ts", Types.TimestampType.withoutZone()));
+      Schema schema =
+          new Schema(
+              required(1, "date", Types.DateType.get()),
+              required(2, "tsTz", Types.TimestampType.withZone()),
+              required(3, "ts", Types.TimestampType.withoutZone()));
 
-        Expression expr =
-            and(
-                and(
-                    equal("date", 10L),
-                    equal("tsTz", ChronoUnit.MICROS.between(epoch, tsTzPredicate))),
-                equal("ts", ChronoUnit.MICROS.between(epoch, tsPredicate)));
-        Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
-        SearchArgument expected =
-            SearchArgumentFactory.newBuilder()
-                .startAnd()
-                .equals(
-                    "`date`",
-                    Type.DATE,
-                    Date.valueOf(LocalDate.parse("1970-01-11", DateTimeFormatter.ISO_LOCAL_DATE)))
-                .equals("`tsTz`", Type.TIMESTAMP, Timestamp.from(tsTzPredicate.toInstant()))
-                .equals("`ts`", Type.TIMESTAMP, Timestamp.from(tsPredicate.toInstant()))
-                .end()
-                .build();
+      Expression expr =
+          and(
+              and(
+                  equal("date", 10L),
+                  equal("tsTz", ChronoUnit.MICROS.between(epoch, tsTzPredicate))),
+              equal("ts", ChronoUnit.MICROS.between(epoch, tsPredicate)));
+      Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
+      SearchArgument expected =
+          SearchArgumentFactory.newBuilder()
+              .startAnd()
+              .equals(
+                  "`date`",
+                  Type.DATE,
+                  Date.valueOf(LocalDate.parse("1970-01-11", DateTimeFormatter.ISO_LOCAL_DATE)))
+              .equals("`tsTz`", Type.TIMESTAMP, Timestamp.from(tsTzPredicate.toInstant()))
+              .equals("`ts`", Type.TIMESTAMP, Timestamp.from(tsPredicate.toInstant()))
+              .end()
+              .build();
 
-        SearchArgument actual =
-            ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
-        assertThat(actual.toString()).isEqualTo(expected.toString());
-      }
+      SearchArgument actual =
+          ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
+      assertThat(actual.toString()).isEqualTo(expected.toString());
     } finally {
       TimeZone.setDefault(currentTz);
     }
@@ -210,6 +215,32 @@ public class TestExpressionToSearchArgument {
     Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
     SearchArgument expected =
         SearchArgumentFactory.newBuilder().literal(TruthValue.YES_NO_NULL).build();
+
+    SearchArgument actual =
+        ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
+    assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
+
+  @Test
+  public void testVariantType() {
+    Schema schema =
+        new Schema(
+            required(1, "long", Types.LongType.get()),
+            // use an optional field for the isNull check because Iceberg itself resolves it for
+            // required fields
+            optional(2, "variant", Types.VariantType.get()));
+
+    // predicates on other columns are still pushed down when the schema contains a variant column,
+    // while predicates on the variant itself resolve to YES_NO_NULL
+    Expression expr = and(equal("long", 1), isNull("variant"));
+    Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
+    SearchArgument expected =
+        SearchArgumentFactory.newBuilder()
+            .startAnd()
+            .equals("`long`", Type.LONG, 1L)
+            .literal(TruthValue.YES_NO_NULL)
+            .end()
+            .build();
 
     SearchArgument actual =
         ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
@@ -491,5 +522,36 @@ public class TestExpressionToSearchArgument {
     SearchArgument actual =
         ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
     assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
+
+  @ParameterizedTest
+  @MethodSource("timestampNanoTypes")
+  void convertsTimestampNanoPredicates(Types.TimestampNanoType timestampType) {
+    Schema schema = new Schema(optional(1, "ts", timestampType));
+    Instant predicateValue = Instant.parse("2019-10-02T00:47:28.207366123Z");
+    long nanosFromEpoch = ChronoUnit.NANOS.between(Instant.EPOCH, predicateValue);
+
+    Expression expr =
+        and(notNull("ts"), predicate(Expression.Operation.EQ, "ts", nanos(nanosFromEpoch)));
+    Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
+
+    SearchArgument expected =
+        SearchArgumentFactory.newBuilder()
+            .startAnd()
+            .startNot()
+            .isNull("`ts`", Type.TIMESTAMP)
+            .end()
+            .equals("`ts`", Type.TIMESTAMP, Timestamp.from(predicateValue))
+            .end()
+            .build();
+
+    SearchArgument actual =
+        ExpressionToSearchArgument.convert(boundFilter, ORCSchemaUtil.convert(schema));
+
+    assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
+
+  private static Stream<Types.TimestampNanoType> timestampNanoTypes() {
+    return Stream.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone());
   }
 }

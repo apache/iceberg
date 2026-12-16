@@ -33,9 +33,6 @@ import org.apache.avro.generic.GenericData;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -63,13 +60,15 @@ import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}")
+@MethodSource("parameters")
 public class TestPartitionValues {
-  @Parameters(name = "format = {0}, vectorized = {1}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, false},
@@ -126,13 +125,13 @@ public class TestPartitionValues {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @TestTemplate
+  @Test
   public void testNullPartitionValue() throws Exception {
     String desc = "null_part";
     File parent = new File(temp.toFile(), desc);
@@ -172,7 +171,7 @@ public class TestPartitionValues {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReorderedColumns() throws Exception {
     String desc = "reorder_columns";
     File parent = new File(temp.toFile(), desc);
@@ -210,7 +209,7 @@ public class TestPartitionValues {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReorderedColumnsNoNullability() throws Exception {
     String desc = "reorder_columns_no_nullability";
     File parent = new File(temp.toFile(), desc);
@@ -249,7 +248,7 @@ public class TestPartitionValues {
     assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionValueTypes() throws Exception {
     String[] columnNames =
         new String[] {
@@ -327,7 +326,7 @@ public class TestPartitionValues {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testNestedPartitionValues() throws Exception {
     String[] columnNames =
         new String[] {
@@ -412,7 +411,7 @@ public class TestPartitionValues {
    * thrown with the message like: Cannot cast org.apache.spark.unsafe.types.UTF8String to
    * java.lang.CharSequence
    */
-  @TestTemplate
+  @Test
   public void testPartitionedByNestedString() throws Exception {
     // schema and partition spec
     Schema nestedSchema =
@@ -460,7 +459,7 @@ public class TestPartitionValues {
     assertThat(actual).as("Number of rows should match").hasSameSizeAs(rows);
   }
 
-  @TestTemplate
+  @Test
   public void testReadPartitionColumn() throws Exception {
     assumeThat(format).as("Temporary skip ORC").isNotEqualTo(FileFormat.ORC);
 

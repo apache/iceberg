@@ -25,12 +25,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.iceberg.AddedRowsScanTask;
 import org.apache.iceberg.BaseCombinedScanTask;
 import org.apache.iceberg.BaseFileScanTask;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.DeletedDataFileScanTask;
+import org.apache.iceberg.DeletedRowsScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MergeableScanTask;
@@ -38,6 +41,7 @@ import org.apache.iceberg.MockFileScanTask;
 import org.apache.iceberg.PartitionScanTask;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionSpecParser;
+import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Schema;
@@ -55,6 +59,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 public class TestTableScanUtil {
+
+  private static final DataFile DATA_FILE = Mockito.mock(DataFile.class);
+  private static final DeleteFile DELETE_FILE = Mockito.mock(DeleteFile.class);
 
   private List<FileScanTask> tasksWithDataAndDeleteSizes(List<Pair<Long, Long[]>> sizePairs) {
     return sizePairs.stream()
@@ -151,26 +158,9 @@ public class TestTableScanUtil {
 
   @Test
   public void testTaskGroupPlanningCorruptedOffset() {
-    DataFile dataFile =
-        DataFiles.builder(TestBase.SPEC)
-            .withPath("/path/to/data-a.parquet")
-            .withFileSizeInBytes(10)
-            .withPartitionPath("data_bucket=0")
-            .withRecordCount(1)
-            .withSplitOffsets(
-                ImmutableList.of(2L, 12L)) // the last offset is beyond the end of the file
-            .build();
-
-    ResidualEvaluator residualEvaluator =
-        ResidualEvaluator.of(TestBase.SPEC, Expressions.equal("id", 1), false);
-
+    // the last offset is beyond the end of the file
     BaseFileScanTask baseFileScanTask =
-        new BaseFileScanTask(
-            dataFile,
-            null,
-            SchemaParser.toJson(TestBase.SCHEMA),
-            PartitionSpecParser.toJson(TestBase.SPEC),
-            residualEvaluator);
+        newScanTask(FileFormat.PARQUET, 10L, ImmutableList.of(2L, 12L));
 
     List<BaseFileScanTask> baseFileScanTasks = ImmutableList.of(baseFileScanTask);
 
@@ -330,6 +320,183 @@ public class TestTableScanUtil {
     assertThatThrownBy(() -> TableScanUtil.adjustSplitSize(scanSize, 0, largeDefaultSplitSize))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith("Parallelism must be > 0: 0");
+  }
+
+  @Test
+  public void testSplitSkipsWrapWhenFileFitsSingleSplit() {
+    // A small splittable file (no offsets) smaller than the target split size must not be wrapped
+    // in a redundant 1:1 SplitScanTask; split() should return the task itself.
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 64L, null);
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).hasSize(1);
+    assertThat(splits.get(0)).isSameAs(task);
+    // behavior must be identical to the wrapper it replaces: whole file from offset 0
+    assertThat(splits.get(0).start()).isEqualTo(0L);
+    assertThat(splits.get(0).length()).isEqualTo(64L);
+    assertThat(splits.get(0).estimatedRowsCount()).isEqualTo(1L);
+  }
+
+  @Test
+  public void testSplitSkipsWrapWhenFileSizeEqualsTargetSplitSize() {
+    // length() == targetSplitSize is still "fits in a single split" and must not be wrapped
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 128L, null);
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).hasSize(1);
+    assertThat(splits.get(0)).isSameAs(task);
+  }
+
+  @Test
+  public void testSplitUsesOffsetsWhenFileFitsSingleSplit() {
+    // A splittable file with valid row-group/stripe offsets is split into one task per offset,
+    // even when the whole file fits within the target split size. The short-circuit must not
+    // bypass OffsetsAwareSplitScanTaskIterator, which preserves row-group-aligned splits.
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 64L, ImmutableList.of(0L, 32L));
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).hasSize(2);
+    assertThat(splits.get(0).start()).isEqualTo(0L);
+    assertThat(splits.get(0).length()).isEqualTo(32L);
+    assertThat(splits.get(1).start()).isEqualTo(32L);
+    assertThat(splits.get(1).length()).isEqualTo(32L);
+  }
+
+  @Test
+  public void testSplitPreservesOldBehaviorForEmptyFile() {
+    // A zero-length file is not short-circuited; it falls through to the existing splittable
+    // path. With no split offsets, FixedSizeSplitScanTaskIterator yields zero splits, matching
+    // the behavior before this change (hasNext() == remainingLength > 0).
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 0L, null);
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).isEmpty();
+  }
+
+  @Test
+  public void testSplitFallsThroughWhenFileExceedsTargetSplitSize() {
+    // A splittable file larger than the target split size must not be short-circuited; it falls
+    // through to FixedSizeSplitScanTaskIterator and is split into multiple fixed-size tasks.
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 256L, null);
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).hasSize(2);
+    assertThat(splits.get(0).start()).isEqualTo(0L);
+    assertThat(splits.get(0).length()).isEqualTo(128L);
+    assertThat(splits.get(1).start()).isEqualTo(128L);
+    assertThat(splits.get(1).length()).isEqualTo(128L);
+  }
+
+  @Test
+  public void testSplitPreservesOldBehaviorForEmptyFileWithOffsets() {
+    // A zero-length file's split offsets are not "well defined" (the last offset 0 is not less
+    // than the file size 0), so they are ignored and the file falls through to
+    // FixedSizeSplitScanTaskIterator, yielding zero splits just like the no-offsets empty file.
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 0L, ImmutableList.of(0L));
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).isEmpty();
+  }
+
+  @Test
+  public void testSplitSkipsWrapWhenOffsetsNotStrictlyAscending() {
+    // Offsets that are not strictly ascending are not usable, so the file is treated as having no
+    // usable offsets. Since it fits in a single split, split() returns the task itself.
+    BaseFileScanTask task = newScanTask(FileFormat.PARQUET, 64L, ImmutableList.of(32L, 0L));
+
+    List<FileScanTask> splits = ImmutableList.copyOf(task.split(128L));
+
+    assertThat(splits).hasSize(1);
+    assertThat(splits.get(0)).isSameAs(task);
+  }
+
+  @Test
+  void referencedFilesOfFileScanTask() {
+    FileScanTask task = new MockFileScanTask(DATA_FILE, new DeleteFile[] {DELETE_FILE});
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfAddedRowsScanTask() {
+    AddedRowsScanTask task = Mockito.mock(AddedRowsScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.deletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfDeletedDataFileScanTask() {
+    DeletedDataFileScanTask task = Mockito.mock(DeletedDataFileScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.existingDeletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfDeletedRowsScanTask() {
+    DeleteFile existingDeleteFile = Mockito.mock(DeleteFile.class);
+
+    DeletedRowsScanTask task = Mockito.mock(DeletedRowsScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.addedDeletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+    Mockito.when(task.existingDeletes()).thenReturn(ImmutableList.of(existingDeleteFile));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE, existingDeleteFile);
+  }
+
+  @Test
+  void referencedFilesOfPositionDeletesScanTask() {
+    PositionDeletesScanTask task = Mockito.mock(PositionDeletesScanTask.class);
+    Mockito.when(task.file()).thenReturn(DELETE_FILE);
+
+    assertThat(TableScanUtil.referencedFiles(task)).containsExactly(DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesFailsForUnsupportedTask() {
+    ScanTask task = Mockito.mock(ScanTask.class);
+
+    assertThatThrownBy(() -> TableScanUtil.referencedFiles(task))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported scan task type: " + task.getClass().getName());
+  }
+
+  private BaseFileScanTask newScanTask(
+      FileFormat format, long sizeInBytes, List<Long> splitOffsets) {
+    DataFiles.Builder builder =
+        DataFiles.builder(TestBase.SPEC)
+            .withPath("/path/to/" + format.addExtension("data-a"))
+            .withFormat(format)
+            .withFileSizeInBytes(sizeInBytes)
+            .withPartitionPath("data_bucket=0")
+            .withRecordCount(1);
+
+    if (splitOffsets != null) {
+      builder.withSplitOffsets(splitOffsets);
+    }
+
+    ResidualEvaluator residualEvaluator =
+        ResidualEvaluator.of(TestBase.SPEC, Expressions.alwaysTrue(), false);
+
+    return new BaseFileScanTask(
+        builder.build(),
+        null,
+        SchemaParser.toJson(TestBase.SCHEMA),
+        PartitionSpecParser.toJson(TestBase.SPEC),
+        residualEvaluator);
   }
 
   private PartitionScanTask taskWithPartition(

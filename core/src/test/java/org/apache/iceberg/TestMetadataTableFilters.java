@@ -32,10 +32,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, table_type = {1}")
 public class TestMetadataTableFilters extends TestBase {
 
   private static final Set<MetadataTableType> AGG_FILE_TABLES =
@@ -45,12 +46,11 @@ public class TestMetadataTableFilters extends TestBase {
           MetadataTableType.ALL_FILES,
           MetadataTableType.ALL_ENTRIES);
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private MetadataTableType type;
 
-  @Parameters(name = "formatVersion = {0}, table_type = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v -> {
               ImmutableList.Builder<Object[]> builder =
@@ -195,8 +195,8 @@ public class TestMetadataTableFilters extends TestBase {
     }
   }
 
-  @TestTemplate
-  public void testNoFilter() {
+  @Test
+  public void noFilter() {
     Table metadataTable = createMetadataTable();
 
     TableScan scan = metadataTable.newScan().select(partitionColumn("data_bucket"));
@@ -209,8 +209,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
-  public void testAnd() {
+  @Test
+  public void and() {
     Table metadataTable = createMetadataTable();
 
     Expression and =
@@ -222,8 +222,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 0);
   }
 
-  @TestTemplate
-  public void testLt() {
+  @Test
+  public void lt() {
     Table metadataTable = createMetadataTable();
 
     Expression lt = Expressions.lessThan(partitionColumn("data_bucket"), 2);
@@ -234,8 +234,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 1);
   }
 
-  @TestTemplate
-  public void testOr() {
+  @Test
+  public void or() {
     Table metadataTable = createMetadataTable();
 
     Expression or =
@@ -251,8 +251,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
-  public void testNot() {
+  @Test
+  public void not() {
     Table metadataTable = createMetadataTable();
 
     Expression not = Expressions.not(Expressions.lessThan(partitionColumn("data_bucket"), 2));
@@ -264,8 +264,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
-  public void testIn() {
+  @Test
+  public void in() {
     Table metadataTable = createMetadataTable();
 
     Expression set = Expressions.in(partitionColumn("data_bucket"), 2, 3);
@@ -278,8 +278,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
-  public void testNotNull() {
+  @Test
+  public void notNull() {
     Table metadataTable = createMetadataTable();
     Expression unary = Expressions.notNull(partitionColumn("data_bucket"));
     TableScan scan = metadataTable.newScan().filter(unary);
@@ -293,8 +293,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateFileScanTasks(tasks, 3);
   }
 
-  @TestTemplate
-  public void testPlanTasks() {
+  @Test
+  public void planTasks() {
     Table metadataTable = createMetadataTable();
 
     Expression and =
@@ -306,8 +306,8 @@ public class TestMetadataTableFilters extends TestBase {
     validateCombinedScanTasks(tasks, 0);
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionRemovalV1() {
+  @Test
+  public void partitionSpecEvolutionRemovalV1() {
     assumeThat(formatVersion).isEqualTo(1);
 
     // Change spec and add two data files
@@ -370,8 +370,8 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(1));
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionRemovalV2() {
+  @Test
+  public void partitionSpecEvolutionRemovalV2() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
     // Change spec and add two data and delete files each
@@ -439,8 +439,8 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(3));
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionAdditiveV1() {
+  @Test
+  public void partitionSpecEvolutionAdditiveV1() {
     assumeThat(formatVersion).isEqualTo(1);
 
     // Change spec and add two data files
@@ -505,8 +505,8 @@ public class TestMetadataTableFilters extends TestBase {
     assertThat(tasks).hasSize(expectedScanTaskCount(2));
   }
 
-  @TestTemplate
-  public void testPartitionSpecEvolutionAdditiveV2AndAbove() {
+  @Test
+  public void partitionSpecEvolutionAdditiveV2AndAbove() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
 
     // Change spec and add two data and delete files each
