@@ -456,11 +456,10 @@ public class SnapshotUtil {
 
     Snapshot snapshot = metadata.snapshot(snapshotRef.snapshotId());
     Integer schemaId = snapshot.schemaId();
-
-    // schemaId could be null, if snapshot was created before Iceberg added schema id to snapshot
-    if (schemaId == null) {
-      return metadata.schema();
-    }
+    Preconditions.checkState(
+        schemaId != null,
+        "Cannot find schema for snapshot %s: no schema id",
+        snapshot.snapshotId());
 
     Schema schema = metadata.schemasById().get(schemaId);
     Preconditions.checkState(schema != null, "Cannot find schema with schema id %s", schemaId);

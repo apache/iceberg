@@ -311,13 +311,15 @@ public class TestSnapshotUtil {
   @Test
   public void schemaForTagInMetadataWithoutSchemaId() {
     Snapshot snapshot = mock(Snapshot.class);
+    when(snapshot.snapshotId()).thenReturn(1L);
     when(snapshot.schemaId()).thenReturn(null);
     TableMetadata metadata = mock(TableMetadata.class);
     when(metadata.ref("tag")).thenReturn(SnapshotRef.tagBuilder(1L).build());
     when(metadata.snapshot(1L)).thenReturn(snapshot);
-    when(metadata.schema()).thenReturn(SCHEMA);
 
-    assertThat(SnapshotUtil.schemaFor(metadata, "tag")).isSameAs(SCHEMA);
+    assertThatThrownBy(() -> SnapshotUtil.schemaFor(metadata, "tag"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Cannot find schema for snapshot 1: no schema id");
   }
 
   @Test
