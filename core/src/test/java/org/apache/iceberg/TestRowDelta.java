@@ -2623,9 +2623,68 @@ public class TestRowDelta extends TestBase {
     }
     commit(droppedTable, rowDelta, branch);
 
+    assertThat(deletePartitionsByDataFile(droppedTable.newScan().useRef(branch)))
+        .containsOnly(
+            entry(part10a.location(), List.of(10)),
+            entry(part10b.location(), List.of(10)),
+            entry(part20.location(), List.of()));
+  }
+
+  @Test
+  public void timeTravelScanAfterPromotingAndDroppingPartitionSourceColumn() throws IOException {
+    assumeThat(formatVersion).isEqualTo(2);
+    assumeThat(branch).isEqualTo(SnapshotRef.MAIN_BRANCH);
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    PartitionSpec byPart = PartitionSpec.builderFor(schema).identity("part").build();
+    Table droppedTable =
+        TestTables.create(
+            temp.resolve("dropped-source-time-travel").toFile(),
+            "dropped-source-time-travel",
+            schema,
+            byPart,
+            formatVersion);
+
+    // the data files store int partition values
+    DataFile part10a = newDataFileOf(byPart, "part=10");
+    DataFile part10b = newDataFileOf(byPart, "part=10");
+    DataFile part20 = newDataFileOf(byPart, "part=20");
+    droppedTable.newAppend().appendFile(part10a).appendFile(part10b).appendFile(part20).commit();
+
+    droppedTable.updateSchema().updateColumn("part", Types.LongType.get()).commit();
+    droppedTable.updateSpec().removeField("part").addField("data").commit();
+    droppedTable.updateSchema().deleteColumn("part").commit();
+
+    // the delete file stores a long partition value
+    droppedTable
+        .newRowDelta()
+        .addDeletes(
+            FileMetadata.deleteFileBuilder(droppedTable.specs().get(0))
+                .ofPositionDeletes()
+                .withPath("/path/to/delete-" + UUID.randomUUID() + ".parquet")
+                .withFileSizeInBytes(10)
+                .withPartition(TestHelpers.Row.of(10L))
+                .withRecordCount(2)
+                .build())
+        .commit();
+    long deleteSnapshotId = droppedTable.currentSnapshot().snapshotId();
+    // a later snapshot makes the scan of the delete snapshot a time travel scan
+    droppedTable.newFastAppend().appendFile(newDataFileOf(droppedTable.spec(), "data=x")).commit();
+
+    assertThat(deletePartitionsByDataFile(droppedTable.newScan().useSnapshot(deleteSnapshotId)))
+        .containsOnly(
+            entry(part10a.location(), List.of(10L)),
+            entry(part10b.location(), List.of(10L)),
+            entry(part20.location(), List.of()));
+  }
+
+  private static Map<String, List<Object>> deletePartitionsByDataFile(TableScan scan)
+      throws IOException {
     Map<String, List<Object>> deletePartitionsByDataFile = Maps.newHashMap();
-    try (CloseableIterable<FileScanTask> tasks =
-        droppedTable.newScan().useRef(branch).planFiles()) {
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
       for (FileScanTask task : tasks) {
         deletePartitionsByDataFile.put(
             task.file().location(),
@@ -2635,11 +2694,7 @@ public class TestRowDelta extends TestBase {
       }
     }
 
-    assertThat(deletePartitionsByDataFile)
-        .containsOnly(
-            entry(part10a.location(), List.of(10)),
-            entry(part10b.location(), List.of(10)),
-            entry(part20.location(), List.of()));
+    return deletePartitionsByDataFile;
   }
 
   private static DataFile newDataFileOf(PartitionSpec spec, String partitionPath) {

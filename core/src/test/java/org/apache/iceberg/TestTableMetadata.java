@@ -36,6 +36,8 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.File;
 import java.io.IOException;
@@ -2425,5 +2427,49 @@ public class TestTableMetadata {
     assertThat(parsed.schema().findField(2)).isNull();
     assertThat(parsed.spec(0).partitionType()).isEqualTo(expectedType);
     assertThat(parsed.specsById().get(0).partitionType()).isEqualTo(expectedType);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void droppedPartitionSourceTypeIgnoresSchemaIdOrder(boolean reverseSchemas) throws Exception {
+    Schema withInt =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    Schema withLong =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.LongType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    TableMetadata evolved =
+        TableMetadata.newTableMetadata(
+                withInt,
+                PartitionSpec.builderFor(withInt).identity("part").build(),
+                "file:/tmp/dropped-source",
+                ImmutableMap.of(TableProperties.FORMAT_VERSION, "2"))
+            .updateSchema(withLong)
+            .updatePartitionSpec(PartitionSpec.builderFor(withLong).identity("data").build())
+            .updateSchema(TypeUtil.selectNot(withLong, Sets.newHashSet(2)));
+
+    // schema IDs only need to be unique, so the schema with the int type may have a higher ID
+    ObjectNode json = (ObjectNode) JsonUtil.mapper().readTree(TableMetadataParser.toJson(evolved));
+    ArrayNode schemas = (ArrayNode) json.get("schemas");
+    Map<Integer, Integer> newSchemaIds = ImmutableMap.of(0, 100, 1, 5, 2, 101);
+    for (JsonNode schema : schemas) {
+      ((ObjectNode) schema).put("schema-id", newSchemaIds.get(schema.get("schema-id").asInt()));
+    }
+
+    json.put("current-schema-id", 101);
+    if (reverseSchemas) {
+      List<JsonNode> reversed = Lists.newArrayList(schemas);
+      Collections.reverse(reversed);
+      schemas.removeAll().addAll(reversed);
+    }
+
+    TableMetadata parsed = TableMetadataParser.fromJson(json.toString());
+    assertThat(parsed.spec(0).partitionType())
+        .isEqualTo(
+            Types.StructType.of(Types.NestedField.optional(1000, "part", Types.LongType.get())));
   }
 }

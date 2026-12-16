@@ -677,8 +677,7 @@ public class TableMetadata implements Serializable {
       for (PartitionField newField : partitionSpec.fields()) {
         newFields.put(Pair.of(newField.sourceId(), newField.transform().toString()), newField);
       }
-      List<String> newFieldNames =
-          newFields.values().stream().map(PartitionField::name).collect(Collectors.toList());
+      List<String> newFieldNames = newFields.values().stream().map(PartitionField::name).toList();
 
       for (PartitionField field : spec().fields()) {
         // ensure each field is either carried forward or replaced with void
@@ -770,7 +769,7 @@ public class TableMetadata implements Serializable {
       Map<Integer, Type> droppedSourceTypes = Maps.newHashMap();
       for (PartitionField field : spec.fields()) {
         if (spec.schema().findType(field.sourceId()) == null) {
-          Type sourceType = latestType(schemas, field.sourceId());
+          Type sourceType = widestType(schemas, field.sourceId());
           if (sourceType != null) {
             droppedSourceTypes.put(field.sourceId(), sourceType);
           }
@@ -789,18 +788,25 @@ public class TableMetadata implements Serializable {
     return result != null ? ImmutableList.copyOf(result) : specs;
   }
 
-  private static Type latestType(List<Schema> schemas, int fieldId) {
-    Type latest = null;
-    int latestSchemaId = -1;
+  // schema evolution only widens types, so a field's last type is its widest one,
+  // whatever the order or IDs of the schemas
+  private static Type widestType(List<Schema> schemas, int fieldId) {
+    Type widest = null;
     for (Schema schema : schemas) {
       Type type = schema.findType(fieldId);
-      if (type != null && schema.schemaId() > latestSchemaId) {
-        latest = type;
-        latestSchemaId = schema.schemaId();
+      if (type == null || !type.isPrimitiveType()) {
+        continue;
+      }
+
+      if (widest == null || TypeUtil.isPromotionAllowed(widest, type.asPrimitiveType())) {
+        widest = type;
+      } else if (!TypeUtil.isPromotionAllowed(type, widest.asPrimitiveType())) {
+        // neither type promotes to the other, which valid schema evolution does not produce
+        return null;
       }
     }
 
-    return latest;
+    return widest;
   }
 
   private static PartitionSpec updateSpecSchema(Schema schema, PartitionSpec partitionSpec) {
