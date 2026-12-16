@@ -23,6 +23,7 @@ import java.io.Serializable;
 import java.io.UncheckedIOException;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.mapreduce.InputFormat;
@@ -230,6 +231,7 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
     private TaskAttemptContext context;
     private Table table;
     private Schema tableSchema;
+    private Map<Integer, Types.NestedField> historicFields;
     private Schema expectedSchema;
     private String nameMapping;
     private boolean reuseContainers;
@@ -253,6 +255,7 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
               task.files(), EncryptingFileIO.combine(table.io(), table.encryption()));
       this.tasks = task.files().iterator();
       this.tableSchema = InputFormatConfig.tableSchema(conf);
+      this.historicFields = null;
       this.nameMapping = table.properties().get(TableProperties.DEFAULT_NAME_MAPPING);
       this.caseSensitive =
           conf.getBoolean(
@@ -349,10 +352,18 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
     }
 
     // equality deletes may use fields that were dropped, so fall back to older schemas; loading
-    // them can read table metadata, so only do it when the current schema misses
+    // them can read table metadata, so only do it on the first miss and keep the index
     private Types.NestedField findField(int id) {
       Types.NestedField field = tableSchema.findField(id);
-      return field != null ? field : Schema.indexFields(table.schemas().values()).get(id);
+      if (field != null) {
+        return field;
+      }
+
+      if (historicFields == null) {
+        this.historicFields = Schema.indexFields(table.schemas().values());
+      }
+
+      return historicFields.get(id);
     }
 
     private CloseableIterable<T> applyResidualFiltering(

@@ -45,6 +45,8 @@ class GenericReader implements Serializable {
   private final Schema projection;
   private final boolean caseSensitive;
   private final boolean reuseContainers;
+  // built on the first lookup miss; a race only builds the same index twice
+  private transient volatile Map<Integer, Types.NestedField> historicFields;
 
   GenericReader(TableScan scan, boolean reuseContainers) {
     this.io = EncryptingFileIO.combine(scan.table().io(), scan.table().encryption());
@@ -78,7 +80,15 @@ class GenericReader implements Serializable {
   // equality deletes may use fields that were dropped, so fall back to older schemas
   private Types.NestedField findField(int id) {
     Types.NestedField field = tableSchema.findField(id);
-    return field != null ? field : Schema.indexFields(schemas.values()).get(id);
+    if (field != null) {
+      return field;
+    }
+
+    if (historicFields == null) {
+      this.historicFields = Schema.indexFields(schemas.values());
+    }
+
+    return historicFields.get(id);
   }
 
   private CloseableIterable<Record> applyResidual(
