@@ -148,6 +148,9 @@ public class CommitterImpl implements Committer {
       LOG.info("Committer {} received leader partition. Starting Coordinator.", taskId);
       startCoordinator();
     }
+    if (!addedPartitions.isEmpty()) {
+      startWorker();
+    }
   }
 
   @Override
@@ -188,19 +191,11 @@ public class CommitterImpl implements Committer {
 
   @Override
   public void save(Collection<SinkRecord> sinkRecords) {
-    if (ownsPartitions()) {
-      startWorker();
-
-      if (sinkRecords != null && !sinkRecords.isEmpty()) {
-        worker.save(sinkRecords);
-      }
+    if (sinkRecords != null && !sinkRecords.isEmpty() && worker != null) {
+      worker.save(sinkRecords);
     }
 
     processControlEvents();
-  }
-
-  private boolean ownsPartitions() {
-    return isInitialized.get() && !context.assignment().isEmpty();
   }
 
   private void processControlEvents() {

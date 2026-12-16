@@ -19,19 +19,29 @@
 package org.apache.iceberg.connect.channel;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.Collection;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.consumer.MockConsumer;
+import org.apache.kafka.clients.consumer.OffsetResetStrategy;
+import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.connect.sink.SinkTaskContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 @SuppressWarnings("deprecation")
 class TestCommitterImplIdleWorker extends ChannelTestBase {
@@ -53,9 +63,10 @@ class TestCommitterImplIdleWorker extends ChannelTestBase {
 
   @Test
   void idleTaskWithAssignmentStartsWorker() throws Exception {
-    committer = committer(ImmutableSet.of(new TopicPartition(SRC_TOPIC_NAME, 0)));
+    Set<TopicPartition> assignment = ImmutableSet.of(new TopicPartition(SRC_TOPIC_NAME, 0));
+    committer = committer(assignment);
 
-    committer.save(ImmutableList.of());
+    committer.open(catalog, config, context, assignment);
 
     assertThat(worker(committer)).isNotNull();
   }
@@ -64,15 +75,54 @@ class TestCommitterImplIdleWorker extends ChannelTestBase {
   void taskWithoutAssignmentDoesNotStartWorker() throws Exception {
     committer = committer(ImmutableSet.of());
 
-    committer.save(ImmutableList.of());
+    committer.open(catalog, config, context, ImmutableList.of());
 
     assertThat(worker(committer)).isNull();
+  }
+
+  @Test
+  void rebalanceStopsAndRestartsWorker() throws Exception {
+    TopicPartition first = new TopicPartition(SRC_TOPIC_NAME, 0);
+    TopicPartition second = new TopicPartition(SRC_TOPIC_NAME, 1);
+    freshClientsForEachWorker();
+
+    committer = committer(ImmutableSet.of(first));
+    committer.open(catalog, config, context, ImmutableSet.of(first));
+    assertThat(worker(committer)).isNotNull();
+
+    try (MockedStatic<KafkaUtils> ignored = mockStatic(KafkaUtils.class)) {
+      committer.close(ImmutableSet.of(first));
+      assertThat(worker(committer)).isNull();
+
+      committer.open(catalog, config, context, ImmutableSet.of(second));
+      assertThat(worker(committer)).isNotNull();
+    }
+  }
+
+  private void freshClientsForEachWorker() {
+    when(clientFactory.createProducer(any()))
+        .thenAnswer(
+            invocation -> {
+              MockProducer<String, byte[]> newProducer =
+                  new MockProducer<>(false, new StringSerializer(), new ByteArraySerializer());
+              newProducer.initTransactions();
+              return newProducer;
+            });
+    when(clientFactory.createConsumer(any()))
+        .thenAnswer(invocation -> new MockConsumer<>(OffsetResetStrategy.EARLIEST));
+    when(clientFactory.createAdmin()).thenAnswer(invocation -> mock(Admin.class));
   }
 
   private CommitterImpl committer(Set<TopicPartition> assignment) throws Exception {
     when(context.assignment()).thenReturn(assignment);
 
-    CommitterImpl newCommitter = new CommitterImpl();
+    CommitterImpl newCommitter =
+        new CommitterImpl() {
+          @Override
+          boolean hasLeaderPartition(Collection<TopicPartition> currentAssignedPartitions) {
+            return false;
+          }
+        };
     setField(newCommitter, "catalog", catalog);
     setField(newCommitter, "config", config);
     setField(newCommitter, "context", context);
