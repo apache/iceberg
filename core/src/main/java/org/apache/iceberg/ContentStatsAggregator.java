@@ -166,7 +166,8 @@ class ContentStatsAggregator {
         return new PrimitiveBoundAggregator<>(Comparators.forType(boundType.asPrimitiveType()));
       } else if (boundType.isStructType()) {
         // geometry and geography bounds are the only struct bounds
-        return new GeoBoundsAggregator(boundType.asStructType(), upperField.type().asStructType());
+        return new GeoBoundsAggregator(
+            lowerField.type().asStructType(), upperField.type().asStructType());
       }
 
       // variant bounds cannot be compared as a single value, so no bounds are produced
