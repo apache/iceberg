@@ -670,7 +670,7 @@ paths:
 
 
         The function is created with all of its definitions. The server assigns `function-uuid`
-        and `definition-log`, so those must not be sent in the request.
+        and `definition-log`.
       operationId: createFunction
       parameters:
         - $ref: '#/components/parameters/idempotency-key'
@@ -5096,7 +5096,9 @@ components:
           type: string
         format-version:
           type: integer
-          description: UDF specification format version.
+          description: >
+            UDF specification format version. If omitted, the server uses the latest version it
+            supports. The server rejects unsupported versions with a 400.
         location:
           type: string
           description: The function's base location. This is used to store function metadata files.
@@ -5363,20 +5365,33 @@ components:
           $ref: '#/components/schemas/FunctionDataType'
 
     FunctionDefinitionVersion:
-      allOf:
-        - $ref: '#/components/schemas/CreateFunctionDefinitionVersion'
-        - type: object
-          required:
-            - version-id
-            - timestamp-ms
-          properties:
-            version-id:
-              type: integer
-              description: Monotonically increasing identifier of the definition version.
-            timestamp-ms:
-              type: integer
-              format: int64
-              description: Creation timestamp of this version (unix epoch millis).
+      type: object
+      required:
+        - version-id
+        - representations
+        - timestamp-ms
+      properties:
+        version-id:
+          type: integer
+          description: Monotonically increasing identifier of the definition version.
+        representations:
+          type: array
+          description: UDF implementations.
+          items:
+            $ref: '#/components/schemas/FunctionRepresentation'
+        deterministic:
+          type: boolean
+          description: Whether the function is deterministic.
+          default: false
+        on-null-input:
+          type: string
+          description: Defines how the UDF behaves when any input parameter is NULL.
+          enum: ["return-null", "call"]
+          default: "call"
+        timestamp-ms:
+          type: integer
+          format: int64
+          description: Creation timestamp of this version (unix epoch millis).
 
     FunctionRepresentation:
       description: UDF implementation representation.

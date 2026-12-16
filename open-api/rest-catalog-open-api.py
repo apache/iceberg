@@ -1568,11 +1568,22 @@ class CreateFunctionDefinitionVersion(BaseModel):
     )
 
 
-class FunctionDefinitionVersion(CreateFunctionDefinitionVersion):
+class FunctionDefinitionVersion(BaseModel):
     version_id: int = Field(
         ...,
         alias='version-id',
         description='Monotonically increasing identifier of the definition version.',
+    )
+    representations: list[FunctionRepresentation] = Field(
+        ..., description='UDF implementations.'
+    )
+    deterministic: bool | None = Field(
+        False, description='Whether the function is deterministic.'
+    )
+    on_null_input: Literal['return-null', 'call'] | None = Field(
+        'call',
+        alias='on-null-input',
+        description='Defines how the UDF behaves when any input parameter is NULL.',
     )
     timestamp_ms: int = Field(
         ...,
@@ -2118,7 +2129,9 @@ class CreateFunctionRequest(BaseModel):
 
     name: str
     format_version: int | None = Field(
-        None, alias='format-version', description='UDF specification format version.'
+        None,
+        alias='format-version',
+        description='UDF specification format version. If omitted, the server uses the latest version it supports. The server rejects unsupported versions with a 400.\n',
     )
     location: str | None = Field(
         None,
