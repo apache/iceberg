@@ -67,6 +67,7 @@ import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.HttpMethod;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
@@ -276,6 +277,33 @@ public class TestGCSFileIO {
             .build(resolvingFileIO)
             .invoke("gs://foo/bar");
     assertThat(result).isInstanceOf(GCSFileIO.class);
+  }
+
+  @Test
+  public void nullPropertyValuesAreIgnored() {
+    Map<String, String> props = Maps.newHashMap();
+    props.put(GCPProperties.GCS_PROJECT_ID, "myProject");
+    props.put(GCPProperties.GCS_CHANNEL_READ_CHUNK_SIZE, null);
+    props.put(GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT, null);
+    try (GCSFileIO fileIO = new GCSFileIO(() -> storage)) {
+      fileIO.initialize(props);
+      assertThat(fileIO.client()).isSameAs(storage);
+    }
+  }
+
+  @Test
+  public void nullPropertyValuesAreIgnoredWithStorageCredentials() {
+    Map<String, String> props = Maps.newHashMap();
+    props.put(GCPProperties.GCS_PROJECT_ID, "myProject");
+    props.put(GCPProperties.GCS_CHANNEL_READ_CHUNK_SIZE, null);
+    StorageCredential credential =
+        StorageCredential.create(
+            "gs://bucket/path", ImmutableMap.of(GCPProperties.GCS_OAUTH2_TOKEN, "token"));
+    try (GCSFileIO fileIO = new GCSFileIO(() -> storage)) {
+      fileIO.initialize(props);
+      fileIO.setCredentials(List.of(credential));
+      assertThat(fileIO.client("gs://bucket/path/file")).isSameAs(storage);
+    }
   }
 
   @Test

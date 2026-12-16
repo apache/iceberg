@@ -59,7 +59,7 @@ class PrefixedStorage implements AutoCloseable {
     this.gcpProperties = new GCPProperties(properties);
     this.propertiesWithUserAgent =
         ImmutableMap.<String, String>builder()
-            .putAll(properties)
+            .putAll(gcpProperties.properties())
             .put("gcs.user-agent", GCS_FILE_IO_USER_AGENT)
             .build();
     this.closeableGroup = new CloseableGroup();

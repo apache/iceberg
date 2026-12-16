@@ -28,6 +28,7 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIAL
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT;
+import static org.apache.iceberg.gcp.GCPProperties.GCS_PROJECT_ID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
@@ -123,10 +124,12 @@ public class TestGCPProperties {
     properties.put(GCS_CHANNEL_READ_CHUNK_SIZE, null);
     properties.put(GCS_CHANNEL_WRITE_CHUNK_SIZE, null);
     properties.put(GCS_OAUTH2_TOKEN_EXPIRES_AT, null);
+    properties.put(GCS_PROJECT_ID, "myProject");
 
     GCPProperties gcpProperties = new GCPProperties(properties);
     assertThat(gcpProperties.channelReadChunkSize()).isEmpty();
     assertThat(gcpProperties.channelWriteChunkSize()).isEmpty();
     assertThat(gcpProperties.oauth2TokenExpiresAt()).isEmpty();
+    assertThat(gcpProperties.properties()).isEqualTo(ImmutableMap.of(GCS_PROJECT_ID, "myProject"));
   }
 }

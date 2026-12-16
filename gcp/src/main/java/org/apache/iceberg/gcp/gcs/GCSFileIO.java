@@ -19,7 +19,6 @@
 package org.apache.iceberg.gcp.gcs;
 
 import com.google.api.client.util.Lists;
-import com.google.api.client.util.Maps;
 import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
@@ -52,6 +51,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
@@ -199,7 +199,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
                   storageCredential -> {
                     Map<String, String> propertiesWithCredentials =
                         ImmutableMap.<String, String>builder()
-                            .putAll(properties)
+                            .putAll(Maps.filterValues(properties, Objects::nonNull))
                             .putAll(storageCredential.config())
                             .buildKeepingLast();
 
