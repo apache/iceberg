@@ -530,14 +530,21 @@ class Literals {
   }
 
   static class DecimalLiteral extends ComparableLiteral<BigDecimal> {
+    private final Types.DecimalType type;
+
     DecimalLiteral(BigDecimal value) {
+      this(value, null);
+    }
+
+    DecimalLiteral(BigDecimal value, Types.DecimalType type) {
       super(value);
+      this.type = type;
     }
 
     @Override
     @SuppressWarnings("unchecked")
-    public <T> Literal<T> to(Type type) {
-      switch (type.typeId()) {
+    public <T> Literal<T> to(Type toType) {
+      switch (toType.typeId()) {
         case DECIMAL:
           // do not change decimal scale
           return (Literal<T>) this;
@@ -546,12 +553,21 @@ class Literals {
       }
     }
 
-    /** Returns the narrowest decimal type that holds the value without rounding. */
+    /** Returns the declared decimal type, or the narrowest type that holds the value. */
     @Override
     public Type type() {
+      if (type != null) {
+        return type;
+      }
+
       int scale = Math.max(value().scale(), 0);
-      int integerDigits = Math.max(value().precision() - value().scale(), 0);
-      return Types.DecimalType.of(integerDigits + scale, scale);
+      long integerDigits =
+          value().signum() == 0 && value().scale() < 0
+              ? 1
+              : Math.max((long) value().precision() - value().scale(), 0);
+      long precision = integerDigits + scale;
+      Preconditions.checkArgument(precision <= 38, "Decimal value exceeds 38 digits: %s", value());
+      return Types.DecimalType.of((int) precision, scale);
     }
 
     // values may have more digits than a decimal type allows, but can still be serialized

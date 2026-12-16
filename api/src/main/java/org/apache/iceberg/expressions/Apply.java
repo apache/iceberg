@@ -18,8 +18,26 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.List;
+
 /** Represents the application of a function in a value expression. */
 public interface Apply extends ValueExpression {
+  /**
+   * Returns the function that is applied.
+   *
+   * @return a function reference
+   */
+  FunctionReference function();
+
+  /**
+   * Returns the arguments passed to the function, in order.
+   *
+   * <p>Arguments are value expressions or predicates.
+   *
+   * @return a list of arguments
+   */
+  List<Expression> arguments();
+
   @Override
   default Operation op() {
     return Operation.APPLY;

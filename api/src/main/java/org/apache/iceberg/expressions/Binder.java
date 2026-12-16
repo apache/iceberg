@@ -55,11 +55,10 @@ public class Binder {
    * @param caseSensitive A boolean flag to control whether the bind should enforce case
    *     sensitivity.
    * @return the expression rewritten with bound references
-   * @throws ValidationException if literals do not match bound references
+   * @throws ValidationException if literals do not match bound references, or if the expression
+   *     calls a function outside {@code iceberg_functions} that cannot be resolved; use {@link
+   *     #bind(Schema, Expression, boolean, FunctionBinder)} to resolve other functions
    * @throws IllegalStateException if any references are already bound
-   * @throws UnsupportedOperationException if the expression calls a function outside {@code
-   *     iceberg_functions}; use {@link #bind(Schema, Expression, boolean, FunctionBinder)} to
-   *     resolve other functions
    */
   public static Expression bind(StructType struct, Expression expr, boolean caseSensitive) {
     return bind(struct.asSchema(), expr, caseSensitive, IcebergFunctions.INSTANCE);
@@ -105,7 +104,16 @@ public class Binder {
   public static Expression bind(
       Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
     Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
-    return ExpressionVisitors.visit(expr, new BindVisitor(schema, caseSensitive, functionBinder));
+    return ExpressionVisitors.visit(
+        expr, new BindVisitor(schema, caseSensitive, functionBinder, false));
+  }
+
+  // binds without the simplifications that are unsafe under 2-valued logic, for function calls
+  // and spec evaluation
+  static Expression bindSpecSafe(
+      Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    return ExpressionVisitors.visit(
+        expr, new BindVisitor(schema, caseSensitive, functionBinder, true));
   }
 
   /**
@@ -144,15 +152,17 @@ public class Binder {
     if (exprs == null) {
       return ImmutableSet.of();
     }
-    ReferenceVisitor visitor = new ReferenceVisitor();
+
+    Set<Integer> references = Sets.newHashSet();
     for (Expression expr : exprs) {
       if (isBound(expr)) {
-        ExpressionVisitors.visit(expr, visitor);
+        references.addAll(ExpressionUtil.referencedFieldIds(expr));
       } else {
-        ExpressionVisitors.visit(bind(struct, expr, caseSensitive), visitor);
+        references.addAll(ExpressionUtil.referencedFieldIds(bind(struct, expr, caseSensitive)));
       }
     }
-    return visitor.references;
+
+    return references;
   }
 
   /**
@@ -173,11 +183,14 @@ public class Binder {
     private final Schema schema;
     private final boolean caseSensitive;
     private final FunctionBinder functionBinder;
+    private final boolean specSafe;
 
-    private BindVisitor(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    private BindVisitor(
+        Schema schema, boolean caseSensitive, FunctionBinder functionBinder, boolean specSafe) {
       this.schema = schema;
       this.caseSensitive = caseSensitive;
       this.functionBinder = functionBinder;
+      this.specSafe = specSafe;
     }
 
     @Override
@@ -195,14 +208,19 @@ public class Binder {
       return Expressions.not(result);
     }
 
+    // spec-safe binding keeps operands that simplification would drop, so they are still evaluated
     @Override
     public Expression and(Expression leftResult, Expression rightResult) {
-      return Expressions.and(leftResult, rightResult);
+      return specSafe
+          ? new And((BooleanExpression) leftResult, (BooleanExpression) rightResult)
+          : Expressions.and(leftResult, rightResult);
     }
 
     @Override
     public Expression or(Expression leftResult, Expression rightResult) {
-      return Expressions.or(leftResult, rightResult);
+      return specSafe
+          ? new Or((BooleanExpression) leftResult, (BooleanExpression) rightResult)
+          : Expressions.or(leftResult, rightResult);
     }
 
     @Override
@@ -212,7 +230,19 @@ public class Binder {
 
     @Override
     public <T> Expression predicate(UnboundPredicate<T> pred) {
-      return pred.bind(schema, caseSensitive, functionBinder);
+      return specSafe
+          ? pred.bindSpecSafe(schema, caseSensitive, functionBinder)
+          : pred.bind(schema, caseSensitive, functionBinder);
+    }
+
+    @Override
+    Expression comparison(UnboundComparison cmp) {
+      return cmp.bind(schema, caseSensitive, functionBinder);
+    }
+
+    @Override
+    Expression comparison(BoundComparison cmp) {
+      throw new IllegalStateException("Found already bound comparison: " + cmp);
     }
 
     @Override
@@ -223,41 +253,6 @@ public class Binder {
     @Override
     public <T, C> Expression aggregate(BoundAggregate<T, C> agg) {
       throw new IllegalStateException("Found already bound aggregate: " + agg);
-    }
-  }
-
-  private static class ReferenceVisitor extends ExpressionVisitor<Set<Integer>> {
-    private final Set<Integer> references = Sets.newHashSet();
-
-    @Override
-    public Set<Integer> alwaysTrue() {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> alwaysFalse() {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> not(Set<Integer> result) {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> and(Set<Integer> leftResult, Set<Integer> rightResult) {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> or(Set<Integer> leftResult, Set<Integer> rightResult) {
-      return references;
-    }
-
-    @Override
-    public <T> Set<Integer> predicate(BoundPredicate<T> pred) {
-      references.add(pred.ref().fieldId());
-      return references;
     }
   }
 
@@ -285,6 +280,16 @@ public class Binder {
     @Override
     public <T> Boolean predicate(UnboundPredicate<T> pred) {
       return false;
+    }
+
+    @Override
+    Boolean comparison(UnboundComparison cmp) {
+      return false;
+    }
+
+    @Override
+    Boolean comparison(BoundComparison cmp) {
+      return true;
     }
 
     private Boolean combineResults(Boolean isLeftBound, Boolean isRightBound) {

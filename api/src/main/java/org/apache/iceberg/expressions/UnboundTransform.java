@@ -41,7 +41,15 @@ public class UnboundTransform<S, T> implements UnboundApply<T, BoundTerm<T>>, Un
 
   @Override
   public NamedReference<S> ref() {
-    return ref instanceof NamedReference ? (NamedReference<S>) ref : null;
+    if (ref instanceof NamedReference<S> named) {
+      return named;
+    }
+
+    throw new UnsupportedOperationException("Transform source is not a named reference: " + this);
+  }
+
+  UnboundReference<S> source() {
+    return ref;
   }
 
   public Transform<S, T> transform() {
@@ -55,7 +63,7 @@ public class UnboundTransform<S, T> implements UnboundApply<T, BoundTerm<T>>, Un
 
   @Override
   public List<Expression> arguments() {
-    return List.of(ref);
+    return transformArguments(transform, ref);
   }
 
   /** Needed to avoid breaking binary compatibility. */
@@ -76,11 +84,11 @@ public class UnboundTransform<S, T> implements UnboundApply<T, BoundTerm<T>>, Un
           "Cannot bind: %s cannot transform %s values from '%s'",
           transform,
           boundRef.type(),
-          ref.name());
+          boundRef.name());
     } catch (IllegalArgumentException e) {
       throw new ValidationException(
           "Cannot bind: %s cannot transform %s values from '%s'",
-          transform, boundRef.type(), ref.name());
+          transform, boundRef.type(), boundRef.name());
     }
 
     return new BoundTransform<>(boundRef, transform, function);
@@ -89,6 +97,15 @@ public class UnboundTransform<S, T> implements UnboundApply<T, BoundTerm<T>>, Un
   @Override
   public String toString() {
     return transform + "(" + ref + ")";
+  }
+
+  static List<Expression> transformArguments(Transform<?, ?> transform, Expression ref) {
+    Matcher hasWidth = TRANSFORM_WITH_WIDTH.matcher(transform.toString());
+    if (hasWidth.matches() && IcebergFunctions.isWidthTransform(hasWidth.group(1))) {
+      return List.of(Expressions.lit(Integer.parseInt(hasWidth.group(2))), ref);
+    }
+
+    return List.of(ref);
   }
 
   private static FunctionReference toFunctionReference(Transform<?, ?> transform) {

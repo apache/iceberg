@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.io.Serializable;
+import java.util.List;
 import org.apache.iceberg.types.Type;
 
 /**
@@ -25,7 +27,30 @@ import org.apache.iceberg.types.Type;
  *
  * @param <T> the Java class of values produced by this function.
  */
-public interface Function<T> {
+public interface BoundFunction<T> extends Serializable {
   /** Returns the type of values produced by this function. */
   Type resultType();
+
+  /**
+   * Returns whether this function always produces the same result for the same arguments and has no
+   * side effects.
+   *
+   * @return true if the function is deterministic, false otherwise
+   */
+  default boolean isDeterministic() {
+    return false;
+  }
+
+  /**
+   * Produces this function's result for the given argument values.
+   *
+   * <p>Arguments are already evaluated, so a predicate argument's value is a {@link Boolean}.
+   *
+   * @param arguments argument values, in the order of the function call's arguments
+   * @return the function's result
+   * @throws UnsupportedOperationException if this function cannot be evaluated from argument values
+   */
+  default T eval(List<Object> arguments) {
+    throw new UnsupportedOperationException("Cannot evaluate function: " + this);
+  }
 }

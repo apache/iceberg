@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -34,8 +35,10 @@ import java.util.stream.StreamSupport;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
@@ -253,11 +256,115 @@ public class ExpressionUtil {
         caseSensitive);
   }
 
+  static boolean hasReferences(Expression expr) {
+    return nodes(expr).stream().anyMatch(Reference.class::isInstance);
+  }
+
+  static boolean hasNamedReferences(Expression expr) {
+    return nodes(expr).stream().anyMatch(NamedReference.class::isInstance);
+  }
+
+  static Set<Integer> referencedFieldIds(Expression expr) {
+    Set<Integer> fieldIds = Sets.newHashSet();
+    for (Expression node : nodes(expr)) {
+      if (node instanceof NamedReference<?> ref) {
+        throw new IllegalArgumentException("Named reference has no field ID: " + ref);
+      } else if (node instanceof IdReference<?> ref) {
+        fieldIds.add(ref.fieldId());
+      } else if (node instanceof BoundReference<?> ref) {
+        fieldIds.add(ref.fieldId());
+      }
+    }
+
+    return fieldIds;
+  }
+
+  static boolean isDeterministic(Expression expr) {
+    List<Expression> nodes = nodes(expr);
+    Preconditions.checkArgument(
+        nodes.stream().noneMatch(Unbound.class::isInstance),
+        "Cannot check determinism of unbound expression: %s",
+        expr);
+    return nodes.stream()
+        .noneMatch(
+            node ->
+                node instanceof BoundApplyFunction<?> apply
+                    && !apply.boundFunction().isDeterministic());
+  }
+
+  private static List<Expression> nodes(Expression expr) {
+    List<Expression> nodes = Lists.newArrayList();
+    collectNodes(expr, nodes::add);
+    return nodes;
+  }
+
+  private static void collectNodes(Expression expr, Consumer<Expression> nodes) {
+    if (expr instanceof ValueExpression value) {
+      nodes.accept(value);
+      if (value instanceof Apply apply) {
+        for (Expression argument : apply.arguments()) {
+          collectNodes(argument, nodes);
+        }
+      } else if (value instanceof UnboundExtract<?> extract) {
+        collectNodes(extract.source(), nodes);
+      } else if (value instanceof BoundExtract<?> extract) {
+        collectNodes(extract.ref(), nodes);
+      }
+    } else {
+      ExpressionVisitors.visit(expr, new NodeCollector(nodes));
+    }
+  }
+
+  private static class NodeCollector extends ExpressionVisitors.ExpressionVisitor<Void> {
+    private final Consumer<Expression> nodes;
+
+    private NodeCollector(Consumer<Expression> nodes) {
+      this.nodes = nodes;
+    }
+
+    @Override
+    public <T> Void predicate(BoundPredicate<T> pred) {
+      nodes.accept(pred);
+      collectNodes(pred.child(), nodes);
+      return null;
+    }
+
+    @Override
+    public <T> Void predicate(UnboundPredicate<T> pred) {
+      nodes.accept(pred);
+      collectNodes(pred.child(), nodes);
+      return null;
+    }
+
+    @Override
+    Void comparison(UnboundComparison cmp) {
+      nodes.accept(cmp);
+      collectNodes(cmp.left(), nodes);
+      collectNodes(cmp.right(), nodes);
+      return null;
+    }
+
+    @Override
+    Void comparison(BoundComparison cmp) {
+      nodes.accept(cmp);
+      collectNodes(cmp.left(), nodes);
+      collectNodes(cmp.right(), nodes);
+      return null;
+    }
+  }
+
+  /**
+   * Returns a description of a term that does not include data values.
+   *
+   * @param term a term
+   * @return a description of the term
+   * @throws UnsupportedOperationException if the term type is not supported
+   */
   public static String describe(Term term) {
     if (term instanceof UnboundTransform) {
       return ((UnboundTransform<?, ?>) term).transform()
           + "("
-          + describe(((UnboundTransform<?, ?>) term).ref())
+          + describe(((UnboundTransform<?, ?>) term).source())
           + ")";
     } else if (term instanceof BoundTransform) {
       return ((BoundTransform<?, ?>) term).transform()
@@ -266,6 +373,8 @@ public class ExpressionUtil {
           + ")";
     } else if (term instanceof NamedReference) {
       return ((NamedReference<?>) term).name();
+    } else if (term instanceof IdReference) {
+      return String.format(Locale.ROOT, "ref(id=%s)", ((IdReference<?>) term).fieldId());
     } else if (term instanceof BoundReference) {
       return ((BoundReference<?>) term).name();
     } else {
@@ -391,20 +500,19 @@ public class ExpressionUtil {
     @SuppressWarnings("unchecked")
     public <T> Expression predicate(BoundPredicate<T> pred) {
       if (pred.isUnaryPredicate()) {
-        // unary predicates don't need to be sanitized
-        return new UnboundPredicate<>(pred.op(), unbind(pred.term()));
+        return new UnboundPredicate<>(pred.op(), sanitizeChild(pred.child()));
       } else if (pred.isLiteralPredicate()) {
         BoundLiteralPredicate<T> bound = (BoundLiteralPredicate<T>) pred;
         return new UnboundPredicate<>(
-            pred.op(), unbind(pred.term()), (T) sanitize(bound.literal(), now, today));
+            pred.op(), sanitizeChild(bound.child()), (T) sanitize(bound.literal(), now, today));
       } else if (pred.isSetPredicate()) {
         BoundSetPredicate<T> bound = (BoundSetPredicate<T>) pred;
         Iterable<T> iter =
             () ->
                 bound.literalSet().stream()
-                    .map(lit -> (T) sanitize(bound.term().type(), lit, now, today))
+                    .map(lit -> (T) sanitize(bound.child().type(), lit, now, today))
                     .iterator();
-        return new UnboundPredicate<>(pred.op(), unbind(pred.term()), iter);
+        return new UnboundPredicate<T>(pred.op(), sanitizeChild(bound.child()), iter);
       }
 
       throw new UnsupportedOperationException("Cannot sanitize bound predicate type: " + pred.op());
@@ -418,8 +526,12 @@ public class ExpressionUtil {
         case NOT_NULL:
         case IS_NAN:
         case NOT_NAN:
-          // unary predicates don't need to be sanitized
-          return pred;
+          // unary predicates over references don't need to be sanitized
+          if (pred.child() instanceof Term) {
+            return pred;
+          }
+
+          return new UnboundPredicate<>(pred.op(), sanitizeChild(pred.child()));
         case LT:
         case LT_EQ:
         case GT:
@@ -429,16 +541,57 @@ public class ExpressionUtil {
         case STARTS_WITH:
         case NOT_STARTS_WITH:
           return new UnboundPredicate<>(
-              pred.op(), pred.term(), (T) sanitize(pred.literal(), now, today));
+              pred.op(), sanitizeChild(pred.child()), (T) sanitize(pred.literal(), now, today));
         case IN:
         case NOT_IN:
           Iterable<T> iter =
               () -> pred.literals().stream().map(lit -> (T) sanitize(lit, now, today)).iterator();
-          return new UnboundPredicate<>(pred.op(), pred.term(), iter);
+          return new UnboundPredicate<T>(pred.op(), sanitizeChild(pred.child()), iter);
         default:
           throw new UnsupportedOperationException(
               "Cannot sanitize unsupported predicate type: " + pred.op());
       }
+    }
+
+    @Override
+    Expression comparison(UnboundComparison cmp) {
+      return new UnboundComparison(cmp.op(), sanitizeValue(cmp.left()), sanitizeValue(cmp.right()));
+    }
+
+    @Override
+    Expression comparison(BoundComparison cmp) {
+      return new UnboundComparison(cmp.op(), sanitizeValue(cmp.left()), sanitizeValue(cmp.right()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> UnboundValueExpression<T, ?> sanitizeChild(ValueExpression expr) {
+      return (UnboundValueExpression<T, ?>) sanitizeValue(expr);
+    }
+
+    private ValueExpression sanitizeValue(ValueExpression expr) {
+      if (expr instanceof Literal<?> lit) {
+        return Expressions.lit(sanitize(lit, now, today));
+      } else if (expr instanceof BoundTerm<?> term) {
+        return unbind(term);
+      } else if (expr instanceof Term) {
+        return expr;
+      } else if (expr instanceof Apply apply) {
+        return Expressions.apply(apply.function(), sanitizeArguments(apply.arguments()));
+      }
+
+      throw new UnsupportedOperationException("Cannot sanitize value expression: " + expr);
+    }
+
+    private Expression[] sanitizeArguments(List<Expression> arguments) {
+      return arguments.stream().map(this::sanitizeArgument).toArray(Expression[]::new);
+    }
+
+    private Expression sanitizeArgument(Expression argument) {
+      if (argument instanceof ValueExpression value) {
+        return sanitizeValue(value);
+      }
+
+      return ExpressionVisitors.visit(argument, this);
     }
   }
 
@@ -484,7 +637,7 @@ public class ExpressionUtil {
 
     @Override
     public <T> String predicate(BoundPredicate<T> pred) {
-      String term = describe(pred.term());
+      String term = describeValue(pred.child());
       switch (pred.op()) {
         case IS_NULL:
           return term + " IS NULL";
@@ -511,7 +664,7 @@ public class ExpressionUtil {
               + " IN "
               + abbreviateValues(
                       pred.asSetPredicate().literalSet().stream()
-                          .map(lit -> sanitize(pred.term().type(), lit, nowMicros, today))
+                          .map(lit -> sanitize(pred.child().type(), lit, nowMicros, today))
                           .collect(Collectors.toList()))
                   .stream()
                   .collect(Collectors.joining(", ", "(", ")"));
@@ -520,7 +673,7 @@ public class ExpressionUtil {
               + " NOT IN "
               + abbreviateValues(
                       pred.asSetPredicate().literalSet().stream()
-                          .map(lit -> sanitize(pred.term().type(), lit, nowMicros, today))
+                          .map(lit -> sanitize(pred.child().type(), lit, nowMicros, today))
                           .collect(Collectors.toList()))
                   .stream()
                   .collect(Collectors.joining(", ", "(", ")"));
@@ -536,7 +689,7 @@ public class ExpressionUtil {
 
     @Override
     public <T> String predicate(UnboundPredicate<T> pred) {
-      String term = describe(pred.term());
+      String term = describeValue(pred.child());
       switch (pred.op()) {
         case IS_NULL:
           return term + " IS NULL";
@@ -584,6 +737,62 @@ public class ExpressionUtil {
           throw new UnsupportedOperationException(
               "Cannot sanitize unsupported predicate type: " + pred.op());
       }
+    }
+
+    @Override
+    String comparison(UnboundComparison cmp) {
+      return describeComparison(cmp.op(), cmp.left(), cmp.right());
+    }
+
+    @Override
+    String comparison(BoundComparison cmp) {
+      return describeComparison(cmp.op(), cmp.left(), cmp.right());
+    }
+
+    private String describeComparison(
+        Expression.Operation op, ValueExpression left, ValueExpression right) {
+      return describeValue(left) + " " + sqlOperator(op) + " " + describeValue(right);
+    }
+
+    private static String sqlOperator(Expression.Operation op) {
+      return switch (op) {
+        case LT -> "<";
+        case LT_EQ -> "<=";
+        case GT -> ">";
+        case GT_EQ -> ">=";
+        case EQ -> "=";
+        case NOT_EQ -> "!=";
+        case STARTS_WITH -> "STARTS WITH";
+        case NOT_STARTS_WITH -> "NOT STARTS WITH";
+        default -> throw new UnsupportedOperationException("Not a comparison operation: " + op);
+      };
+    }
+
+    private String describeValue(ValueExpression expr) {
+      if (expr instanceof Literal<?> lit) {
+        return sanitize(lit, nowMicros, today);
+      } else if (expr instanceof Term term) {
+        return describe(term);
+      } else if (expr instanceof Apply apply) {
+        return describeCall(apply);
+      }
+
+      throw new UnsupportedOperationException("Cannot describe value expression: " + expr);
+    }
+
+    private String describeCall(Apply apply) {
+      return apply.function()
+          + apply.arguments().stream()
+              .map(this::describeArgument)
+              .collect(Collectors.joining(", ", "(", ")"));
+    }
+
+    private String describeArgument(Expression argument) {
+      if (argument instanceof ValueExpression value) {
+        return describeValue(value);
+      }
+
+      return ExpressionVisitors.visit(argument, this);
     }
   }
 

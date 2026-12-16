@@ -52,11 +52,11 @@ public abstract class Predicate<T, C extends Term, V extends ValueExpression>
   }
 
   /**
-   * Returns the {@link ValueExpression} that is tested for tests (IS NULL, IS NaN, ...).
+   * Returns the value expression that this predicate tests or compares.
    *
-   * @return a {@link ValueExpression}
+   * @return the value expression tested or compared by this predicate
    */
-  V child() {
+  public V child() {
     return child;
   }
 

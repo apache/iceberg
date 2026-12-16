@@ -64,7 +64,7 @@ public class BoundTransform<S, T> implements BoundApply<T>, BoundTerm<T> {
 
   @Override
   public List<Expression> arguments() {
-    return List.of(ref);
+    return UnboundTransform.transformArguments(transform, ref);
   }
 
   @Override

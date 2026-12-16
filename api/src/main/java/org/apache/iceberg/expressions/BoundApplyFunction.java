@@ -19,6 +19,7 @@
 package org.apache.iceberg.expressions;
 
 import java.util.List;
+import java.util.function.Function;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
@@ -28,10 +29,12 @@ public class BoundApplyFunction<T> implements BoundApply<T> {
   private static final Joiner COMMA = Joiner.on(", ");
 
   private final FunctionReference reference;
-  private final Function<T> impl;
+  private final BoundFunction<T> impl;
   private final List<Expression> arguments;
+  private transient volatile Function<StructLike, Object> evaluator;
 
-  BoundApplyFunction(FunctionReference reference, Function<T> impl, List<Expression> arguments) {
+  BoundApplyFunction(
+      FunctionReference reference, BoundFunction<T> impl, List<Expression> arguments) {
     this.reference = reference;
     this.impl = impl;
     this.arguments = arguments;
@@ -52,10 +55,15 @@ public class BoundApplyFunction<T> implements BoundApply<T> {
     return impl.resultType();
   }
 
+  BoundFunction<T> boundFunction() {
+    return impl;
+  }
+
   @Override
   public boolean isEquivalentTo(Expression other) {
     if (other instanceof BoundApplyFunction<?> apply) {
       return reference.equals(apply.reference)
+          && arguments.size() == apply.arguments.size()
           && Streams.zip(arguments.stream(), apply.arguments.stream(), Expression::isEquivalentTo)
               .allMatch(Boolean::valueOf);
     }
@@ -64,8 +72,15 @@ public class BoundApplyFunction<T> implements BoundApply<T> {
   }
 
   @Override
+  @SuppressWarnings("unchecked")
   public T eval(StructLike struct) {
-    throw new UnsupportedOperationException("Cannot evaluate apply");
+    Function<StructLike, Object> current = evaluator;
+    if (current == null) {
+      current = ExpressionEvaluator.compileApply(this);
+      this.evaluator = current;
+    }
+
+    return (T) current.apply(struct);
   }
 
   @Override

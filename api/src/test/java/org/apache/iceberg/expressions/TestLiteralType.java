@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestLiteralType {
   private static final String TIMESTAMP = "2024-12-17T23:59:59.123456";
@@ -112,7 +113,8 @@ class TestLiteralType {
         Arguments.of("123.45", Types.DecimalType.of(5, 2)),
         Arguments.of("-1.5", Types.DecimalType.of(2, 1)),
         Arguments.of("0.01", Types.DecimalType.of(2, 2)),
-        Arguments.of("1E+3", Types.DecimalType.of(4, 0)));
+        Arguments.of("1E+3", Types.DecimalType.of(4, 0)),
+        Arguments.of("0E+100", Types.DecimalType.of(1, 0)));
   }
 
   @ParameterizedTest
@@ -121,11 +123,12 @@ class TestLiteralType {
     assertThat(Literal.of(new BigDecimal(value)).type()).isEqualTo(expected);
   }
 
-  @Test
-  void decimalTypeRejectsPrecisionAbove38() {
-    assertThatThrownBy(() -> Literal.of(new BigDecimal("1E+38")).type())
+  @ParameterizedTest
+  @ValueSource(strings = {"1E+38", "1E+2147483647"})
+  void decimalTypeRejectsPrecisionAbove38(String value) {
+    assertThatThrownBy(() -> Literal.of(new BigDecimal(value)).type())
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Decimals with precision larger than 38 are not supported: 39");
+        .hasMessage("Decimal value exceeds 38 digits: %s", value);
   }
 
   @Test

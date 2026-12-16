@@ -28,11 +28,18 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestExpressionParser {
 
@@ -544,5 +551,161 @@ public class TestExpressionParser {
     assertThat(ExpressionParser.toJson(expression, true)).isEqualTo(expected);
     assertThat(ExpressionParser.toJson(ExpressionParser.fromJson(expected), true))
         .isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @MethodSource("specFormPredicates")
+  void writesSpecFormForPredicatesWithoutTerms(
+      Function<Expression, String> writer, Expression expression, String json) {
+    assertThat(writer.apply(expression)).isEqualTo(json);
+  }
+
+  private static Stream<Arguments> specFormPredicates() {
+    Schema schema =
+        new Schema(
+            optional(1, "a", Types.IntegerType.get()), optional(2, "b", Types.IntegerType.get()));
+    String idA = "{\"type\":\"reference\",\"id\":1}";
+    String idB = "{\"type\":\"reference\",\"id\":2}";
+    String intOne = "{\"type\":\"literal\",\"value\":1,\"data-type\":\"int\"}";
+    String intTwo = "{\"type\":\"literal\",\"value\":2,\"data-type\":\"int\"}";
+    String ifElse = "{\"catalog\":\"iceberg_functions\",\"identifier\":[\"if_else\"]}";
+    UnboundValueExpression<Integer, ?> call =
+        Expressions.apply(
+            Expressions.function("iceberg_functions", "if_else"),
+            Expressions.isNull("a"),
+            Expressions.lit(1),
+            Expressions.lit(2));
+    Expression boundCall =
+        Binder.bind(
+            schema.asStruct(),
+            Expressions.predicate(Expression.Operation.EQ, call, Expressions.lit(1)),
+            true);
+    Expression boundComparison =
+        Binder.bind(
+            schema.asStruct(),
+            Expressions.predicate(
+                Expression.Operation.LT, Expressions.ref("a"), Expressions.ref("b")),
+            true);
+    List<Arguments> cases =
+        List.of(
+            Arguments.of(
+                Expressions.equal(Expressions.ref(1), 5L),
+                "{\"type\":\"eq\",\"left\":" + idA + ",\"right\":5}"),
+            Arguments.of(
+                Expressions.predicate(
+                    Expression.Operation.EQ,
+                    Expressions.apply(Expressions.function("cat", "f"), Expressions.ref("a")),
+                    Expressions.lit(3L)),
+                "{\"type\":\"eq\",\"left\":{\"type\":\"apply\",\"function\":"
+                    + "{\"catalog\":\"cat\",\"identifier\":[\"f\"]},\"arguments\":"
+                    + "[{\"type\":\"reference\",\"name\":\"a\"}]},\"right\":3}"),
+            Arguments.of(
+                boundCall,
+                "{\"type\":\"eq\",\"left\":{\"type\":\"apply\",\"function\":"
+                    + ifElse
+                    + ",\"arguments\":[{\"type\":\"is-null\",\"child\":"
+                    + idA
+                    + "},"
+                    + intOne
+                    + ","
+                    + intTwo
+                    + "]},\"right\":"
+                    + intOne
+                    + "}"),
+            Arguments.of(
+                boundComparison, "{\"type\":\"lt\",\"left\":" + idA + ",\"right\":" + idB + "}"));
+    Function<Expression, String> toJson = ExpressionParser::toJson;
+    Function<Expression, String> toSpecJson = ExpressionParser::toSpecJson;
+    return Stream.of(Named.of("toJson", toJson), Named.of("toSpecJson", toSpecJson))
+        .flatMap(
+            writer ->
+                cases.stream().map(args -> Arguments.of(writer, args.get()[0], args.get()[1])));
+  }
+
+  @Test
+  void writesTermFormAfterSpecRead() {
+    Expression expression =
+        ExpressionParser.fromJson(ExpressionParser.toSpecJson(Expressions.in("x", 1, 2)));
+    assertThat(ExpressionParser.toJson(expression))
+        .isEqualTo("{\"type\":\"in\",\"term\":\"x\",\"values\":[1,2]}");
+  }
+
+  @Test
+  void writesTermFormForTypedLiteralAfterSpecRead() {
+    Expression expression =
+        ExpressionParser.fromJson(
+            "{\"type\":\"eq\",\"left\":{\"type\":\"reference\",\"name\":\"date\"},"
+                + "\"right\":{\"type\":\"literal\",\"value\":\"2022-08-14\",\"data-type\":\"date\"}}");
+    Schema schema = new Schema(Types.NestedField.optional(1, "date", Types.DateType.get()));
+    Expression bound = Binder.bind(schema.asStruct(), expression, true);
+    Expression reparsed = ExpressionParser.fromJson(ExpressionParser.toJson(expression));
+    assertThat(reparsed).isInstanceOf(UnboundPredicate.class);
+    assertThat(Binder.bind(schema.asStruct(), reparsed, true).isEquivalentTo(bound)).isTrue();
+  }
+
+  @Test
+  void mixedClassicAndSpecTreesRoundTrip() {
+    Expression expression =
+        Expressions.and(
+            Expressions.equal("x", 3),
+            Expressions.predicate(Expression.Operation.LT, Expressions.ref(1), Expressions.ref(2)));
+    String json =
+        "{\"type\":\"and\",\"left\":{\"type\":\"eq\",\"term\":\"x\",\"value\":3},"
+            + "\"right\":{\"type\":\"lt\",\"left\":{\"type\":\"reference\",\"id\":1},"
+            + "\"right\":{\"type\":\"reference\",\"id\":2}}}";
+    assertThat(ExpressionParser.toJson(expression)).isEqualTo(json);
+    assertThat(ExpressionParser.toJson(ExpressionParser.fromJson(json))).isEqualTo(json);
+  }
+
+  @Test
+  void extractCannotBeWritten() {
+    UnboundTerm<Object> extract = Expressions.extract("v", "$.a", "long");
+    assertThatThrownBy(() -> ExpressionParser.toJson(Expressions.isNull(extract)))
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot write unsupported term: %s", extract);
+  }
+
+  @ParameterizedTest
+  @MethodSource("classicNumbers")
+  void classicReaderKeepsNumberTypes(String json, Object expected) {
+    UnboundPredicate<?> predicate =
+        (UnboundPredicate<?>)
+            ExpressionParser.fromJson("{\"type\":\"eq\",\"term\":\"x\",\"value\":" + json + "}");
+    assertThat(predicate.literal().value()).isEqualTo(expected);
+  }
+
+  private static Stream<Arguments> classicNumbers() {
+    return Stream.of(
+        Arguments.of("-0.0", -0.0d),
+        Arguments.of("1", 1L),
+        Arguments.of("1.50", 1.5d),
+        Arguments.of("0.10000000000000000001", 0.1d));
+  }
+
+  @Test
+  void schemaTypesBareClassicLiteral() {
+    UnboundPredicate<?> predicate =
+        (UnboundPredicate<?>)
+            ExpressionParser.fromJson(
+                "{\"type\":\"eq\",\"term\":\"date\",\"value\":\"2022-08-14\"}", SCHEMA);
+    assertThat(predicate.literal())
+        .isEqualTo(Expressions.lit(DateTimeUtil.isoDateToDays("2022-08-14")));
+  }
+
+  @Test
+  void classicSchemaTypesSetValues() {
+    UnboundPredicate<?> predicate =
+        (UnboundPredicate<?>)
+            ExpressionParser.fromJson("{\"type\":\"in\",\"term\":\"i\",\"values\":[1,2]}", SCHEMA);
+    assertThat(List.<Object>copyOf(predicate.literals()))
+        .containsExactly(Expressions.lit(1), Expressions.lit(2));
+  }
+
+  @Test
+  void schemaValidatesLegacyUnaryReference() {
+    assertThatThrownBy(
+            () -> ExpressionParser.fromJson("{\"type\":\"is-null\",\"term\":\"missing\"}", SCHEMA))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Cannot find field '%s' in struct: %s", "missing", SCHEMA.asStruct());
   }
 }

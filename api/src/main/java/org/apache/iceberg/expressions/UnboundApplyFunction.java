@@ -44,8 +44,25 @@ public class UnboundApplyFunction<T> implements UnboundApply<T, BoundApplyFuncti
         !Iterables.any(arguments, Aggregate.class::isInstance),
         "Invalid arguments, contains aggregation: %s",
         arguments);
+    arguments.forEach(UnboundApplyFunction::checkArgument);
     this.functionReference = functionReference;
     this.arguments = arguments;
+  }
+
+  private static void checkArgument(Expression argument) {
+    if (argument instanceof BooleanExpression) {
+      Preconditions.checkArgument(
+          !Binder.isBound(argument), "Invalid argument, already bound: %s", argument);
+    } else {
+      Preconditions.checkArgument(
+          argument instanceof Literal || !(argument instanceof Bound),
+          "Invalid argument, already bound: %s",
+          argument);
+      Preconditions.checkArgument(
+          argument instanceof Literal || argument instanceof UnboundValueExpression,
+          "Invalid argument, not a literal, unbound value expression, or predicate: %s",
+          argument);
+    }
   }
 
   @Override
@@ -67,18 +84,24 @@ public class UnboundApplyFunction<T> implements UnboundApply<T, BoundApplyFuncti
       boundArguments.add(bindArgument(argument, schema, caseSensitive, functionBinder));
     }
 
-    Function<T> resolved = (Function<T>) functionBinder.apply(functionReference, boundArguments);
+    FunctionBinder binder =
+        IcebergFunctions.CATALOG.equals(functionReference.catalog())
+            ? IcebergFunctions.INSTANCE
+            : functionBinder;
+    BoundFunction<T> resolved = (BoundFunction<T>) binder.bind(functionReference, boundArguments);
     ValidationException.check(resolved != null, "Cannot resolve function: %s", functionReference);
     return new BoundApplyFunction<>(functionReference, resolved, boundArguments);
   }
 
   private static Expression bindArgument(
       Expression argument, Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
-    if (argument instanceof Unbound<?, ?> unbound) {
+    if (argument instanceof BooleanExpression) {
+      return Binder.bindSpecSafe(schema, argument, caseSensitive, functionBinder);
+    } else if (argument instanceof UnboundValueExpression<?, ?> unbound) {
       return unbound.bind(schema, caseSensitive, functionBinder);
-    } else {
-      return argument;
     }
+
+    return argument;
   }
 
   @Override

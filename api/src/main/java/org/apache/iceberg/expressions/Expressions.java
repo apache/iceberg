@@ -25,7 +25,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.transforms.Transforms;
-import org.apache.iceberg.transforms.UnknownTransform;
 import org.apache.iceberg.util.NaNUtil;
 
 /** Factory methods for creating {@link Expression expressions}. */
@@ -315,7 +314,16 @@ public class Expressions {
     return new UnboundPredicate<>(op, expr);
   }
 
-  static <T> UnboundPredicate<T> predicate(Operation op, UnboundValueExpression<T, ?> expr) {
+  /**
+   * Creates a unary predicate that tests a value expression for null or NaN.
+   *
+   * @param op one of IS_NULL, NOT_NULL, IS_NAN or NOT_NAN
+   * @param expr the value expression to test
+   * @param <T> the Java type produced by the value expression
+   * @return an unbound predicate
+   * @throws IllegalArgumentException if the operation is not a unary test
+   */
+  public static <T> UnboundPredicate<T> predicate(Operation op, UnboundValueExpression<T, ?> expr) {
     Preconditions.checkArgument(
         op == Operation.IS_NULL
             || op == Operation.NOT_NULL
@@ -326,13 +334,93 @@ public class Expressions {
     return new UnboundPredicate<>(op, expr);
   }
 
-  static <T> UnboundPredicate<T> predicate(
-      Operation op, UnboundValueExpression<T, ?> expr, Literal<T> literal) {
-    return new UnboundPredicate<>(op, expr, literal);
+  /**
+   * Creates a set predicate that tests whether a value expression is in a set of constants.
+   *
+   * @param op either IN or NOT_IN
+   * @param expr the value expression to test
+   * @param values the constants to test against, not null
+   * @param <T> the Java type produced by the value expression
+   * @return an unbound predicate
+   * @throws IllegalArgumentException if the operation is not IN or NOT_IN, or values is null
+   */
+  public static <T> UnboundPredicate<T> predicate(
+      Operation op, UnboundValueExpression<T, ?> expr, Iterable<T> values) {
+    checkSetOperation(op);
+    Preconditions.checkArgument(values != null, "Invalid values for %s predicate: null", op);
+    return new UnboundPredicate<>(op, expr, values);
   }
 
-  static <T> UnboundPredicate<T> predicate(
+  private static void checkSetOperation(Operation op) {
+    Preconditions.checkArgument(
+        op == Operation.IN || op == Operation.NOT_IN,
+        "Cannot create %s predicate with a set of values",
+        op);
+  }
+
+  /**
+   * Creates a comparison of two value expressions.
+   *
+   * <p>A comparison with a literal on one side is returned as an {@link UnboundPredicate}, with the
+   * operation flipped when the literal is on the left.
+   *
+   * @param op a comparison operation: LT, LT_EQ, GT, GT_EQ, EQ, NOT_EQ, STARTS_WITH or
+   *     NOT_STARTS_WITH
+   * @param left the left value expression, unbound or a literal
+   * @param right the right value expression, unbound or a literal
+   * @return a comparison expression
+   * @throws IllegalArgumentException if the operation is not a comparison, an operand is null or
+   *     already bound, or a literal is NaN
+   */
+  public static BooleanExpression predicate(
+      Operation op, ValueExpression left, ValueExpression right) {
+    Preconditions.checkArgument(
+        SpecComparisons.isComparison(op), "Cannot create %s comparison", op);
+    Preconditions.checkArgument(left != null, "Invalid left expression: null");
+    Preconditions.checkArgument(right != null, "Invalid right expression: null");
+    checkNotNaNLiteral(left);
+    checkNotNaNLiteral(right);
+
+    if (left instanceof UnboundValueExpression<?, ?> expr && right instanceof Literal<?> lit) {
+      return unboundPredicate(op, expr, lit);
+    }
+
+    Operation flipped = flipped(op);
+    if (flipped != null
+        && left instanceof Literal<?> lit
+        && right instanceof UnboundValueExpression<?, ?> expr) {
+      return unboundPredicate(flipped, expr, lit);
+    }
+
+    return new UnboundComparison(op, left, right);
+  }
+
+  private static void checkNotNaNLiteral(ValueExpression expr) {
+    if (expr instanceof Literal<?> lit) {
+      Preconditions.checkArgument(
+          !NaNUtil.isNaN(lit.value()),
+          "Invalid expression literal: NaN, use isNaN or notNaN instead");
+    }
+  }
+
+  private static Operation flipped(Operation op) {
+    return switch (op) {
+      case LT, LT_EQ, GT, GT_EQ, EQ, NOT_EQ -> op.flipLR();
+      default -> null;
+    };
+  }
+
+  @SuppressWarnings("unchecked")
+  private static BooleanExpression unboundPredicate(
+      Operation op, UnboundValueExpression<?, ?> expr, Literal<?> lit) {
+    return new UnboundPredicate<Object>(
+        op, (UnboundValueExpression<Object, ?>) expr, (Literal<Object>) lit);
+  }
+
+  static <T> UnboundPredicate<T> setPredicate(
       Operation op, UnboundValueExpression<T, ?> expr, List<Literal<T>> literals) {
+    checkSetOperation(op);
+    Preconditions.checkArgument(literals != null, "Invalid values for %s predicate: null", op);
     return new UnboundPredicate<>(op, expr, literals);
   }
 
@@ -400,10 +488,18 @@ public class Expressions {
   /**
    * Constructs a function call.
    *
+   * <p>A call to a spec transform in the {@code iceberg_functions} catalog, such as {@code
+   * identity}, {@code day} or {@code bucket}, is returned as a transform term when its value
+   * argument is a reference and, for {@code bucket} and {@code truncate}, its width is an int, or a
+   * long in int range, greater than 0. Other calls are returned as function calls, and invalid
+   * arguments are rejected when the call is bound.
+   *
    * @param function a function reference
-   * @param arguments value expressions or predicates passed to the function
+   * @param arguments literals, unbound value expressions, or unbound predicates passed to the
+   *     function
    * @param <T> the Java type produced by the function
    * @return an unbound function call
+   * @throws IllegalArgumentException if an argument is null, an aggregate, or already bound
    */
   public static <T> UnboundValueExpression<T, ?> apply(
       FunctionReference function, Expression... arguments) {
@@ -417,68 +513,23 @@ public class Expressions {
     return new UnboundApplyFunction<>(function, Lists.newArrayList(arguments));
   }
 
+  @SuppressWarnings("unchecked")
   private static <T> UnboundValueExpression<T, ?> icebergFunction(
       String name, Expression[] arguments) {
-    return switch (arguments.length) {
-      case 1 -> singleArgTransform(name, arguments[0]);
-      case 2 -> widthTransform(name, arguments[0], arguments[1]);
-      case 3 -> "extract".equalsIgnoreCase(name) ? extract(arguments) : null;
-      default -> null;
-    };
-  }
-
-  @SuppressWarnings("unchecked")
-  private static <S, T> UnboundValueExpression<T, ?> singleArgTransform(
-      String name, Expression arg) {
-    UnboundReference<S> ref = asRef(arg);
-    Transform<S, T> transform = (Transform<S, T>) Transforms.fromString(name);
-    if (ref != null && !(transform instanceof UnknownTransform)) {
-      return new UnboundTransform<>(ref, transform);
+    Transform<?, ?> transform = null;
+    UnboundReference<?> ref = null;
+    if (arguments.length == 1) {
+      transform = IcebergFunctions.sourceTransform(name);
+      ref = asRef(arguments[0]);
+    } else if (arguments.length == 2 && IcebergFunctions.isWidthTransform(name)) {
+      Integer width = IcebergFunctions.width(arguments[0]);
+      transform = width != null ? IcebergFunctions.widthTransform(name, width) : null;
+      ref = asRef(arguments[1]);
     }
 
-    return null;
-  }
-
-  @SuppressWarnings("unchecked")
-  private static <S, T> UnboundValueExpression<T, ?> widthTransform(
-      String name, Expression widthArg, Expression refArg) {
-    boolean bucket = "bucket".equalsIgnoreCase(name);
-    if (!bucket && !"truncate".equalsIgnoreCase(name)) {
-      return null;
-    }
-
-    Integer width = asInt(widthArg);
-    UnboundReference<S> ref = asRef(refArg);
-    if (width == null || ref == null) {
-      return null;
-    }
-
-    Transform<S, ?> transform = bucket ? Transforms.bucket(width) : Transforms.truncate(width);
-    return (UnboundValueExpression<T, ?>) new UnboundTransform<>(ref, transform);
-  }
-
-  private static <T> UnboundValueExpression<T, ?> extract(Expression[] arguments) {
-    UnboundReference<T> ref = asRef(arguments[0]);
-    String path = asString(arguments[1]);
-    String type = asString(arguments[2]);
-    if (ref != null && path != null && type != null) {
-      return new UnboundExtract<>(ref, path, type);
-    }
-
-    return null;
-  }
-
-  private static Integer asInt(Expression expr) {
-    if (expr instanceof Literals.IntegerLiteral lit) {
-      return lit.value();
-    }
-
-    return null;
-  }
-
-  private static String asString(Expression expr) {
-    if (expr instanceof Literals.StringLiteral lit) {
-      return lit.value().toString();
+    if (transform != null && ref != null) {
+      return (UnboundValueExpression<T, ?>)
+          new UnboundTransform<>((UnboundReference<Object>) ref, (Transform<Object, T>) transform);
     }
 
     return null;

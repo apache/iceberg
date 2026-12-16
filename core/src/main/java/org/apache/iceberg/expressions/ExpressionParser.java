@@ -26,17 +26,21 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SingleValueParser;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.NaNUtil;
 
 public class ExpressionParser {
 
@@ -59,6 +63,7 @@ public class ExpressionParser {
   private static final String ARGUMENTS = "arguments";
   private static final String CATALOG = "catalog";
   private static final String IDENTIFIER = "identifier";
+  private static final Set<String> NON_FINITE = ImmutableSet.of("NaN", "Infinity", "-Infinity");
 
   private ExpressionParser() {}
 
@@ -90,16 +95,6 @@ public class ExpressionParser {
     return JsonUtil.generate(gen -> toSpecJson(expression, gen), false);
   }
 
-  /**
-   * Serializes an expression without the deprecated term-based predicate forms.
-   *
-   * <p>Predicates are written with value expression operands, bound references are written by field
-   * ID, and transforms are written as {@code iceberg_functions} calls. Readers that only support
-   * term-based predicates cannot parse the result.
-   *
-   * @param expression an expression
-   * @param gen a JSON generator
-   */
   private static void toSpecJson(Expression expression, JsonGenerator gen) throws IOException {
     if (expression instanceof ValueExpression valueExpr) {
       valueExpression(valueExpr, gen);
@@ -194,6 +189,12 @@ public class ExpressionParser {
 
     @Override
     public <T> Void predicate(BoundPredicate<T> pred) {
+      if (pred.child() instanceof BoundExtract<?>) {
+        throw new UnsupportedOperationException("Cannot write unsupported term: " + pred.child());
+      } else if (!classicTerm(pred.child())) {
+        return generate(() -> booleanExpression(pred, gen));
+      }
+
       return generate(
           () -> {
             gen.writeStartObject();
@@ -220,6 +221,12 @@ public class ExpressionParser {
 
     @Override
     public <T> Void predicate(UnboundPredicate<T> pred) {
+      if (pred.child() instanceof UnboundExtract<?>) {
+        throw new UnsupportedOperationException("Cannot write unsupported term: " + pred.child());
+      } else if (!classicTerm(pred.child())) {
+        return generate(() -> booleanExpression(pred, gen));
+      }
+
       return generate(
           () -> {
             gen.writeStartObject();
@@ -245,6 +252,16 @@ public class ExpressionParser {
 
             gen.writeEndObject();
           });
+    }
+
+    @Override
+    Void comparison(UnboundComparison comparison) {
+      return generate(() -> booleanExpression(comparison, gen));
+    }
+
+    @Override
+    Void comparison(BoundComparison comparison) {
+      return generate(() -> booleanExpression(comparison, gen));
     }
 
     private void unboundLiteral(Object object) throws IOException {
@@ -300,6 +317,16 @@ public class ExpressionParser {
     }
   }
 
+  private static boolean classicTerm(ValueExpression child) {
+    if (child instanceof NamedReference<?> || child instanceof BoundReference<?>) {
+      return true;
+    } else if (child instanceof UnboundTransform<?, ?> transform) {
+      return transform.source() instanceof NamedReference<?>;
+    }
+
+    return child instanceof BoundTransform<?, ?>;
+  }
+
   private static String operationType(Expression.Operation op) {
     return op.toString().replace('_', '-').toLowerCase(Locale.ROOT);
   }
@@ -317,8 +344,16 @@ public class ExpressionParser {
       throws IOException {
     if (expr instanceof UnboundPredicate<?> unbound) {
       booleanExpression(unbound, gen);
+      return;
     } else if (expr instanceof BoundPredicate<?> bound) {
       booleanExpression(bound, gen);
+      return;
+    } else if (expr instanceof UnboundComparison comparison) {
+      comparison(comparison.op(), comparison.left(), comparison.right(), gen);
+      return;
+    } else if (expr instanceof BoundComparison comparison) {
+      comparison(comparison.op(), comparison.left(), comparison.right(), gen);
+      return;
     }
 
     switch (expr.op()) {
@@ -331,7 +366,7 @@ public class ExpressionParser {
     }
   }
 
-  public static void booleanExpression(UnboundPredicate<?> pred, JsonGenerator gen)
+  private static void booleanExpression(UnboundPredicate<?> pred, JsonGenerator gen)
       throws IOException {
     gen.writeStartObject();
     gen.writeStringField(TYPE, operationType(pred.op()));
@@ -358,7 +393,7 @@ public class ExpressionParser {
     gen.writeEndObject();
   }
 
-  public static void booleanExpression(BoundPredicate<?> pred, JsonGenerator gen)
+  private static void booleanExpression(BoundPredicate<?> pred, JsonGenerator gen)
       throws IOException {
     gen.writeStartObject();
 
@@ -372,7 +407,7 @@ public class ExpressionParser {
       gen.writeFieldName(LEFT);
       valueExpression(literalPred.left(), gen);
       gen.writeFieldName(RIGHT);
-      valueExpression(literalPred.right(), gen);
+      typedLiteral(literalPred.child().type(), literalPred.literal().value(), gen);
 
     } else if (pred.isSetPredicate()) {
       BoundSetPredicate<?> setPred = pred.asSetPredicate();
@@ -385,6 +420,18 @@ public class ExpressionParser {
       throw new UnsupportedOperationException("Cannot write unsupported predicate: " + pred);
     }
 
+    gen.writeEndObject();
+  }
+
+  private static void comparison(
+      Expression.Operation op, ValueExpression left, ValueExpression right, JsonGenerator gen)
+      throws IOException {
+    gen.writeStartObject();
+    gen.writeStringField(TYPE, operationType(op));
+    gen.writeFieldName(LEFT);
+    valueExpression(left, gen);
+    gen.writeFieldName(RIGHT);
+    valueExpression(right, gen);
     gen.writeEndObject();
   }
 
@@ -406,7 +453,7 @@ public class ExpressionParser {
     gen.writeEndObject();
   }
 
-  public static void booleanExpression(Or or, JsonGenerator gen) throws IOException {
+  private static void booleanExpression(Or or, JsonGenerator gen) throws IOException {
     gen.writeStartObject();
     gen.writeStringField(TYPE, "or");
     gen.writeFieldName(LEFT);
@@ -421,23 +468,64 @@ public class ExpressionParser {
       literal(literal, gen);
     } else if (expr instanceof Reference<?> ref) {
       reference(ref, gen);
+    } else if (expr instanceof UnboundExtract<?> || expr instanceof BoundExtract<?>) {
+      throw new UnsupportedOperationException(
+          "Cannot serialize extract: it is not defined by the expressions spec");
+    } else if (expr instanceof UnboundTransform<?, ?> transform) {
+      checkSpecTransform(transform.function(), transform.transform().toString());
+      apply(transform.function(), transform.arguments(), gen);
+    } else if (expr instanceof BoundTransform<?, ?> transform) {
+      checkSpecTransform(transform.function(), transform.transform().toString());
+      apply(transform.function(), transform.arguments(), gen);
     } else if (expr instanceof UnboundApply<?, ?> apply) {
-      apply(apply.function().catalog(), apply.function().identifier(), apply.arguments(), gen);
+      apply(apply.function(), apply.arguments(), gen);
     } else if (expr instanceof BoundApply<?> apply) {
-      apply(apply.function().catalog(), apply.function().identifier(), apply.arguments(), gen);
+      apply(apply.function(), apply.arguments(), gen);
     } else {
       throw new UnsupportedOperationException("Cannot write unsupported value expression: " + expr);
     }
   }
 
+  private static void checkSpecTransform(FunctionReference function, String transform) {
+    String name = function.name();
+    if (IcebergFunctions.sourceTransform(name) == null
+        && !IcebergFunctions.isWidthTransform(name)) {
+      throw new UnsupportedOperationException(
+          "Cannot serialize transform not defined by the expressions spec: " + transform);
+    }
+  }
+
+  // only types that the reader infers for a bare value are written without a data type
   private static void literal(Literal<?> literal, JsonGenerator gen) throws IOException {
     Type type = literal.type();
+    boolean bare =
+        switch (type.typeId()) {
+          case BOOLEAN, LONG, STRING -> true;
+          case DOUBLE -> Double.isFinite((Double) literal.value());
+          default -> false;
+        };
+    if (bare) {
+      SingleValueParser.toJson(type, literal.value(), gen);
+    } else {
+      typedLiteral(type, literal.value(), gen);
+    }
+  }
+
+  private static void typedLiteral(Type type, Object value, JsonGenerator gen) throws IOException {
     gen.writeStartObject();
     gen.writeStringField(TYPE, LITERAL);
     gen.writeFieldName(VALUE);
-    SingleValueParser.toJson(type, literal.value(), gen);
+    writeValue(type, value, gen);
     gen.writeStringField(DATA_TYPE, typeAsString(type));
     gen.writeEndObject();
+  }
+
+  private static void writeValue(Type type, Object value, JsonGenerator gen) throws IOException {
+    Object serialized =
+        type.typeId() == Type.TypeID.DECIMAL
+            ? ((BigDecimal) value).setScale(((Types.DecimalType) type).scale())
+            : value;
+    SingleValueParser.toJson(type, serialized, gen);
   }
 
   private static <T> void literals(List<Literal<T>> literals, JsonGenerator gen)
@@ -460,7 +548,7 @@ public class ExpressionParser {
     gen.writeStringField(TYPE, LITERALS);
     gen.writeArrayFieldStart(VALUES);
     for (Object value : values) {
-      SingleValueParser.toJson(type, value, gen);
+      writeValue(type, value, gen);
     }
     gen.writeEndArray();
     gen.writeStringField(DATA_TYPE, typeAsString(type));
@@ -476,26 +564,32 @@ public class ExpressionParser {
     } else if (ref instanceof IdReference<?> byId) {
       gen.writeNumberField(ID, byId.fieldId());
     } else if (ref instanceof BoundReference<?> bound) {
-      // TODO: should this reject bound references?
       gen.writeNumberField(ID, bound.fieldId());
+    } else {
+      throw new UnsupportedOperationException("Cannot serialize unsupported reference: " + ref);
     }
 
     gen.writeEndObject();
   }
 
   private static void apply(
-      String catalog, String[] identifier, List<Expression> arguments, JsonGenerator gen)
+      FunctionReference function, List<Expression> arguments, JsonGenerator gen)
       throws IOException {
     gen.writeStartObject();
     gen.writeStringField(TYPE, APPLY);
     gen.writeFieldName(FUNCTION);
-    functionReference(catalog, identifier, gen);
+    functionReference(function.catalog(), function.identifier(), gen);
     gen.writeArrayFieldStart(ARGUMENTS);
     for (Expression argument : arguments) {
-      if (argument instanceof ValueExpression value) {
+      if (argument instanceof Literal<?> literal && literal.value() instanceof Boolean) {
+        // a bare boolean argument is read as a predicate
+        typedLiteral(literal.type(), literal.value(), gen);
+      } else if (argument instanceof ValueExpression value) {
         valueExpression(value, gen);
       } else if (argument instanceof BooleanExpression bool) {
         booleanExpression(bool, gen);
+      } else {
+        throw new UnsupportedOperationException("Cannot serialize function argument: " + argument);
       }
     }
 
@@ -532,10 +626,11 @@ public class ExpressionParser {
   }
 
   /**
-   * Parses a boolean expression, such as a test, comparison, and/or/not combinations.
+   * Parses a boolean expression, such as a test, comparison, and/or/not combinations. Null and NaN
+   * tests of constants are evaluated when read.
    *
    * @param json a JSON string
-   * @return a value expression
+   * @return a boolean expression
    * @throws IllegalArgumentException if the JSON is not a valid boolean expression
    */
   public static BooleanExpression parseBooleanExpr(String json) {
@@ -611,62 +706,127 @@ public class ExpressionParser {
     return Expression.Operation.fromString(type.replace('-', '_'));
   }
 
-  private static <T> UnboundPredicate<T> unaryPredicateFromJson(
+  private static <T> BooleanExpression unaryPredicateFromJson(
       Expression.Operation op, JsonNode node, Schema schema) {
+    UnboundTerm<T> term = null;
+    if (node.has(TERM)) {
+      term = term(JsonUtil.get(TERM, node));
+      termType(term, schema);
+    }
+
     Preconditions.checkArgument(
         !node.has(VALUE), "Cannot parse %s predicate: has invalid value field", op);
     Preconditions.checkArgument(
         !node.has(VALUES), "Cannot parse %s predicate: has invalid values field", op);
-
-    if (node.has(TERM)) {
-      UnboundTerm<T> term = term(JsonUtil.get(TERM, node));
+    if (term != null) {
       return Expressions.predicate(op, term);
     }
 
-    UnboundValueExpression<T, ?> child =
-        applyOrReferenceFromJson(JsonUtil.get(CHILD, node), schema);
+    ValueExpression child = valueExpression(JsonUtil.get(CHILD, node), schema);
+    if (child instanceof Literal<?> literal) {
+      return constantUnary(op, literal);
+    }
 
-    return Expressions.predicate(op, child);
+    return Expressions.predicate(op, asUnbound(child));
   }
 
-  private static <T> UnboundPredicate<T> literalPredicateFromJson(
-      Expression.Operation op, JsonNode node, Schema schema) {
-    Preconditions.checkArgument(node.has(VALUE), "Cannot parse %s predicate: missing value", op);
-    Preconditions.checkArgument(
-        !node.has(VALUES), "Cannot parse %s predicate: has invalid values field", op);
+  private static BooleanExpression constantUnary(Expression.Operation op, Literal<?> literal) {
+    boolean result;
+    switch (op) {
+      case IS_NULL -> result = false;
+      case NOT_NULL -> result = true;
+      case IS_NAN, NOT_NAN -> {
+        Type.TypeID type = literal.type().typeId();
+        Preconditions.checkArgument(
+            type == Type.TypeID.FLOAT || type == Type.TypeID.DOUBLE,
+            "Cannot apply %s to literal of type %s",
+            op,
+            literal.type());
+        result = NaNUtil.isNaN(literal.value());
+        if (op == Expression.Operation.NOT_NAN) {
+          result = !result;
+        }
+      }
+      default -> throw new IllegalArgumentException("Cannot fold unary operation: " + op);
+    }
 
+    return result ? Expressions.alwaysTrue() : Expressions.alwaysFalse();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> UnboundValueExpression<T, ?> asUnbound(ValueExpression expr) {
+    Preconditions.checkArgument(
+        expr instanceof UnboundValueExpression<?, ?>,
+        "Cannot parse unbound value expression: %s",
+        expr);
+    return (UnboundValueExpression<T, ?>) expr;
+  }
+
+  private static <T> BooleanExpression literalPredicateFromJson(
+      Expression.Operation op, JsonNode node, Schema schema) {
     if (node.has(TERM)) {
       UnboundTerm<T> term = term(JsonUtil.get(TERM, node));
       Type typeHint = termType(term, schema);
+      Preconditions.checkArgument(node.has(VALUE), "Cannot parse %s predicate: missing value", op);
+      Preconditions.checkArgument(
+          !node.has(VALUES), "Cannot parse %s predicate: has invalid values field", op);
       Literal<T> value = literal(JsonUtil.get(VALUE, node), typeHint);
       return Expressions.predicate(op, term, value);
     }
 
-    UnboundValueExpression<T, ?> left = applyOrReferenceFromJson(JsonUtil.get(LEFT, node), schema);
-    Literal<T> right = literal(JsonUtil.get(RIGHT, node));
-
+    Preconditions.checkArgument(
+        !node.has(VALUE), "Cannot parse %s predicate: has invalid value field", op);
+    Preconditions.checkArgument(
+        !node.has(VALUES), "Cannot parse %s predicate: has invalid values field", op);
+    ValueExpression left = valueExpression(JsonUtil.get(LEFT, node), schema);
+    ValueExpression right = valueExpression(JsonUtil.get(RIGHT, node), schema);
     return Expressions.predicate(op, left, right);
   }
 
-  private static <T> UnboundPredicate<T> setPredicateFromJson(
+  private static <T> BooleanExpression setPredicateFromJson(
       Expression.Operation op, JsonNode node, Schema schema) {
+    UnboundTerm<T> term = null;
+    Type typeHint = null;
+    if (node.has(TERM)) {
+      term = term(JsonUtil.get(TERM, node));
+      typeHint = termType(term, schema);
+    }
+
     Preconditions.checkArgument(node.has(VALUES), "Cannot parse %s predicate: missing values", op);
     Preconditions.checkArgument(
         !node.has(VALUE), "Cannot parse %s predicate: has invalid value field", op);
     JsonNode valuesNode = JsonUtil.get(VALUES, node);
-    Preconditions.checkArgument(
-        valuesNode.isArray(), "Cannot parse literals from non-array: %s", valuesNode);
-
-    if (node.has(TERM)) {
-      UnboundTerm<T> term = term(JsonUtil.get(TERM, node));
-      Type typeHint = termType(term, schema);
-      return Expressions.predicate(op, term, literals(valuesNode, typeHint));
+    if (term != null) {
+      return Expressions.setPredicate(op, term, literals(valuesNode, typeHint));
     }
 
-    UnboundValueExpression<T, ?> child =
-        applyOrReferenceFromJson(JsonUtil.get(CHILD, node), schema);
+    ValueExpression child = valueExpression(JsonUtil.get(CHILD, node), schema);
+    List<Literal<T>> values = literals(valuesNode, null);
+    if (child instanceof Literal<?> literal) {
+      return constantSet(op, literal, values);
+    }
 
-    return Expressions.predicate(op, child, literals(valuesNode, null));
+    return Expressions.setPredicate(op, asUnbound(child), values);
+  }
+
+  // the predicate model has no set test of a constant, so it is read as equality comparisons
+  private static BooleanExpression constantSet(
+      Expression.Operation op, Literal<?> child, List<? extends Literal<?>> values) {
+    Expression in = balancedOr(child, values, 0, values.size());
+    return (BooleanExpression) (op == Expression.Operation.IN ? in : Expressions.not(in));
+  }
+
+  // balanced so that the expression depth is logarithmic in the number of values
+  private static Expression balancedOr(
+      Literal<?> child, List<? extends Literal<?>> values, int from, int to) {
+    if (from >= to) {
+      return Expressions.alwaysFalse();
+    } else if (to - from == 1) {
+      return Expressions.predicate(Expression.Operation.EQ, child, values.get(from));
+    }
+
+    int mid = (from + to) / 2;
+    return Expressions.or(balancedOr(child, values, from, mid), balancedOr(child, values, mid, to));
   }
 
   @SuppressWarnings("unchecked")
@@ -694,21 +854,6 @@ public class ExpressionParser {
 
   private static Type termType(UnboundTerm<?> term, Schema schema) {
     return schema != null ? term.bind(schema, false, IcebergFunctions.INSTANCE).type() : null;
-  }
-
-  private static <T> UnboundValueExpression<T, ?> applyOrReferenceFromJson(
-      JsonNode node, Schema schema) {
-    Preconditions.checkArgument(node.isObject(), "Cannot parse apply or reference from %s", node);
-
-    String type = JsonUtil.getString(TYPE, node).toLowerCase(Locale.ROOT);
-    return switch (type) {
-      case REFERENCE -> reference(node);
-      case APPLY -> apply(node, schema);
-      case LITERAL ->
-          throw new IllegalArgumentException("Cannot parse apply or reference from type=literal");
-      default ->
-          throw new UnsupportedOperationException("Unsupported value expression type: " + type);
-    };
   }
 
   private static ValueExpression valueExpression(JsonNode node, Schema schema) {
@@ -789,8 +934,7 @@ public class ExpressionParser {
   private static <T> List<Literal<T>> literals(JsonNode node, Type typeHint) {
     if (node.isArray()) {
       // literals are parsed individually
-      return ImmutableList.copyOf(
-          Iterables.transform(node::elements, elem -> literal(elem, typeHint)));
+      return checkedLiterals(Iterables.transform(node::elements, elem -> literal(elem, typeHint)));
 
     } else if (node.isObject()) {
       String type = JsonUtil.getString(TYPE, node);
@@ -804,17 +948,29 @@ public class ExpressionParser {
       // do not pass type hint because data type is required for type=literals
       Type dataType = dataType(node);
 
-      return ImmutableList.copyOf(
+      return checkedLiterals(
           Iterables.transform(valuesNode::elements, elem -> typedLiteral(dataType, elem)));
     }
 
     throw new IllegalArgumentException("Cannot parse literals from non-array, non-object: " + node);
   }
 
+  private static <T> List<Literal<T>> checkedLiterals(Iterable<Literal<T>> literals) {
+    List<Literal<T>> result = ImmutableList.copyOf(literals);
+    for (Literal<T> literal : result) {
+      Preconditions.checkArgument(
+          !NaNUtil.isNaN(literal.value()),
+          "Invalid expression literal: NaN, use isNaN or notNaN instead");
+    }
+
+    return result;
+  }
+
   private static <T> Literal<T> literal(JsonNode litNode) {
     return literal(litNode, null);
   }
 
+  @SuppressWarnings("unchecked")
   private static <T> Literal<T> literal(JsonNode litNode, Type typeHint) {
     if (litNode.isObject()) {
       String type = JsonUtil.getString(TYPE, litNode);
@@ -822,25 +978,94 @@ public class ExpressionParser {
           type.equalsIgnoreCase(LITERAL), "Cannot parse literal from type: %s", type);
 
       JsonNode valueNode = JsonUtil.get(VALUE, litNode);
-      Type dataType = dataType(litNode, typeHint);
-      if (dataType != null) {
-        return typedLiteral(dataType, valueNode);
+      if (litNode.has(DATA_TYPE)) {
+        return typedLiteral(dataType(litNode), valueNode);
       }
 
-      return untypedLiteral(valueNode);
+      return literal(valueNode, typeHint);
+    }
+
+    if (typeHint != null) {
+      return Expressions.lit((T) SingleValueParser.fromJson(typeHint, litNode));
     }
 
     return untypedLiteral(litNode);
   }
 
-  @SuppressWarnings("unchecked")
   private static <T> Literal<T> typedLiteral(Type dataType, JsonNode valueNode) {
-    T value = (T) SingleValueParser.fromJson(dataType, valueNode);
-    if (dataType.typeId() == Type.TypeID.TIMESTAMP_NANO) {
-      return (Literal<T>) Expressions.nanos((Long) value);
-    } else {
-      return Expressions.lit(value);
+    Preconditions.checkArgument(
+        valueNode != null && !valueNode.isNull(), "Cannot parse null as an expression literal");
+    Preconditions.checkArgument(
+        dataType.isPrimitiveType(),
+        "Cannot parse non-primitive expression literal of type: %s",
+        dataType);
+    Preconditions.checkArgument(
+        dataType.typeId() != Type.TypeID.DECIMAL || valueNode.isTextual(),
+        "Cannot parse literal as %s: %s",
+        dataType,
+        valueNode);
+    Literal<?> value = jsonLiteral(dataType, valueNode);
+    Preconditions.checkArgument(
+        value != null, "Cannot parse literal as %s: %s", dataType, valueNode);
+    Literal<T> literal;
+    try {
+      literal = SpecConversions.convertExactly(value, dataType);
+    } catch (ValidationException e) {
+      throw new IllegalArgumentException(
+          String.format("Cannot parse literal as %s: %s", dataType, valueNode), e);
     }
+
+    Preconditions.checkArgument(
+        literal != Literals.aboveMax() && literal != Literals.belowMin(),
+        "Cannot parse literal as %s: %s",
+        dataType,
+        valueNode);
+    return literal;
+  }
+
+  // reads a JSON value as a literal of its JSON type, or returns null if it is not valid
+  private static Literal<?> jsonLiteral(Type type, JsonNode node) {
+    if (node.isTextual()) {
+      return textLiteral(type, node);
+    } else if (node.isBoolean()) {
+      return Literal.of(node.booleanValue());
+    } else if (node.isIntegralNumber()) {
+      return node.canConvertToLong()
+          ? Literal.of(node.longValue())
+          : Literal.of(node.decimalValue());
+    } else if (node.isFloatingPointNumber()) {
+      return floatingLiteral(type, node);
+    }
+
+    return null;
+  }
+
+  private static Literal<?> textLiteral(Type type, JsonNode node) {
+    String text = node.textValue();
+    if (NON_FINITE.contains(text) && type.typeId() == Type.TypeID.FLOAT) {
+      return Literal.of(Float.parseFloat(text));
+    } else if (NON_FINITE.contains(text) && type.typeId() == Type.TypeID.DOUBLE) {
+      return Literal.of(Double.parseDouble(text));
+    } else if (type.typeId() == Type.TypeID.FIXED || type.typeId() == Type.TypeID.BINARY) {
+      try {
+        return Literal.of((ByteBuffer) SingleValueParser.fromJson(type, node)).to(type);
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException(
+            String.format("Cannot parse literal as %s: %s", type, node), e);
+      }
+    }
+
+    return Literal.of(text);
+  }
+
+  private static Literal<?> floatingLiteral(Type type, JsonNode node) {
+    if (type.typeId() == Type.TypeID.FLOAT) {
+      float value = node.floatValue();
+      return Float.isFinite(value) ? Literal.of(value) : null;
+    }
+
+    double value = node.doubleValue();
+    return Double.isFinite(value) ? Literal.of(value) : null;
   }
 
   @SuppressWarnings("unchecked")
@@ -864,13 +1089,5 @@ public class ExpressionParser {
 
   private static Type dataType(JsonNode litNode) {
     return Types.fromTypeName(JsonUtil.getString(DATA_TYPE, litNode));
-  }
-
-  private static Type dataType(JsonNode litNode, Type typeHint) {
-    if (litNode.has(DATA_TYPE)) {
-      return dataType(litNode);
-    }
-
-    return typeHint;
   }
 }

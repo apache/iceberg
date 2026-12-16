@@ -18,8 +18,6 @@
  */
 package org.apache.iceberg.expressions;
 
-import java.util.List;
-
 /**
  * Represents the application of a function, where the name of the function name and the unbound or
  * bound arguments are provided.
@@ -27,8 +25,4 @@ import java.util.List;
  * @param <T> the Java type of values produced by the function call
  */
 interface UnboundApply<T, B extends BoundValueExpression<T>>
-    extends Apply, UnboundValueExpression<T, B> {
-  FunctionReference function();
-
-  List<Expression> arguments();
-}
+    extends Apply, UnboundValueExpression<T, B> {}

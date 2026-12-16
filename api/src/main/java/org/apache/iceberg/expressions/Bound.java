@@ -29,12 +29,12 @@ public interface Bound<T> {
   /**
    * Returns the underlying reference.
    *
-   * @return the first reference if the expression has one and only one, null if it has none
-   * @deprecated will be removed in 2.0.0
+   * @return the reference to the field this expression reads
+   * @throws UnsupportedOperationException if this expression does not have a single reference
    */
-  @Deprecated
   default BoundReference<?> ref() {
-    return null;
+    throw new UnsupportedOperationException(
+        getClass().getSimpleName() + " does not have a reference");
   }
 
   /**

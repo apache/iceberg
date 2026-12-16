@@ -44,7 +44,11 @@ public abstract class BoundPredicate<T> extends Predicate<T, BoundTerm<T>, Bound
 
   @Override
   public BoundReference<?> ref() {
-    return child().ref();
+    if (child() instanceof BoundTerm<?> term) {
+      return term.ref();
+    }
+
+    throw new UnsupportedOperationException("Predicate has no single reference: " + this);
   }
 
   public boolean isUnaryPredicate() {

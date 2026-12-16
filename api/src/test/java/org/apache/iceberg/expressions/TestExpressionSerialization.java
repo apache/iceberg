@@ -40,17 +40,13 @@ public class TestExpressionSerialization {
           Types.NestedField.optional(34, "a", Types.IntegerType.get()),
           Types.NestedField.required(35, "s", Types.StringType.get()));
 
-  private static final FunctionBinder INT_BINDER =
-      (function, args) ->
-          new Function<Integer>() {
-            @Override
-            public Type resultType() {
-              return Types.IntegerType.get();
-            }
-          };
+  private static final FunctionBinder INT_BINDER = (function, args) -> new IntFunction();
 
   private static final FunctionReference BUCKET_FUNC =
       Expressions.function("iceberg_functions", "bucket");
+  private static final FunctionReference IF_ELSE_FUNC =
+      Expressions.function("iceberg_functions", "if_else");
+  private static final FunctionReference CUSTOM_FUNC = Expressions.function("custom", "f");
 
   private static final Expression[] EXPRESSIONS =
       new Expression[] {
@@ -80,9 +76,23 @@ public class TestExpressionSerialization {
         Expressions.startsWith("s", "abc").bind(SCHEMA.asStruct()),
         Expressions.notStartsWith("s", "xyz").bind(SCHEMA.asStruct()),
         Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s")),
-        Expressions.apply(BUCKET_FUNC, Expressions.lit(16), Expressions.ref("s"))
-            .bind(SCHEMA, true, INT_BINDER)
+        Expressions.apply(CUSTOM_FUNC, Expressions.ref("s")).bind(SCHEMA, true, INT_BINDER),
+        Expressions.apply(
+                IF_ELSE_FUNC, Expressions.isNull("a"), Expressions.lit(1), Expressions.ref("a"))
+            .bind(SCHEMA, true, INT_BINDER),
+        Expressions.predicate(Operation.LT, Expressions.ref("x"), Expressions.ref("y")),
+        Binder.bind(
+            SCHEMA.asStruct(),
+            Expressions.predicate(Operation.LT, Expressions.ref("a"), Expressions.ref(34)),
+            true)
       };
+
+  private static class IntFunction implements BoundFunction<Integer> {
+    @Override
+    public Type resultType() {
+      return Types.IntegerType.get();
+    }
+  }
 
   @ParameterizedTest
   @MethodSource("serializersAndExpressions")
@@ -119,6 +129,12 @@ public class TestExpressionSerialization {
 
     if (left instanceof Predicate) {
       return equals((Predicate) left, (Predicate) right);
+    } else if (left instanceof UnboundComparison unboundL) {
+      UnboundComparison unboundR = (UnboundComparison) right;
+      return equals(unboundL.left(), unboundR.left()) && equals(unboundL.right(), unboundR.right());
+    } else if (left instanceof BoundComparison boundL) {
+      BoundComparison boundR = (BoundComparison) right;
+      return equals(boundL.left(), boundR.left()) && equals(boundL.right(), boundR.right());
     } else if (left instanceof Apply) {
       return equals((Apply) left, (Apply) right);
     } else if (left instanceof Reference) {

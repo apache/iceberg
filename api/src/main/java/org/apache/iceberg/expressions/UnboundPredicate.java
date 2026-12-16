@@ -32,6 +32,7 @@ import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.util.CharSequenceSet;
+import org.apache.iceberg.util.NaNUtil;
 
 public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundValueExpression<T, ?>>
     implements Unbound<T, Expression> {
@@ -86,13 +87,12 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
   }
 
   /**
-   * Returns the value expression tested by a unary, literal, or set predicate.
+   * Returns the value expression tested or compared by this predicate.
    *
    * @return a child value expression
-   * @throws IllegalArgumentException if this predicate is a comparison
    */
   @Override
-  UnboundValueExpression<T, ?> child() {
+  public UnboundValueExpression<T, ?> child() {
     return super.child();
   }
 
@@ -119,8 +119,6 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
   /**
    * Bind this UnboundPredicate, using a function binder to resolve function applications.
    *
-   * <p>Operands that are already bound are used as they are.
-   *
    * @param schema The {@link Schema schema} to resolve references by name.
    * @param caseSensitive A boolean flag to control whether the bind should enforce case
    *     sensitivity.
@@ -132,6 +130,16 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
   @Override
   public BooleanExpression bind(
       Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    return bind(schema, caseSensitive, functionBinder, false);
+  }
+
+  BooleanExpression bindSpecSafe(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    return bind(schema, caseSensitive, functionBinder, true);
+  }
+
+  private BooleanExpression bind(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder, boolean specSafe) {
     Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
     BoundValueExpression<T> bound = child().bind(schema, caseSensitive, functionBinder);
 
@@ -139,11 +147,19 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
       return bindUnaryOperation(schema, bound);
     }
 
-    if (op() == Operation.IN || op() == Operation.NOT_IN) {
-      return bindInOperation(bound);
+    if (specSafe) {
+      for (Literal<T> lit : literals) {
+        ValidationException.check(
+            !NaNUtil.isNaN(lit.value()),
+            "Invalid expression literal: NaN, use isNaN or notNaN instead");
+      }
     }
 
-    return bindLiteralOperation(bound);
+    if (op() == Operation.IN || op() == Operation.NOT_IN) {
+      return specSafe ? bindSpecSafeInOperation(bound) : bindInOperation(bound);
+    }
+
+    return specSafe ? bindSpecSafeLiteralOperation(bound) : bindLiteralOperation(bound);
   }
 
   private BooleanExpression bindUnaryOperation(Schema schema, BoundValueExpression<T> boundExpr) {
@@ -190,7 +206,7 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
     return Type.TypeID.DOUBLE.equals(typeID) || Type.TypeID.FLOAT.equals(typeID);
   }
 
-  private BooleanExpression bindLiteralOperation(BoundValueExpression<T> boundExpr) {
+  private void checkStartsWithString(BoundValueExpression<T> boundExpr) {
     if (op() == Operation.STARTS_WITH || op() == Operation.NOT_STARTS_WITH) {
       ValidationException.check(
           boundExpr.type().equals(Types.StringType.get()),
@@ -198,6 +214,10 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
           boundExpr,
           boundExpr.type());
     }
+  }
+
+  private BooleanExpression bindLiteralOperation(BoundValueExpression<T> boundExpr) {
+    checkStartsWithString(boundExpr);
 
     Literal<T> lit = literal().to(boundExpr.type());
 
@@ -234,6 +254,43 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
     return new BoundLiteralPredicate<>(op(), boundExpr, lit);
   }
 
+  private BooleanExpression bindSpecSafeLiteralOperation(BoundValueExpression<T> boundExpr) {
+    checkStartsWithString(boundExpr);
+
+    if (comparesFloatWithDouble(boundExpr)) {
+      return new BoundComparison(op(), boundExpr, literal());
+    }
+
+    Literal<T> lit = SpecConversions.convertExactly(literal(), boundExpr.type());
+    if (lit == Literals.aboveMax() || lit == Literals.belowMin()) {
+      return bindOutOfRange(boundExpr, lit == Literals.aboveMax());
+    }
+
+    return new BoundLiteralPredicate<>(op(), boundExpr, lit);
+  }
+
+  // a float expression is promoted to double rather than narrowing the double literal
+  private boolean comparesFloatWithDouble(BoundValueExpression<T> boundExpr) {
+    return boundExpr.type().typeId() == Type.TypeID.FLOAT
+        && literal().type().typeId() == Type.TypeID.DOUBLE;
+  }
+
+  private BooleanExpression bindOutOfRange(BoundValueExpression<T> boundExpr, boolean above) {
+    return switch (op()) {
+      case NOT_EQ -> Expressions.alwaysTrue();
+      case LT, LT_EQ ->
+          above
+              ? new BoundUnaryPredicate<>(Operation.NOT_NULL, boundExpr)
+              : Expressions.alwaysFalse();
+      case GT, GT_EQ ->
+          !above
+              ? new BoundUnaryPredicate<>(Operation.NOT_NULL, boundExpr)
+              : Expressions.alwaysFalse();
+      case EQ -> Expressions.alwaysFalse();
+      default -> throw new ValidationException("Invalid comparison operation: %s", op());
+    };
+  }
+
   private BooleanExpression bindInOperation(BoundValueExpression<T> boundExpr) {
     List<Literal<T>> convertedLiterals =
         Lists.newArrayList(
@@ -252,6 +309,39 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>, UnboundVal
                     }),
                 lit -> lit != Literals.aboveMax() && lit != Literals.belowMin()));
 
+    return bindSet(boundExpr, convertedLiterals);
+  }
+
+  private BooleanExpression bindSpecSafeInOperation(BoundValueExpression<T> boundExpr) {
+    Type type = boundExpr.type();
+    List<Literal<T>> convertedLiterals = Lists.newArrayList();
+    for (Literal<T> lit : literals) {
+      if (type.typeId() == Type.TypeID.FLOAT
+          && lit.value() instanceof Double value
+          && (double) value.floatValue() != value) {
+        // no float value is equal to this member
+        continue;
+      }
+
+      Literal<T> converted = SpecConversions.convertExactly(lit, type);
+      if (converted != Literals.aboveMax() && converted != Literals.belowMin()) {
+        convertedLiterals.add(withPositiveZero(converted));
+      }
+    }
+
+    return bindSet(boundExpr, convertedLiterals);
+  }
+
+  // set members are matched by equality, so -0.0 is stored as 0.0
+  @SuppressWarnings("unchecked")
+  private static <T> Literal<T> withPositiveZero(Literal<T> lit) {
+    Object value = lit.value();
+    Object normalized = SpecComparisons.positiveZero(value);
+    return normalized == value ? lit : (Literal<T>) Literals.from(normalized);
+  }
+
+  private BooleanExpression bindSet(
+      BoundValueExpression<T> boundExpr, List<Literal<T>> convertedLiterals) {
     if (convertedLiterals.isEmpty()) {
       return switch (op()) {
         case IN -> Expressions.alwaysFalse();

@@ -31,7 +31,6 @@ public interface Reference<T> extends Term {
     return Operation.REFERENCE;
   }
 
-  @Deprecated
   default String name() {
     throw new UnsupportedOperationException("This reference has no name");
   }
