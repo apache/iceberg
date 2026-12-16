@@ -84,7 +84,7 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
   private transient boolean triggered = false;
   private transient Long lockTime;
   private transient boolean shouldRestoreTasks = false;
-  private transient long lastTriggerTimestamp;
+  private transient long lastEmittedTimestamp;
 
   TriggerManagerOperator(
       StreamOperatorParameters<Trigger> parameters,
@@ -185,7 +185,7 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
       this.lockTime = current;
       this.shouldRestoreTasks = true;
       // The recovery trigger is the first trigger after a restore
-      this.lastTriggerTimestamp = current;
+      this.lastEmittedTimestamp = current;
       output.collect(new StreamRecord<>(Trigger.recovery(current), current));
       if (nextEvaluationTime == null) {
         schedule(getProcessingTimeService(), current + minFireDelayMs);
@@ -296,12 +296,12 @@ class TriggerManagerOperator extends AbstractStreamOperator<Trigger>
       // LockRemoverOperator releases the lock when the watermark of this trigger arrives, and Flink
       // drops watermarks that don't increase. Keep trigger timestamps strictly increasing when
       // the processing time goes backwards.
-      this.lastTriggerTimestamp = Math.max(current, lastTriggerTimestamp + 1);
-      this.lockTime = lastTriggerTimestamp;
+      this.lastEmittedTimestamp = Math.max(current, lastEmittedTimestamp + 1);
+      this.lockTime = lastEmittedTimestamp;
       TableChange change = accumulatedChanges.get(taskToStart);
       output.collect(
           new StreamRecord<>(
-              Trigger.create(lastTriggerTimestamp, taskToStart), lastTriggerTimestamp));
+              Trigger.create(lastEmittedTimestamp, taskToStart), lastEmittedTimestamp));
       LOG.debug("Fired event with time: {}, collected: {} for {}", current, change, tableName);
       triggerCounters.get(taskToStart).inc();
       accumulatedChanges.set(taskToStart, TableChange.empty());
