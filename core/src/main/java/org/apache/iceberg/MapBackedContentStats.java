@@ -208,13 +208,13 @@ class MapBackedContentStats implements ContentStats {
     Integer identityPosition = identityPosition(partitionPositions);
     boolean allNaN = identityPosition != null && NaNUtil.isNaN(partitionValue(identityPosition));
 
-    // the presence of bounds means non-null values, which disagrees with null or NaN partitions
+    // a null or NaN partition with column bounds is inconsistent, so don't infer counts from it
     boolean hasColumnBounds =
         bound(lowerBounds, sourceId) != null || bound(upperBounds, sourceId) != null;
-    boolean statsDisagree = (allNull || allNaN) && hasColumnBounds;
+    boolean boundsContradictPartition = (allNull || allNaN) && hasColumnBounds;
     Long inferredNullCount = null;
     Long inferredNanCount = null;
-    if (!statsDisagree) {
+    if (!boundsContradictPartition) {
       inferredNullCount = allNull ? recordCount : 0L;
       inferredNanCount = allNaN ? Long.valueOf(recordCount) : zeroIfFloatingPoint(sourceType);
     }
