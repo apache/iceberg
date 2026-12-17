@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -70,7 +71,6 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -275,7 +275,27 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         targetTable.name(),
         targetTable.location(),
         rewrittenLocation);
-    return findVersion(tableMetadata, RewriteTablePathUtil.fileName(targetMetadataLocation));
+    String targetVersion = RewriteTablePathUtil.fileName(targetMetadataLocation);
+    String startVersion = findVersion(tableMetadata, targetVersion);
+    if (startVersion != null) {
+      Long sourceSnapshotId = currentSnapshotId(newStaticTable(startVersion, table.io()));
+      Long targetSnapshotId = currentSnapshotId(targetTable);
+      Preconditions.checkArgument(
+          Objects.equals(targetSnapshotId, sourceSnapshotId),
+          "Cannot resume from target table %s: current snapshot %s does not match %s in source"
+              + " version %s",
+          targetTable.name(),
+          targetSnapshotId,
+          sourceSnapshotId,
+          targetVersion);
+    }
+
+    return startVersion;
+  }
+
+  private static Long currentSnapshotId(Table tbl) {
+    Snapshot snapshot = tbl.currentSnapshot();
+    return snapshot != null ? snapshot.snapshotId() : null;
   }
 
   private String validateVersion(TableMetadata tableMetadata, String versionFileName) {
@@ -679,47 +699,25 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
             .map(ManifestFile::path)
             .filter(path -> !rewritten.contains(path))
             .collect(Collectors.toSet());
-    if (notRewritten.isEmpty()) {
-      return Collections.emptyMap();
-    }
 
-    Map<String, Set<Long>> recordedLengths = recordedTargetManifestLengths();
-    Map<String, Long> lengths = Maps.newHashMap();
-    for (String path : notRewritten) {
-      String targetPath = RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix);
-      Set<Long> recorded = recordedLengths.get(targetPath);
-      Preconditions.checkArgument(
-          recorded != null,
-          "Cannot resume from target table %s: missing manifest %s",
-          targetTable.name(),
-          targetPath);
-      if (recorded.size() == 1) {
-        lengths.put(path, Iterables.getOnlyElement(recorded));
-      } else {
-        // an earlier copy from a start version recorded the source length in some manifest lists
-        lengths.put(path, targetTable.io().newInputFile(targetPath).getLength());
-      }
-    }
-
-    return lengths;
-  }
-
-  private Map<String, Set<Long>> recordedTargetManifestLengths() {
-    Map<String, Set<Long>> lengths = Maps.newConcurrentMap();
-    Tasks.foreach(targetTable.snapshots())
+    Map<String, Long> lengths = Maps.newConcurrentMap();
+    Tasks.foreach(notRewritten)
         .noRetry()
+        .stopOnFailure()
         .throwFailureWhenFinished()
         .executeWith(executorService)
         .run(
-            snapshot ->
-                snapshot
-                    .allManifests(targetTable.io())
-                    .forEach(
-                        manifest ->
-                            lengths
-                                .computeIfAbsent(
-                                    manifest.path(), path -> Sets.newConcurrentHashSet())
-                                .add(manifest.length())));
+            path -> {
+              String targetPath = RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix);
+              InputFile manifest = targetTable.io().newInputFile(targetPath);
+              Preconditions.checkArgument(
+                  manifest.exists(),
+                  "Cannot resume from target table %s: missing manifest %s",
+                  targetTable.name(),
+                  targetPath);
+              lengths.put(path, manifest.getLength());
+            });
+
     return lengths;
   }
 

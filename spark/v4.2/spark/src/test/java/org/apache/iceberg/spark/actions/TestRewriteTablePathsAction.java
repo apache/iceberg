@@ -877,11 +877,12 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
-  void targetTableRecordsOnDiskLengthOfManifestWithConflictingRecordedLengths() throws Exception {
+  void targetTableRecordsOnDiskLengthOfManifestRecordedWithSourceLength() throws Exception {
     String longerTargetLocation = targetTableLocation() + "a/target/prefix/longer/than/the/source";
     copyToTarget(table, longerTargetLocation);
     String copiedVersion = fileName(currentMetadata(table).metadataFileLocation());
     appendDataFile(table, "c.parquet", 3);
+    table.expireSnapshots().expireOlderThan(table.currentSnapshot().timestampMillis() + 1).commit();
     copyTableFiles(
         actions()
             .rewriteTablePath(table)
@@ -890,15 +891,18 @@ public class TestRewriteTablePathsAction extends TestBase {
             .stagingLocation(stagingLocation())
             .execute());
     Table targetTable = TABLES.load(longerTargetLocation);
+    assertThat(targetTable.snapshots())
+        .as("no snapshot of the complete copy should be left to record the target length")
+        .hasSize(1);
     long currentSnapshotId = targetTable.currentSnapshot().snapshotId();
-    ManifestFile carriedOver =
-        targetTable.currentSnapshot().allManifests(targetTable.io()).stream()
-            .filter(manifest -> manifest.snapshotId() != currentSnapshotId)
-            .findFirst()
-            .orElseThrow();
-    assertThat(carriedOver.length())
+    assertThat(targetTable.currentSnapshot().allManifests(targetTable.io()))
         .as("the copy from a start version should have recorded the source length")
-        .isNotEqualTo(targetTable.io().newInputFile(carriedOver.path()).getLength());
+        .filteredOn(manifest -> manifest.snapshotId() != currentSnapshotId)
+        .isNotEmpty()
+        .allSatisfy(
+            manifest ->
+                assertThat(manifest.length())
+                    .isNotEqualTo(targetTable.io().newInputFile(manifest.path()).getLength()));
     appendDataFile(table, "d.parquet", 4);
 
     RewriteTablePath.Result result =
@@ -916,12 +920,12 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasNoOtherFiles();
     copyTableFiles(result);
     Table resumed = TABLES.load(longerTargetLocation);
-    for (ManifestFile manifest : resumed.currentSnapshot().allManifests(resumed.io())) {
-      assertThat(manifest.length())
-          .as("manifest_length of %s must match its size at the target", manifest.path())
-          .isEqualTo(resumed.io().newInputFile(manifest.path()).getLength());
-    }
-
+    assertThat(resumed.currentSnapshot().allManifests(resumed.io()))
+        .allSatisfy(
+            manifest ->
+                assertThat(manifest.length())
+                    .as("manifest_length of %s must match its size at the target", manifest.path())
+                    .isEqualTo(resumed.io().newInputFile(manifest.path()).getLength()));
     assertEquals(
         "Rows should match after the resumed copy",
         rowsSorted(table.location(), "c1"),
@@ -994,6 +998,33 @@ public class TestRewriteTablePathsAction extends TestBase {
             "Cannot resume from target table %s: location %s does not match the rewritten source"
                 + " location %s",
             targetTable.name(), targetTable.location(), otherLocation);
+  }
+
+  @Test
+  void targetTableMatchingSourceVersionByNameOnlyIsRejected() throws Exception {
+    Table targetTable = copyToTarget(table, targetTableLocation());
+    targetTable.updateProperties().set("changed-at-target", "true").commit();
+    appendDataFile(table, "c.parquet", 3);
+    String targetVersion = fileName(currentMetadata(targetTable).metadataFileLocation());
+    assertThat(targetVersion)
+        .as("the target's own commit should have taken the name of the source's next version")
+        .isEqualTo(fileName(currentMetadata(table).metadataFileLocation()));
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(table.location(), targetTableLocation())
+                    .targetTable(targetTable)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot resume from target table %s: current snapshot %s does not match %s in source"
+                + " version %s",
+            targetTable.name(),
+            targetTable.currentSnapshot().snapshotId(),
+            table.currentSnapshot().snapshotId(),
+            targetVersion);
   }
 
   @Test
