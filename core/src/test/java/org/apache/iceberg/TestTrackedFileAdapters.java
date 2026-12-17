@@ -855,7 +855,7 @@ class TestTrackedFileAdapters {
             DELETED_FILES_COUNT,
             DELETED_ROWS_COUNT,
             content == ManifestContent.DATA ? FIRST_ROW_ID : null, // first row id
-            null); // snapshot timestamp
+            SNAPSHOT_TIMESTAMP_MICROS);
     TrackedFile result = TrackedFileAdapters.asTrackedFile(manifest);
 
     assertThat(result.contentType()).isEqualTo(expectedContent);
@@ -864,7 +864,7 @@ class TestTrackedFileAdapters {
     assertThat(result.fileFormat()).isEqualTo(FileFormat.AVRO);
     assertThat(result.tracking().status()).isEqualTo(EntryStatus.EXISTING);
     assertThat(result.tracking().snapshotId()).isEqualTo(SNAPSHOT_ID);
-    assertThat(result.tracking().snapshotTimestampMicros()).isNull();
+    assertThat(result.tracking().snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(result.tracking().firstRowId())
         .isEqualTo(content == ManifestContent.DATA ? FIRST_ROW_ID : null);
     assertThat(result.recordCount())

@@ -489,7 +489,7 @@ public class GenericManifestFile extends SupportsIndexProjection
       return this;
     }
 
-    public CopyBuilder withSnapshotTimestampMicros(Long newSnapshotTimestampMicros) {
+    CopyBuilder withSnapshotTimestampMicros(Long newSnapshotTimestampMicros) {
       manifestFile.snapshotTimestampMicros = newSnapshotTimestampMicros;
       return this;
     }
