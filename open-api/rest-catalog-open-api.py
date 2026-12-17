@@ -349,6 +349,11 @@ class Snapshot1(BaseModel):
         alias='root-manifest',
         description="Location of the snapshot's root manifest",
     )
+    root_size_in_bytes: int | None = Field(
+        None,
+        alias='root-size-in-bytes',
+        description='Size of the root manifest file in bytes',
+    )
     first_row_id: int | None = Field(
         None,
         alias='first-row-id',
@@ -381,6 +386,11 @@ class Snapshot2(BaseModel):
         ...,
         alias='root-manifest',
         description="Location of the snapshot's root manifest",
+    )
+    root_size_in_bytes: int = Field(
+        ...,
+        alias='root-size-in-bytes',
+        description='Size of the root manifest file in bytes',
     )
     first_row_id: int | None = Field(
         None,
@@ -1998,18 +2008,8 @@ class LoadTableResult(BaseModel):
     Result used when a table is successfully loaded.
 
 
-    The table metadata JSON is returned in the `metadata` field.
-    The location of the table metadata file is returned in the `metadata-location` field when the table has one, and the table's base location in the `table-location` field.
-
-
-    ## Metadata location
-
-
-    The `metadata-location` field is optional.
-    It is absent when the metadata is staged but not committed, as in a create transaction, and when the catalog manages the metadata without a physical metadata file.
-
-
-    When present, clients can check whether metadata has changed by comparing metadata locations.
+    The table metadata JSON is returned in the `metadata` field. The corresponding file location of table metadata should be returned in the `metadata-location` field, unless the metadata is not yet committed. For example, a create transaction may return metadata that is staged but not committed.
+    Clients can check whether metadata has changed by comparing metadata locations after the table has been created.
 
 
     ## Table location
@@ -2343,11 +2343,7 @@ class FunctionStructField(BaseModel):
 
 
 class CommitTableResponse(BaseModel):
-    metadata_location: str | None = Field(
-        None,
-        alias='metadata-location',
-        description='Location of the committed table metadata file. Required for tables at format version 3 and earlier.',
-    )
+    metadata_location: str = Field(..., alias='metadata-location')
     table_location: TableLocation | None = Field(
         None,
         alias='table-location',

@@ -1377,8 +1377,6 @@ paths:
         The response contains both configuration and table metadata. The configuration, if non-empty is used
         as additional configuration for the table that overrides catalog configuration. For example, this
         configuration may change the FileIO implementation to be used for the table.
-        Servers must not return storage credentials or remote signing settings in `config`; they are provided only through `storage-credentials` and `remote-signing-config`.
-        Clients must not read them from `config`.
 
 
         This endpoint may return tables at any format version, including format version 4.
@@ -1388,8 +1386,8 @@ paths:
         If the `snapshots` query parameter is not provided, it defaults to `all`.
 
 
-        The response may include a read-restrictions field. Clients must apply any returned
-        restrictions and must fail any read against the loaded table that cannot apply a returned
+        The response may include a read-restrictions field. A reader that supports read
+        restrictions must fail any read against the loaded table that cannot apply a returned
         restriction in full. This includes unrecognized action or expression types, and actions
         whose definition cannot be loaded, parsed, or evaluated. These restrictions apply to every
         read performed using this response (including subsequent planTableScan and fetchScanTasks
@@ -3118,6 +3116,7 @@ components:
             - manifest-list
         - required:
             - root-manifest
+            - root-size-in-bytes
       properties:
         snapshot-id:
           type: integer
@@ -3137,6 +3136,10 @@ components:
         root-manifest:
           type: string
           description: Location of the snapshot's root manifest
+        root-size-in-bytes:
+          type: integer
+          format: int64
+          description: Size of the root manifest file in bytes
         first-row-id:
           type: integer
           format: int64
@@ -4381,18 +4384,8 @@ components:
         Result used when a table is successfully loaded.
 
 
-        The table metadata JSON is returned in the `metadata` field.
-        The location of the table metadata file is returned in the `metadata-location` field when the table has one, and the table's base location in the `table-location` field.
-
-
-        ## Metadata location
-
-
-        The `metadata-location` field is optional.
-        It is absent when the metadata is staged but not committed, as in a create transaction, and when the catalog manages the metadata without a physical metadata file.
-
-
-        When present, clients can check whether metadata has changed by comparing metadata locations.
+        The table metadata JSON is returned in the `metadata` field. The corresponding file location of table metadata should be returned in the `metadata-location` field, unless the metadata is not yet committed. For example, a create transaction may return metadata that is staged but not committed.
+        Clients can check whether metadata has changed by comparing metadata locations after the table has been created.
 
 
         ## Table location
@@ -5489,13 +5482,11 @@ components:
     CommitTableResponse:
       type: object
       required:
+        - metadata-location
         - metadata
       properties:
         metadata-location:
           type: string
-          description:
-            Location of the committed table metadata file.
-            Required for tables at format version 3 and earlier.
         table-location:
           allOf:
             - $ref: '#/components/schemas/TableLocation'
@@ -6359,7 +6350,7 @@ components:
       description:
         Response used when a table is successfully updated.
 
-        The table metadata JSON is returned in the metadata field. The corresponding file location of table metadata is returned in the metadata-location field when the table has one. Clients can check whether metadata has changed by comparing metadata locations.
+        The table metadata JSON is returned in the metadata field. The corresponding file location of table metadata must be returned in the metadata-location field. Clients can check whether metadata has changed by comparing metadata locations.
       content:
         application/json:
           schema:
@@ -6483,7 +6474,7 @@ components:
       }
 
     UnsupportedTableFormatVersionError:
-      summary: A format version 4 table was requested through the v1 loadTable endpoint
+      summary: A format version 4+ table was requested through the v1 loadTable endpoint
       value: {
         "error": {
           "message": "Cannot load format version 4 table through /v1: use the /v2 loadTable endpoint",
