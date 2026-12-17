@@ -18,17 +18,77 @@
  */
 package org.apache.iceberg.spark.source;
 
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.File;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.types.Types;
+import org.apache.spark.sql.connector.read.streaming.ReadLimit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class TestAsyncSparkMicroBatchPlanner {
+
+  private static final Schema SCHEMA = new Schema(required(1, "id", Types.LongType.get()));
+
+  @TempDir private File tempDir;
+
+  @Test
+  void preloadStopsAtFileLimitBeforeQueueingLaterSnapshots() {
+    Table table =
+        new HadoopTables(new Configuration())
+            .create(SCHEMA, PartitionSpec.unpartitioned(), tempDir.getAbsolutePath());
+    SparkReadConf readConf = mock(SparkReadConf.class);
+    when(readConf.asyncQueuePreloadFileLimit()).thenReturn(1L);
+    when(readConf.asyncQueuePreloadRowLimit()).thenReturn(1000L);
+    when(readConf.streamingSnapshotPollingIntervalMs()).thenReturn(60000L);
+    when(readConf.caseSensitive()).thenReturn(true);
+    when(readConf.streamFromTimestamp()).thenReturn(0L);
+    when(readConf.maxFilesPerMicroBatch()).thenReturn(0);
+    when(readConf.maxRecordsPerMicroBatch()).thenReturn(0);
+
+    long firstSnapshotId = -1L;
+    for (int i = 0; i < 5; i++) {
+      table
+          .newAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath(new File(tempDir, "file-" + i + ".parquet").toURI().toString())
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(1)
+                  .build())
+          .commit();
+      if (i == 0) {
+        firstSnapshotId = table.currentSnapshot().snapshotId();
+      }
+    }
+
+    AsyncSparkMicroBatchPlanner planner =
+        new AsyncSparkMicroBatchPlanner(table, readConf, StreamingOffset.START_OFFSET, null, null);
+    try {
+      StreamingOffset offset =
+          planner.latestOffset(StreamingOffset.START_OFFSET, ReadLimit.maxFiles(100));
+
+      assertThat(offset).isNotNull();
+      assertThat(offset.snapshotId())
+          .as("should only queue the first snapshot when the file limit is reached")
+          .isEqualTo(firstSnapshotId);
+      assertThat(offset.position()).isEqualTo(1L);
+    } finally {
+      planner.stop();
+    }
+  }
 
   @Test
   void reachedAvailableNowCapReturnsTrueOnlyForExactCapSnapshot() {
