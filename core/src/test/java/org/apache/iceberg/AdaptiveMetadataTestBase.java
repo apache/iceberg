@@ -304,7 +304,7 @@ public class AdaptiveMetadataTestBase {
       }
 
       if (timestamps != null) {
-        assertThat(file.tracking().snapshotTimestampMicros())
+        assertThat(file.tracking().timestampMicros())
             .as("Snapshot timestamp")
             .isEqualTo(timestamps.next());
       }

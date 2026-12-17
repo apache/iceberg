@@ -151,12 +151,6 @@ class TrackedFileAdapters {
       Tracking tracking = tracking();
       return tracking != null ? tracking.fileSequenceNumber() : null;
     }
-
-    @Override
-    public Long lastUpdatedTimestampMicros() {
-      Tracking tracking = tracking();
-      return tracking != null ? tracking.snapshotTimestampMicros() : null;
-    }
   }
 
   /**
@@ -260,6 +254,11 @@ class TrackedFileAdapters {
     @Override
     public Long firstRowId() {
       return tracking() != null ? tracking().firstRowId() : null;
+    }
+
+    @Override
+    public Long lastUpdatedTimestampMicros() {
+      return tracking() != null ? tracking().timestampMicros() : null;
     }
 
     @Override
@@ -546,8 +545,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return file.tracking() != null ? file.tracking().snapshotTimestampMicros() : null;
+    public Long timestampMicros() {
+      return file.tracking() != null ? file.tracking().timestampMicros() : null;
     }
 
     @Override
@@ -968,8 +967,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return entry.snapshotTimestampMicros();
+    public Long timestampMicros() {
+      return entry.file().lastUpdatedTimestampMicros();
     }
 
     @Override
@@ -1039,8 +1038,8 @@ class TrackedFileAdapters {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return manifest.snapshotTimestampMicros();
+    public Long timestampMicros() {
+      return manifest.timestampMicros();
     }
 
     @Override

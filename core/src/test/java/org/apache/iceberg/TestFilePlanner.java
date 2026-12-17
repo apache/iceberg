@@ -165,7 +165,7 @@ class TestFilePlanner {
         .containsExactlyInAnyOrder(FILE_A, FILE_C, FILE_D);
     assertThat(tasks)
         .extracting(task -> task.file().lastUpdatedTimestampMicros())
-        .containsOnly(root.snapshotTimestampMicros());
+        .containsOnly(root.timestampMicros());
   }
 
   @ParameterizedTest
