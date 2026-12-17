@@ -966,6 +966,7 @@ public class TestRewriteTablePathsAction extends TestBase {
   void targetTableResumesWithPrefixesAboveTableLocations() throws Exception {
     String sourcePrefix = newTableLocation();
     String targetPrefix = targetTableLocation();
+    String targetLocation = targetPrefix + "db/tbl";
     Table sourceTable = createATableWith2Snapshots(sourcePrefix + "db/tbl");
     copyTableFiles(
         actions()
@@ -973,7 +974,7 @@ public class TestRewriteTablePathsAction extends TestBase {
             .rewriteLocationPrefix(sourcePrefix, targetPrefix)
             .stagingLocation(stagingLocation())
             .execute());
-    Table targetTable = TABLES.load(targetPrefix + "db/tbl");
+    Table targetTable = TABLES.load(targetLocation);
     appendDataFile(sourceTable, "c.parquet", 3);
 
     RewriteTablePath.Result result =
@@ -990,11 +991,11 @@ public class TestRewriteTablePathsAction extends TestBase {
         .hasContentFiles(1)
         .hasNoOtherFiles();
     copyTableFiles(result);
-    assertManifestLengthsMatchOnDisk(TABLES.load(targetPrefix + "db/tbl"));
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetLocation));
     assertEquals(
         "Rows should match after the resumed copy",
         rowsSorted(sourceTable.location(), "c1"),
-        rowsSorted(targetPrefix + "db/tbl", "c1"));
+        rowsSorted(targetLocation, "c1"));
   }
 
   @Test
