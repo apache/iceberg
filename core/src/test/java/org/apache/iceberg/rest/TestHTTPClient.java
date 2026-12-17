@@ -35,6 +35,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.CertificateException;
@@ -61,6 +62,7 @@ import org.apache.hc.core5.http.HttpStatus;
 import org.apache.iceberg.IcebergBuild;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.auth.TLSConfigurer;
@@ -95,6 +97,7 @@ public class TestHTTPClient {
   private static final String TEST_USER_AGENT = "Test-User-Agent";
   private static final String URI = String.format("http://127.0.0.1:%d", PORT);
   private static final ObjectMapper MAPPER = RESTObjectMapper.mapper();
+  private static final String TLS_PATH = "tls/hostname-verifier/path";
 
   private static String icebergBuildGitCommitShort;
   private static String icebergBuildFullVersion;
@@ -451,11 +454,11 @@ public class TestHTTPClient {
     }
   }
 
-  @Test
-  public void testTLSConfigurerHostnameVerifier(@TempDir Path temp) throws IOException {
-
-    // Start a dedicated MockServer with a certificate that does NOT include
-    // 127.0.0.1 or localhost in its SANs.
+  /**
+   * Starts a MockServer whose certificate does NOT include 127.0.0.1 or localhost in its SANs, and
+   * that answers HEAD requests to {@link #TLS_PATH}.
+   */
+  private static ClientAndServer startTlsServer(Path temp, int tlsPort) {
     Configuration tlsConfig = Configuration.configuration();
     tlsConfig.proactivelyInitialiseTLS(true);
     tlsConfig.preventCertificateDynamicUpdate(true);
@@ -464,16 +467,20 @@ public class TestHTTPClient {
     tlsConfig.sslSubjectAlternativeNameDomains(Sets.newHashSet("example.com"));
     tlsConfig.directoryToSaveDynamicSSLCertificate(temp.toFile().getAbsolutePath());
 
-    int tlsPort = PORT + 1;
-    try (ClientAndServer server = startClientAndServer(tlsConfig, tlsPort)) {
+    ClientAndServer server = startClientAndServer(tlsConfig, tlsPort);
+    HttpRequest mockRequest =
+        request()
+            .withPath("/" + TLS_PATH)
+            .withMethod(HttpMethod.HEAD.name().toUpperCase(Locale.ROOT));
+    server.when(mockRequest).respond(response().withStatusCode(200).withBody("TLS response"));
+    return server;
+  }
 
-      String path = "tls/hostname-verifier/path";
-      HttpRequest mockRequest =
-          request()
-              .withPath("/" + path)
-              .withMethod(HttpMethod.HEAD.name().toUpperCase(Locale.ROOT));
-      HttpResponse mockResponse = response().withStatusCode(200).withBody("TLS response");
-      server.when(mockRequest).respond(mockResponse);
+  @Test
+  public void testTLSConfigurerHostnameVerifier(@TempDir Path temp) throws IOException {
+    int tlsPort = PORT + 1;
+    try (ClientAndServer server = startTlsServer(temp, tlsPort)) {
+      String path = TLS_PATH;
 
       // With no custom hostnameVerifier (null), the BUILTIN policy is used automatically,
       // so the JSSE built-in verifier rejects the connection because the SANs don't match
@@ -505,6 +512,183 @@ public class TestHTTPClient {
             .doesNotThrowAnyException();
       }
     }
+  }
+
+  @Test
+  void tlsProfileAppliesOnlyToItsHost(@TempDir Path temp) throws IOException {
+    int profilePort = PORT + 1;
+    int defaultPort = PORT + 2;
+    String profile = HTTPClient.REST_TLS_PROFILES_PREFIX + "local.";
+    Map<String, String> properties =
+        ImmutableMap.of(
+            HTTPClient.REST_TLS_CONFIGURER,
+            BuiltInHostnameVerifierTLSConfigurer.class.getName(),
+            profile + HTTPClient.TLS_PROFILE_HOSTS,
+            "127.0.0.1:" + profilePort,
+            profile + HTTPClient.TLS_PROFILE_CONFIGURER,
+            CustomHostnameVerifierTLSConfigurer.class.getName());
+
+    try (ClientAndServer profileServer =
+            startTlsServer(Files.createDirectory(temp.resolve("profile")), profilePort);
+        ClientAndServer defaultServer =
+            startTlsServer(Files.createDirectory(temp.resolve("default")), defaultPort);
+        HTTPClient client =
+            HTTPClient.builder(properties)
+                .uri(String.format("https://127.0.0.1:%d", profilePort))
+                .withAuthSession(AuthSession.EMPTY)
+                .build()) {
+      assertThatCode(() -> client.head(TLS_PATH, Map.of(), (unused) -> {}))
+          .doesNotThrowAnyException();
+
+      String defaultServerUrl = String.format("https://127.0.0.1:%d/%s", defaultPort, TLS_PATH);
+      assertThatThrownBy(() -> client.head(defaultServerUrl, Map.of(), (unused) -> {}))
+          .rootCause()
+          .isInstanceOf(CertificateException.class)
+          .hasMessage("No subject alternative names matching IP address 127.0.0.1 found");
+    }
+  }
+
+  @Test
+  void builderTLSConfigurerForHost(@TempDir Path temp) throws IOException {
+    int tlsPort = PORT + 1;
+    try (ClientAndServer server = startTlsServer(temp, tlsPort);
+        HTTPClient client =
+            HTTPClient.builder(Map.of())
+                .uri(String.format("https://127.0.0.1:%d", tlsPort))
+                .withTLSConfigurer(new BuiltInHostnameVerifierTLSConfigurer())
+                .withTLSConfigurer("127.0.0.1", tlsPort, new CustomHostnameVerifierTLSConfigurer())
+                .withAuthSession(AuthSession.EMPTY)
+                .build()) {
+      assertThatCode(() -> client.head(TLS_PATH, Map.of(), (unused) -> {}))
+          .doesNotThrowAnyException();
+    }
+  }
+
+  /** Records the properties it was initialized with. */
+  public static class PropertiesCapturingTLSConfigurer implements TLSConfigurer {
+    private static final AtomicReference<Map<String, String>> PROPERTIES = new AtomicReference<>();
+
+    @Override
+    public void initialize(Map<String, String> properties) {
+      PROPERTIES.set(properties);
+    }
+  }
+
+  @Test
+  void tlsProfileConfigurerInitializedWithProfileProperties() {
+    String profile = HTTPClient.REST_TLS_PROFILES_PREFIX + "auth.";
+    Map<String, String> profileProperties =
+        ImmutableMap.of(
+            HTTPClient.TLS_PROFILE_HOSTS,
+            "idp.example.com",
+            HTTPClient.TLS_PROFILE_CONFIGURER,
+            PropertiesCapturingTLSConfigurer.class.getName(),
+            "keystore.path",
+            "/path/to/keystore");
+    Map<String, String> properties = Maps.newHashMap();
+    profileProperties.forEach((key, value) -> properties.put(profile + key, value));
+    properties.put("uri", "https://catalog.example.com");
+
+    HTTPClient.loadTlsProfiles(properties);
+
+    assertThat(PropertiesCapturingTLSConfigurer.PROPERTIES.get()).isEqualTo(profileProperties);
+  }
+
+  @Test
+  void tlsProfileHostWithoutPortDefaultsToHttpsPort() {
+    String profile = HTTPClient.REST_TLS_PROFILES_PREFIX + "auth.";
+    Map<String, String> properties =
+        ImmutableMap.of(
+            profile + HTTPClient.TLS_PROFILE_HOSTS,
+            "idp.example.com, [::1]:8443",
+            profile + HTTPClient.TLS_PROFILE_CONFIGURER,
+            DefaultTLSConfigurer.class.getName());
+
+    assertThat(HTTPClient.loadTlsProfiles(properties))
+        .containsOnlyKeys(
+            HostDispatchingTlsStrategy.target("idp.example.com", 443),
+            HostDispatchingTlsStrategy.target("[::1]", 8443));
+  }
+
+  @Test
+  void tlsProfileWithoutHosts() {
+    Map<String, String> properties =
+        ImmutableMap.of(
+            HTTPClient.REST_TLS_PROFILES_PREFIX + "auth." + HTTPClient.TLS_PROFILE_CONFIGURER,
+            DefaultTLSConfigurer.class.getName());
+
+    assertThatThrownBy(() -> HTTPClient.loadTlsProfiles(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid TLS profile auth: missing rest.client.tls.profiles.auth.hosts");
+  }
+
+  @Test
+  void tlsProfileWithoutConfigurer() {
+    Map<String, String> properties =
+        ImmutableMap.of(
+            HTTPClient.REST_TLS_PROFILES_PREFIX + "auth." + HTTPClient.TLS_PROFILE_HOSTS,
+            "idp.example.com");
+
+    assertThatThrownBy(() -> HTTPClient.loadTlsProfiles(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid TLS profile auth: missing rest.client.tls.profiles.auth.configurer-impl");
+  }
+
+  @Test
+  void tlsProfilesWithSameHost() {
+    String first = HTTPClient.REST_TLS_PROFILES_PREFIX + "a.";
+    String second = HTTPClient.REST_TLS_PROFILES_PREFIX + "b.";
+    Map<String, String> properties =
+        ImmutableMap.of(
+            first + HTTPClient.TLS_PROFILE_HOSTS,
+            "idp.example.com",
+            first + HTTPClient.TLS_PROFILE_CONFIGURER,
+            DefaultTLSConfigurer.class.getName(),
+            second + HTTPClient.TLS_PROFILE_HOSTS,
+            "IDP.example.com:443",
+            second + HTTPClient.TLS_PROFILE_CONFIGURER,
+            DefaultTLSConfigurer.class.getName());
+
+    assertThatThrownBy(() -> HTTPClient.loadTlsProfiles(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid TLS profiles: a and b both configure IDP.example.com:443");
+  }
+
+  @Test
+  void builderTLSConfigurerRejectsUnbracketedIPv6() {
+    assertThatThrownBy(
+            () ->
+                HTTPClient.builder(Map.of())
+                    .withTLSConfigurer("::1", 8443, new DefaultTLSConfigurer()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid hostname for TLS configurer, IPv6 literals must be enclosed in brackets: ::1");
+  }
+
+  @Test
+  void tlsProfilePropertyWithoutName() {
+    Map<String, String> properties =
+        ImmutableMap.of(HTTPClient.REST_TLS_PROFILES_PREFIX + "auth", "idp.example.com");
+
+    assertThatThrownBy(() -> HTTPClient.loadTlsProfiles(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid TLS profile property: rest.client.tls.profiles.auth");
+  }
+
+  @Test
+  void tlsProfileWithInvalidHost() {
+    String profile = HTTPClient.REST_TLS_PROFILES_PREFIX + "auth.";
+    Map<String, String> properties =
+        ImmutableMap.of(
+            profile + HTTPClient.TLS_PROFILE_HOSTS,
+            "idp.example.com/token",
+            profile + HTTPClient.TLS_PROFILE_CONFIGURER,
+            DefaultTLSConfigurer.class.getName());
+
+    assertThatThrownBy(() -> HTTPClient.loadTlsProfiles(properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid host in TLS profile auth: idp.example.com/token");
   }
 
   @Test
