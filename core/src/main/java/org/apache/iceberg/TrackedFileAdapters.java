@@ -90,8 +90,8 @@ class TrackedFileAdapters {
     return new TrackedManifestFile(file, file.specId());
   }
 
-  static TrackedFile asTrackedFile(ManifestFile file, long parentSnapshotTimestampMicros) {
-    return new ManifestTrackedFile(parentSnapshotTimestampMicros).wrap(file);
+  static TrackedFile asTrackedFile(ManifestFile file) {
+    return new ManifestTrackedFile().wrap(file);
   }
 
   /** Returns a reusable adapter from {@link DataFile} to {@link TrackedFile}. */
@@ -717,15 +717,13 @@ class TrackedFileAdapters {
   /** Adapts a {@link ManifestFile} to {@link TrackedFile}. */
   static class ManifestTrackedFile implements TrackedFile {
     private final WrappedManifestInfo manifestInfo = new WrappedManifestInfo();
-    private final WrappedManifestTracking trackingWrapper;
+    private final WrappedManifestTracking trackingWrapper = new WrappedManifestTracking();
     private Tracking tracking;
     private ManifestFile manifest;
     private long recordCount;
     private FileContent contentType;
 
-    ManifestTrackedFile(long parentSnapshotTimestampMicros) {
-      this.trackingWrapper = new WrappedManifestTracking(parentSnapshotTimestampMicros);
-    }
+    ManifestTrackedFile() {}
 
     /**
      * Re-points this adapter at {@code newManifest}. Converts the manifest's own fields only;
@@ -992,12 +990,7 @@ class TrackedFileAdapters {
   }
 
   private static class WrappedManifestTracking implements Tracking {
-    private final long parentSnapshotTimestampMicros;
     private ManifestFile manifest = null;
-
-    WrappedManifestTracking(long parentSnapshotTimestampMicros) {
-      this.parentSnapshotTimestampMicros = parentSnapshotTimestampMicros;
-    }
 
     WrappedManifestTracking wrap(ManifestFile newManifest) {
       this.manifest = newManifest;
@@ -1047,9 +1040,7 @@ class TrackedFileAdapters {
 
     @Override
     public Long snapshotTimestampMicros() {
-      // Pre-v4 manifests have no snapshot timestamp, so use the parent snapshot's timestamp. It's
-      // the latest time they could have changed.
-      return parentSnapshotTimestampMicros;
+      return manifest.snapshotTimestampMicros();
     }
 
     @Override

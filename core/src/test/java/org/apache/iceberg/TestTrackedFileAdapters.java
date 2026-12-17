@@ -854,8 +854,9 @@ class TestTrackedFileAdapters {
             EXISTING_ROWS_COUNT,
             DELETED_FILES_COUNT,
             DELETED_ROWS_COUNT,
-            content == ManifestContent.DATA ? FIRST_ROW_ID : null); // first row id
-    TrackedFile result = TrackedFileAdapters.asTrackedFile(manifest, SNAPSHOT_TIMESTAMP_MICROS);
+            content == ManifestContent.DATA ? FIRST_ROW_ID : null, // first row id
+            SNAPSHOT_TIMESTAMP_MICROS);
+    TrackedFile result = TrackedFileAdapters.asTrackedFile(manifest);
 
     assertThat(result.contentType()).isEqualTo(expectedContent);
     assertThat(result.manifestInfo().formatVersion()).isZero();
@@ -885,7 +886,7 @@ class TestTrackedFileAdapters {
   @EnumSource(InvalidCount.class)
   void manifestTrackedFileAdapterRejectsInvalidFilesCount(InvalidCount count) {
     ManifestFile manifest = newManifestFileWithInvalidCount(count);
-    assertThatThrownBy(() -> TrackedFileAdapters.asTrackedFile(manifest, SNAPSHOT_TIMESTAMP_MICROS))
+    assertThatThrownBy(() -> TrackedFileAdapters.asTrackedFile(manifest))
         .isInstanceOf(count.exceptionType())
         .hasMessage("Cannot convert manifest %s: %s", MANIFEST_LOCATION, count.message());
   }
