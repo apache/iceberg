@@ -90,7 +90,12 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   static Builder builder(
       ManifestFile manifest, FileIO io, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
     return new Builder(
-        manifest, io.newInputFile(manifest), tableSchema, specsById, false /* committed */);
+        manifest,
+        io.newInputFile(manifest),
+        tableSchema,
+        specsById,
+        Mode.COMMITTED,
+        null /* changeSnapshotId */);
   }
 
   static Builder builder(
@@ -98,13 +103,29 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       InputFile file,
       Schema tableSchema,
       Map<Integer, PartitionSpec> specsById) {
-    return new Builder(manifest, file, tableSchema, specsById, false /* committed */);
+    return new Builder(
+        manifest, file, tableSchema, specsById, Mode.COMMITTED, null /* changeSnapshotId */);
   }
 
   static Builder uncommitted(
       ManifestFile manifest, FileIO io, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
     return new Builder(
-        manifest, io.newInputFile(manifest), tableSchema, specsById, true /* uncommitted */);
+        manifest,
+        io.newInputFile(manifest),
+        tableSchema,
+        specsById,
+        Mode.UNCOMMITTED,
+        null /* changeSnapshotId */);
+  }
+
+  static Builder changes(
+      ManifestFile manifest,
+      long snapshotId,
+      FileIO io,
+      Schema tableSchema,
+      Map<Integer, PartitionSpec> specsById) {
+    return new Builder(
+        manifest, io.newInputFile(manifest), tableSchema, specsById, Mode.CHANGES, snapshotId);
   }
 
   private final ManifestFile manifest;
@@ -116,8 +137,11 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   private final Map<Integer, Evaluator> partitionFilters; // by spec ID
   private final Map<Integer, StructProjection> partitionProjections; // by spec ID
   private final Set<Integer> requestedStatsFieldIds;
-  private final boolean isUncommitted;
+  private final Mode mode;
+  private final Long changeSnapshotId;
   private final ScanMetrics scanMetrics;
+  private final ManifestBitmap deletedPositions;
+  private final ManifestBitmap replacedPositions;
 
   private V4ManifestReader(
       ManifestFile manifest,
@@ -128,7 +152,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       Map<Integer, Evaluator> partitionFilters,
       Map<Integer, StructProjection> partitionProjections,
       Set<Integer> requestedStatsFieldIds,
-      boolean isUncommitted,
+      Mode mode,
+      Long changeSnapshotId,
       ScanMetrics scanMetrics) {
     this.manifest = manifest;
     this.dv = manifest.manifestDeletionVector();
@@ -139,8 +164,33 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     this.partitionFilters = partitionFilters;
     this.partitionProjections = partitionProjections;
     this.requestedStatsFieldIds = requestedStatsFieldIds;
-    this.isUncommitted = isUncommitted;
+    this.mode = mode;
+    this.changeSnapshotId = changeSnapshotId;
     this.scanMetrics = scanMetrics;
+
+    Tracking tracking = manifest.tracking();
+    if (mode == Mode.CHANGES && tracking != null) {
+      Preconditions.checkArgument(
+          !(tracking.status() == EntryStatus.MODIFIED && tracking.modifiedSnapshotId() == null),
+          "Cannot read changes from a modified manifest without modified_snapshot_id: %s",
+          manifest.path());
+      if (tracking.status() == EntryStatus.REPLACED) {
+        throw new UnsupportedOperationException(
+            "Cannot read changes from a replaced manifest: " + manifest.path());
+      }
+
+      // the position bitmaps record the changes made in the reference's modified snapshot
+      if (changeSnapshotId.equals(tracking.modifiedSnapshotId())) {
+        this.deletedPositions = tracking.deletedPositions();
+        this.replacedPositions = tracking.replacedPositions();
+      } else {
+        this.deletedPositions = null;
+        this.replacedPositions = null;
+      }
+    } else {
+      this.deletedPositions = null;
+      this.replacedPositions = null;
+    }
   }
 
   @VisibleForTesting
@@ -156,20 +206,29 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
     files = CloseableIterable.transform(files, this::projectPartition);
 
-    if (dv != null) {
-      files =
-          CloseableIterable.filter(
-              files, file -> file.tracking().isLive() && !isDeletedByMDV(file));
+    if (mode == Mode.CHANGES) {
+      files = CloseableIterable.filter(files, this::isChange);
     } else {
-      files = CloseableIterable.filter(files, file -> file.tracking().isLive());
+      files = CloseableIterable.filter(files, this::isLive);
     }
 
     if (statsFilter != null) {
+      // Aggregate bounds on a manifest reference cover only live entries, so they cannot prune
+      // a reference when reading changes. This is because a non-live change may lie outside those
+      // bounds.
       files =
           CloseableIterable.filter(
               this::incrementSkipCount,
               files,
-              file -> statsFilter.eval(file.contentStats(), file.recordCount()));
+              file ->
+                  (mode == Mode.CHANGES && isManifest(file))
+                      || statsFilter.eval(file.contentStats(), file.recordCount()));
+    } else if (mode == Mode.CHANGES) {
+      files =
+          CloseableIterable.filter(
+              this::incrementSkipCount,
+              files,
+              file -> isManifest(file) || file.recordCount() != 0L);
     } else {
       files =
           CloseableIterable.filter(
@@ -181,11 +240,16 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       files = CloseableIterable.filter(files, file -> isManifest(file) || matchesPartition(file));
     }
 
-    return CloseableIterable.transform(files, this::copyResolved).iterator();
+    files = CloseableIterable.transform(files, this::copyResolved);
+    if (mode == Mode.CHANGES) {
+      files = CloseableIterable.transform(files, this::reclassify);
+    }
+
+    return files.iterator();
   }
 
   private Function<TrackedFile, TrackedFile> applyInheritance() {
-    if (isUncommitted) {
+    if (mode == Mode.UNCOMMITTED) {
       // uncommitted files cannot have a sequence number or assign first row ID
       return file -> {
         // the reader uses TrackingStruct to read tracking so this cast is safe
@@ -242,6 +306,60 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
   private boolean isDeletedByMDV(TrackedFile file) {
     return dv.isSet(Math.toIntExact(file.tracking().manifestPos()));
+  }
+
+  private boolean isLive(TrackedFile file) {
+    return file.tracking().isLive() && (dv == null || !isDeletedByMDV(file));
+  }
+
+  private boolean isChange(TrackedFile file) {
+    Tracking tracking = file.tracking();
+    int pos = Math.toIntExact(tracking.manifestPos());
+    if (isMarkedDeleted(pos) || isMarkedReplaced(pos)) {
+      return true;
+    }
+
+    // otherwise the entry is a change only if its own tracking records a change in the snapshot
+    return switch (tracking.status()) {
+      case ADDED, DELETED, REPLACED -> matchesChangeSnapshot(tracking.snapshotId());
+      case MODIFIED -> {
+        Long modifiedSnapshotId = tracking.modifiedSnapshotId();
+        Preconditions.checkArgument(
+            modifiedSnapshotId != null,
+            "Invalid modified entry %s: modified_snapshot_id is null",
+            file.location());
+        yield matchesChangeSnapshot(modifiedSnapshotId);
+      }
+      case EXISTING -> false;
+    };
+  }
+
+  private boolean matchesChangeSnapshot(long snapshotId) {
+    return snapshotId == changeSnapshotId;
+  }
+
+  private boolean isMarkedDeleted(int pos) {
+    return deletedPositions != null && deletedPositions.isSet(pos);
+  }
+
+  private boolean isMarkedReplaced(int pos) {
+    return replacedPositions != null && replacedPositions.isSet(pos);
+  }
+
+  private TrackedFile reclassify(TrackedFile file) {
+    TrackingStruct tracking = (TrackingStruct) file.tracking();
+    if (!tracking.isLive()) {
+      return file;
+    }
+
+    int pos = Math.toIntExact(tracking.manifestPos());
+    if (isMarkedDeleted(pos)) {
+      tracking.markDeleted(changeSnapshotId);
+    } else if (isMarkedReplaced(pos)) {
+      tracking.markReplaced(changeSnapshotId);
+    }
+
+    return file;
   }
 
   private boolean matchesPartition(TrackedFile trackedFile) {
@@ -357,13 +475,20 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     return content == FileContent.DATA_MANIFEST || content == FileContent.DELETE_MANIFEST;
   }
 
+  private enum Mode {
+    COMMITTED,
+    UNCOMMITTED,
+    CHANGES
+  }
+
   static class Builder {
     private final ManifestFile manifest;
     private final InputFile file;
     private final Schema tableSchema;
     private final Types.StructType unionPartitionType;
     private final Map<Integer, PartitionSpec> specsById;
-    private final boolean isUncommitted;
+    private final Mode mode;
+    private final Long changeSnapshotId;
     private String tableLocation = null;
     private Expression rowFilter = Expressions.alwaysTrue();
     private boolean caseSensitive = true;
@@ -379,7 +504,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         InputFile file,
         Schema tableSchema,
         Map<Integer, PartitionSpec> specsById,
-        boolean isUncommitted) {
+        Mode mode,
+        Long changeSnapshotId) {
       Preconditions.checkArgument(tableSchema != null, "Invalid table schema: null");
       int formatVersion = manifest.formatVersion();
       Preconditions.checkArgument(
@@ -401,7 +527,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       this.tableSchema = tableSchema;
       this.unionPartitionType = Partitioning.unionPartitionTypes(specsById.values());
       this.specsById = specsById;
-      this.isUncommitted = isUncommitted;
+      this.mode = mode;
+      this.changeSnapshotId = changeSnapshotId;
     }
 
     /**
@@ -431,7 +558,10 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     /** Configures the reader to select the minimal fields needed for scan planning. */
     Builder forScanPlanning() {
       Preconditions.checkState(
-          !isUncommitted, "Cannot plan scan using uncommitted manifest: %s", manifest.path());
+          mode != Mode.UNCOMMITTED,
+          "Cannot plan scan using uncommitted manifest: %s",
+          manifest.path());
+      Preconditions.checkState(mode != Mode.CHANGES, "Cannot use forScanPlanning() with changes()");
       Preconditions.checkState(
           requestedColumns == null && requestedProjection == null,
           "Cannot use forScanPlanning() with select(Iterable<String>) or project(Schema)");
@@ -450,6 +580,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       Preconditions.checkArgument(newColumns != null, "Invalid columns: null");
       Preconditions.checkState(
           !scanPlanning, "Cannot use select(Iterable<String>) with forScanPlanning()");
+      Preconditions.checkState(
+          mode != Mode.CHANGES, "Cannot use select(Iterable<String>) with changes()");
       Preconditions.checkArgument(
           requestedStatsFieldIds == null, "Cannot use projectStats with select");
       Preconditions.checkState(
@@ -462,6 +594,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     Builder project(Schema newProjection) {
       Preconditions.checkArgument(newProjection != null, "Invalid projection: null");
       Preconditions.checkState(!scanPlanning, "Cannot use project(Schema) with forScanPlanning()");
+      Preconditions.checkState(mode != Mode.CHANGES, "Cannot use project(Schema) with changes()");
       Preconditions.checkArgument(
           requestedStatsFieldIds == null, "Cannot use projectStats with project");
       Preconditions.checkState(
@@ -500,7 +633,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     }
 
     V4ManifestReader build() {
-      if (scanPlanning && requestedStatsFieldIds == null) {
+      if ((scanPlanning || mode == Mode.CHANGES) && requestedStatsFieldIds == null) {
         // only return stats that were requested
         requestedStatsFieldIds = ImmutableSet.of();
       }
@@ -516,7 +649,8 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           partitionFilters,
           partitionProjections(),
           requestedStatsFieldIds,
-          isUncommitted,
+          mode,
+          changeSnapshotId,
           scanMetrics);
     }
 
@@ -558,11 +692,14 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     }
 
     private Schema readSchema(boolean includePartition) {
-      if (scanPlanning) {
+      if (scanPlanning || mode == Mode.CHANGES) {
         Types.StructType statsProjection = StatsUtil.statsReadSchema(tableSchema, statsFieldIds());
+        // Scan planning omits change fields.
+        Types.StructType trackingType =
+            mode == Mode.CHANGES ? TrackingStruct.BASE_TYPE : TrackingStruct.SCAN_TYPE;
         return TypeUtil.replaceFieldTypes(
             TrackedFile.readSchema(unionPartitionType, statsProjection),
-            ImmutableMap.of(TrackedFile.TRACKING.fieldId(), TrackingStruct.SCAN_TYPE));
+            ImmutableMap.of(TrackedFile.TRACKING.fieldId(), trackingType));
       }
 
       Preconditions.checkState(metricsConfig != null, "Metrics config is required");
