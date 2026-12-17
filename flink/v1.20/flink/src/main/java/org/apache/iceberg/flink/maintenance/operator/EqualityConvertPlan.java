@@ -23,7 +23,7 @@ import java.util.List;
 import org.apache.flink.annotation.Internal;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 
 /**
  * Result of equality convert planning. Produced by {@code EqualityConvertPlanner} and consumed by
@@ -78,10 +78,12 @@ public record EqualityConvertPlan(
   /** No-op cycle: empty file lists, sentinel staging snapshot id. */
   public static EqualityConvertPlan noOp(
       Long mainSnapshotId, long triggerTimestamp, long doneTimestamp, long indexGeneration) {
+    // Flink 1.20 serializes the lists with Kryo 2.x, which does not round-trip Guava
+    // ImmutableList: an empty one comes back with a null backing array.
     return new EqualityConvertPlan(
-        ImmutableList.of(),
-        ImmutableList.of(),
-        ImmutableList.of(),
+        Lists.newArrayList(),
+        Lists.newArrayList(),
+        Lists.newArrayList(),
         NO_OP_STAGING_SNAPSHOT_ID,
         mainSnapshotId,
         triggerTimestamp,

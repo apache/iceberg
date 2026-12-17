@@ -33,11 +33,11 @@ arrow = "19.0.0"
 avro = "1.12.2"
 assertj-core = "3.27.7"
 awaitility = "4.4.0"
-awssdk-bom = "2.59.11"
+awssdk-bom = "2.60.0"
 azuresdk-bom = "1.3.10"
 awssdk-s3accessgrants = "2.5.0"
 bouncycastle = "1.87"
-bson-ver = "5.15.0"
+bson-ver = "5.16.0"
 caffeine = "3.3.1"
 datasketches = "6.2.0"
 delta-kernel = "4.4.1"
@@ -51,7 +51,7 @@ findbugs-jsr305 = "3.0.2"
 flink120 = { strictly = "1.20.1"}
 flink22 = { strictly = "2.2.0"}
 flink23 = { strictly = "2.3.0"}
-google-libraries-bom = "26.94.0"
+google-libraries-bom = "26.95.0"
 gcs-analytics-core = "1.7.0"
 guava = "33.8.0-jre"
 hadoop3 = "3.4.3"
@@ -65,7 +65,7 @@ jackson221 = { strictly = "2.21.7"}
 jakarta-servlet-api = "6.1.0"
 jaxb-api = "2.3.1"
 jaxb-runtime = "2.3.9"
-jetty = "12.1.15"
+jetty = "12.1.16"
 joda = "2.15.1"
 junit = "6.1.3"
 junit-pioneer = "2.3.0"
@@ -73,13 +73,14 @@ kafka = "3.9.2"
 lz4Java = "1.15.0"
 microprofile-openapi-api = "4.2"
 mockito = "5.25.0"
-mockserver = "9.4.0"
+mockserver = "9.4.1"
 nessie = "0.110.1"
 netty-buffer = "4.2.21.Final"
 object-client-bundle = "3.3.2"
 orc = "1.9.9"
 parquet = "1.18.2"
-roaringbitmap = "1.6.30"
+reactor = "3.8.7"
+roaringbitmap = "1.6.31"
 scala-collection-compat = "2.14.0"
 slf4j = "2.0.20"
 snowflake-jdbc = "4.4.1"
@@ -209,6 +210,7 @@ nessie-jaxrs-testextension = { module = "org.projectnessie.nessie:nessie-jaxrs-t
 nessie-versioned-storage-inmemory-tests = { module = "org.projectnessie.nessie:nessie-versioned-storage-inmemory-tests", version.ref = "nessie" }
 nessie-versioned-storage-testextension = { module = "org.projectnessie.nessie:nessie-versioned-storage-testextension", version.ref = "nessie" }
 orc-tools = { module = "org.apache.orc:orc-tools", version.ref = "orc" }
+reactor-test = { module = "io.projectreactor:reactor-test", version.ref = "reactor" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter", version.ref = "testcontainers" }

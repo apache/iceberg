@@ -431,13 +431,11 @@ public class TestRewriteTablePathsAction extends TestBase {
             .startVersion(startVersion)
             .execute();
 
-    // without sequence numbers, v1 copies the expired snapshot's manifest and file again
-    int copiedPerKind = formatVersion == 1 ? 2 : 1;
     assertThat(result)
         .hasVersionFiles(1)
         .hasManifestLists(1)
-        .hasManifests(copiedPerKind)
-        .hasContentFiles(copiedPerKind)
+        .hasManifests(1)
+        .hasContentFiles(1)
         .hasNoOtherFiles();
     List<String> copiedTargets =
         readPathPairList(result.fileListLocation()).stream()
@@ -448,19 +446,11 @@ public class TestRewriteTablePathsAction extends TestBase {
         .contains(
             targetPath(sourceTable, appendManifest.path()),
             targetPath(sourceTable, appendedFile.location()));
-    String[] expiredSnapshotTargets = {
-      targetPath(sourceTable, expiredSnapshotManifest.path()),
-      targetPath(sourceTable, expiredSnapshotFile.location())
-    };
-    if (formatVersion == 1) {
-      assertThat(copiedTargets)
-          .as("v1 copies the expired snapshot's manifest and file again")
-          .contains(expiredSnapshotTargets);
-    } else {
-      assertThat(copiedTargets)
-          .as("The expired snapshot's manifest and file are already in the target")
-          .doesNotContain(expiredSnapshotTargets);
-    }
+    assertThat(copiedTargets)
+        .as("The expired snapshot's manifest and file are already in the target")
+        .doesNotContain(
+            targetPath(sourceTable, expiredSnapshotManifest.path()),
+            targetPath(sourceTable, expiredSnapshotFile.location()));
 
     copyTableFiles(result);
     assertEquals(
@@ -605,6 +595,7 @@ public class TestRewriteTablePathsAction extends TestBase {
             targetPath(sourceTable, addedManifest(sourceTable, snapshotE).path()),
             targetPath(sourceTable, addedManifest(sourceTable, snapshotG).path()),
             targetPath(sourceTable, addedManifest(sourceTable, snapshotH).path()));
+    // every start snapshot has expired, so v1 cannot tell which files the target already has
     List<DataFile> copiedFiles =
         formatVersion == 1
             ? Lists.newArrayList(fileA, fileB, fileC, fileD, fileE, fileG, fileH)
@@ -738,6 +729,117 @@ public class TestRewriteTablePathsAction extends TestBase {
             targetPath(sourceTable, expiredSnapshotManifest.path()),
             targetPath(sourceTable, fileC.location()),
             targetPath(sourceTable, fileD.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyOfManifestFromRewriteExpiredBeforeStart() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable = createTableWithSnapshots(location, 0);
+    DataFile fileA = appendDataFile(sourceTable, "a.parquet", 1);
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    sourceTable.rewriteManifests().clusterBy(file -> "all").commit();
+    long rewriteSnapshot = sourceTable.currentSnapshot().snapshotId();
+    ManifestFile rewrittenManifest = addedManifest(sourceTable, rewriteSnapshot);
+    appendDataFile(sourceTable, "b.parquet", 2);
+    actions()
+        .expireSnapshots(sourceTable)
+        .expireSnapshotId(snapshotA)
+        .expireSnapshotId(rewriteSnapshot)
+        .execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    DataFile fileC = appendDataFile(sourceTable, "c.parquet", 3);
+    long snapshotC = sourceTable.currentSnapshot().snapshotId();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    // the start version lists the rewritten manifest, whose snapshot and a's snapshot both expired
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .as("Only c's manifest and file are copied")
+        .contains(
+            targetPath(sourceTable, addedManifest(sourceTable, snapshotC).path()),
+            targetPath(sourceTable, fileC.location()))
+        .doesNotContain(
+            targetPath(sourceTable, rewrittenManifest.path()),
+            targetPath(sourceTable, fileA.location()));
+
+    copyTableFiles(result);
+    assertEquals(
+        "Rows should match after incremental copy",
+        rowsSorted(location, "c1"),
+        rowsSorted(targetTableLocation(), "c1"));
+  }
+
+  @Test
+  void incrementalCopyAfterMergeAppendSkipsFilesAlreadyInTarget() throws Exception {
+    String location = newTableLocation();
+    Table sourceTable =
+        createTableWithSnapshots(
+            location, 0, ImmutableMap.of(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2"));
+    DataFile fileA = writeDataFile(sourceTable, "a.parquet", 1);
+    sourceTable.newAppend().appendFile(fileA).commit();
+    long snapshotA = sourceTable.currentSnapshot().snapshotId();
+    DataFile fileB = writeDataFile(sourceTable, "b.parquet", 2);
+    sourceTable.newAppend().appendFile(fileB).commit();
+    actions().expireSnapshots(sourceTable).expireSnapshotId(snapshotA).execute();
+    sourceTable.refresh();
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .execute());
+    String startVersion = fileName(currentMetadata(sourceTable).metadataFileLocation());
+
+    // the merge moves a into a new manifest, where its entry keeps the expired snapshot's ID
+    DataFile fileC = writeDataFile(sourceTable, "c.parquet", 3);
+    sourceTable.newAppend().appendFile(fileC).commit();
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourceTable.location(), targetTableLocation())
+            .stagingLocation(stagingLocation())
+            .startVersion(startVersion)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    assertThat(readPathPairList(result.fileListLocation()))
+        .extracting(Tuple2::_2)
+        .contains(targetPath(sourceTable, fileC.location()))
+        .doesNotContain(
+            targetPath(sourceTable, fileA.location()), targetPath(sourceTable, fileB.location()));
 
     copyTableFiles(result);
     assertEquals(

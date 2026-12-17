@@ -66,6 +66,20 @@ public class TestResolvingIO {
 
   @ParameterizedTest
   @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  public void testDeserializedFileIOIsNotTrackedForLeaks(
+      TestHelpers.RoundTripSerializer<ResolvingFileIO> roundTripSerializer) throws Exception {
+    ResolvingFileIO resolvingFileIO = new ResolvingFileIO();
+    resolvingFileIO.initialize(ImmutableMap.of("k1", "v1"));
+    // an explicitly initialized instance reports where it was created if it is never closed
+    assertThat(resolvingFileIO.getCreateStack()).isNotEmpty();
+
+    // an instance restored by a serialization framework is owned by the framework: Kryo calls the
+    // no-arg constructor, but nobody can close the instance, so it must not warn when finalized
+    assertThat(roundTripSerializer.apply(resolvingFileIO).getCreateStack()).isNull();
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
   public void testResolvingFileIOWithHadoopFileIOSerialization(
       TestHelpers.RoundTripSerializer<ResolvingFileIO> roundTripSerializer)
       throws IOException, ClassNotFoundException {

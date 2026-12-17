@@ -121,6 +121,9 @@ public class TestManifestListVersions {
   public void testV1Write() throws IOException {
     ManifestFile manifest = writeAndReadManifestList(1);
 
+    // v4 fields are not written and are defaulted
+    assertThat(manifest.snapshotTimestampMicros()).isNull();
+
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
 
@@ -145,6 +148,9 @@ public class TestManifestListVersions {
   @Test
   public void testV2Write() throws IOException {
     ManifestFile manifest = writeAndReadManifestList(2);
+
+    // v4 fields are not written and are defaulted
+    assertThat(manifest.snapshotTimestampMicros()).isNull();
 
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
@@ -184,6 +190,9 @@ public class TestManifestListVersions {
     assertThat(manifest.deletedFilesCount()).isEqualTo(DELETED_FILES);
     assertThat(manifest.deletedRowsCount()).isEqualTo(DELETED_ROWS);
     assertThat(manifest.firstRowId()).isEqualTo(FIRST_ROW_ID);
+
+    // v4 fields are not written and are defaulted
+    assertThat(manifest.snapshotTimestampMicros()).isNull();
   }
 
   @Test

@@ -173,6 +173,17 @@ public class TestManifestReader extends TestBase {
   }
 
   @Test
+  void readEntriesWithoutSnapshotTimestamp() throws IOException {
+    ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
+      for (ManifestEntry<DataFile> entry : reader.entries()) {
+        assertThat(entry.snapshotTimestampMicros()).isNull();
+        assertThat(entry.file().lastUpdatedTimestampMicros()).isNull();
+      }
+    }
+  }
+
+  @Test
   public void testDeleteFilePositions() throws IOException {
     assumeThat(formatVersion).as("Delete files only work for format version 2").isEqualTo(2);
     ManifestFile manifest =
