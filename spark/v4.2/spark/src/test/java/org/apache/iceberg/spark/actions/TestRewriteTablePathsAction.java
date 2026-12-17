@@ -74,7 +74,6 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.deletes.BaseDVFileWriter;
 import org.apache.iceberg.deletes.DVFileWriter;
 import org.apache.iceberg.exceptions.NotFoundException;
-import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
@@ -964,6 +963,41 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
+  void targetTableResumesWithPrefixesAboveTableLocations() throws Exception {
+    String sourcePrefix = newTableLocation();
+    String targetPrefix = targetTableLocation();
+    Table sourceTable = createATableWith2Snapshots(sourcePrefix + "db/tbl");
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourcePrefix, targetPrefix)
+            .stagingLocation(stagingLocation())
+            .execute());
+    Table targetTable = TABLES.load(targetPrefix + "db/tbl");
+    appendDataFile(sourceTable, "c.parquet", 3);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefix(sourcePrefix, targetPrefix)
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetPrefix + "db/tbl"));
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(sourceTable.location(), "c1"),
+        rowsSorted(targetPrefix + "db/tbl", "c1"));
+  }
+
+  @Test
   void targetTableCopiedFromAnotherTableIsRejected() throws Exception {
     Table otherTable = createATableWith2Snapshots(newTableLocation());
     Table targetTable = copyToTarget(otherTable, targetTableLocation());
@@ -1029,18 +1063,12 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   @Test
   void targetTableMissingManifestFromEarlierCopyIsRejected() throws Exception {
-    assumeThat(formatVersion)
-        .as("v1 rewrites the manifests of snapshots the target expired")
-        .isGreaterThanOrEqualTo(2);
     Table sourceTable = createTableWithSnapshots(newTableLocation(), 1);
     Table targetTable = copyToTarget(sourceTable, targetTableLocation());
     ManifestFile copiedManifest =
         Iterables.getOnlyElement(sourceTable.currentSnapshot().allManifests(sourceTable.io()));
-    targetTable.newDelete().deleteFromRowFilter(Expressions.alwaysTrue()).commit();
-    targetTable
-        .expireSnapshots()
-        .expireOlderThan(targetTable.currentSnapshot().timestampMillis() + 1)
-        .commit();
+    String missingManifest = targetPath(sourceTable, copiedManifest.path());
+    targetTable.io().deleteFile(missingManifest);
     appendDataFile(sourceTable, "c.parquet", 3);
 
     assertThatThrownBy(
@@ -1053,7 +1081,7 @@ public class TestRewriteTablePathsAction extends TestBase {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Cannot resume from target table %s: missing manifest %s",
-            targetTable.name(), targetPath(sourceTable, copiedManifest.path()));
+            targetTable.name(), missingManifest);
   }
 
   @Test

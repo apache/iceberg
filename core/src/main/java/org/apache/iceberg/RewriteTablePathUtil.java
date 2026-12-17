@@ -309,8 +309,8 @@ public class RewriteTablePathUtil {
    * @param snapshot snapshot represented by the manifest list
    * @param io file io
    * @param formatVersion format version of the table
-   * @param rewrittenManifestLengths byte length of each manifest to rewrite, keyed by source
-   *     manifest path
+   * @param rewrittenManifestLengths byte length of each manifest rewritten by this run, keyed by
+   *     source manifest path
    * @param targetManifestLengths byte length at the target of manifests that are not rewritten,
    *     keyed by source manifest path; any other manifest keeps its source length
    * @param sourcePrefix source prefix that will be replaced

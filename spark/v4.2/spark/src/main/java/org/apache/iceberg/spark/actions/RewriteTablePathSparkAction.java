@@ -362,19 +362,15 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     // rebuild version files
     RewriteResult<Snapshot> rewriteVersionResult = rewriteVersionFiles(endMetadata);
     long startSequenceNumber = startMetadata != null ? startMetadata.lastSequenceNumber() : 0;
+    Set<Snapshot> startSnapshots = snapshotSet(startMetadata);
     Set<Long> startSnapshotIds = Sets.newHashSet();
-    if (startMetadata != null) {
-      startMetadata.snapshots().forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
-    }
-
-    Set<Snapshot> validSnapshots =
-        endMetadata.snapshots().stream()
-            .filter(snapshot -> !startSnapshotIds.contains(snapshot.snapshotId()))
-            .collect(Collectors.toSet());
+    startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
     if (startMetadata != null && startSequenceNumber == 0) {
       // without sequence numbers, entries whose snapshot expired before the start look new
       startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshotIds));
     }
+
+    Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
     // read the manifest lists of all valid snapshots
     Set<ManifestFile> manifestFiles = Sets.newConcurrentHashSet();
@@ -1026,6 +1022,14 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         .partition(partition)
         .spec(spec)
         .build();
+  }
+
+  private Set<Snapshot> snapshotSet(TableMetadata metadata) {
+    if (metadata == null) {
+      return Sets.newHashSet();
+    } else {
+      return Sets.newHashSet(metadata.snapshots());
+    }
   }
 
   private boolean fileExist(String path) {
