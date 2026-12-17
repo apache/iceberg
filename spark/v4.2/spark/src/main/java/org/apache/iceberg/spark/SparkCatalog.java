@@ -135,12 +135,6 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   private static final Pattern SNAPSHOT_ID = Pattern.compile("snapshot_id_(\\d+)");
   private static final Pattern BRANCH = Pattern.compile("branch_(.*)");
   private static final Pattern TAG = Pattern.compile("tag_(.*)");
-  private static final Set<String> ICEBERG_MANAGED_VIEW_PROPERTIES =
-      ImmutableSet.of(
-          ViewProperties.VERSION_HISTORY_SIZE,
-          ViewProperties.METADATA_COMPRESSION,
-          ViewProperties.WRITE_METADATA_LOCATION,
-          ViewProperties.REPLACE_DROP_DIALECT_ALLOWED);
 
   private enum ViewCommit {
     CREATE,
@@ -866,7 +860,7 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
     // metadata commit and can fail after the view version has already been replaced.
     Set<String> removals = Sets.newHashSet(previousProperties);
     removals.removeAll(replacementProperties);
-    removals.removeAll(ICEBERG_MANAGED_VIEW_PROPERTIES);
+    removals.removeAll(ViewProperties.MANAGED_PROPERTIES);
     removals.removeAll(catalogManagedViewProperties);
     if (!removals.isEmpty()) {
       UpdateViewProperties update = view.updateProperties();
