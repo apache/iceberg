@@ -90,7 +90,8 @@ class LakeFormationCredentialsCache {
    * Fetches credentials for one cache entry and backs off after failures, so a throttled Lake
    * Formation is not called on every resolution.
    */
-  private class Refresher {
+  @VisibleForTesting
+  class Refresher {
     private final Supplier<GetTemporaryGlueTableCredentialsResponse> fetch;
     private RefreshResult<AwsCredentials> lastResult = null;
     private RuntimeException lastFailure = null;
@@ -101,8 +102,14 @@ class LakeFormationCredentialsCache {
       this.fetch = fetch;
     }
 
+    @VisibleForTesting
     synchronized RefreshResult<AwsCredentials> refresh() {
       Instant now = clock.instant();
+      if (lastResult != null && now.isBefore(lastResult.prefetchTime())) {
+        // Another caller already refreshed while this one waited, so the credentials are current.
+        return lastResult;
+      }
+
       if (retryAt != null && now.isBefore(retryAt)) {
         throw lastFailure;
       }
@@ -115,22 +122,27 @@ class LakeFormationCredentialsCache {
         failures = 0;
         return result;
       } catch (RuntimeException e) {
-        if (lastResult != null && now.isBefore(lastResult.staleTime())) {
+        // The fetch can take long, so the time is read again.
+        Instant failedAt = clock.instant();
+        if (lastResult != null && failedAt.isBefore(lastResult.staleTime())) {
           // A failed prefetch keeps the valid credentials and retries later, not on every call.
-          Instant nextPrefetch = now.plus(PREFETCH_RETRY_INTERVAL);
-          return RefreshResult.builder(lastResult.value())
-              .staleTime(lastResult.staleTime())
-              .prefetchTime(
-                  nextPrefetch.isBefore(lastResult.staleTime())
-                      ? nextPrefetch
-                      : lastResult.staleTime())
-              .build();
+          Instant nextPrefetch = failedAt.plus(PREFETCH_RETRY_INTERVAL);
+          lastResult =
+              RefreshResult.builder(lastResult.value())
+                  .staleTime(lastResult.staleTime())
+                  .prefetchTime(
+                      nextPrefetch.isBefore(lastResult.staleTime())
+                          ? nextPrefetch
+                          : lastResult.staleTime())
+                  .build();
+          return lastResult;
         }
 
         failures += 1;
         Duration backoff = MIN_FAILURE_BACKOFF.multipliedBy(1L << Math.min(failures - 1, 5));
         retryAt =
-            now.plus(backoff.compareTo(MAX_FAILURE_BACKOFF) < 0 ? backoff : MAX_FAILURE_BACKOFF);
+            failedAt.plus(
+                backoff.compareTo(MAX_FAILURE_BACKOFF) < 0 ? backoff : MAX_FAILURE_BACKOFF);
         lastFailure = e;
         throw e;
       }

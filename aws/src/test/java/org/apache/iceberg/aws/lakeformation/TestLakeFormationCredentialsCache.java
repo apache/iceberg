@@ -60,6 +60,7 @@ class TestLakeFormationCredentialsCache {
   private AtomicInteger fetches;
   private Duration lifetime;
   private volatile boolean failing;
+  private volatile Duration fetchDelay;
 
   @BeforeEach
   void before() {
@@ -341,6 +342,44 @@ class TestLakeFormationCredentialsCache {
     assertThat(fetches).hasValue(1);
   }
 
+  @Test
+  void refreshIsSkippedWhenAnotherCallerAlreadyRefreshed() {
+    LakeFormationCredentialsCache.Refresher refresher =
+        cache
+        .new Refresher(
+            () -> {
+              fetches.incrementAndGet();
+              return GetTemporaryGlueTableCredentialsResponse.builder()
+                  .accessKeyId("key-" + fetches.get())
+                  .secretAccessKey("secret")
+                  .sessionToken("token")
+                  .expiration(clock.instant().plus(LIFETIME))
+                  .build();
+            });
+
+    refresher.refresh();
+    clock.advance(Duration.ofMinutes(6));
+    refresher.refresh();
+    assertThat(fetches).hasValue(2);
+
+    // A second caller that waited on the refresh must reuse its result, not fetch again.
+    assertThat(refresher.refresh().value().accessKeyId()).isEqualTo("key-2");
+    assertThat(fetches).hasValue(2);
+  }
+
+  @Test
+  void failedPrefetchDoesNotServeCredentialsThatExpiredDuringTheFetch() {
+    resolve(TABLE_A, ROLE_A);
+    clock.advance(Duration.ofMinutes(8));
+
+    failing = true;
+    fetchDelay = Duration.ofMinutes(2);
+    assertThatThrownBy(() -> resolve(TABLE_A, ROLE_A))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Rate exceeded");
+    assertThat(fetches).hasValue(2);
+  }
+
   private AwsCredentials resolve(String tableArn, Map<String, String> catalogProperties) {
     return cache.resolve(
         new LakeFormationCredentialsCache.Key(tableArn, catalogProperties), this::fetch);
@@ -348,6 +387,10 @@ class TestLakeFormationCredentialsCache {
 
   private GetTemporaryGlueTableCredentialsResponse fetch() {
     int fetch = fetches.incrementAndGet();
+    if (fetchDelay != null) {
+      clock.advance(fetchDelay);
+    }
+
     if (failing) {
       throw new IllegalStateException("Rate exceeded");
     }
