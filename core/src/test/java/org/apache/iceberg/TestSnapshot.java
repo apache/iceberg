@@ -60,7 +60,7 @@ public class TestSnapshot extends TestBase {
   }
 
   @Test
-  void snapshotWithRootManifestExposesLocationAndSize() {
+  void snapshotWithRootManifestExposesLocation() {
     Snapshot snapshot =
         new BaseSnapshot(
             0 /* sequenceNumber */,
@@ -78,8 +78,28 @@ public class TestSnapshot extends TestBase {
             "key-1" /* keyId */);
 
     assertThat(snapshot.rootManifestLocation()).isEqualTo("root-manifest.parquet");
-    assertThat(snapshot.rootSizeInBytes()).isEqualTo(1024L);
     assertThat(snapshot.manifestListLocation()).isNull();
+  }
+
+  @Test
+  void snapshotWithRootManifestExposesSize() {
+    Snapshot snapshot =
+        new BaseSnapshot(
+            0, // sequenceNumber
+            1, // snapshotId
+            null, // parentId
+            0, // timestampMillis
+            DataOperations.APPEND,
+            null, // summary
+            1, // schemaId
+            null, // manifestList
+            "root-manifest.parquet", // rootManifest
+            1024L, // rootSizeInBytes
+            10L, // firstRowId
+            5L, // addedRows
+            null); // keyId
+
+    assertThat(snapshot.rootSizeInBytes()).isEqualTo(1024L);
   }
 
   @Test
@@ -87,21 +107,21 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    null /* manifestList */,
-                    "root-manifest.parquet" /* rootManifest */,
-                    null /* rootSizeInBytes */,
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
-                    "key-1" /* keyId */))
+                    null, // summary
+                    1, // schemaId
+                    null, // manifestList
+                    "root-manifest.parquet", // rootManifest
+                    null, // rootSizeInBytes
+                    10L, // firstRowId
+                    5L, // addedRows
+                    "key-1")) // keyId
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Root manifest size is required when root manifest is set");
+        .hasMessage("Missing root manifest size");
   }
 
   @Test
@@ -109,21 +129,21 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    1024L /* rootSizeInBytes */,
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
-                    "key-1" /* keyId */))
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    1024L, // rootSizeInBytes
+                    10L, // firstRowId
+                    5L, // addedRows
+                    "key-1")) // keyId
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Root manifest size is not allowed if root manifest is null");
+        .hasMessage("Invalid size for null root manifest: 1024");
   }
 
   @Test
@@ -131,19 +151,19 @@ public class TestSnapshot extends TestBase {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    null /* manifestList */,
-                    "root-manifest.parquet" /* rootManifest */,
-                    -1L /* rootSizeInBytes */,
-                    10L /* firstRowId */,
-                    5L /* addedRows */,
-                    "key-1" /* keyId */))
+                    null, // summary
+                    1, // schemaId
+                    null, // manifestList
+                    "root-manifest.parquet", // rootManifest
+                    -1L, // rootSizeInBytes
+                    10L, // firstRowId
+                    5L, // addedRows
+                    "key-1")) // keyId
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid root manifest size (cannot be negative): -1");
   }

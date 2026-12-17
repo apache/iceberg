@@ -101,7 +101,7 @@ public class TestRowLineageMetadata {
                     1,
                     "ml.avro",
                     null,
-                    null /* rootSizeInBytes */,
+                    null, // rootSizeInBytes
                     10L,
                     null,
                     null))
@@ -111,38 +111,38 @@ public class TestRowLineageMetadata {
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    null /* rootSizeInBytes */,
-                    0L /* firstRowId */,
-                    -1L /* addedRows */,
-                    null /* keyId */))
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    null, // rootSizeInBytes
+                    0L, // firstRowId
+                    -1L, // addedRows
+                    null)) // keyId
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid added-rows (cannot be negative): -1");
 
     assertThatThrownBy(
             () ->
                 new BaseSnapshot(
-                    0 /* sequenceNumber */,
-                    1 /* snapshotId */,
-                    null /* parentId */,
-                    0 /* timestampMillis */,
+                    0, // sequenceNumber
+                    1, // snapshotId
+                    null, // parentId
+                    0, // timestampMillis
                     DataOperations.APPEND,
-                    null /* summary */,
-                    1 /* schemaId */,
-                    "ml.avro" /* manifestList */,
-                    null /* rootManifest */,
-                    null /* rootSizeInBytes */,
-                    -1L /* firstRowId */,
-                    1L /* addedRows */,
-                    null /* keyId */))
+                    null, // summary
+                    1, // schemaId
+                    "ml.avro", // manifestList
+                    null, // rootManifest
+                    null, // rootSizeInBytes
+                    -1L, // firstRowId
+                    1L, // addedRows
+                    null)) // keyId
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid first-row-id (cannot be negative): -1");
   }
@@ -221,7 +221,7 @@ public class TestRowLineageMetadata {
             1,
             "foo",
             null,
-            null /* rootSizeInBytes */,
+            null, // rootSizeInBytes
             base.nextRowId(),
             newRows,
             null);
@@ -238,7 +238,7 @@ public class TestRowLineageMetadata {
             1,
             "foo",
             null,
-            null /* rootSizeInBytes */,
+            null, // rootSizeInBytes
             added.nextRowId() - 1,
             10L,
             null);

@@ -81,11 +81,11 @@ class BaseSnapshot implements Snapshot {
         "Snapshot %s must have a manifest list or a root manifest",
         snapshotId);
     Preconditions.checkArgument(
-        rootManifest == null || rootSizeInBytes != null,
-        "Root manifest size is required when root manifest is set");
+        rootManifest == null || rootSizeInBytes != null, "Missing root manifest size");
     Preconditions.checkArgument(
         rootManifest != null || rootSizeInBytes == null,
-        "Root manifest size is not allowed if root manifest is null");
+        "Invalid size for null root manifest: %s",
+        rootSizeInBytes);
     Preconditions.checkArgument(
         rootSizeInBytes == null || rootSizeInBytes >= 0,
         "Invalid root manifest size (cannot be negative): %s",
