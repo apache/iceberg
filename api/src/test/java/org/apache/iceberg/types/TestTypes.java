@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import org.apache.iceberg.expressions.Literal;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestTypes {
 
@@ -244,7 +246,7 @@ public class TestTypes {
   }
 
   @Test
-  public void testVectorType() {
+  public void vectorType() {
     Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768);
 
     assertThat(vector.typeId()).isEqualTo(Type.TypeID.VECTOR);
@@ -255,7 +257,7 @@ public class TestTypes {
   }
 
   @Test
-  public void testVectorTypeEquality() {
+  public void vectorTypeEquality() {
     assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
         .hasSameHashCodeAs(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8));
@@ -269,16 +271,15 @@ public class TestTypes {
         .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 16));
   }
 
-  @Test
-  public void testVectorTypeToStringRoundTrip() {
-    for (Types.VectorType.ElementType elementType : Types.VectorType.ElementType.values()) {
-      Types.VectorType vector = Types.VectorType.of(elementType, 128);
-      assertThat(Types.fromTypeName(vector.toString())).isEqualTo(vector);
-    }
+  @ParameterizedTest
+  @EnumSource(Types.VectorType.ElementType.class)
+  public void vectorTypeToStringRoundTrip(Types.VectorType.ElementType elementType) {
+    Types.VectorType vector = Types.VectorType.of(elementType, 128);
+    assertThat(Types.fromTypeName(vector.toString())).isEqualTo(vector);
   }
 
   @Test
-  public void testVectorTypeInvalidDimension() {
+  public void vectorTypeInvalidDimension() {
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 0))
         .withMessage("Vector dimension must be at least 1: 0");
@@ -289,12 +290,12 @@ public class TestTypes {
   }
 
   @Test
-  public void testVectorTypeInvalidElementType() {
+  public void vectorTypeInvalidElementType() {
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.VectorType.ElementType.fromName("string"))
         .withMessage("Invalid vector element type: string");
 
-    assertThatExceptionOfType(IllegalArgumentException.class)
+    assertThatExceptionOfType(NullPointerException.class)
         .isThrownBy(() -> Types.VectorType.ElementType.fromName(null))
         .withMessage("Invalid vector element type: null");
 

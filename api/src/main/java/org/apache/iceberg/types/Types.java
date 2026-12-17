@@ -729,34 +729,34 @@ public class Types {
 
     /** The element types a vector may hold. */
     public enum ElementType {
-      INT8("int8"),
-      INT16("int16"),
-      INT32("int32"),
-      INT64("int64"),
-      FLOAT16("float16"),
-      FLOAT32("float32"),
-      FLOAT64("float64");
-
-      private final String typeName;
-
-      ElementType(String typeName) {
-        this.typeName = typeName;
-      }
-
-      public String typeName() {
-        return typeName;
-      }
+      /** 8-bit signed integer */
+      INT8,
+      /** 16-bit signed integer */
+      INT16,
+      /** 32-bit signed integer */
+      INT32,
+      /** 64-bit signed integer */
+      INT64,
+      /** 16-bit IEEE 754 floating point */
+      FLOAT16,
+      /** 32-bit IEEE 754 floating point */
+      FLOAT32,
+      /** 64-bit IEEE 754 floating point */
+      FLOAT64;
 
       public static ElementType fromName(String name) {
-        Preconditions.checkArgument(name != null, "Invalid vector element type: null");
-        String trimmed = name.trim();
-        for (ElementType type : values()) {
-          if (type.typeName.equalsIgnoreCase(trimmed)) {
-            return type;
-          }
+        Preconditions.checkNotNull(name, "Invalid vector element type: null");
+        try {
+          return ElementType.valueOf(name.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              String.format("Invalid vector element type: %s", name), e);
         }
+      }
 
-        throw new IllegalArgumentException("Invalid vector element type: " + name);
+      @Override
+      public String toString() {
+        return name().toLowerCase(Locale.ROOT);
       }
     }
 
@@ -790,7 +790,7 @@ public class Types {
 
     @Override
     public String toString() {
-      return String.format(Locale.ROOT, "%s(%s, %d)", NAME, elementType.typeName(), dimension);
+      return String.format(Locale.ROOT, "%s(%s, %d)", NAME, elementType, dimension);
     }
 
     @Override
