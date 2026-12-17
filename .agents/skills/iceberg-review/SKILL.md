@@ -100,7 +100,7 @@ Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merge
 
 After the report, the user may refer to findings by number.
 
-**Check `<n>`, ….** Run Step 6 on those findings, including nits and questions, and show the updated entries. If the PR worktree was removed, recreate it once as in Step 1 rather than letting each verifier create it.
+**Check `<n>`, ….** Run Step 6 on those findings, including nits and questions, and show the updated entries. Verify against the `Reviewed at` commit, since the numbers and `path:line` refer to it: if the PR worktree was removed, recreate it once as in Step 1 but at that SHA instead of the PR head, rather than letting each verifier create it. If the PR head has moved since, say so after the updated entries.
 
 **Post `<n>`, ….** Post only the named findings to the reviewed PR; for a branch target, ask for the PR number.
 
