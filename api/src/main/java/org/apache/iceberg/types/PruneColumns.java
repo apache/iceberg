@@ -51,16 +51,16 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
 
   @Override
   public Type struct(Types.StructType struct, List<Type> fieldResults) {
-    return project(struct.fields(), fieldResults, struct);
+    return project(struct, fieldResults);
   }
 
   @Override
   public Type file(Types.FileType file, List<Type> fieldResults) {
-    return project(file.fields(), fieldResults, file);
+    return project(file, fieldResults);
   }
 
-  private Type project(
-      List<Types.NestedField> fields, List<Type> fieldResults, Type unchangedResult) {
+  private Type project(Type.NestedType type, List<Type> fieldResults) {
+    List<Types.NestedField> fields = type.fields();
     List<Types.NestedField> selectedFields = Lists.newArrayListWithExpectedSize(fields.size());
     boolean sameTypes = true;
 
@@ -87,7 +87,7 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
 
     if (!selectedFields.isEmpty()) {
       if (selectedFields.size() == fields.size() && sameTypes) {
-        return unchangedResult;
+        return type;
       } else {
         return Types.StructType.of(selectedFields);
       }

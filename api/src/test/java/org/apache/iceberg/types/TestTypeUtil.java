@@ -1365,4 +1365,22 @@ public class TestTypeUtil {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot read a file column as a struct: expected 6 fields, found 1");
   }
+
+  private static Stream<Type> nonFileSources() {
+    return Stream.of(
+        Types.StructType.of(optional(13, "uri", Types.StringType.get())),
+        Types.StructType.of(FILE.fields()),
+        Types.StringType.get());
+  }
+
+  @ParameterizedTest
+  @MethodSource("nonFileSources")
+  void reassignIdsRejectsANonFileSourceForAFile(Type photoType) {
+    Schema source =
+        new Schema(required(1, "id", Types.LongType.get()), optional(2, "photo", photoType));
+
+    assertThatThrownBy(() -> TypeUtil.reassignIds(FILE_SCHEMA, source))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Not a file: %s", photoType);
+  }
 }

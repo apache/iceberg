@@ -113,7 +113,7 @@ public class IndexByName extends TypeUtil.SchemaVisitor<Map<String, Integer>> {
     // only add "element" to the short name if the element is not a struct or file, so that names
     // are more natural
     // for example, locations.latitude instead of locations.element.latitude
-    if (!hasNestedFields(elementField)) {
+    if (includeInShortName(elementField)) {
       shortFieldNames.push(elementField.name());
     }
   }
@@ -123,7 +123,7 @@ public class IndexByName extends TypeUtil.SchemaVisitor<Map<String, Integer>> {
     fieldNames.pop();
 
     // only remove "element" if it was added
-    if (!hasNestedFields(elementField)) {
+    if (includeInShortName(elementField)) {
       shortFieldNames.pop();
     }
   }
@@ -144,7 +144,7 @@ public class IndexByName extends TypeUtil.SchemaVisitor<Map<String, Integer>> {
 
     // only add "value" to the name if the value is not a struct or file, so that names are more
     // natural
-    if (!hasNestedFields(valueField)) {
+    if (includeInShortName(valueField)) {
       shortFieldNames.push(valueField.name());
     }
   }
@@ -154,13 +154,13 @@ public class IndexByName extends TypeUtil.SchemaVisitor<Map<String, Integer>> {
     fieldNames.pop();
 
     // only remove "value" if it was added
-    if (!hasNestedFields(valueField)) {
+    if (includeInShortName(valueField)) {
       shortFieldNames.pop();
     }
   }
 
-  private static boolean hasNestedFields(Types.NestedField field) {
-    return field.type().isStructType() || field.type().isFileType();
+  private static boolean includeInShortName(Types.NestedField field) {
+    return !field.type().isStructType() && !field.type().isFileType();
   }
 
   @Override

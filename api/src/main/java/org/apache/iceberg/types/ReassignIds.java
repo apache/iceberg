@@ -200,6 +200,8 @@ class ReassignIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
 
   @Override
   public Type file(Types.FileType file, Iterable<Type> fieldTypes) {
+    Preconditions.checkArgument(sourceType.isFileType(), "Not a file: %s", sourceType);
+
     // nested fields are rebuilt from the id assigned to the field that holds this type
     return file;
   }
