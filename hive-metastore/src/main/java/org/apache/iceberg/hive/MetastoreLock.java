@@ -224,6 +224,11 @@ class MetastoreLock implements HiveLock {
                         databaseName,
                         tableName,
                         e);
+                    throw new LockException(
+                        e,
+                        "Interrupted while waiting for lock on table %s.%s",
+                        databaseName,
+                        tableName);
                   }
                 },
                 TException.class);
