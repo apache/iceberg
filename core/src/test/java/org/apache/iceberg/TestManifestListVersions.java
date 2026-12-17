@@ -124,7 +124,7 @@ public class TestManifestListVersions {
     ManifestFile manifest = writeAndReadManifestList(1);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
 
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
@@ -152,7 +152,7 @@ public class TestManifestListVersions {
     ManifestFile manifest = writeAndReadManifestList(2);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
 
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
@@ -194,7 +194,7 @@ public class TestManifestListVersions {
     assertThat(manifest.firstRowId()).isEqualTo(FIRST_ROW_ID);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
   }
 
   @Test

@@ -348,12 +348,12 @@ class TestTrackedFileAdapters {
     assertThat(dvFile.partition()).isSameAs(PARTITION);
     assertThat(dvFile.dataSequenceNumber()).isEqualTo(DATA_SEQUENCE_NUMBER);
     assertThat(dvFile.fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
-    assertThat(dvFile.lastUpdatedTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(dvFile.manifestLocation()).isEqualTo(MANIFEST_LOCATION);
 
     // fields that are null for DVs
     assertThat(dvFile.sortOrderId()).isNull();
     assertThat(dvFile.firstRowId()).isNull();
+    assertThat(dvFile.lastUpdatedTimestampMicros()).isNull();
     assertThat(dvFile.splitOffsets()).isNull();
     assertThat(dvFile.equalityFieldIds()).isNull();
     assertThat(dvFile.columnSizes()).isNull();
@@ -529,7 +529,7 @@ class TestTrackedFileAdapters {
     assertThat(manifest.modifiedFilesCount()).isEqualTo(MANIFEST_INFO.modifiedFilesCount());
     assertThat(manifest.modifiedRowsCount()).isEqualTo(MANIFEST_INFO.modifiedRowsCount());
     assertThat(manifest.firstRowId()).isEqualTo(FIRST_ROW_ID);
-    assertThat(manifest.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(manifest.timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(manifest.keyMetadata()).isEqualTo(MANIFEST_KEY_METADATA);
     assertThat(manifest.manifestDeletionVector().buffer())
         .isEqualTo(ByteBuffer.wrap(MumblingTestUtil.onlyFirstBitSetBytes()));
@@ -592,7 +592,7 @@ class TestTrackedFileAdapters {
     when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
     when(file.tracking()).thenReturn(null);
 
-    assertThat(TrackedFileAdapters.asManifestFile(file).snapshotTimestampMicros()).isNull();
+    assertThat(TrackedFileAdapters.asManifestFile(file).timestampMicros()).isNull();
   }
 
   @ParameterizedTest
@@ -730,7 +730,7 @@ class TestTrackedFileAdapters {
         new GenericManifestEntry<DataFile>(
                 ManifestEntry.getSchema(UNPARTITIONED_SPEC.partitionType()).asStruct())
             .wrapExisting(SNAPSHOT_ID, DATA_SEQUENCE_NUMBER, FILE_SEQUENCE_NUMBER, DATA_FILE);
-    entry.setSnapshotTimestampMicros(SNAPSHOT_TIMESTAMP_MICROS);
+    entry.setTimestampMicros(SNAPSHOT_TIMESTAMP_MICROS);
 
     TrackedFile result = TrackedFileAdapters.forDataFile(TABLE_SCHEMA).wrap(entry);
 
@@ -738,7 +738,7 @@ class TestTrackedFileAdapters {
     assertThat(result.tracking().snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(result.tracking().dataSequenceNumber()).isEqualTo(DATA_SEQUENCE_NUMBER);
     assertThat(result.tracking().fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
-    assertThat(result.tracking().snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(result.tracking().timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(result.tracking().firstRowId()).isEqualTo(FIRST_ROW_ID);
     assertManifestPosition(result.tracking(), DATA_FILE);
     assertWrappedDataFileMatchesFileFields(result, DATA_FILE);
@@ -864,7 +864,7 @@ class TestTrackedFileAdapters {
     assertThat(result.fileFormat()).isEqualTo(FileFormat.AVRO);
     assertThat(result.tracking().status()).isEqualTo(EntryStatus.EXISTING);
     assertThat(result.tracking().snapshotId()).isEqualTo(SNAPSHOT_ID);
-    assertThat(result.tracking().snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(result.tracking().timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(result.tracking().firstRowId())
         .isEqualTo(content == ManifestContent.DATA ? FIRST_ROW_ID : null);
     assertThat(result.recordCount())

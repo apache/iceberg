@@ -240,7 +240,7 @@ class RootManifestProducer implements ProducerActions {
                 manifest ->
                     TrackedFileAdapters.asTrackedFile(
                         GenericManifestFile.copyOf(manifest)
-                            .withSnapshotTimestampMicros(snapshotTimestampMicros)
+                            .withTimestampMicros(snapshotTimestampMicros)
                             .build()));
         List<TrackedFile> deleteManifests =
             Lists.transform(
@@ -248,7 +248,7 @@ class RootManifestProducer implements ProducerActions {
                 manifest ->
                     TrackedFileAdapters.asTrackedFile(
                         GenericManifestFile.copyOf(manifest)
-                            .withSnapshotTimestampMicros(snapshotTimestampMicros)
+                            .withTimestampMicros(snapshotTimestampMicros)
                             .build()));
         return new RootMetadata(ImmutableList.of(), dataManifests, deleteManifests);
       }

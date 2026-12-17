@@ -31,7 +31,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
   private Long snapshotId = null;
   private Long dataSequenceNumber = null;
   private Long fileSequenceNumber = null;
-  private Long snapshotTimestampMicros = null;
+  private Long timestampMicros = null;
   private F file = null;
 
   GenericManifestEntry(org.apache.avro.Schema schema) {
@@ -49,7 +49,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
     this.snapshotId = toCopy.snapshotId;
     this.dataSequenceNumber = toCopy.dataSequenceNumber;
     this.fileSequenceNumber = toCopy.fileSequenceNumber;
-    this.snapshotTimestampMicros = toCopy.snapshotTimestampMicros;
+    this.timestampMicros = toCopy.timestampMicros;
     this.file = toCopy.file().copy(fullCopy);
   }
 
@@ -64,7 +64,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
     this.snapshotId = newSnapshotId;
     this.dataSequenceNumber = newDataSequenceNumber;
     this.fileSequenceNumber = newFileSequenceNumber;
-    this.snapshotTimestampMicros = null;
+    this.timestampMicros = null;
     this.file = newFile;
     return this;
   }
@@ -78,7 +78,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
     this.snapshotId = newSnapshotId;
     this.dataSequenceNumber = newDataSequenceNumber;
     this.fileSequenceNumber = null;
-    this.snapshotTimestampMicros = null;
+    this.timestampMicros = null;
     this.file = Delegates.suppressFirstRowId(newFile);
     return this;
   }
@@ -94,7 +94,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
     this.snapshotId = newSnapshotId;
     this.dataSequenceNumber = newDataSequenceNumber;
     this.fileSequenceNumber = newFileSequenceNumber;
-    this.snapshotTimestampMicros = null;
+    this.timestampMicros = null;
     this.file = newFile;
     return this;
   }
@@ -126,8 +126,8 @@ class GenericManifestEntry<F extends ContentFile<F>>
   }
 
   @Override
-  public Long snapshotTimestampMicros() {
-    return snapshotTimestampMicros;
+  public Long timestampMicros() {
+    return timestampMicros;
   }
 
   /**
@@ -164,8 +164,8 @@ class GenericManifestEntry<F extends ContentFile<F>>
   }
 
   @Override
-  public void setSnapshotTimestampMicros(Long newSnapshotTimestampMicros) {
-    this.snapshotTimestampMicros = newSnapshotTimestampMicros;
+  public void setTimestampMicros(Long newTimestampMicros) {
+    this.timestampMicros = newTimestampMicros;
   }
 
   @Override
@@ -237,7 +237,7 @@ class GenericManifestEntry<F extends ContentFile<F>>
         .add("snapshot_id", snapshotId)
         .add("data_sequence_number", dataSequenceNumber)
         .add("file_sequence_number", fileSequenceNumber)
-        .add("snapshot_timestamp_micros", snapshotTimestampMicros)
+        .add("timestamp_micros", timestampMicros)
         .add("file", file)
         .toString();
   }

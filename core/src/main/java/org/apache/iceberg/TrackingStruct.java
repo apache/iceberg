@@ -65,7 +65,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   private Long firstRowId = null;
   private byte[] deletedPositions = null;
   private byte[] replacedPositions = null;
-  private Long snapshotTimestampMicros = null;
+  private Long timestampMicros = null;
 
   private transient ManifestBitmap deletedPositionsBitmap = null;
   private transient ManifestBitmap replacedPositionsBitmap = null;
@@ -99,7 +99,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         toCopy.replacedPositions != null
             ? Arrays.copyOf(toCopy.replacedPositions, toCopy.replacedPositions.length)
             : null;
-    this.snapshotTimestampMicros = toCopy.snapshotTimestampMicros;
+    this.timestampMicros = toCopy.timestampMicros;
     this.manifestLocation = toCopy.manifestLocation;
     this.manifestPos = toCopy.manifestPos;
   }
@@ -113,7 +113,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
       Long firstRowId,
       ManifestBitmap deletedPositions,
       ManifestBitmap replacedPositions,
-      Long snapshotTimestampMicros) {
+      Long timestampMicros) {
     super(BASE_TYPE.fields().size());
     this.status = status;
     this.snapshotId = snapshotId;
@@ -125,7 +125,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         deletedPositions != null ? ByteBuffers.toByteArray(deletedPositions.buffer()) : null;
     this.replacedPositions =
         replacedPositions != null ? ByteBuffers.toByteArray(replacedPositions.buffer()) : null;
-    this.snapshotTimestampMicros = snapshotTimestampMicros;
+    this.timestampMicros = timestampMicros;
   }
 
   /**
@@ -146,10 +146,9 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
    *
    * @param manifestSnapshotId the manifest's snapshot ID
    * @param manifestSeqNumber the manifest's sequence number, determined by a successful commit
-   * @param manifestSnapshotTimestampMicros the timestamp in microseconds of the manifest's snapshot
+   * @param manifestTimestampMicros the timestamp in microseconds of the manifest's snapshot
    */
-  void inherit(
-      long manifestSnapshotId, long manifestSeqNumber, long manifestSnapshotTimestampMicros) {
+  void inherit(long manifestSnapshotId, long manifestSeqNumber, long manifestTimestampMicros) {
     if (null == snapshotId) {
       this.snapshotId = manifestSnapshotId;
     }
@@ -165,8 +164,8 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
       this.fileSequenceNumber = manifestSeqNumber;
     }
 
-    if (null == snapshotTimestampMicros && (isAdded || isModified)) {
-      this.snapshotTimestampMicros = manifestSnapshotTimestampMicros;
+    if (null == timestampMicros && (isAdded || isModified)) {
+      this.timestampMicros = manifestTimestampMicros;
     }
   }
 
@@ -247,8 +246,8 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   }
 
   @Override
-  public Long snapshotTimestampMicros() {
-    return snapshotTimestampMicros;
+  public Long timestampMicros() {
+    return timestampMicros;
   }
 
   @Override
@@ -290,7 +289,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
       case 7:
         return replacedPositions != null ? ByteBuffer.wrap(replacedPositions) : null;
       case 8:
-        return snapshotTimestampMicros;
+        return timestampMicros;
       case 9:
         return manifestLocation;
       case 10:
@@ -330,7 +329,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         this.replacedPositionsBitmap = null;
         break;
       case 8:
-        this.snapshotTimestampMicros = (Long) value;
+        this.timestampMicros = (Long) value;
         break;
       case 9:
         this.manifestLocation = (String) value;
@@ -354,7 +353,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         .add("first_row_id", firstRowId)
         .add("deleted_positions", deletedPositions == null ? "null" : "(binary)")
         .add("replaced_positions", replacedPositions == null ? "null" : "(binary)")
-        .add("snapshot_timestamp_micros", snapshotTimestampMicros)
+        .add("timestamp_micros", timestampMicros)
         .toString();
   }
 }

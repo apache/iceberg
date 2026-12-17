@@ -722,7 +722,7 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   void inheritanceMissingSnapshotTimestampFailure(FileFormat format) throws IOException {
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, UNPARTITIONED_FILE);
-    when(manifest.snapshotTimestampMicros()).thenReturn(null);
+    when(manifest.timestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.builder(manifest, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
@@ -925,7 +925,7 @@ class TestV4ManifestReader {
         writeManifest(
             format, UNPARTITIONED_TYPE, ImmutableList.of(withoutFirstRowId, withFirstRowId));
     when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotTimestampMicros()).thenReturn(null);
+    when(manifest.timestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.uncommitted(manifest, IO, TABLE_SCHEMA, ID_PARTITIONING_SPECS)
@@ -2320,7 +2320,7 @@ class TestV4ManifestReader {
     when(manifest.content()).thenReturn(ManifestContent.DATA);
     when(manifest.snapshotId()).thenReturn(SNAPSHOT_ID);
     when(manifest.sequenceNumber()).thenReturn(MANIFEST_SEQ);
-    when(manifest.snapshotTimestampMicros()).thenReturn(MANIFEST_SNAPSHOT_TS);
+    when(manifest.timestampMicros()).thenReturn(MANIFEST_SNAPSHOT_TS);
     return manifest;
   }
 

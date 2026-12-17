@@ -177,7 +177,7 @@ public class TestManifestReader extends TestBase {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       for (ManifestEntry<DataFile> entry : reader.entries()) {
-        assertThat(entry.snapshotTimestampMicros()).isNull();
+        assertThat(entry.timestampMicros()).isNull();
         assertThat(entry.file().lastUpdatedTimestampMicros()).isNull();
       }
     }

@@ -381,13 +381,13 @@ class V2Metadata {
     }
 
     @Override
-    public Long snapshotTimestampMicros() {
-      return wrapped.snapshotTimestampMicros();
+    public Long timestampMicros() {
+      return wrapped.timestampMicros();
     }
 
     @Override
-    public void setSnapshotTimestampMicros(Long snapshotTimestampMicros) {
-      wrapped.setSnapshotTimestampMicros(snapshotTimestampMicros);
+    public void setTimestampMicros(Long timestampMicros) {
+      wrapped.setTimestampMicros(timestampMicros);
     }
 
     @Override

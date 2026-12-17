@@ -115,7 +115,7 @@ class V4TestComparators {
               .thenComparing(Tracking::dataSequenceNumber, natural())
               .thenComparing(Tracking::fileSequenceNumber, natural())
               .thenComparing(Tracking::modifiedSnapshotId, natural())
-              .thenComparing(Tracking::snapshotTimestampMicros, natural())
+              .thenComparing(Tracking::timestampMicros, natural())
               .thenComparing(Tracking::firstRowId, natural())
               .thenComparing(Tracking::deletedPositions, BITMAPS)
               .thenComparing(Tracking::replacedPositions, BITMAPS));
