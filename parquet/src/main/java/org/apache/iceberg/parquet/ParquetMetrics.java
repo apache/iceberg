@@ -299,6 +299,8 @@ class ParquetMetrics {
           || (icebergType != null && isGeospatial(icebergType.typeId()))) {
         // Parquet lexicographic min/max is not meaningful for spatial WKB.
         return counts(fieldId);
+      } else if (icebergType == null) {
+        return null;
       } else {
         return bounds(fieldId, icebergType, primitive, truncateLength);
       }
@@ -331,10 +333,6 @@ class ParquetMetrics {
         org.apache.iceberg.types.Type.PrimitiveType icebergType,
         PrimitiveType primitive,
         int truncateLength) {
-      if (icebergType == null) {
-        return null;
-      }
-
       ColumnPath path = ColumnPath.get(currentPath());
       Comparator<T> comparator = Comparators.forType(icebergType);
       long valueCount = 0;
@@ -369,7 +367,7 @@ class ParquetMetrics {
         }
       }
 
-      if (!boundsComplete || hasNaNBound(lowerBound, upperBound)) {
+      if (!boundsComplete || NaNUtil.isNaN(lowerBound) || NaNUtil.isNaN(upperBound)) {
         return new FieldMetrics<>(fieldId, valueCount, nullCount);
       }
 
@@ -638,7 +636,7 @@ class ParquetMetrics {
           }
         }
 
-        if (hasNaNBound(lowerBound, upperBound)) {
+        if (NaNUtil.isNaN(lowerBound) || NaNUtil.isNaN(upperBound)) {
           return null;
         }
 
@@ -652,10 +650,6 @@ class ParquetMetrics {
         }
       }
     }
-  }
-
-  private static boolean hasNaNBound(Object lowerBound, Object upperBound) {
-    return NaNUtil.isNaN(lowerBound) || NaNUtil.isNaN(upperBound);
   }
 
   /**
