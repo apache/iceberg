@@ -59,7 +59,7 @@ class BuildAvroProjection extends AvroCustomOrderSchemaVisitor<Schema, Schema.Fi
     Preconditions.checkArgument(
         current.isStructType() || current.isFileType(), "Cannot project non-struct: %s", current);
 
-    Types.StructType struct = AvroSchemaUtil.asStructType(current);
+    Type.NestedType struct = current.asNestedType();
 
     boolean hasChange = false;
     List<Schema.Field> fields = record.getFields();
@@ -130,7 +130,7 @@ class BuildAvroProjection extends AvroCustomOrderSchemaVisitor<Schema, Schema.Fi
 
   @Override
   public Schema.Field field(Schema.Field field, Supplier<Schema> fieldResult) {
-    Types.StructType struct = AvroSchemaUtil.asStructType(current);
+    Type.NestedType struct = current.asNestedType();
     int fieldId = AvroSchemaUtil.getFieldId(field);
     Types.NestedField expectedField = struct.field(fieldId);
 

@@ -112,7 +112,8 @@ public class GenericAvroReader<T>
         return ValueReaders.skipStruct(fieldResults);
       }
 
-      Types.StructType expected = AvroSchemaUtil.asStructType(partner);
+      Types.StructType expected =
+          partner.isFileType() ? partner.asFileType().asStruct() : partner.asStructType();
       List<Pair<Integer, ValueReader<?>>> readPlan =
           ValueReaders.buildReadPlan(expected, record, fieldResults, idToConstant);
 

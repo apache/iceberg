@@ -107,7 +107,6 @@ abstract class TypeToSchema extends TypeUtil.SchemaVisitor<Schema> {
   }
 
   private Schema recordFor(Type type, Types.StructType structView, List<Schema> fieldSchemas) {
-    List<Types.NestedField> structFields = structView.fields();
     Integer fieldId = fieldIds.peek();
     String recordName = namesFunction.apply(fieldId, structView);
     if (recordName == null) {
@@ -119,6 +118,7 @@ abstract class TypeToSchema extends TypeUtil.SchemaVisitor<Schema> {
       return recordSchema;
     }
 
+    List<Types.NestedField> structFields = structView.fields();
     List<Schema.Field> fields = Lists.newArrayListWithExpectedSize(fieldSchemas.size());
     for (int i = 0; i < structFields.size(); i += 1) {
       Types.NestedField structField = structFields.get(i);
