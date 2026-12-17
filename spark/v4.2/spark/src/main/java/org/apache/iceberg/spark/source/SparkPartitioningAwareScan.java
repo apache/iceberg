@@ -182,20 +182,14 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     return partitionKeyOrderingEnabled ? identityKeyOrdering() : NO_ORDERING;
   }
 
-  // every task group holds a single grouping key, so its identity columns can lead the ordering;
-  // a prefix that already leads with one is kept as is, since Spark matches orderings by prefix
+  // every task group holds a single grouping key, so its identity columns are constant: they can
+  // lead the ordering ascending and be dropped from the rest of the sort prefix
   private SortOrder[] withPartitionKeysFirst(SortOrder[] prefix) {
     SortOrder[] keyOrdering = identityKeyOrdering();
     Set<String> keyColumns = columnsOf(keyOrdering);
-    if (keyColumns.contains(prefix[0].expression().describe())) {
-      return prefix;
-    }
-
-    Set<String> sortedColumns = columnsOf(prefix);
-    Stream<SortOrder> keyOrders =
-        Arrays.stream(keyOrdering)
-            .filter(order -> !sortedColumns.contains(order.expression().describe()));
-    return Stream.concat(keyOrders, Arrays.stream(prefix)).toArray(SortOrder[]::new);
+    Stream<SortOrder> rest =
+        Arrays.stream(prefix).filter(order -> !keyColumns.contains(order.expression().describe()));
+    return Stream.concat(Arrays.stream(keyOrdering), rest).toArray(SortOrder[]::new);
   }
 
   private static Set<String> columnsOf(SortOrder[] ordering) {
@@ -375,13 +369,15 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     if (prefixLength > 0
         && SparkOrderingUtil.canMerge(tasks(), sortOrder.orderId())
         && SparkOrderingUtil.withinFileLimit(plannedTaskGroups, maxFilesPerOrderedSplit)) {
+      SortOrder[] ordering =
+          withPartitionKeysFirst(
+              Arrays.copyOf(Spark3Util.toOrdering(sortOrder, schema()), prefixLength));
       LOG.info(
-          "Reporting {} field(s) of sort order {} for table {}",
-          prefixLength,
+          "Reporting {} field(s) for sort order {} of table {}",
+          ordering.length,
           sortOrder.orderId(),
           table().name());
-      return withPartitionKeysFirst(
-          Arrays.copyOf(Spark3Util.toOrdering(sortOrder, schema()), prefixLength));
+      return ordering;
     }
 
     return NO_ORDERING;
@@ -398,7 +394,7 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   protected synchronized void resetTasks(List<T> filteredTasks) {
     this.tasks = filteredTasks;
 
-    if (taskGroups != null && reportedOrdering != null && reportedOrdering.length > 0) {
+    if (taskGroups != null && reportedOrdering.length > 0) {
       // a reader factory created before filtering must still be able to read these groups
       this.taskGroups = retainTasks(taskGroups, filteredTasks);
       if (taskGroups.isEmpty()) {
