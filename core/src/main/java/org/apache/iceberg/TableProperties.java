@@ -219,6 +219,7 @@ public class TableProperties {
   public static final String AVRO_COMPRESSION_LEVEL_DEFAULT = null;
 
   public static final String AVRO_SYNC_INTERVAL_BYTES = "write.avro.sync-interval-bytes";
+  // Avro's default, pinned so that Avro upgrades do not change it
   public static final int AVRO_SYNC_INTERVAL_BYTES_DEFAULT = 64000;
 
   public static final String MANIFEST_COMPRESSION = "write.manifest.compression-codec";

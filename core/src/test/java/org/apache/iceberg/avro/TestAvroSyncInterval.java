@@ -20,6 +20,7 @@ package org.apache.iceberg.avro;
 
 import static org.apache.iceberg.TableProperties.AVRO_COMPRESSION;
 import static org.apache.iceberg.TableProperties.AVRO_SYNC_INTERVAL_BYTES;
+import static org.apache.iceberg.TableProperties.AVRO_SYNC_INTERVAL_BYTES_DEFAULT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -29,7 +30,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import org.apache.avro.file.DataFileConstants;
 import org.apache.avro.file.DataFileStream;
 import org.apache.avro.generic.GenericDatumReader;
 import org.apache.iceberg.Files;
@@ -67,7 +67,7 @@ class TestAvroSyncInterval {
 
   // a block ends with the record that fills it up to the sync interval
   private static final long DEFAULT_BLOCK_RECORDS =
-      DataFileConstants.DEFAULT_SYNC_INTERVAL / RECORD_BYTES + 1;
+      AVRO_SYNC_INTERVAL_BYTES_DEFAULT / RECORD_BYTES + 1;
   private static final long LARGE_BLOCK_RECORDS = LARGE_SYNC_INTERVAL / RECORD_BYTES + 1;
 
   // a multiple of both, so that every block is full
