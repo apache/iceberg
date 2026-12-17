@@ -20,229 +20,168 @@ package org.apache.iceberg.aws.s3;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.util.Locale;
-import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.io.IOUtil;
-import org.apache.iceberg.io.InputFile;
-import org.apache.iceberg.io.SeekableInputStream;
+import java.util.Iterator;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 
 class TestS3FileIOHttpUrlReads {
-  private static final byte[] DATA = "pre-signed object".getBytes(StandardCharsets.UTF_8);
-  private static final ImmutableMap<String, String> HTTP_URL_READS_ENABLED =
-      ImmutableMap.of(CatalogProperties.IO_HTTP_URL_READS_ENABLED, "true");
-
   private static final String SIGNED_LOCATION = "https://bucket/key?X-Amz-Signature=secret";
 
-  private static HttpServer server;
-  private static String url;
-
-  @BeforeAll
-  static void startServer() throws IOException {
-    server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-    server.createContext("/object", TestS3FileIOHttpUrlReads::handle);
-    server.start();
-    url =
-        String.format(
-            Locale.ROOT,
-            "http://127.0.0.1:%d/object?X-Amz-Signature=abc",
-            server.getAddress().getPort());
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://bucket/key?X-Amz-Signature=abc",
+        "https://bucket.s3.us-east-1.amazonaws.com/key?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc"
+      })
+  void signedHttpsLocationIsPresigned(String location) {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
+      assertThat(io.isPresigned(location)).isTrue();
+    }
   }
 
-  @AfterAll
-  static void stopServer() {
-    server.stop(0);
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://bucket/key",
+        "https://bucket/key?versionId=1",
+        "https://bucket/X-Amz-Signature=abc",
+        "http://bucket/key?X-Amz-Signature=abc",
+        "s3://bucket/key?X-Amz-Signature=abc"
+      })
+  void unsignedLocationIsNotPresigned(String location) {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
+      assertThat(io.isPresigned(location)).isFalse();
+    }
   }
 
   @Test
-  void httpsLocationIsS3PathByDefault() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(ImmutableMap.of());
-
+  void unsignedHttpsLocationIsS3Path() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThat(io.newInputFile("https://bucket/key")).isInstanceOf(S3InputFile.class);
       assertThat(io.newInputFile("https://bucket/key", 10L)).isInstanceOf(S3InputFile.class);
-    }
-  }
-
-  @Test
-  void httpLocationIsReadOverHttpWhenEnabled() throws IOException {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
-      InputFile inputFile = io.newInputFile(url, DATA.length);
-
-      assertThat(inputFile).isNotInstanceOf(S3InputFile.class);
-      assertThat(read(inputFile)).isEqualTo(DATA);
-    }
-  }
-
-  @Test
-  void httpsLocationIsNotS3PathWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
-      assertThat(io.newInputFile("https://bucket/key")).isNotInstanceOf(S3InputFile.class);
-      assertThat(io.newInputFile("https://bucket/key", 10L)).isNotInstanceOf(S3InputFile.class);
-    }
-  }
-
-  @Test
-  void httpReadAfterCloseFails() {
-    S3FileIO io = new S3FileIO(() -> mock(S3Client.class));
-    io.initialize(HTTP_URL_READS_ENABLED);
-    io.close();
-
-    assertThatThrownBy(() -> io.newInputFile(url))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Cannot read over HTTP: FileIO is closed");
-  }
-
-  @Test
-  void httpsWriteIsS3PathByDefault() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(ImmutableMap.of());
-
       assertThat(io.newOutputFile("https://bucket/key")).isInstanceOf(S3OutputFile.class);
     }
   }
 
   @Test
-  void writeIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
+  void httpReadAfterCloseFails() {
+    S3FileIO io = newS3FileIO(mock(S3Client.class));
+    io.close();
 
+    assertThatThrownBy(() -> io.newInputFile(SIGNED_LOCATION))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Cannot read over HTTP: FileIO is closed");
+  }
+
+  @Test
+  void writeIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThatThrownBy(() -> io.newOutputFile(SIGNED_LOCATION))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot write https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot write https://bucket/key: pre-signed URLs are read-only");
     }
   }
 
   @Test
-  void deleteIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
+  void deleteIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThatThrownBy(() -> io.deleteFile(SIGNED_LOCATION))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot delete https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
     }
   }
 
   @Test
-  void listIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
+  void listIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThatThrownBy(() -> io.listPrefix(SIGNED_LOCATION))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot list https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot list https://bucket/key: pre-signed URLs are read-only");
     }
   }
 
   @Test
-  void deletePrefixIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
+  void deletePrefixIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThatThrownBy(() -> io.deletePrefix(SIGNED_LOCATION))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot delete https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
     }
   }
 
   @Test
-  void bulkDeleteIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
+  void bulkDeleteIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
+      assertThatThrownBy(() -> io.deleteFiles(ImmutableList.of(SIGNED_LOCATION)))
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
+    }
+  }
+
+  @Test
+  void taggedBulkDeleteIsRejectedForPresignedLocation() {
+    S3Client s3 = mock(S3Client.class);
+    try (S3FileIO io = new S3FileIO(() -> s3)) {
+      io.initialize(
+          ImmutableMap.of(
+              S3FileIOProperties.DELETE_TAGS_PREFIX + "deleted",
+              "true",
+              S3FileIOProperties.DELETE_ENABLED,
+              "false"));
 
       assertThatThrownBy(() -> io.deleteFiles(ImmutableList.of(SIGNED_LOCATION)))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot delete https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
     }
+
+    verifyNoInteractions(s3);
   }
 
   @Test
-  void recoverIsRejectedForHttpLocationWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
+  void bulkDeleteIteratesPathsOnce() {
+    S3Client s3 = mock(S3Client.class);
+    when(s3.deleteObjects(any(DeleteObjectsRequest.class)))
+        .thenReturn(DeleteObjectsResponse.builder().build());
+    Iterator<String> paths = ImmutableList.of("s3://bucket/a", "s3://bucket/b").iterator();
 
+    try (S3FileIO io = newS3FileIO(s3)) {
+      io.deleteFiles(() -> paths);
+    }
+
+    ArgumentCaptor<DeleteObjectsRequest> request =
+        ArgumentCaptor.forClass(DeleteObjectsRequest.class);
+    verify(s3).deleteObjects(request.capture());
+    assertThat(request.getValue().delete().objects())
+        .extracting(ObjectIdentifier::key)
+        .containsExactlyInAnyOrder("a", "b");
+  }
+
+  @Test
+  void recoverIsRejectedForPresignedLocation() {
+    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThatThrownBy(() -> io.recoverFile(SIGNED_LOCATION))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot recover https://bucket/key: http(s) locations are read-only");
+          .hasMessage("Cannot recover https://bucket/key: pre-signed URLs are read-only");
     }
   }
 
-  @Test
-  void s3LocationIsS3PathWhenEnabled() {
-    try (S3FileIO io = new S3FileIO(() -> mock(S3Client.class))) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
-      assertThat(io.newInputFile("s3://bucket/key")).isInstanceOf(S3InputFile.class);
-    }
-  }
-
-  @Test
-  void closeReleasesHttpConnections() {
-    S3FileIO io = new S3FileIO(() -> mock(S3Client.class));
-    io.initialize(HTTP_URL_READS_ENABLED);
-    InputFile inputFile = io.newInputFile(url, DATA.length);
-    io.close();
-
-    // the message comes from the HTTP client's connection pool
-    assertThatThrownBy(() -> read(inputFile))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Connection pool shut down");
-  }
-
-  private static byte[] read(InputFile inputFile) throws IOException {
-    byte[] bytes = new byte[DATA.length];
-    try (SeekableInputStream stream = inputFile.newStream()) {
-      IOUtil.readFully(stream, bytes, 0, bytes.length);
-    }
-
-    return bytes;
-  }
-
-  private static void handle(HttpExchange exchange) throws IOException {
-    String range = exchange.getRequestHeaders().getFirst("Range");
-    if (range == null || !range.startsWith("bytes=") || range.startsWith("bytes=-")) {
-      exchange.sendResponseHeaders(400, -1);
-      exchange.close();
-      return;
-    }
-
-    String spec = range.substring("bytes=".length());
-    int start = Integer.parseInt(spec.substring(0, spec.indexOf('-')));
-    if (start >= DATA.length) {
-      exchange.getResponseHeaders().set("Content-Range", "bytes */" + DATA.length);
-      exchange.sendResponseHeaders(416, -1);
-      exchange.close();
-      return;
-    }
-
-    int end = Math.min(Integer.parseInt(spec.substring(spec.indexOf('-') + 1)), DATA.length - 1);
-    int length = end - start + 1;
-    exchange
-        .getResponseHeaders()
-        .set(
-            "Content-Range", String.format(Locale.ROOT, "bytes %d-%d/%d", start, end, DATA.length));
-    exchange.sendResponseHeaders(206, length);
-    try (OutputStream out = exchange.getResponseBody()) {
-      out.write(DATA, start, length);
-    }
+  private static S3FileIO newS3FileIO(S3Client s3) {
+    S3FileIO io = new S3FileIO(() -> s3);
+    io.initialize(ImmutableMap.of());
+    return io;
   }
 }

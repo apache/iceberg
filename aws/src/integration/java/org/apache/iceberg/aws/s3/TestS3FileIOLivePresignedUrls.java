@@ -25,7 +25,6 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.UUID;
-import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsIntegTestUtil;
 import org.apache.iceberg.io.IOUtil;
@@ -51,8 +50,8 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequ
 
 /**
  * Live-AWS verification that pre-signed URL reads work end-to-end against real S3: put an object,
- * mint a GET pre-signed URL with {@link S3Presigner}, and read it through {@link S3FileIO} with
- * {@link CatalogProperties#IO_HTTP_URL_READS_ENABLED} set, using the URL unchanged as the location.
+ * mint a GET pre-signed URL with {@link S3Presigner}, and read it through {@link S3FileIO}, using
+ * the URL unchanged as the location.
  *
  * <p>Requires:
  *
@@ -103,8 +102,13 @@ public class TestS3FileIOLivePresignedUrls {
 
   @BeforeEach
   void before() {
-    io = new S3FileIO();
-    io.initialize(ImmutableMap.of(CatalogProperties.IO_HTTP_URL_READS_ENABLED, "true"));
+    io =
+        new S3FileIO(
+            () -> {
+              throw new AssertionError(
+                  "Native S3 client should not be used for an HTTP(S) location");
+            });
+    io.initialize(ImmutableMap.of());
   }
 
   @AfterEach
