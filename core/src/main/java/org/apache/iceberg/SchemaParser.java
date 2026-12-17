@@ -213,6 +213,11 @@ public class SchemaParser {
         // Call Expressions.nanos instead of Expressions.lit to prevent overflow
         // https://github.com/apache/iceberg/issues/13160
         return Expressions.nanos((long) value);
+      } else if (value instanceof Float) {
+        // Call Literal.of instead of Expressions.lit, which rejects NaN
+        return Literal.of((float) value);
+      } else if (value instanceof Double) {
+        return Literal.of((double) value);
       }
 
       return Expressions.lit(value);
