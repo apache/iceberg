@@ -453,18 +453,32 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     int id = icebergField.fieldId();
     if (id == MetadataColumns.ROW_ID.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return rowIds(baseRowId, (VectorizedArrowReader) reader);
     } else if (id == MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          fileSeqNumber != null || reader == null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return VectorizedArrowReader.lastUpdated(
           baseRowId, fileSeqNumber, (VectorizedArrowReader) reader);
     } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {
       Long fileTimestamp = (Long) idToConstant.get(id);
-      return fileTimestamp != null
-          ? new LastUpdatedVectorReader(
-              MetadataColumns.LAST_UPDATED_TIMESTAMP, fileTimestamp, (VectorizedArrowReader) reader)
-          : nulls();
+      if (fileTimestamp != null) {
+        return new LastUpdatedVectorReader(
+            MetadataColumns.LAST_UPDATED_TIMESTAMP, fileTimestamp, (VectorizedArrowReader) reader);
+      }
+
+      Preconditions.checkArgument(
+          reader == null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+      return nulls();
     } else if (idToConstant.containsKey(id)) {
       // containsKey is used because the constant may be null
       return new ConstantVectorReader<>(icebergField, idToConstant.get(id));

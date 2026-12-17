@@ -43,6 +43,7 @@ import org.apache.avro.io.ResolvingDecoder;
 import org.apache.avro.util.Utf8;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.common.DynConstructors;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Type;
@@ -259,19 +260,28 @@ public class ValueReaders {
       return Pair.of(null, fieldReader);
     } else if (Objects.equals(fieldId, MetadataColumns.ROW_ID.fieldId())) {
       Long firstRowId = (Long) idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          firstRowId != null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return Pair.of(projectionPos, ValueReaders.rowIds(firstRowId, fieldReader));
     } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId())) {
       Long firstRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          fileSeqNumber != null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return Pair.of(
           projectionPos, ValueReaders.lastUpdated(firstRowId, fileSeqNumber, fieldReader));
     } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId())) {
       Object fileTimestamp = idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          fileTimestamp != null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
       return Pair.of(
-          projectionPos,
-          fileTimestamp != null
-              ? new LastUpdatedReader<>(fileTimestamp, (ValueReader<Object>) fieldReader)
-              : ValueReaders.constant(null));
+          projectionPos, new LastUpdatedReader<>(fileTimestamp, (ValueReader<Object>) fieldReader));
     } else {
       return fieldReader(fieldId, projectionPos, fieldReader, idToConstant);
     }

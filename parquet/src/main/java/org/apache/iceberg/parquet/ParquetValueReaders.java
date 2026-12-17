@@ -218,16 +218,30 @@ public class ParquetValueReaders {
       int id, ParquetValueReader<?> reader, Map<Integer, ?> idToConstant, int constantDL) {
     if (id == MetadataColumns.ROW_ID.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return ParquetValueReaders.rowIds(baseRowId, reader);
     } else if (id == MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          fileSeqNumber != null || reader == null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return ParquetValueReaders.lastUpdated(baseRowId, fileSeqNumber, reader);
     } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {
       Object fileTimestamp = idToConstant.get(id);
-      return fileTimestamp != null
-          ? new LastUpdatedReader<>(fileTimestamp, (ParquetValueReader<Object>) reader)
-          : ParquetValueReaders.nulls();
+      if (fileTimestamp != null) {
+        return new LastUpdatedReader<>(fileTimestamp, (ParquetValueReader<Object>) reader);
+      }
+
+      Preconditions.checkArgument(
+          reader == null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+      return ParquetValueReaders.nulls();
     } else if (idToConstant.containsKey(id)) {
       // containsKey is used because the constant may be null
       return ParquetValueReaders.constant(idToConstant.get(id), constantDL);

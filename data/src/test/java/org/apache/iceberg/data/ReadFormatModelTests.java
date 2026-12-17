@@ -2358,9 +2358,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void readMetadataColumnLastUpdatedTimestamp(FileFormat fileFormat) throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC readers do not support _last_updated_timestamp")
-        .isNotEqualTo(FileFormat.ORC);
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     List<Record> genericRecords = dataGenerator.generateRecords();
     writeGenericRecords(fileFormat, dataGenerator.schema(), genericRecords);
@@ -2385,7 +2382,7 @@ public abstract class ReadFormatModelTests<T> {
   void readMetadataColumnLastUpdatedTimestampExistingValues(FileFormat fileFormat)
       throws IOException {
     assumeThat(fileFormat)
-        .as("ORC readers do not support _last_updated_timestamp")
+        .as("ORC files do not store _last_updated_timestamp")
         .isNotEqualTo(FileFormat.ORC);
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     Schema dataSchema = dataGenerator.schema();
@@ -2426,9 +2423,9 @@ public abstract class ReadFormatModelTests<T> {
   @FieldSource("FILE_FORMATS")
   void readMetadataColumnLastUpdatedTimestampWithoutFileTimestamp(FileFormat fileFormat)
       throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC readers do not support _last_updated_timestamp")
-        .isNotEqualTo(FileFormat.ORC);
+    assumeThat(fileFormat == FileFormat.ORC && supportsBatchReads())
+        .as("Vectorized ORC cannot read a metadata column absent from the file without a constant")
+        .isFalse();
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     List<Record> genericRecords = dataGenerator.generateRecords();
     writeGenericRecords(fileFormat, dataGenerator.schema(), genericRecords);
@@ -2441,6 +2438,122 @@ public abstract class ReadFormatModelTests<T> {
         ImmutableMap.of(), // no file timestamp, as in pre-v4 snapshots
         genericRecords,
         ignored -> GenericRecord.create(projectionSchema));
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnLastUpdatedTimestampExistingValuesWithoutFileTimestamp(
+      FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC files do not store _last_updated_timestamp")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    Schema dataSchema = dataGenerator.schema();
+    Schema writeSchema =
+        TypeUtil.join(dataSchema, new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP));
+
+    OffsetDateTime storedTimestamp = DateTimeUtil.timestamptzFromMicros(1_700_000_000_123_456L);
+
+    List<Record> baseRecords = dataGenerator.generateRecords();
+    List<Record> writeRecords = Lists.newArrayListWithExpectedSize(baseRecords.size());
+    for (Record baseRecord : baseRecords) {
+      Record rec = copy(baseRecord, dataSchema, writeSchema);
+      rec.setField(MetadataColumns.LAST_UPDATED_TIMESTAMP.name(), storedTimestamp);
+      writeRecords.add(rec);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, writeRecords);
+
+    Schema projectionSchema = new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP);
+
+    assertThatThrownBy(
+            () ->
+                readAndAssertMetadataColumn(
+                    fileFormat,
+                    projectionSchema,
+                    ImmutableMap.of(),
+                    baseRecords,
+                    ignored -> GenericRecord.create(projectionSchema)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(
+            "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+            MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnRowIdExistingValuesWithoutFileFirstRowId(FileFormat fileFormat)
+      throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC readers do not validate the inherited _row_id inputs")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    Schema dataSchema = dataGenerator.schema();
+    Schema writeSchema = TypeUtil.join(dataSchema, new Schema(MetadataColumns.ROW_ID));
+
+    List<Record> baseRecords = dataGenerator.generateRecords();
+    List<Record> writeRecords = Lists.newArrayListWithExpectedSize(baseRecords.size());
+    for (Record baseRecord : baseRecords) {
+      Record rec = copy(baseRecord, dataSchema, writeSchema);
+      rec.setField(MetadataColumns.ROW_ID.name(), 555L);
+      writeRecords.add(rec);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, writeRecords);
+
+    Schema projectionSchema = new Schema(MetadataColumns.ROW_ID);
+
+    assertThatThrownBy(
+            () ->
+                readAndAssertMetadataColumn(
+                    fileFormat,
+                    projectionSchema,
+                    ImmutableMap.of(),
+                    List.of(),
+                    ignored -> GenericRecord.create(projectionSchema)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(
+            "Cannot read %s: the file stores the column but has no first row ID to inherit",
+            MetadataColumns.ROW_ID.name());
+  }
+
+  @ParameterizedTest
+  @FieldSource("FILE_FORMATS")
+  void readMetadataColumnLastUpdatedSequenceNumberExistingValuesWithoutFileDataSequenceNumber(
+      FileFormat fileFormat) throws IOException {
+    assumeThat(fileFormat)
+        .as("ORC readers do not validate the inherited _last_updated_sequence_number inputs")
+        .isNotEqualTo(FileFormat.ORC);
+    DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
+    Schema dataSchema = dataGenerator.schema();
+    Schema writeSchema =
+        TypeUtil.join(dataSchema, new Schema(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER));
+
+    List<Record> baseRecords = dataGenerator.generateRecords();
+    List<Record> writeRecords = Lists.newArrayListWithExpectedSize(baseRecords.size());
+    for (Record baseRecord : baseRecords) {
+      Record rec = copy(baseRecord, dataSchema, writeSchema);
+      rec.setField(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name(), 7L);
+      writeRecords.add(rec);
+    }
+
+    writeGenericRecords(fileFormat, writeSchema, writeRecords);
+
+    Schema projectionSchema =
+        new Schema(MetadataColumns.ROW_ID, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
+
+    assertThatThrownBy(
+            () ->
+                readAndAssertMetadataColumn(
+                    fileFormat,
+                    projectionSchema,
+                    ImmutableMap.of(MetadataColumns.ROW_ID.fieldId(), 100L),
+                    List.of(),
+                    ignored -> GenericRecord.create(projectionSchema)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(
+            "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+            MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
   }
 
   @ParameterizedTest
