@@ -1067,11 +1067,17 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
 
     When a file is deleted from the dataset, the deletion must be recorded in the snapshot that deletes the file with a DELETED entry that sets `snapshot_id` to the snapshot in which the file was deleted. The DELETED entry can be produced by setting its position in the leaf manifest's `tracking.deleted_positions` and [`manifest_info.dv`](#manifest-deletion-vectors) and updating the leaf manifest's `tracking.modified_snapshot_id` to the new snapshot ID.
 
-    A leaf manifest whose `manifest_info.dv` changed must have status MODIFIED and record the snapshot in its `modified_snapshot_id`. When new positions are set in `manifest_info.dv`, those positions must be set in either `tracking.deleted_positions` or `tracking.replaced_positions` to record what the entry's state changed to in the snapshot identified by `modified_snapshot_id`, unless the entry was moved to another manifest as an EXISTING entry. Deleted and replaced bitmaps may be removed when the manifest metadata is copied to a new root.
+    A leaf manifest whose `manifest_info.dv` changed must have status MODIFIED and record the snapshot in its `modified_snapshot_id`. When setting a position in `manifest_info.dv` to delete or replace a file in the manifest, the position may be set in either `tracking.deleted_positions` or `tracking.replaced_positions` to produce a DELETED or REPLACED entry for change detection. The DELETED or REPLACED entry can instead be written to another manifest, but each must be produced exactly once. Deleted and replaced bitmaps may be removed when the manifest metadata is copied to a new root.
 
     When a leaf manifest is removed from the root manifest, the writer must produce a DELETED entry for it. Its `manifest_info`, including `manifest_info.dv`, must not change. The DELETED entry can also produce DELETED and REPLACED entries for the leaf manifest's live entries by setting their positions in `tracking.deleted_positions` and `tracking.replaced_positions`. In that case, its `modified_snapshot_id` must record the snapshot instead of being preserved.
 
-    The data file changes in a snapshot are its ADDED, DELETED, and REPLACED entries whose `snapshot_id` is the snapshot, its MODIFIED entries whose `modified_snapshot_id` is the snapshot, and a DELETED or REPLACED entry for each position set in `tracking.deleted_positions` or `tracking.replaced_positions` of a leaf manifest whose `modified_snapshot_id` is the snapshot.
+    The data file changes in a snapshot are:
+
+    - ADDED, DELETED, and REPLACED data file entries whose `snapshot_id` is the snapshot's ID
+    - MODIFIED data file entries whose `modified_snapshot_id` is the snapshot's ID
+    - The entries at positions set in `tracking.deleted_positions` or `tracking.replaced_positions` of a leaf manifest whose `modified_snapshot_id` is the snapshot's ID, as DELETED or REPLACED entries
+
+    The only changes produced by a DELETED leaf manifest are the DELETED and REPLACED entries for positions in its `tracking.deleted_positions` and `tracking.replaced_positions`.
 
 ##### Field-level Metrics and Statistics
 
@@ -1780,7 +1786,7 @@ At most one deletion vector is allowed per data file in a snapshot. If a DV is w
 
 #### Manifest Deletion Vectors
 
-Manifest deletion vectors identify entries of a leaf manifest that are no longer live by encoding their positions in a bitmap. A set bit at position P indicates that the entry at position P in the leaf manifest was deleted, replaced, or moved to another manifest.
+Manifest deletion vectors identify entries of a leaf manifest that are no longer live by encoding their positions in a bitmap. A set bit at position P indicates that the entry at position P is no longer tracked by the leaf manifest.
 
 Manifest deletion vectors are encoded using the [Mumbling bitmap spec][mumbling-spec] and stored inline on the root manifest entry that references the leaf manifest. The snapshot in which the bitmaps last changed is recorded in `tracking.modified_snapshot_id`; the three bitmaps are:
 
