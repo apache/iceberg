@@ -25,6 +25,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.primitives.Ints;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.ListType;
@@ -99,12 +100,13 @@ public class StructProjection implements StructLike {
     this.nestedProjections = nestedProjections;
   }
 
-  private StructProjection(StructType structType, StructType projection) {
+  private StructProjection(Type.NestedType structType, StructType projection) {
     this(structType, projection, false);
   }
 
   @SuppressWarnings("checkstyle:CyclomaticComplexity")
-  private StructProjection(StructType structType, StructType projection, boolean allowMissing) {
+  private StructProjection(
+      Type.NestedType structType, StructType projection, boolean allowMissing) {
     this.type = projection;
     this.positionMap = new int[projection.fields().size()];
     this.nestedProjections = new StructProjection[projection.fields().size()];
@@ -122,9 +124,10 @@ public class StructProjection implements StructLike {
           positionMap[pos] = i;
           switch (projectedField.type().typeId()) {
             case STRUCT:
+              // the data field may be a file when only some of its nested fields are projected
               nestedProjections[pos] =
                   new StructProjection(
-                      dataField.type().asStructType(),
+                      dataField.type().asNestedType(),
                       projectedField.type().asStructType(),
                       allowMissing);
               break;

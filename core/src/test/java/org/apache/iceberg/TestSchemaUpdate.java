@@ -2740,7 +2740,7 @@ public class TestSchemaUpdate {
   void cannotAddColumnToFileColumn() {
     assertThatThrownBy(() -> fileUpdate().addColumn("photo", "extra", Types.StringType.get()))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Cannot add to non-struct column: photo: file");
+        .hasMessage("Cannot add fields to file column: photo");
   }
 
   @Test
