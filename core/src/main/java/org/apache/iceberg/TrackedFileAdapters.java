@@ -968,7 +968,7 @@ class TrackedFileAdapters {
 
     @Override
     public Long timestampMicros() {
-      return entry.timestampMicros();
+      return entry.file().lastUpdatedTimestampMicros();
     }
 
     @Override

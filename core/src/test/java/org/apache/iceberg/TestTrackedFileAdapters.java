@@ -726,11 +726,12 @@ class TestTrackedFileAdapters {
 
   @Test
   void dataTrackedFileAdapterFromExistingManifestEntry() {
+    DataFile dataFile = DATA_FILE.copy();
+    ((BaseFile<?>) dataFile).setLastUpdatedTimestampMicros(SNAPSHOT_TIMESTAMP_MICROS);
     ManifestEntry<DataFile> entry =
         new GenericManifestEntry<DataFile>(
                 ManifestEntry.getSchema(UNPARTITIONED_SPEC.partitionType()).asStruct())
-            .wrapExisting(SNAPSHOT_ID, DATA_SEQUENCE_NUMBER, FILE_SEQUENCE_NUMBER, DATA_FILE);
-    entry.setTimestampMicros(SNAPSHOT_TIMESTAMP_MICROS);
+            .wrapExisting(SNAPSHOT_ID, DATA_SEQUENCE_NUMBER, FILE_SEQUENCE_NUMBER, dataFile);
 
     TrackedFile result = TrackedFileAdapters.forDataFile(TABLE_SCHEMA).wrap(entry);
 
@@ -740,8 +741,8 @@ class TestTrackedFileAdapters {
     assertThat(result.tracking().fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
     assertThat(result.tracking().timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(result.tracking().firstRowId()).isEqualTo(FIRST_ROW_ID);
-    assertManifestPosition(result.tracking(), DATA_FILE);
-    assertWrappedDataFileMatchesFileFields(result, DATA_FILE);
+    assertManifestPosition(result.tracking(), dataFile);
+    assertWrappedDataFileMatchesFileFields(result, dataFile);
   }
 
   @Test

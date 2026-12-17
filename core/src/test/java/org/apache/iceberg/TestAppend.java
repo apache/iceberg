@@ -323,13 +323,11 @@ public class TestAppend extends AdaptiveMetadataTestBase {
           ManifestFiles.read(manifest, upgraded.io(), upgraded.specs())) {
         for (ManifestEntry<DataFile> entry : reader.entries()) {
           statusByLocation.put(entry.file().location(), entry.status());
-          assertThat(entry.timestampMicros()).isEqualTo(parentTimestampMicros);
           assertThat(entry.file().lastUpdatedTimestampMicros()).isEqualTo(parentTimestampMicros);
 
           // inherited timestamps are set on read rather than read from the entry, so copied entries
           // must preserve them
           ManifestEntry<DataFile> copy = entry.copyWithoutStats();
-          assertThat(copy.timestampMicros()).isEqualTo(parentTimestampMicros);
           assertThat(copy.file().lastUpdatedTimestampMicros()).isEqualTo(parentTimestampMicros);
         }
       }

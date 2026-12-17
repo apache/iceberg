@@ -318,16 +318,6 @@ class V1Metadata {
     }
 
     @Override
-    public Long timestampMicros() {
-      return wrapped.timestampMicros();
-    }
-
-    @Override
-    public void setTimestampMicros(Long timestampMicros) {
-      wrapped.setTimestampMicros(timestampMicros);
-    }
-
-    @Override
     public DataFile file() {
       return wrapped.file();
     }
