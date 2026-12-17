@@ -34,6 +34,7 @@ public class PlanTableScanRequest implements RESTRequest {
   private final Long endSnapshotId;
   private final List<String> statsFields;
   private final Long minRowsRequested;
+  private final boolean ignoreResiduals;
 
   public Long snapshotId() {
     return snapshotId;
@@ -67,6 +68,10 @@ public class PlanTableScanRequest implements RESTRequest {
     return statsFields;
   }
 
+  public boolean ignoreResiduals() {
+    return ignoreResiduals;
+  }
+
   public Long minRowsRequested() {
     return minRowsRequested;
   }
@@ -80,7 +85,8 @@ public class PlanTableScanRequest implements RESTRequest {
       Long startSnapshotId,
       Long endSnapshotId,
       List<String> statsFields,
-      Long minRowsRequested) {
+      Long minRowsRequested,
+      boolean ignoreResiduals) {
     this.snapshotId = snapshotId;
     this.select = select;
     this.filter = filter;
@@ -90,6 +96,7 @@ public class PlanTableScanRequest implements RESTRequest {
     this.endSnapshotId = endSnapshotId;
     this.statsFields = statsFields;
     this.minRowsRequested = minRowsRequested;
+    this.ignoreResiduals = ignoreResiduals;
     validate();
   }
 
@@ -125,6 +132,7 @@ public class PlanTableScanRequest implements RESTRequest {
         .add("endSnapshotId", endSnapshotId)
         .add("statsFields", statsFields)
         .add("minRowsRequested", minRowsRequested)
+        .add("ignoreResiduals", ignoreResiduals)
         .toString();
   }
 
@@ -142,6 +150,7 @@ public class PlanTableScanRequest implements RESTRequest {
     private Long endSnapshotId;
     private List<String> statsFields;
     private Long minRowsRequested;
+    private boolean ignoreResiduals;
 
     private Builder() {}
 
@@ -190,6 +199,11 @@ public class PlanTableScanRequest implements RESTRequest {
       return this;
     }
 
+    public Builder withIgnoreResiduals(boolean value) {
+      this.ignoreResiduals = value;
+      return this;
+    }
+
     public PlanTableScanRequest build() {
       return new PlanTableScanRequest(
           snapshotId,
@@ -200,7 +214,8 @@ public class PlanTableScanRequest implements RESTRequest {
           startSnapshotId,
           endSnapshotId,
           statsFields,
-          minRowsRequested);
+          minRowsRequested,
+          ignoreResiduals);
     }
   }
 }

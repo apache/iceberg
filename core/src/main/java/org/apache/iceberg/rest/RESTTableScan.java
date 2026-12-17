@@ -181,7 +181,8 @@ class RESTTableScan extends DataTableScan {
             .withFilter(filter())
             .withCaseSensitive(isCaseSensitive())
             .withStatsFields(statsFields)
-            .withMinRowsRequested(context().minRowsRequested());
+            .withMinRowsRequested(context().minRowsRequested())
+            .withIgnoreResiduals(shouldIgnoreResiduals());
 
     if (startSnapshotId != null && endSnapshotId != null) {
       builder
