@@ -28,7 +28,7 @@ import org.apache.iceberg.io.WriteResult;
 
 class DynamicWriteResultSerializer implements SimpleVersionedSerializer<DynamicWriteResult> {
 
-  private static final int VERSION = 1;
+  private static final int VERSION = 2;
   private static final WriteResultSerializer WRITE_RESULT_SERIALIZER = new WriteResultSerializer();
 
   @Override
@@ -50,15 +50,38 @@ class DynamicWriteResultSerializer implements SimpleVersionedSerializer<DynamicW
   @Override
   public DynamicWriteResult deserialize(int version, byte[] serialized) throws IOException {
     if (version == 1) {
+      return deserializeV1(serialized);
+    } else if (version == VERSION) {
       DataInputDeserializer view = new DataInputDeserializer(serialized);
       TableKey key = TableKey.deserializeFrom(view);
       int specId = view.readInt();
       byte[] resultBuf = new byte[view.available()];
       view.read(resultBuf);
-      WriteResult writeResult = WRITE_RESULT_SERIALIZER.deserialize(version, resultBuf);
+      WriteResult writeResult =
+          WRITE_RESULT_SERIALIZER.deserialize(WRITE_RESULT_SERIALIZER.getVersion(), resultBuf);
       return new DynamicWriteResult(key, specId, writeResult);
     }
 
     throw new IOException("Unrecognized version or corrupt state: " + version);
+  }
+
+  private static DynamicWriteResult deserializeV1(byte[] serialized) throws IOException {
+    // V1 wrote a WriteTarget: tableName, branch, schemaId, specId, upsertMode, equalityFields
+    DataInputDeserializer view = new DataInputDeserializer(serialized);
+    String tableName = view.readUTF();
+    String branch = view.readUTF();
+    view.readInt();
+    int specId = view.readInt();
+    view.readBoolean();
+    int equalityFieldCount = view.readInt();
+    for (int i = 0; i < equalityFieldCount; i += 1) {
+      view.readInt();
+    }
+
+    byte[] resultBuf = new byte[view.available()];
+    view.read(resultBuf);
+    WriteResult writeResult =
+        WRITE_RESULT_SERIALIZER.deserialize(WRITE_RESULT_SERIALIZER.getVersion(), resultBuf);
+    return new DynamicWriteResult(new TableKey(tableName, branch), specId, writeResult);
   }
 }
