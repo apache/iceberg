@@ -56,6 +56,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.Mockito;
@@ -442,6 +443,28 @@ class TestFilePlanner {
                   .isEqualTo(UNPARTITIONED_WITH_SCHEMA);
               assertThat(task.schema().asStruct()).isEqualTo(TABLE_SCHEMA.asStruct());
             });
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void taskExposesRowLineageConstants(FileFormat format) throws IOException {
+    Types.StructType partitionType = BY_ID_SPEC.partitionType();
+    ManifestFile root =
+        writeManifest(
+            format,
+            partitionType,
+            ImmutableList.of(
+                dataFile(PARTITIONED_FILE, BY_ID_SPEC.specId(), idPartition(partitionType, 1))));
+
+    FileScanTask task =
+        Iterables.getOnlyElement(plan(root, ImmutableMap.of(BY_ID_SPEC.specId(), BY_ID_SPEC)));
+
+    Map<Integer, ?> constants = PartitionUtil.constantsMap(task);
+    assertThat(constants.get(MetadataColumns.ROW_ID.fieldId())).isEqualTo(FIRST_ROW_ID);
+    assertThat(constants.get(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()))
+        .isEqualTo(SEQUENCE_NUMBER);
+    assertThat(constants.get(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()))
+        .isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
   }
 
   @ParameterizedTest
