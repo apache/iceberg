@@ -821,6 +821,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             null,
             null,
             null,
+            null,
             null);
     int seen = 0;
     try (ManifestReader<DeleteFile> reader =

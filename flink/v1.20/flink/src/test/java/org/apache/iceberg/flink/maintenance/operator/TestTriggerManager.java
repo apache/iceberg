@@ -354,6 +354,58 @@ class TestTriggerManager extends OperatorTestBase {
     }
   }
 
+  @Test
+  void triggerTimestampIncreasesWhenProcessingTimeGoesBackwards() throws Exception {
+    TriggerManager manager = manager(tableLoader());
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager)) {
+      testHarness.open();
+
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
+      lock.unlock();
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.create(EVENT_TIME_2, 0), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
+    }
+  }
+
+  @Test
+  void triggerTimestampIncreasesAfterRecoveryWhenProcessingTimeGoesBackwards() throws Exception {
+    TableLoader tableLoader = tableLoader();
+    OperatorSubtaskState state;
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager(tableLoader))) {
+      testHarness.open();
+      state = testHarness.snapshot(1, EVENT_TIME);
+    }
+
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager(tableLoader))) {
+      testHarness.initializeState(state);
+      testHarness.open();
+
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(1).build(), EVENT_TIME_2);
+      recoveringLock.unlock();
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(1).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.recovery(EVENT_TIME_2), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
+    }
+  }
+
   /**
    * Simulating recovery scenarios where there is a leftover table lock, and ongoing maintenance
    * task.

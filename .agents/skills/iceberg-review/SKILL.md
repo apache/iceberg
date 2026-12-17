@@ -1,6 +1,6 @@
 ---
 name: iceberg-review
-description: 'Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked report, and verifies it with skeptical-review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.'
+description: 'Full OSS Apache Iceberg review that summarizes the change and checks for a simpler approach, then runs every Iceberg reviewer skill (pmc-review, rdblue-review, test-review, revapi-review, spec-review, ai-slop-review) on a change in parallel, merges their findings into one deduplicated, severity-ranked, numbered report, and verifies it with skeptical-review. Afterwards, "check <n>, …" re-verifies findings and "post <n>, …" posts them to the PR as one review. Use when asked for a complete or "full" Iceberg review, or before opening a PR against apache/iceberg.'
 license: Apache-2.0
 ---
 
@@ -96,6 +96,20 @@ Run `skeptical-review` (`.agents/skills/skeptical-review/SKILL.md`) on the merge
 - `NITPICK`: move it to Nits.
 - `NEEDS DISCUSSION`: keep it under "Questions for the author", phrased as a question.
 
+## Step 7: follow-ups on numbered findings
+
+After the report, the user may refer to findings by number.
+
+**Check `<n>`, ….** Run Step 6 on those findings, including nits and questions, against the `Reviewed at` commit, since the numbers and `path:line` refer to it, and show the updated entries. If the PR worktree was removed, recreate it once at that commit as in Step 1, not per verifier. Say if the PR head has moved since.
+
+**Post `<n>`, ….** Post only the named findings to the reviewed PR; for a branch target, ask for the PR number. `<skills version>` is `git log -1 --format=%h -- AGENTS.md .agents/skills` in the checkout the skills were read from, plus `-dirty` if `git status --porcelain` on those paths prints anything.
+
+1. If the PR head is no longer the `Reviewed at` commit, say so and ask whether to review the new commits first. Skip findings that already have an `iceberg-review` comment with the same rule IDs on the same line.
+2. Write each finding as an inline comment to the author: `[🤖 + 🧑][<severity>]`, the problem and the fix, a `suggestion` block when the fix is mechanical, and the footer `<sub>iceberg-review <skills version> finding <number> · <rule IDs></sub>`, without ` · <rule IDs>` when there are none. Phrase a QUESTION as a question, and put code and annotations in backticks so `@Test` doesn't mention a user. Keep the footer exact: it identifies these comments when replies and reactions are later collected as feedback on each rule.
+3. Anchor each comment to the finding's line on the new side (`RIGHT`), or the old side (`LEFT`) for a removed line, with `start_line` for a range. Put findings on lines outside the diff or on the PR description at the top of the review body, with their `path:line`.
+4. End the review body with the full report in a collapsed `<details>` block, summarized as `iceberg-review <skills version> report at <short SHA>: posted <numbers> of <total>`, so unposted findings are tracked too. Mark each finding `(posted)` or `(not posted)`, adding the user's reason if they gave one. If the body would exceed GitHub's 65,536-character limit, leave out the report's Summary.
+5. Show the user the comments and body. After they confirm, write the review JSON with `jq` to a temporary file outside the repository: `commit_id` (the `Reviewed at` SHA), `event: "COMMENT"` (never `APPROVE` or `REQUEST_CHANGES`), `body`, and `comments` (`path`, `line`, `side`, `body`). Post it with `gh api repos/apache/iceberg/pulls/<n>/reviews --method POST --input <file>`, delete the file, and report the review URL.
+
 ## Output
 
 ```
@@ -115,23 +129,23 @@ Skills run: pmc-review, ai-slop-review[, rdblue-review][, test-review][, revapi-
 - …, trade-offs: …
 
 ### Blocking
-- path:line [PMC-1.3, BLUE-2.3]: problem. Fix: … (raised by: rdblue-review, pmc-review)
+- [1] path:line [PMC-1.3, BLUE-2.3]: problem. Fix: … (raised by: rdblue-review, pmc-review)
 
 ### Should fix
-- path:line [rule ID]: problem. Fix: … (raised by: …)
+- [2] path:line [rule ID]: problem. Fix: … (raised by: …)
 
 ### Nits
-- path:line [rule ID]: problem. Fix: … (report a repeated pattern once: "same in N other places")
+- [3] path:line [rule ID]: problem. Fix: … (report a repeated pattern once: "same in N other places")
 
 ### Questions for the author
-- path:line [rule ID]: question
+- [4] path:line [rule ID]: question
 
 ### Dropped after verification
-- path:line [rule ID]: claim (reason it was disproved)
+- [5] path:line [rule ID]: claim (severity before verification; reason it was disproved)
 ```
 
-Every finding keeps its `path:line` and rule IDs in every section, including findings moved between sections by `skeptical-review`. Findings without a code location, such as on the PR description, use `PR description` in place of `path:line`.
+Number every finding, in every section, with one sequence in report order, so the user can refer to it in Step 7. Every finding keeps its number, `path:line`, and rule IDs in every section, including findings moved between sections by `skeptical-review`. In a later round, earlier findings keep their numbers and new findings continue after the highest one. Findings without a code location, such as on the PR description, use `PR description` in place of `path:line`.
 
 If nothing survives the merge and verification, say the change is clean in one line and list the skills that ran.
 
-Do not post to GitHub unless explicitly told to. A human must review AI-generated review comments before they're posted, and replies to review comments must never be auto-generated.
+Do not post to GitHub except through Step 7, for the findings the user names. A human must review AI-generated review comments before they're posted, and replies to review comments must never be auto-generated.

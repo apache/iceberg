@@ -40,6 +40,7 @@ import org.mockito.Mockito;
 class TestTrackedFileAdapters {
 
   private static final int FORMAT_VERSION_V4 = 4;
+  private static final int UNTRACKED_FORMAT_VERSION = 0;
   private static final String MANIFEST_LOCATION = "s3://bucket/table/manifest.parquet";
   private static final String DATA_FILE_LOCATION = "s3://bucket/data/file.parquet";
   private static final String DV_LOCATION = "s3://bucket/puffin/dv-file.bin";
@@ -536,7 +537,38 @@ class TestTrackedFileAdapters {
     assertThat(manifest.partitions()).isNull();
     assertThatThrownBy(manifest::partitionSpecId)
         .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("v4 manifests are not bound to a single partition spec");
+        .hasMessage("Cannot determine partition spec ID for manifest: %s", MANIFEST_LOCATION);
+  }
+
+  @Test
+  void manifestFileAdapterDoesNotResolveNullSpecIdForV4Manifests() {
+    TrackedFile file = Mockito.mock(TrackedFile.class);
+    Mockito.when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    Mockito.when(file.location()).thenReturn(MANIFEST_LOCATION);
+    Mockito.when(file.specId()).thenReturn(null);
+    Mockito.when(file.manifestInfo()).thenReturn(MANIFEST_INFO);
+
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(file, UNPARTITIONED);
+
+    assertThatThrownBy(manifest::partitionSpecId)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot determine partition spec ID for manifest: %s", MANIFEST_LOCATION);
+  }
+
+  @Test
+  void manifestFileAdapterResolvesNullSpecIdForLegacyManifests() {
+    PartitionSpec unpartitioned = PartitionSpec.builderFor(new Schema()).withSpecId(5).build();
+    ManifestInfo legacyInfo = Mockito.mock(ManifestInfo.class);
+    Mockito.when(legacyInfo.formatVersion()).thenReturn(UNTRACKED_FORMAT_VERSION);
+    TrackedFile file = Mockito.mock(TrackedFile.class);
+    Mockito.when(file.contentType()).thenReturn(FileContent.DATA_MANIFEST);
+    Mockito.when(file.location()).thenReturn(MANIFEST_LOCATION);
+    Mockito.when(file.specId()).thenReturn(null);
+    Mockito.when(file.manifestInfo()).thenReturn(legacyInfo);
+
+    ManifestFile manifest = TrackedFileAdapters.asManifestFile(file, specsById(unpartitioned));
+
+    assertThat(manifest.partitionSpecId()).isEqualTo(unpartitioned.specId());
   }
 
   @Test
@@ -694,18 +726,19 @@ class TestTrackedFileAdapters {
 
   @Test
   void dataTrackedFileAdapterFromExistingManifestEntry() {
-    TrackedFile result =
-        TrackedFileAdapters.forDataFile(TABLE_SCHEMA)
-            .wrap(
-                new GenericManifestEntry<DataFile>(
-                        ManifestEntry.getSchema(UNPARTITIONED_SPEC.partitionType()).asStruct())
-                    .wrapExisting(
-                        SNAPSHOT_ID, DATA_SEQUENCE_NUMBER, FILE_SEQUENCE_NUMBER, DATA_FILE));
+    ManifestEntry<DataFile> entry =
+        new GenericManifestEntry<DataFile>(
+                ManifestEntry.getSchema(UNPARTITIONED_SPEC.partitionType()).asStruct())
+            .wrapExisting(SNAPSHOT_ID, DATA_SEQUENCE_NUMBER, FILE_SEQUENCE_NUMBER, DATA_FILE);
+    entry.setSnapshotTimestampMicros(SNAPSHOT_TIMESTAMP_MICROS);
+
+    TrackedFile result = TrackedFileAdapters.forDataFile(TABLE_SCHEMA).wrap(entry);
 
     assertThat(result.tracking().status()).isEqualTo(EntryStatus.EXISTING);
     assertThat(result.tracking().snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(result.tracking().dataSequenceNumber()).isEqualTo(DATA_SEQUENCE_NUMBER);
     assertThat(result.tracking().fileSequenceNumber()).isEqualTo(FILE_SEQUENCE_NUMBER);
+    assertThat(result.tracking().snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(result.tracking().firstRowId()).isEqualTo(FIRST_ROW_ID);
     assertManifestPosition(result.tracking(), DATA_FILE);
     assertWrappedDataFileMatchesFileFields(result, DATA_FILE);
@@ -821,8 +854,9 @@ class TestTrackedFileAdapters {
             EXISTING_ROWS_COUNT,
             DELETED_FILES_COUNT,
             DELETED_ROWS_COUNT,
-            content == ManifestContent.DATA ? FIRST_ROW_ID : null); // first row id
-    TrackedFile result = TrackedFileAdapters.asTrackedFile(manifest, SNAPSHOT_TIMESTAMP_MICROS);
+            content == ManifestContent.DATA ? FIRST_ROW_ID : null, // first row id
+            SNAPSHOT_TIMESTAMP_MICROS);
+    TrackedFile result = TrackedFileAdapters.asTrackedFile(manifest);
 
     assertThat(result.contentType()).isEqualTo(expectedContent);
     assertThat(result.manifestInfo().formatVersion()).isZero();
@@ -852,7 +886,7 @@ class TestTrackedFileAdapters {
   @EnumSource(InvalidCount.class)
   void manifestTrackedFileAdapterRejectsInvalidFilesCount(InvalidCount count) {
     ManifestFile manifest = newManifestFileWithInvalidCount(count);
-    assertThatThrownBy(() -> TrackedFileAdapters.asTrackedFile(manifest, SNAPSHOT_TIMESTAMP_MICROS))
+    assertThatThrownBy(() -> TrackedFileAdapters.asTrackedFile(manifest))
         .isInstanceOf(count.exceptionType())
         .hasMessage("Cannot convert manifest %s: %s", MANIFEST_LOCATION, count.message());
   }
