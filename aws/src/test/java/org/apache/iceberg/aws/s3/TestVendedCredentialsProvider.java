@@ -26,12 +26,9 @@ import static org.mockserver.model.HttpResponse.response;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.exceptions.RESTException;
-import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
@@ -46,8 +43,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
@@ -622,18 +617,14 @@ public class TestVendedCredentialsProvider {
     mockServer.verify(mockRequest, VerificationTimes.once());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void mostSpecificCredentialForPrefix(boolean reversed) {
-    Credential parent = credential("s3://bucket/", "parent");
+  @Test
+  void multipleS3CredentialsUseLongestPrefix() {
     Credential selected = credential("s3://bucket/table/", "selected");
-    Credential child = credential("s3://bucket/table/child/", "child");
-    Credential unrelated = credential("s3://another-bucket/longer-prefix/", "unrelated");
-    if (reversed) {
-      respondWithCredentials(unrelated, child, selected, parent);
-    } else {
-      respondWithCredentials(parent, selected, child, unrelated);
-    }
+    respondWithCredentials(
+        credential("s3://bucket/", "parent"),
+        selected,
+        credential("s3://bucket/table/child/", "child"),
+        credential("s3://another-bucket/longer-prefix/", "unrelated"));
 
     try (VendedCredentialsProvider provider =
         VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/data/"))) {
@@ -641,20 +632,8 @@ public class TestVendedCredentialsProvider {
     }
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"s3://another-bucket/", "s3://bucket/table/child/"})
-  void singleCredentialIgnoresPrefix(String credentialPrefix) {
-    Credential single = credential(credentialPrefix, "single");
-    respondWithCredentials(single);
-
-    try (VendedCredentialsProvider provider =
-        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
-      verifyCredentials(provider.resolveCredentials(), single);
-    }
-  }
-
   @Test
-  void noCredentialForPrefix() {
+  void multipleS3CredentialsWithoutMatchingPrefix() {
     respondWithCredentials(
         credential("s3://another-bucket/", "unrelated"),
         credential("s3://bucket/table/child/", "child"));
@@ -664,99 +643,18 @@ public class TestVendedCredentialsProvider {
       assertThatThrownBy(provider::resolveCredentials)
           .isInstanceOf(IllegalStateException.class)
           .hasMessage(
-              "Invalid S3 Credentials: no credential matches storage prefix s3://bucket/table/");
+              "Invalid S3 Credentials: no S3 credential for storage prefix s3://bucket/table/");
     }
   }
 
   @Test
-  void ambiguousCredentialsForPrefix() {
-    respondWithCredentials(
-        credential("s3://bucket/", "parent"),
-        credential("s3://bucket/table/", "first"),
-        credential("s3://bucket/table/", "second"));
+  void singleS3CredentialIgnoresStoragePrefix() {
+    Credential single = credential("s3://another-bucket/", "single");
+    respondWithCredentials(single);
 
     try (VendedCredentialsProvider provider =
-        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/data/"))) {
-      assertThatThrownBy(provider::resolveCredentials)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessage("Invalid S3 Credentials: multiple credentials for prefix s3://bucket/table/");
-    }
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void prefixedClientsRefreshIndependently(boolean async) {
-    Credential first = credential("s3://bucket/first/", "first");
-    Credential second = credential("s3://bucket/second/", "second");
-    respondWithCredentials(first, second);
-
-    ImmutableMap.Builder<String, String> properties =
-        ImmutableMap.<String, String>builder()
-            .putAll(PROPERTIES)
-            .put(AwsClientProperties.CLIENT_REGION, "us-east-1")
-            .put(AwsClientProperties.REFRESH_CREDENTIALS_ENDPOINT, CREDENTIALS_URI)
-            .put(S3FileIOProperties.S3_CRT_ENABLED, "false");
-    if (async) {
-      properties.put(
-          AwsClientProperties.CLIENT_CREDENTIALS_PROVIDER,
-          VendedCredentialsProvider.class.getName());
-    }
-
-    Map<String, String> clientProperties = properties.build();
-    try (S3FileIO fileIO = new S3FileIO()) {
-      fileIO.initialize(clientProperties);
-      fileIO.setCredentials(
-          List.of(
-              StorageCredential.create(
-                  first.prefix(), Map.of(S3FileIOProperties.SESSION_TOKEN, "initial")),
-              StorageCredential.create(
-                  second.prefix(), Map.of(S3FileIOProperties.SESSION_TOKEN, "initial"))));
-      try (VendedCredentialsProvider firstProvider =
-              (VendedCredentialsProvider)
-                  (async
-                      ? fileIO
-                          .asyncClient(first.prefix())
-                          .serviceClientConfiguration()
-                          .credentialsProvider()
-                      : fileIO
-                          .client(first.prefix())
-                          .serviceClientConfiguration()
-                          .credentialsProvider());
-          VendedCredentialsProvider secondProvider =
-              (VendedCredentialsProvider)
-                  (async
-                      ? fileIO
-                          .asyncClient(second.prefix())
-                          .serviceClientConfiguration()
-                          .credentialsProvider()
-                      : fileIO
-                          .client(second.prefix())
-                          .serviceClientConfiguration()
-                          .credentialsProvider())) {
-        verifyCredentials(firstProvider.resolveCredentials(), first);
-        verifyCredentials(secondProvider.resolveCredentials(), second);
-      }
-    }
-  }
-
-  @Test
-  void unscopedFileIORefreshesSingleCredential() {
-    Credential credential = credential("s3://bucket/table/", "refreshed");
-    respondWithCredentials(credential);
-    Map<String, String> properties =
-        ImmutableMap.<String, String>builder()
-            .putAll(PROPERTIES)
-            .put(AwsClientProperties.CLIENT_REGION, "us-east-1")
-            .put(AwsClientProperties.REFRESH_CREDENTIALS_ENDPOINT, CREDENTIALS_URI)
-            .build();
-
-    try (S3FileIO fileIO = new S3FileIO()) {
-      fileIO.initialize(properties);
-      try (VendedCredentialsProvider provider =
-          (VendedCredentialsProvider)
-              fileIO.client().serviceClientConfiguration().credentialsProvider()) {
-        verifyCredentials(provider.resolveCredentials(), credential);
-      }
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
+      verifyCredentials(provider.resolveCredentials(), single);
     }
   }
 

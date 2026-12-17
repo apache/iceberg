@@ -50,6 +50,7 @@ import org.mockserver.integration.ClientAndServer;
 import org.mockserver.model.HttpRequest;
 import org.mockserver.model.HttpResponse;
 import org.mockserver.verify.VerificationTimes;
+import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 
 public class TestS3FileIOCredentialRefresh {
 
@@ -72,6 +73,72 @@ public class TestS3FileIOCredentialRefresh {
   @BeforeEach
   public void before() {
     mockServer.reset();
+  }
+
+  @Test
+  void refreshUsesCredentialOfStoragePrefix() {
+    mockServer
+        .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder()
+                            .addCredentials(
+                                ImmutableCredential.builder()
+                                    .prefix("s3://bucket/table1")
+                                    .config(sessionConfig("refreshedToken1", 60))
+                                    .build(),
+                                ImmutableCredential.builder()
+                                    .prefix("s3://bucket/table2")
+                                    .config(sessionConfig("refreshedToken2", 60))
+                                    .build())
+                            .build()))
+                .withStatusCode(200));
+
+    try (S3FileIO fileIO = new S3FileIO()) {
+      fileIO.setCredentials(
+          List.of(
+              StorageCredential.create("s3://bucket/table1", sessionConfig("token1", 1)),
+              StorageCredential.create("s3://bucket/table2", sessionConfig("token2", 1))));
+      fileIO.initialize(
+          ImmutableMap.of(
+              CatalogProperties.URI,
+              CATALOG_URI,
+              AwsClientProperties.CLIENT_REGION,
+              "us-east-1",
+              AwsClientProperties.REFRESH_CREDENTIALS_ENDPOINT,
+              CREDENTIALS_URI));
+
+      try (VendedCredentialsProvider table1 =
+              (VendedCredentialsProvider)
+                  fileIO
+                      .client("s3://bucket/table1/f")
+                      .serviceClientConfiguration()
+                      .credentialsProvider();
+          VendedCredentialsProvider table2 =
+              (VendedCredentialsProvider)
+                  fileIO
+                      .client("s3://bucket/table2/f")
+                      .serviceClientConfiguration()
+                      .credentialsProvider()) {
+        assertThat(((AwsSessionCredentials) table1.resolveCredentials()).sessionToken())
+            .isEqualTo("refreshedToken1");
+        assertThat(((AwsSessionCredentials) table2.resolveCredentials()).sessionToken())
+            .isEqualTo("refreshedToken2");
+      }
+    }
+  }
+
+  private static Map<String, String> sessionConfig(String token, long expiresInMinutes) {
+    return ImmutableMap.of(
+        S3FileIOProperties.ACCESS_KEY_ID,
+        token + "-access-key",
+        S3FileIOProperties.SECRET_ACCESS_KEY,
+        token + "-secret-key",
+        S3FileIOProperties.SESSION_TOKEN,
+        token,
+        S3FileIOProperties.SESSION_TOKEN_EXPIRES_AT_MS,
+        Long.toString(Instant.now().plus(expiresInMinutes, ChronoUnit.MINUTES).toEpochMilli()));
   }
 
   @Test
