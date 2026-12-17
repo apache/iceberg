@@ -197,6 +197,7 @@ CloseableIterable<FileScanTask> planFiles();
 - JUnit 5 + AssertJ: `@Test`, `assertThat`, `assertThatThrownBy`.
 - Pass format arguments directly to AssertJ message assertions and descriptions: `hasMessage("Invalid %s", value)` and `as("Invalid %s", value)`, not `hasMessage(String.format("Invalid %s", value))`.
 - Avoid using `test` prefixes for newly added tests.
+- Tests added to an existing class follow the naming and access modifiers of its other tests.
 - `waitUntilAfter` for time-dependent tests. Separate tests over combined.
 
 ### REST / OpenAPI Spec
