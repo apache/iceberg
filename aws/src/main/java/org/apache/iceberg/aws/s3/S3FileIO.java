@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
 import org.apache.iceberg.common.DynConstructors;
-import org.apache.iceberg.io.BaseFileIO;
+import org.apache.iceberg.io.BaseHttpFileIO;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.CredentialSupplier;
 import org.apache.iceberg.io.DelegateFileIO;
@@ -55,6 +55,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
@@ -90,10 +91,11 @@ import software.amazon.awssdk.services.s3.paginators.ListObjectVersionsIterable;
  * FileIO implementation backed by S3.
  *
  * <p>Locations used must follow the conventions for S3 URIs (e.g. s3://bucket/path...). URIs with
- * schemes s3a, s3n, https are also treated as s3 file paths. Using this FileIO with other schemes
- * will result in {@link org.apache.iceberg.exceptions.ValidationException}.
+ * schemes s3a, s3n, https are also treated as s3 file paths, except pre-signed https URLs, which
+ * are read directly over HTTP. Using this FileIO with other schemes will result in {@link
+ * org.apache.iceberg.exceptions.ValidationException}.
  */
-public class S3FileIO extends BaseFileIO
+public class S3FileIO extends BaseHttpFileIO
     implements CredentialSupplier,
         DelegateFileIO,
         SupportsRecoveryOperations,
@@ -102,6 +104,7 @@ public class S3FileIO extends BaseFileIO
   private static final String DEFAULT_METRICS_IMPL =
       "org.apache.iceberg.hadoop.HadoopMetricsContext";
   private static final String ROOT_PREFIX = "s3";
+  private static final String SIGNATURE_PARAM = "X-Amz-Signature=";
   private static volatile ScheduledExecutorService executorService;
 
   private String credential = null;
@@ -167,14 +170,26 @@ public class S3FileIO extends BaseFileIO
   }
 
   @Override
+  protected boolean isPresigned(String location) {
+    if (!super.isPresigned(location)) {
+      return false;
+    }
+
+    int queryStart = location.indexOf('?');
+    return queryStart >= 0
+        && (location.startsWith(SIGNATURE_PARAM, queryStart + 1)
+            || location.indexOf("&" + SIGNATURE_PARAM, queryStart) >= 0);
+  }
+
+  @Override
   public OutputFile newOutputFile(String path) {
-    checkNotHttpLocation("write", path);
+    checkNotPresigned("write", path);
     return S3OutputFile.fromLocation(path, clientForStoragePath(path), metrics);
   }
 
   @Override
   public void deleteFile(String path) {
-    checkNotHttpLocation("delete", path);
+    checkNotPresigned("delete", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3FileIOProperties s3FileIOProperties = client.s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
@@ -211,10 +226,17 @@ public class S3FileIO extends BaseFileIO
    */
   @Override
   public void deleteFiles(Iterable<String> paths) throws BulkDeletionFailureException {
-    checkNotHttpLocations("delete", paths);
     S3FileIOProperties s3FileIOProperties = clientForStoragePath(ROOT_PREFIX).s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
-      Tasks.foreach(paths)
+      // check while iterating because failures of the tagging tasks are suppressed
+      Iterable<String> checkedPaths =
+          Iterables.transform(
+              paths,
+              path -> {
+                checkNotPresigned("delete", path);
+                return path;
+              });
+      Tasks.foreach(checkedPaths)
           .noRetry()
           .executeWith(executorService())
           .suppressFailureWhenFinished()
@@ -236,6 +258,7 @@ public class S3FileIO extends BaseFileIO
           Multimaps.newSetMultimap(Maps.newHashMap(), Sets::newHashSet);
       List<Future<List<String>>> deletionTasks = Lists.newArrayList();
       for (String path : paths) {
+        checkNotPresigned("delete", path);
         PrefixedS3Client client = clientForStoragePath(path);
         S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
         String bucket = location.bucket();
@@ -340,7 +363,7 @@ public class S3FileIO extends BaseFileIO
 
   @Override
   public Iterable<FileInfo> listPrefix(String prefix) {
-    checkNotHttpLocation("list", prefix);
+    checkNotPresigned("list", prefix);
     PrefixedS3Client client = clientForStoragePath(prefix);
 
     S3URI uri = new S3URI(prefix, client.s3FileIOProperties().bucketToAccessPointMapping());
@@ -375,7 +398,7 @@ public class S3FileIO extends BaseFileIO
    */
   @Override
   public void deletePrefix(String prefix) {
-    checkNotHttpLocation("delete", prefix);
+    checkNotPresigned("delete", prefix);
     deleteFiles(() -> Streams.stream(listPrefix(prefix)).map(FileInfo::location).iterator());
   }
 
@@ -523,7 +546,6 @@ public class S3FileIO extends BaseFileIO
 
   @Override
   public void initialize(Map<String, String> props) {
-    super.initialize(props);
     this.properties = SerializableMap.copyOf(props);
     this.refreshCredentialsInBackground = true;
 
@@ -593,7 +615,7 @@ public class S3FileIO extends BaseFileIO
 
   @Override
   public boolean recoverFile(String path) {
-    checkNotHttpLocation("recover", path);
+    checkNotPresigned("recover", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
     ListObjectVersionsIterable response =

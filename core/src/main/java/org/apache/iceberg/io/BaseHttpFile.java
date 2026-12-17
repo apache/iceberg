@@ -23,15 +23,11 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLException;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
-import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
-import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.HttpException;
 import org.apache.hc.core5.http.HttpHeaders;
@@ -51,10 +47,6 @@ abstract class BaseHttpFile {
   private static final int MAX_RETRY_WAIT_MS = 5_000;
   private static final int MAX_RETRY_DURATION_MS = 30_000;
   private static final double RETRY_SCALE_FACTOR = 2.0;
-  private static final int MAX_CONNECTIONS = 100;
-  private static final int MAX_CONNECTIONS_PER_ROUTE = 100;
-  private static final int CONNECT_TIMEOUT_MS = 10_000;
-  private static final int SOCKET_TIMEOUT_MS = 30_000;
   private static final Set<Integer> RETRYABLE_STATUS_CODES =
       Set.of(
           HttpStatus.SC_REQUEST_TIMEOUT,
@@ -94,28 +86,6 @@ abstract class BaseHttpFile {
 
   protected CloseableHttpClient client() {
     return client;
-  }
-
-  static CloseableHttpClient newHttpClient() {
-    return HttpClients.custom()
-        .useSystemProperties()
-        // Pre-signed URLs resolve directly to object bytes (200/206); never follow redirects.
-        .disableRedirectHandling()
-        .disableAutomaticRetries()
-        // Decoding a compressed response would no longer match the requested byte range.
-        .disableContentCompression()
-        .setConnectionManager(
-            PoolingHttpClientConnectionManagerBuilder.create()
-                .useSystemProperties()
-                .setMaxConnTotal(MAX_CONNECTIONS)
-                .setMaxConnPerRoute(MAX_CONNECTIONS_PER_ROUTE)
-                .setDefaultConnectionConfig(
-                    ConnectionConfig.custom()
-                        .setConnectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                        .setSocketTimeout(SOCKET_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                        .build())
-                .build())
-        .build();
   }
 
   /**

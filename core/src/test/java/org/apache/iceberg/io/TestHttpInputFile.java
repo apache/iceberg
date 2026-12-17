@@ -102,7 +102,7 @@ class TestHttpInputFile {
     server.createContext("/empty", TestHttpInputFile::respondEmpty);
     server.createContext("/big-ignores-range", TestHttpInputFile::respondBigIgnoringRange);
     server.start();
-    client = BaseHttpFile.newHttpClient();
+    client = BaseHttpFileIO.newHttpClient();
     int port = server.getAddress().getPort();
     base = String.format(Locale.ROOT, "http://127.0.0.1:%d", port);
     url = base + PATH;

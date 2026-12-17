@@ -19,6 +19,7 @@
 package org.apache.iceberg.io;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -29,10 +30,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.inmemory.InMemoryInputFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -41,10 +40,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-class TestBaseFileIO {
+class TestBaseHttpFileIO {
   private static final byte[] DATA = "pre-signed object".getBytes(StandardCharsets.UTF_8);
-  private static final Map<String, String> HTTP_URL_READS_ENABLED =
-      Map.of(CatalogProperties.IO_HTTP_URL_READS_ENABLED, "true");
   private static final Set<Integer> CLIENT_PORTS = ConcurrentHashMap.newKeySet();
 
   private static HttpServer server;
@@ -53,7 +50,7 @@ class TestBaseFileIO {
   @BeforeAll
   static void startServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-    server.createContext("/object", TestBaseFileIO::handle);
+    server.createContext("/object", TestBaseHttpFileIO::handle);
     server.start();
     url =
         String.format(
@@ -73,47 +70,49 @@ class TestBaseFileIO {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"http://host/key", "https://host/key?sig=x", "HTTPS://host/key"})
-  void httpLocations(String location) {
-    assertThat(BaseFileIO.isHttpLocation(location)).isTrue();
+  @ValueSource(strings = {"https://host/key?sig=x", "HTTPS://host/key"})
+  void httpsLocationIsPresigned(String location) {
+    try (LocalFileIO io = new LocalFileIO()) {
+      assertThat(io.isPresigned(location)).isTrue();
+    }
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"s3://bucket/key", "gs://bucket/key", "/tmp/file", "file:/tmp/f"})
-  void nonHttpLocations(String location) {
-    assertThat(BaseFileIO.isHttpLocation(location)).isFalse();
-  }
-
-  @Test
-  void nullLocationIsRejected() {
-    assertThatThrownBy(() -> BaseFileIO.isHttpLocation(null))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Invalid location: null");
-  }
-
-  @Test
-  void httpLocationIsDelegatedByDefault() {
+  @ValueSource(
+      strings = {
+        "http://host/key",
+        "s3://bucket/key",
+        "gs://bucket/key",
+        "/tmp/file",
+        "file:/tmp/f"
+      })
+  void nonHttpsLocationIsNotPresigned(String location) {
     try (LocalFileIO io = new LocalFileIO()) {
-      io.initialize(Map.of());
-
-      assertThat(io.newInputFile(url)).isInstanceOf(InMemoryInputFile.class);
-      assertThat(io.newInputFile(url, DATA.length)).isInstanceOf(InMemoryInputFile.class);
+      assertThat(io.isPresigned(location)).isFalse();
     }
   }
 
   @Test
-  void nonHttpLocationIsDelegatedWhenEnabled() {
+  void nullLocationIsRejected() {
     try (LocalFileIO io = new LocalFileIO()) {
-      io.initialize(HTTP_URL_READS_ENABLED);
+      assertThatThrownBy(() -> io.isPresigned(null))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Invalid location: null");
+    }
+  }
 
-      assertThat(io.newInputFile("s3://bucket/key")).isInstanceOf(InMemoryInputFile.class);
+  @ParameterizedTest
+  @ValueSource(strings = {"s3://bucket/key", "http://host/key"})
+  void nonPresignedLocationIsDelegated(String location) {
+    try (LocalFileIO io = new LocalFileIO()) {
+      assertThat(io.newInputFile(location)).isInstanceOf(InMemoryInputFile.class);
+      assertThat(io.newInputFile(location, DATA.length)).isInstanceOf(InMemoryInputFile.class);
     }
   }
 
   @Test
   void readsShareOneConnection() throws IOException {
-    try (LocalFileIO io = new LocalFileIO()) {
-      io.initialize(HTTP_URL_READS_ENABLED);
+    try (LoopbackFileIO io = new LoopbackFileIO()) {
       InputFile inputFile = io.newInputFile(url);
 
       assertThat(inputFile.getLength()).isEqualTo(DATA.length);
@@ -126,8 +125,7 @@ class TestBaseFileIO {
 
   @Test
   void newInputFileAfterCloseFails() {
-    LocalFileIO io = new LocalFileIO();
-    io.initialize(HTTP_URL_READS_ENABLED);
+    LoopbackFileIO io = new LoopbackFileIO();
     io.close();
 
     assertThatThrownBy(() -> io.newInputFile(url))
@@ -137,35 +135,28 @@ class TestBaseFileIO {
 
   @Test
   void readAfterCloseFails() {
-    LocalFileIO io = new LocalFileIO();
-    io.initialize(HTTP_URL_READS_ENABLED);
+    LoopbackFileIO io = new LoopbackFileIO();
     InputFile inputFile = io.newInputFile(url, DATA.length);
     io.close();
 
-    // the message comes from the HTTP client's connection pool
     assertThatThrownBy(() -> read(inputFile))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Connection pool shut down");
+        .hasMessageContaining("shut down");
   }
 
   @Test
-  void httpLocationIsRejectedWhenEnabled() {
+  void presignedLocationIsRejected() {
     try (LocalFileIO io = new LocalFileIO()) {
-      io.initialize(HTTP_URL_READS_ENABLED);
-
-      assertThatThrownBy(() -> io.checkNotHttpLocation("write", "https://host/key?sig=secret"))
+      assertThatThrownBy(() -> io.checkNotPresigned("write", "https://host/key?sig=secret"))
           .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot write https://host/key: http(s) locations are read-only");
+          .hasMessage("Cannot write https://host/key: pre-signed URLs are read-only");
     }
   }
 
   @Test
-  void httpLocationIsNotRejectedByDefault() {
+  void nonPresignedLocationIsNotRejected() {
     try (LocalFileIO io = new LocalFileIO()) {
-      io.initialize(Map.of());
-
-      io.checkNotHttpLocation("write", "https://host/key");
-      io.checkNotHttpLocations("delete", Set.of("https://host/key"));
+      assertThatNoException().isThrownBy(() -> io.checkNotPresigned("write", "s3://bucket/key"));
     }
   }
 
@@ -208,7 +199,7 @@ class TestBaseFileIO {
     }
   }
 
-  private static class LocalFileIO extends BaseFileIO {
+  private static class LocalFileIO extends BaseHttpFileIO {
     @Override
     protected InputFile newInputFileForLocation(String path) {
       return new InMemoryInputFile(path, new byte[0]);
@@ -227,6 +218,14 @@ class TestBaseFileIO {
     @Override
     public void deleteFile(String path) {
       throw new UnsupportedOperationException();
+    }
+  }
+
+  /** Treats the local test server's plain HTTP URL as pre-signed. */
+  private static class LoopbackFileIO extends LocalFileIO {
+    @Override
+    protected boolean isPresigned(String location) {
+      return location.startsWith(url) || super.isPresigned(location);
     }
   }
 }
