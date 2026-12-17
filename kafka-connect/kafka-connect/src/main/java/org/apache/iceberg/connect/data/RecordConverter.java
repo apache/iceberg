@@ -164,10 +164,10 @@ class RecordConverter {
         return convertTimeValue(value);
       case TIMESTAMP:
         return convertTimestampValue(value, (TimestampType) type);
-      case VARIANT:
-        return convertVariantValue(value);
       case TIMESTAMP_NANO:
         return convertTimestampNanoValue(value, (TimestampNanoType) type);
+      case VARIANT:
+        return convertVariantValue(value);
     }
     throw new UnsupportedOperationException("Unsupported type: " + type.typeId());
   }
@@ -601,6 +601,10 @@ class RecordConverter {
     return convertLocalDateTime(value);
   }
 
+  protected Temporal convertTimestampNanoValue(Object value, TimestampNanoType type) {
+    return type.shouldAdjustToUTC() ? convertOffsetDateTime(value) : convertLocalDateTime(value);
+  }
+
   protected Variant convertVariantValue(Object value) {
     if (value instanceof Variant variant) {
       return variant;
@@ -831,17 +835,6 @@ class RecordConverter {
     }
     throw new IllegalArgumentException(
         "Cannot convert Number to variant (unknown type): " + number.getClass().getName());
-  }
-
-  protected Temporal convertTimestampNanoValue(Object value, TimestampNanoType type) {
-    if (value instanceof Number) {
-      long nanos = ((Number) value).longValue();
-      return type.shouldAdjustToUTC()
-          ? DateTimeUtil.timestamptzFromNanos(nanos)
-          : DateTimeUtil.timestampFromNanos(nanos);
-    }
-
-    return type.shouldAdjustToUTC() ? convertOffsetDateTime(value) : convertLocalDateTime(value);
   }
 
   @SuppressWarnings("JavaUtilDate")
