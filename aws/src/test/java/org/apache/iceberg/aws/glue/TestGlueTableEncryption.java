@@ -192,6 +192,39 @@ public class TestGlueTableEncryption {
   }
 
   @Test
+  public void testCannotAddKeyIdToUnencryptedTable() {
+    org.apache.iceberg.Table table = catalog.createTable(TABLE_IDENTIFIER, SCHEMA);
+    UpdateProperties update =
+        table
+            .updateProperties()
+            .set(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1);
+
+    assertThatThrownBy(update::commit)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add key ID to an existing table");
+  }
+
+  @Test
+  public void transactionCanReadAfterMetadataCommits() {
+    org.apache.iceberg.Table table =
+        catalog.createTable(
+            TABLE_IDENTIFIER, SCHEMA, PartitionSpec.unpartitioned(), ENCRYPTED_TABLE_PROPERTIES);
+    DataFile uncommittedFile = dataFile("second.parquet");
+
+    Transaction transaction = table.newTransaction();
+    transaction.newFastAppend().appendFile(uncommittedFile).commit();
+
+    // The second commit refreshes twice without the encryption manager being rebuilt in between,
+    // and must keep the transaction's manifest list key.
+    table.updateProperties().set("prop", "first").commit();
+    table.updateProperties().set("prop", "second").commit();
+
+    assertThat(SnapshotChanges.builderFor(transaction.table()).build().addedDataFiles())
+        .extracting(DataFile::location)
+        .containsExactly(uncommittedFile.location());
+  }
+
+  @Test
   public void testMissingKeyManagementClient() throws Exception {
     try (GlueCatalog catalogWithoutKms = catalogWith(ImmutableMap.of())) {
       assertThatThrownBy(

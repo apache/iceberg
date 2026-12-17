@@ -29,9 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ManifestListFile;
 import org.apache.iceberg.TableMetadata;
@@ -42,7 +40,7 @@ import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.HashWriter;
@@ -330,40 +328,36 @@ public class EncryptionUtil {
     Preconditions.checkArgument(
         baseKeyId == null || newKeyId != null, "Cannot remove key ID from an encrypted table");
     Preconditions.checkArgument(
+        baseKeyId != null || newKeyId == null, "Cannot add key ID to an existing table");
+    Preconditions.checkArgument(
         Objects.equals(baseKeyId, newKeyId), "Cannot modify key ID of an encrypted table");
   }
 
   /**
    * Collects the encryption keys that a table needs after a refresh: the keys in committed
-   * metadata, plus any keys that are only held by an active encryption manager.
+   * metadata, plus keys that only open transactions hold.
    *
-   * <p>Keys of a transaction's uncommitted snapshots are not in committed metadata yet, but the
-   * transaction still needs them after the table is refreshed.
+   * <p>Those keys come from the active encryption manager, or from {@code previousKeys} when an
+   * earlier refresh already discarded the manager.
    *
    * @param metadata refreshed table metadata
    * @param activeEncryptionManager encryption manager in use before the refresh, may be null
+   * @param previousKeys keys retained by the previous refresh
    * @return the merged list of encrypted keys
    */
   public static List<EncryptedKey> mergeEncryptionKeys(
-      TableMetadata metadata, EncryptionManager activeEncryptionManager) {
-    List<EncryptedKey> keys =
-        Optional.ofNullable(metadata.encryptionKeys())
-            .map(Lists::newLinkedList)
-            .orElseGet(Lists::newLinkedList);
+      TableMetadata metadata,
+      EncryptionManager activeEncryptionManager,
+      List<EncryptedKey> previousKeys) {
+    Iterable<EncryptedKey> knownKeys =
+        activeEncryptionManager != null
+            ? encryptionKeys(activeEncryptionManager).values()
+            : previousKeys;
 
-    if (activeEncryptionManager == null) {
-      return keys;
-    }
-
-    Set<String> keyIdsFromMetadata =
-        keys.stream().map(EncryptedKey::keyId).collect(Collectors.toSet());
-    for (EncryptedKey key : encryptionKeys(activeEncryptionManager).values()) {
-      if (!keyIdsFromMetadata.contains(key.keyId())) {
-        keys.add(key);
-      }
-    }
-
-    return keys;
+    Map<String, EncryptedKey> keysById = Maps.newLinkedHashMap();
+    metadata.encryptionKeys().forEach(key -> keysById.put(key.keyId(), key));
+    knownKeys.forEach(key -> keysById.putIfAbsent(key.keyId(), key));
+    return List.copyOf(keysById.values());
   }
 
   public static void checkCompatibility(Map<String, String> tableProperties, int formatVersion) {

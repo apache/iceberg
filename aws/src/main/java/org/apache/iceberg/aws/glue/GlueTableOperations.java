@@ -225,7 +225,8 @@ class GlueTableOperations extends BaseMetastoreTableOperations {
               ? Integer.parseInt(dekLengthFromGlue)
               : TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT;
 
-      this.encryptedKeys = EncryptionUtil.mergeEncryptionKeys(current(), encryptionManager);
+      this.encryptedKeys =
+          EncryptionUtil.mergeEncryptionKeys(current(), encryptionManager, encryptedKeys);
 
       // Force re-creation of encryption manager with updated keys
       this.encryptingFileIO = null;

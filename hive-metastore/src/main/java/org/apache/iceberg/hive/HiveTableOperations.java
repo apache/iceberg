@@ -212,7 +212,8 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
               ? Integer.parseInt(dekLengthFromHMS)
               : TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT;
 
-      encryptedKeys = EncryptionUtil.mergeEncryptionKeys(current(), encryptionManager);
+      encryptedKeys =
+          EncryptionUtil.mergeEncryptionKeys(current(), encryptionManager, encryptedKeys);
 
       // Force re-creation of encryption manager with updated keys
       encryptingFileIO = null;
