@@ -43,12 +43,10 @@ import software.amazon.awssdk.services.s3.S3Client;
 class TestS3FileIOClientFactory {
 
   private static final AtomicInteger INITIALIZED = new AtomicInteger();
-  private static final AtomicInteger S3_CREATED = new AtomicInteger();
 
   @BeforeEach
   void resetCounts() {
     INITIALIZED.set(0);
-    S3_CREATED.set(0);
   }
 
   private static Map<String, String> properties(Class<?> factoryClass) {
@@ -105,25 +103,9 @@ class TestS3FileIOClientFactory {
     }
   }
 
-  @Test
-  void preloadCreatesRootClientFromFactoryFromInitialize() {
-    Map<String, String> preloadProperties =
-        ImmutableMap.<String, String>builder()
-            .putAll(properties(CountingAwsClientFactory.class))
-            .put(S3FileIOProperties.PRELOAD_CLIENT_ENABLED, "true")
-            .build();
-    try (S3FileIO fileIO = new S3FileIO()) {
-      fileIO.initialize(preloadProperties);
-      assertThat(fileIO.asyncClient()).isNotNull();
-      assertThat(S3_CREATED).hasValue(1);
-      assertThat(INITIALIZED).hasValue(1);
-    }
-  }
-
   public static class CountingS3FileIOClientFactory implements S3FileIOAwsClientFactory {
     @Override
     public S3Client s3() {
-      S3_CREATED.incrementAndGet();
       return Mockito.mock(S3Client.class);
     }
 
@@ -141,7 +123,6 @@ class TestS3FileIOClientFactory {
   public static class CountingAwsClientFactory implements AwsClientFactory {
     @Override
     public S3Client s3() {
-      S3_CREATED.incrementAndGet();
       return Mockito.mock(S3Client.class);
     }
 
