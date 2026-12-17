@@ -186,6 +186,26 @@ public interface ManifestFile {
   /** Returns the total number of rows in all files with status DELETED in the manifest file. */
   Long deletedRowsCount();
 
+  /** Returns the number of files with status REPLACED in the manifest file. */
+  default Integer replacedFilesCount() {
+    return 0;
+  }
+
+  /** Returns the total number of rows in all files with status REPLACED in the manifest file. */
+  default Long replacedRowsCount() {
+    return 0L;
+  }
+
+  /** Returns the number of files with status MODIFIED in the manifest file. */
+  default Integer modifiedFilesCount() {
+    return 0;
+  }
+
+  /** Returns the total number of rows in all files with status MODIFIED in the manifest file. */
+  default Long modifiedRowsCount() {
+    return 0L;
+  }
+
   /**
    * Returns a list of {@link PartitionFieldSummary partition field summaries}.
    *
@@ -207,6 +227,11 @@ public interface ManifestFile {
 
   /** Returns the starting row ID to assign to new rows in ADDED data files. */
   default Long firstRowId() {
+    return null;
+  }
+
+  /** Returns the microsecond timestamp of the snapshot that added the manifest file. */
+  default Long snapshotTimestampMicros() {
     return null;
   }
 

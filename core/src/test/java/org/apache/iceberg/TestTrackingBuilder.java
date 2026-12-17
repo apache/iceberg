@@ -21,9 +21,9 @@ package org.apache.iceberg;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import org.apache.iceberg.mumbling.MumblingBitmaps;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -33,11 +33,14 @@ class TestTrackingBuilder {
 
   // Tests aren't expected to change these fields
   private static final Tracking SOURCE_TRACKING_ADDED =
-      new TrackingStruct(EntryStatus.ADDED, 42L, 10L, 10L, 43L, 1000L, null, null);
+      new TrackingStruct(
+          EntryStatus.ADDED, 42L, 10L, 10L, 43L, 1000L, null, null, 1_700_000_000_123_456L);
   private static final Tracking SOURCE_TRACKING_EXISTING =
-      new TrackingStruct(EntryStatus.EXISTING, 42L, 10L, 10L, 43L, 1000L, null, null);
+      new TrackingStruct(
+          EntryStatus.EXISTING, 42L, 10L, 10L, 43L, 1000L, null, null, 1_700_000_000_123_456L);
   private static final Tracking SOURCE_TRACKING_MODIFIED =
-      new TrackingStruct(EntryStatus.MODIFIED, 42L, 10L, 10L, 43L, 1000L, null, null);
+      new TrackingStruct(
+          EntryStatus.MODIFIED, 42L, 10L, 10L, 43L, 1000L, null, null, 1_700_000_000_123_456L);
 
   @Test
   void addedWithSameCommitDvStaysAdded() {
@@ -45,7 +48,7 @@ class TestTrackingBuilder {
 
     assertThat(tracking.status()).isEqualTo(EntryStatus.ADDED);
     assertThat(tracking.snapshotId()).isEqualTo(42L);
-    assertThat(tracking.dvSnapshotId()).isEqualTo(42L);
+    assertThat(tracking.modifiedSnapshotId()).isNull();
     assertThat(tracking.deletedPositions()).isNull();
     assertThat(tracking.replacedPositions()).isNull();
     // sequence numbers and firstRowId remain null; populated by inheritance
@@ -62,8 +65,10 @@ class TestTrackingBuilder {
     assertThat(existing.snapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.snapshotId());
     assertThat(existing.dataSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.dataSequenceNumber());
     assertThat(existing.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
-    assertThat(existing.dvSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.dvSnapshotId());
+    assertThat(existing.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(existing.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
+    assertThat(existing.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
   }
 
   @Test
@@ -74,8 +79,10 @@ class TestTrackingBuilder {
     assertThat(deleted.snapshotId()).isEqualTo(999L);
     assertThat(deleted.dataSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.dataSequenceNumber());
     assertThat(deleted.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
-    assertThat(deleted.dvSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.dvSnapshotId());
+    assertThat(deleted.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(deleted.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
+    assertThat(deleted.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
   }
 
   @Test
@@ -86,15 +93,25 @@ class TestTrackingBuilder {
     assertThat(replaced.snapshotId()).isEqualTo(999L);
     assertThat(replaced.dataSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.dataSequenceNumber());
     assertThat(replaced.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
-    assertThat(replaced.dvSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.dvSnapshotId());
+    assertThat(replaced.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(replaced.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
+    assertThat(replaced.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
   }
 
   @Test
   void sourceDvPositionsAreNotCarriedForward() {
     Tracking source =
         new TrackingStruct(
-            EntryStatus.ADDED, 42L, 10L, 10L, 43L, 1000L, new byte[] {1, 2}, new byte[] {3, 4});
+            EntryStatus.ADDED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            10L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            MumblingBitmaps.newMutableBitmap(1, 3), // deletedPositions
+            MumblingBitmaps.newMutableBitmap(2, 4), // replacedPositions
+            1_700_000_000_123_456L); // snapshotTimestampMicros
 
     Tracking existing = TrackingBuilder.from(source, 1L).build();
     assertThat(existing.deletedPositions()).isNull();
@@ -110,7 +127,7 @@ class TestTrackingBuilder {
   }
 
   @Test
-  void dvUpdatedProducesModifiedAndAdvancesDvSnapshotId() {
+  void dvUpdatedProducesModifiedAndAdvancesModifiedSnapshotId() {
     Tracking modified = TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).dvUpdated().build();
 
     assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
@@ -118,19 +135,35 @@ class TestTrackingBuilder {
     assertThat(modified.snapshotId())
         .isEqualTo(SOURCE_TRACKING_ADDED.snapshotId())
         .isNotEqualTo(999L);
-    // only the DV snapshot id advances to the commit snapshot
-    assertThat(modified.dvSnapshotId()).isEqualTo(999L);
+    // only the modified snapshot id advances to the commit snapshot
+    assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+  }
+
+  @Test
+  void columnFilesUpdatedProducesModifiedAndResetsDataSequenceNumberAndTimestamp() {
+    Tracking modified =
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).columnFilesUpdated().build();
+
+    assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
+    assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    // data sequence number is reset to inherit the new snapshot's sequence number
+    assertThat(modified.dataSequenceNumber()).isNull();
+    assertThat(modified.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
+    // snapshot timestamp is reset to inherit the new snapshot's timestamp
+    assertThat(modified.snapshotTimestampMicros()).isNull();
   }
 
   @Test
   void manifestDVMutatorsRejectedOnAdded() {
     assertThatThrownBy(
-            () -> TrackingBuilder.added(42L).deletedPositions(ByteBuffer.wrap(new byte[] {1})))
+            () -> TrackingBuilder.added(42L).deletedPositions(MumblingBitmaps.newMutableBitmap(1)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Cannot set deleted positions on ADDED entry");
 
     assertThatThrownBy(
-            () -> TrackingBuilder.added(42L).replacedPositions(ByteBuffer.wrap(new byte[] {1})))
+            () -> TrackingBuilder.added(42L).replacedPositions(MumblingBitmaps.newMutableBitmap(1)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Cannot set replaced positions on ADDED entry");
   }
@@ -140,7 +173,7 @@ class TestTrackingBuilder {
     assertThatThrownBy(
             () ->
                 TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L)
-                    .deletedPositions(ByteBuffer.wrap(new byte[] {1}))
+                    .deletedPositions(MumblingBitmaps.newMutableBitmap(1))
                     .dvUpdated())
         .isInstanceOf(IllegalStateException.class)
         .hasMessage(
@@ -149,7 +182,7 @@ class TestTrackingBuilder {
     assertThatThrownBy(
             () ->
                 TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L)
-                    .replacedPositions(ByteBuffer.wrap(new byte[] {1}))
+                    .replacedPositions(MumblingBitmaps.newMutableBitmap(1))
                     .dvUpdated())
         .isInstanceOf(IllegalStateException.class)
         .hasMessage(
@@ -180,7 +213,7 @@ class TestTrackingBuilder {
         .hasMessage("Invalid tracking source: data sequence number is null");
 
     TrackingStruct missingFileSeq =
-        new TrackingStruct(EntryStatus.ADDED, 42L, 10L, null, null, null, null, null);
+        new TrackingStruct(EntryStatus.ADDED, 42L, 10L, null, null, null, null, null, null);
 
     assertThatThrownBy(() -> TrackingBuilder.from(missingFileSeq, 1L))
         .isInstanceOf(IllegalArgumentException.class)
@@ -212,7 +245,9 @@ class TestTrackingBuilder {
   @MethodSource("terminalTransitionCases")
   void rejectsTransitionsFromTerminalStatus(
       EntryStatus sourceStatus, Consumer<Tracking> factoryCall) {
-    Tracking source = new TrackingStruct(sourceStatus, 42L, 10L, 10L, 43L, 1000L, null, null);
+    Tracking source =
+        new TrackingStruct(
+            sourceStatus, 42L, 10L, 10L, 43L, 1000L, null, null, 1_700_000_000_123_456L);
 
     assertThatThrownBy(() -> factoryCall.accept(source))
         .isInstanceOf(IllegalStateException.class)
@@ -255,28 +290,75 @@ class TestTrackingBuilder {
     assertThat(carried.snapshotId())
         .isEqualTo(SOURCE_TRACKING_MODIFIED.snapshotId())
         .isNotEqualTo(999L);
-    assertThat(carried.dvSnapshotId())
-        .isEqualTo(SOURCE_TRACKING_MODIFIED.dvSnapshotId())
+    assertThat(carried.modifiedSnapshotId())
+        .isEqualTo(SOURCE_TRACKING_MODIFIED.modifiedSnapshotId())
         .isNotEqualTo(999L);
     assertThat(carried.dataSequenceNumber())
         .isEqualTo(SOURCE_TRACKING_MODIFIED.dataSequenceNumber());
     assertThat(carried.fileSequenceNumber())
         .isEqualTo(SOURCE_TRACKING_MODIFIED.fileSequenceNumber());
     assertThat(carried.firstRowId()).isEqualTo(SOURCE_TRACKING_MODIFIED.firstRowId());
+    assertThat(carried.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_MODIFIED.snapshotTimestampMicros());
   }
 
   @Test
   void manifestDVPositionsProduceModified() {
-    ByteBuffer deletedBytes = ByteBuffer.wrap(new byte[] {1, 2});
+    ManifestBitmap deletedBitmap = MumblingBitmaps.newMutableBitmap(1, 3);
 
     Tracking modified =
-        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).deletedPositions(deletedBytes).build();
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).deletedPositions(deletedBitmap).build();
     assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
-    // the entry snapshot id is preserved; only the DV snapshot id advances to the commit snapshot
+    // the entry snapshot id is preserved; only the modified snapshot id advances to the commit
+    // snapshot
     assertThat(modified.snapshotId())
         .isEqualTo(SOURCE_TRACKING_ADDED.snapshotId())
         .isNotEqualTo(999L);
-    assertThat(modified.dvSnapshotId()).isEqualTo(999L);
-    assertThat(modified.deletedPositions()).isEqualTo(deletedBytes);
+    assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(modified.deletedPositions().buffer()).isEqualTo(deletedBitmap.buffer());
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+  }
+
+  @Test
+  void manifestReplacedPositionsProduceModified() {
+    ManifestBitmap replacedBitmap = MumblingBitmaps.newMutableBitmap(2, 4);
+
+    Tracking modified =
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L).replacedPositions(replacedBitmap).build();
+
+    assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
+    assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(modified.replacedPositions().buffer()).isEqualTo(replacedBitmap.buffer());
+    assertThat(modified.snapshotTimestampMicros())
+        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+  }
+
+  @Test
+  void manifestPositionsWithColumnFilesUpdated() {
+    ManifestBitmap deletedBitmap = MumblingBitmaps.newMutableBitmap(1);
+    Tracking withDeletedPositions =
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L)
+            .columnFilesUpdated()
+            .deletedPositions(deletedBitmap)
+            .build();
+
+    assertThat(withDeletedPositions.status()).isEqualTo(EntryStatus.MODIFIED);
+    assertThat(withDeletedPositions.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(withDeletedPositions.deletedPositions().buffer()).isEqualTo(deletedBitmap.buffer());
+    assertThat(withDeletedPositions.dataSequenceNumber()).isNull();
+
+    ManifestBitmap replacedBitmap = MumblingBitmaps.newMutableBitmap(2);
+    Tracking withReplacedPositions =
+        TrackingBuilder.from(SOURCE_TRACKING_ADDED, 999L)
+            .columnFilesUpdated()
+            .replacedPositions(replacedBitmap)
+            .build();
+
+    assertThat(withReplacedPositions.status()).isEqualTo(EntryStatus.MODIFIED);
+    assertThat(withReplacedPositions.modifiedSnapshotId()).isEqualTo(999L);
+    assertThat(withReplacedPositions.replacedPositions().buffer())
+        .isEqualTo(replacedBitmap.buffer());
+    assertThat(withReplacedPositions.dataSequenceNumber()).isNull();
   }
 }

@@ -40,21 +40,14 @@ import org.apache.flink.table.types.logical.VarCharType;
 import org.apache.flink.table.types.logical.VariantType;
 import org.apache.flink.types.variant.Variant;
 import org.apache.flink.types.variant.VariantBuilder;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.flink.DataGenerator;
 import org.apache.iceberg.flink.DataGenerators;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
 class TestVariantRowDataWrapper {
-  @Parameter private DataGenerator data;
-
-  @Parameters(name = "DataGenerator={0}")
   public static Iterable<Object[]> parameters() {
     return Lists.newArrayList(
         new Object[] {new DataGenerators.Primitives()},
@@ -72,8 +65,9 @@ class TestVariantRowDataWrapper {
         new Object[] {new DataGenerators.MapOfStruct()});
   }
 
-  @TestTemplate
-  void testConversion() {
+  @ParameterizedTest(name = "DataGenerator={0}")
+  @MethodSource("parameters")
+  void testConversion(DataGenerator data) {
     verifyConversion(data);
   }
 

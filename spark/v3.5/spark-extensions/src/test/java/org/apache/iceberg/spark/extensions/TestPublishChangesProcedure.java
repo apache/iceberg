@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -34,10 +33,8 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestPublishChangesProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -45,7 +42,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testApplyWapChangesUsingPositionalArgs() {
     String wapId = "wap_id_1";
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -81,7 +78,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testApplyWapChangesUsingNamedArgs() {
     String wapId = "wap_id_1";
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -119,7 +116,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testApplyWapChangesRefreshesRelationCache() {
     String wapId = "wap_id_1";
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
@@ -151,7 +148,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
     sql("UNCACHE TABLE tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testApplyInvalidWapId() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
 
@@ -161,7 +158,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot apply unknown WAP ID 'not_valid'");
   }
 
-  @TestTemplate
+  @Test
   public void testApplyDuplicateWapId() {
 
     String wapId = "wap_id_1";
@@ -181,7 +178,7 @@ public class TestPublishChangesProcedure extends ExtensionsTestBase {
             "Cannot apply non-unique WAP ID. Found multiple snapshots with WAP ID 'wap_id_1'");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidApplyWapChangesCases() {
     assertThatThrownBy(
             () ->

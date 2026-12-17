@@ -23,7 +23,6 @@ import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import org.apache.iceberg.ChangelogScanTask;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.ScanTaskGroup;
@@ -110,7 +109,7 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
         EMPTY_GROUPING_KEY_TYPE,
         taskGroups(),
         projection,
-        hashCode());
+        identity());
   }
 
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups() {
@@ -147,17 +146,16 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
     }
 
     SparkChangelogScan that = (SparkChangelogScan) o;
-    return table.name().equals(that.table.name())
-        && Objects.equals(table.uuid(), that.table.uuid())
-        && readSchema().equals(that.readSchema()) // compare Spark schemas to ignore field IDs
-        && filtersDesc().equals(that.filtersDesc())
-        && Objects.equals(startSnapshotId, that.startSnapshotId)
-        && Objects.equals(endSnapshotId, that.endSnapshotId);
+    return identity().equals(that.identity());
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(
+    return identity().hashCode();
+  }
+
+  private ScanIdentity identity() {
+    return new ScanIdentity.Changelog(
         table.name(), table.uuid(), readSchema(), filtersDesc(), startSnapshotId, endSnapshotId);
   }
 

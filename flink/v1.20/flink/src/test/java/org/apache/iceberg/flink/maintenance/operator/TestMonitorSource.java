@@ -41,10 +41,12 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.SnapshotChanges;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.awaitility.Awaitility;
@@ -57,6 +59,7 @@ class TestMonitorSource extends OperatorTestBase {
   private static final TableChange EMPTY_EVENT = TableChange.empty();
   private static final RateLimiterStrategy HIGH_RATE = RateLimiterStrategy.perSecond(100.0);
   private static final RateLimiterStrategy LOW_RATE = RateLimiterStrategy.perSecond(1.0 / 10000.0);
+  private static final String BRANCH = "test-branch";
 
   @TempDir private File checkpointDir;
 
@@ -66,7 +69,8 @@ class TestMonitorSource extends OperatorTestBase {
     Table table = withDelete ? createTableWithDelete() : createTable();
 
     MonitorSource.TableChangeIterator iterator =
-        new MonitorSource.TableChangeIterator(tableLoader(), null, Long.MAX_VALUE);
+        new MonitorSource.TableChangeIterator(
+            tableLoader(), null, Long.MAX_VALUE, SnapshotRef.MAIN_BRANCH);
 
     // For an empty table we get an empty result
     assertThat(iterator.next()).isEqualTo(EMPTY_EVENT);
@@ -88,6 +92,49 @@ class TestMonitorSource extends OperatorTestBase {
     assertThat(iterator.next()).isEqualTo(expected);
     // Make sure that consecutive calls do not return the data again
     assertThat(iterator.next()).isEqualTo(EMPTY_EVENT);
+  }
+
+  @Test
+  void changeReaderIteratorOnBranch(@TempDir File dataDir) throws IOException {
+    Table table = createTable();
+    insert(table, 1, "a");
+    table.manageSnapshots().createBranch(BRANCH).commit();
+
+    MonitorSource.TableChangeIterator iterator =
+        new MonitorSource.TableChangeIterator(tableLoader(), null, Long.MAX_VALUE, BRANCH);
+
+    // The branch starts at the current snapshot of main
+    assertThat(iterator.next()).isEqualTo(tableChangeWithLastSnapshot(table, TableChange.empty()));
+
+    // Commits to main are not part of the branch
+    insert(table, 2, "b");
+    assertThat(iterator.next()).isEqualTo(EMPTY_EVENT);
+
+    GenericAppenderHelper appender =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, dataDir.toPath());
+    DataFile dataFile = appender.writeFile(Lists.newArrayList(SimpleDataUtil.createRecord(3, "c")));
+    appender.appendToTable(BRANCH, dataFile);
+    assertThat(iterator.next())
+        .isEqualTo(
+            TableChange.builder()
+                .dataFileCount(1)
+                .dataFileSizeInBytes(dataFile.fileSizeInBytes())
+                .commitCount(1)
+                .build());
+  }
+
+  @Test
+  void changeReaderIteratorOnMissingBranch() throws IOException {
+    Table table = createTable();
+    insert(table, 1, "a");
+
+    MonitorSource.TableChangeIterator iterator =
+        new MonitorSource.TableChangeIterator(tableLoader(), null, Long.MAX_VALUE, BRANCH);
+
+    assertThat(iterator.next()).isEqualTo(EMPTY_EVENT);
+
+    table.manageSnapshots().createBranch(BRANCH).commit();
+    assertThat(iterator.next()).isEqualTo(tableChangeWithLastSnapshot(table, TableChange.empty()));
   }
 
   /**
@@ -278,17 +325,19 @@ class TestMonitorSource extends OperatorTestBase {
     TableLoader tableLoader = tableLoader();
 
     MonitorSource.TableChangeIterator iterator =
-        new MonitorSource.TableChangeIterator(tableLoader, null, 1);
+        new MonitorSource.TableChangeIterator(tableLoader, null, 1, SnapshotRef.MAIN_BRANCH);
 
     // For a single maxReadBack we only get a single change
     assertThat(iterator.next().commitCount()).isEqualTo(1);
 
-    iterator = new MonitorSource.TableChangeIterator(tableLoader, null, 2);
+    iterator = new MonitorSource.TableChangeIterator(tableLoader, null, 2, SnapshotRef.MAIN_BRANCH);
 
     // Expecting 2 commits/snapshots for maxReadBack=2
     assertThat(iterator.next().commitCount()).isEqualTo(2);
 
-    iterator = new MonitorSource.TableChangeIterator(tableLoader, null, Long.MAX_VALUE);
+    iterator =
+        new MonitorSource.TableChangeIterator(
+            tableLoader, null, Long.MAX_VALUE, SnapshotRef.MAIN_BRANCH);
 
     // For maxReadBack Long.MAX_VALUE we get every change
     assertThat(iterator.next().commitCount()).isEqualTo(3);
@@ -302,7 +351,8 @@ class TestMonitorSource extends OperatorTestBase {
     TableLoader tableLoader = tableLoader();
 
     MonitorSource.TableChangeIterator iterator =
-        new MonitorSource.TableChangeIterator(tableLoader, null, Long.MAX_VALUE);
+        new MonitorSource.TableChangeIterator(
+            tableLoader, null, Long.MAX_VALUE, SnapshotRef.MAIN_BRANCH);
 
     // Read the current snapshot
     assertThat(iterator.next().commitCount()).isEqualTo(1);

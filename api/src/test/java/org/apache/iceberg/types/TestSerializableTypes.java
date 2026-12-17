@@ -22,16 +22,18 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestSerializableTypes {
-  @Test
-  public void testIdentityTypes() throws Exception {
-    // these types make a strong guarantee than equality, instances are identical
-    Type[] identityPrimitives =
-        new Type[] {
+  // these types make a strong guarantee than equality, instances are identical
+  private static final List<Type> IDENTITY_PRIMITIVES =
+      List.of(
           Types.BooleanType.get(),
           Types.IntegerType.get(),
           Types.LongType.get(),
@@ -47,20 +49,10 @@ public class TestSerializableTypes {
           Types.UUIDType.get(),
           Types.BinaryType.get(),
           Types.UnknownType.get(),
-          Types.VariantType.get()
-        };
+          Types.VariantType.get());
 
-    for (Type type : identityPrimitives) {
-      assertThat(TestHelpers.roundTripSerialize(type))
-          .as("Serialization result should be identical to starting type")
-          .isSameAs(type);
-    }
-  }
-
-  @Test
-  public void testEqualTypes() throws Exception {
-    Type[] equalityPrimitives =
-        new Type[] {
+  private static final List<Type> EQUALITY_PRIMITIVES =
+      List.of(
           Types.DecimalType.of(9, 3),
           Types.DecimalType.of(11, 0),
           Types.FixedType.ofLength(4),
@@ -69,14 +61,32 @@ public class TestSerializableTypes {
           Types.GeometryType.of("srid:3857"),
           Types.GeographyType.crs84(),
           Types.GeographyType.of("srid:4269"),
-          Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
-        };
+          Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
 
-    for (Type type : equalityPrimitives) {
-      assertThat(TestHelpers.roundTripSerialize(type))
-          .as("Serialization result should be equal to starting type")
-          .isEqualTo(type);
-    }
+  private static final List<Type> MAPS =
+      List.of(
+          Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.LongType.get()),
+          Types.MapType.ofRequired(4, 5, Types.StringType.get(), Types.LongType.get()));
+
+  private static final List<Type> LISTS =
+      List.of(
+          Types.ListType.ofOptional(2, Types.DoubleType.get()),
+          Types.ListType.ofRequired(5, Types.DoubleType.get()));
+
+  @ParameterizedTest
+  @FieldSource("IDENTITY_PRIMITIVES")
+  public void identityTypes(Type type) throws Exception {
+    assertThat(TestHelpers.roundTripSerialize(type))
+        .as("Serialization result should be identical to starting type")
+        .isSameAs(type);
+  }
+
+  @ParameterizedTest
+  @FieldSource("EQUALITY_PRIMITIVES")
+  public void equalTypes(Type type) throws Exception {
+    assertThat(TestHelpers.roundTripSerialize(type))
+        .as("Serialization result should be equal to starting type")
+        .isEqualTo(type);
   }
 
   @Test
@@ -100,38 +110,37 @@ public class TestSerializableTypes {
         .isEqualTo(Types.DecimalType.of(38, 2));
   }
 
-  @Test
-  public void testMaps() throws Exception {
-    Type[] maps =
-        new Type[] {
-          Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.LongType.get()),
-          Types.MapType.ofRequired(4, 5, Types.StringType.get(), Types.LongType.get())
-        };
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  public void testFiles(TestHelpers.RoundTripSerializer<Type> serializer) throws Exception {
+    Types.FileType file = Types.FileType.of(5);
 
-    for (Type map : maps) {
-      Type copy = TestHelpers.roundTripSerialize(map);
-      assertThat(copy).as("Map serialization should be equal to starting type").isEqualTo(map);
-      assertThat(map.asNestedType().asMapType().valueType())
-          .as("Map serialization should preserve identity type")
-          .isSameAs(Types.LongType.get());
-    }
+    Type copy = serializer.apply(file);
+
+    assertThat(copy).as("File serialization should be equal to starting type").isEqualTo(file);
+    assertThat(copy.isFileType()).as("File serialization should preserve the file type").isTrue();
+    assertThat(copy.asFileType().baseId()).isEqualTo(5);
+    assertThat(copy.asFileType().fields()).isEqualTo(file.fields());
   }
 
-  @Test
-  public void testLists() throws Exception {
-    Type[] lists =
-        new Type[] {
-          Types.ListType.ofOptional(2, Types.DoubleType.get()),
-          Types.ListType.ofRequired(5, Types.DoubleType.get())
-        };
+  @ParameterizedTest
+  @FieldSource("MAPS")
+  public void maps(Type map) throws Exception {
+    Type copy = TestHelpers.roundTripSerialize(map);
+    assertThat(copy).as("Map serialization should be equal to starting type").isEqualTo(map);
+    assertThat(map.asNestedType().asMapType().valueType())
+        .as("Map serialization should preserve identity type")
+        .isSameAs(Types.LongType.get());
+  }
 
-    for (Type list : lists) {
-      Type copy = TestHelpers.roundTripSerialize(list);
-      assertThat(copy).as("List serialization should be equal to starting type").isEqualTo(list);
-      assertThat(list.asNestedType().asListType().elementType())
-          .as("List serialization should preserve identity type")
-          .isSameAs(Types.DoubleType.get());
-    }
+  @ParameterizedTest
+  @FieldSource("LISTS")
+  public void lists(Type list) throws Exception {
+    Type copy = TestHelpers.roundTripSerialize(list);
+    assertThat(copy).as("List serialization should be equal to starting type").isEqualTo(list);
+    assertThat(list.asNestedType().asListType().elementType())
+        .as("List serialization should preserve identity type")
+        .isSameAs(Types.DoubleType.get());
   }
 
   @Test

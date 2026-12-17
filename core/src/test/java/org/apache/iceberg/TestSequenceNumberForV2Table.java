@@ -29,16 +29,15 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestSequenceNumberForV2Table extends TestBase {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewrite() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -103,7 +102,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitConflict() {
     AppendFiles appendA = table.newFastAppend();
     appendA.appendFile(FILE_A).apply();
@@ -151,7 +150,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 3", 3, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testRollBack() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -190,7 +189,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 3", 3, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testSingleTransaction() {
     Transaction txn = table.newTransaction();
     txn.newAppend().appendFile(FILE_A).commit();
@@ -205,7 +204,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentTransaction() {
     Transaction txn1 = table.newTransaction();
     Transaction txn2 = table.newTransaction();
@@ -271,7 +270,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 4", 4, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleOperationsTransaction() {
     Transaction txn = table.newTransaction();
     txn.newFastAppend().appendFile(FILE_A).commit();
@@ -305,7 +304,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 2", 2, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testExpirationInTransaction() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -346,7 +345,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         listManifestLists(new File(URI.create(table.location()))).size());
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionFailure() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -378,7 +377,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPicking() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -426,7 +425,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 4", 4, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickFastForward() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();

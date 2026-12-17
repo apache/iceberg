@@ -27,8 +27,6 @@ import org.apache.flink.table.api.Expressions;
 import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -36,25 +34,27 @@ import org.apache.iceberg.flink.source.BoundedTableFactory;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(
+    name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, useV2Sink={4}")
 public class TestFlinkTableSink extends CatalogTestBase {
 
   private static final String TABLE_NAME = "test_table";
   private TableEnvironment tEnv;
   private Table icebergTable;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private FileFormat format;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean isStreamingJob;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private boolean useV2Sink;
 
-  @Parameters(
-      name = "catalogType={0}, baseNamespace={1}, format={2}, isStreaming={3}, useV2Sink={4}")
   public static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
@@ -138,7 +138,7 @@ public class TestFlinkTableSink extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testInsertFromSourceTable() throws Exception {
     // Register the rows into a temporary table.
     getTableEnv()
@@ -165,7 +165,7 @@ public class TestFlinkTableSink extends CatalogTestBase {
             SimpleDataUtil.createRecord(null, "bar")));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteTable() throws Exception {
     assumeThat(isStreamingJob)
         .as("Flink unbounded streaming does not support overwrite operation")
@@ -180,7 +180,7 @@ public class TestFlinkTableSink extends CatalogTestBase {
         icebergTable, Lists.newArrayList(SimpleDataUtil.createRecord(2, "b")));
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitions() throws Exception {
     assumeThat(isStreamingJob)
         .as("Flink unbounded streaming does not support overwrite operation")
@@ -228,7 +228,7 @@ public class TestFlinkTableSink extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testInsertIntoPartition() throws Exception {
     String tableName = "test_insert_into_partition";
     sql(
@@ -271,7 +271,7 @@ public class TestFlinkTableSink extends CatalogTestBase {
   // Test multiple IcebergSink instances writing to the same table in separate DAG branches.
   // This ensures the v2 sink can handle multiple sink operators for the same table
   // without naming collisions or operator conflicts when using statement set execution.
-  @TestTemplate
+  @Test
   public void testIcebergSinkDifferentDAG() throws Exception {
     assumeThat(useV2Sink).isTrue();
 

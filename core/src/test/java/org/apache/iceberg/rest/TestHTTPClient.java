@@ -38,6 +38,7 @@ import java.net.SocketTimeoutException;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.CertificateException;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -71,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.integration.ClientAndServer;
@@ -612,6 +614,101 @@ public class TestHTTPClient {
 
     assertThat(responseHeaders.get().get(HttpHeaders.ETAG)).isEqualTo("W/\"1\"");
     assertThat(responseHeaders.get().get("etag")).isEqualTo("W/\"1\"");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Content-Type", "content-type"})
+  void explicitContentTypeOverridesDefault(String name) throws IOException {
+    String path = "explicit_content_type_" + (name.equals("Content-Type") ? "same" : "mixed");
+    mockServer.when(request("/" + path)).respond(response().withStatusCode(200));
+
+    try (HTTPClient client =
+        HTTPClient.builder(Map.of()).uri(URI).withAuthSession(AuthSession.EMPTY).build()) {
+      client.head(path, Map.of(name, "application/custom"), mock(ErrorHandler.class));
+    }
+
+    HttpRequest[] requests = mockServer.retrieveRecordedRequests(request("/" + path));
+    assertThat(requests).hasSize(1);
+    assertThat(requests[0].getHeaderList())
+        .filteredOn(header -> header.getName().getValue().equalsIgnoreCase("Content-Type"))
+        .singleElement()
+        .satisfies(
+            header ->
+                assertThat(header.getValues())
+                    .extracting(value -> value.getValue())
+                    .containsExactly("application/custom"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"X-Tenant", "x-tenant"})
+  void explicitHeaderOverridesBase(String name) throws IOException {
+    String path = "explicit_tenant_" + (name.equals("X-Tenant") ? "same" : "mixed");
+    mockServer.when(request("/" + path)).respond(response().withStatusCode(200));
+
+    try (HTTPClient client =
+        HTTPClient.builder(Map.of())
+            .uri(URI)
+            .withHeader("X-Tenant", "base")
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      client.head(path, Map.of(name, "specific"), mock(ErrorHandler.class));
+    }
+
+    HttpRequest[] requests = mockServer.retrieveRecordedRequests(request("/" + path));
+    assertThat(requests).hasSize(1);
+    assertThat(requests[0].getHeaderList())
+        .filteredOn(header -> header.getName().getValue().equalsIgnoreCase("X-Tenant"))
+        .singleElement()
+        .satisfies(
+            header ->
+                assertThat(header.getValues())
+                    .extracting(value -> value.getValue())
+                    .containsExactly("specific"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Content-Type", "content-type"})
+  void defaultContentTypeOverridesBase(String name) throws IOException {
+    String path = "base_content_type_" + (name.equals("Content-Type") ? "same" : "mixed");
+    mockServer.when(request("/" + path)).respond(response().withStatusCode(200));
+
+    try (HTTPClient client =
+        HTTPClient.builder(Map.of())
+            .uri(URI)
+            .withHeader(name, "application/custom")
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      client.head(path, Map.of(), mock(ErrorHandler.class));
+    }
+
+    HttpRequest[] requests = mockServer.retrieveRecordedRequests(request("/" + path));
+    assertThat(requests).hasSize(1);
+    assertThat(requests[0].getHeaderList())
+        .filteredOn(header -> header.getName().getValue().equalsIgnoreCase("Content-Type"))
+        .singleElement()
+        .satisfies(
+            header ->
+                assertThat(header.getValues())
+                    .extracting(value -> value.getValue())
+                    .containsExactly("application/json"));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"PT9999999999999H", "PT99999999999999999999H", "garbage", "30m", ""})
+  public void invalidIdempotencyKeyLifetimeIsIgnored(String value) {
+    assertThat(HTTPClient.parseKeyLifetime(value)).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PT0S", "PT-5M", "-PT5M"})
+  public void nonPositiveIdempotencyKeyLifetimeReturnsZero(String value) {
+    assertThat(HTTPClient.parseKeyLifetime(value)).isEqualTo(Duration.ZERO);
+  }
+
+  @Test
+  public void validIdempotencyKeyLifetimeIsParsed() {
+    assertThat(HTTPClient.parseKeyLifetime("PT30M")).isEqualTo(Duration.ofMinutes(30));
   }
 
   public static void testHttpMethodOnSuccess(HttpMethod method) throws JsonProcessingException {

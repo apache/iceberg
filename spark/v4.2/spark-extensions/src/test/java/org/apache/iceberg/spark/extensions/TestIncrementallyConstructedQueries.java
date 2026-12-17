@@ -24,8 +24,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.DataFile;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.GenericRecord;
@@ -38,13 +36,10 @@ import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -68,7 +63,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalWrite() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -101,7 +96,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 100, 1, 100), row(2, 200, 2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalSchemaChangeAddColumn() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -138,7 +133,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 100, 1, 100, null), row(2, 200, 2, 200, -1));
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalSchemaChangeDropColumn() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT, extra INT) USING iceberg", tableName);
@@ -172,7 +167,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .hasMessageContaining("extra");
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalDropAndRecreateTable() {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -209,7 +204,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalDropAndAddColumnSameNameSameType()
       throws IOException {
     // create table
@@ -239,15 +234,14 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
     // join two DataFrames (QueryExecution #3)
     Dataset<Row> joined = df1.join(df2, df1.col("id").equalTo(df2.col("id")));
 
-    // query should resolve columns by name and show null for old data
-    List<Object[]> result = rowsToJava(joined.collectAsList());
-    assertThat(result)
-        .as("Join should resolve columns by name")
-        .hasSize(2)
-        .containsExactlyInAnyOrder(row(1, null, 1, null), row(2, 200, 2, 200));
+    // the re-added column has a new field ID, so Spark detects that df1 is out of date
+    assertThatThrownBy(joined::collect)
+        .isInstanceOf(AnalysisException.class)
+        .hasMessageContaining("INCOMPATIBLE_TABLE_CHANGE_AFTER_ANALYSIS.COLUMNS_MISMATCH")
+        .hasMessageContaining("`salary` field ID has changed from 2 to 3");
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithExternalDropAndAddColumnSameNameDifferentType()
       throws IOException {
     // create table
@@ -283,7 +277,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .hasMessageContaining("salary");
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryMultipleReferencesConsistentVersions() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -331,7 +325,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
             row(4, 400, 4, 400, 4, 400));
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithFilterAndExternalWrite() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -364,7 +358,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .containsExactly(row(2, 200, 2, 200));
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQueryWithAggregationAndExternalWrite() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);
@@ -397,7 +391,7 @@ public class TestIncrementallyConstructedQueries extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 100, 1, 1L), row(2, 200, 2, 1L), row(3, 300, 3, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalQuerySelfJoinWithExternalWrite() throws IOException {
     // create table
     sql("CREATE TABLE %s (id INT, salary INT) USING iceberg", tableName);

@@ -96,7 +96,7 @@ class Namespace(RootModel[list[str]]):
 
 class PageToken(RootModel[str | None]):
     root: str | None = Field(
-        None,
+        ...,
         description='An opaque token that allows clients to make use of pagination for list APIs (e.g. ListTables). Clients may initiate the first paginated request by sending an empty query parameter `pageToken` to the server.\nServers that support pagination should identify the `pageToken` parameter and return a `next-page-token` in the response if there are more results available.  After the initial request, the value of `next-page-token` from each response must be used as the `pageToken` parameter value for the next request. The server must return `null` value for the `next-page-token` in the last response.\nServers that support pagination must return all results in a single response with the value of `next-page-token` set to `null` if the query parameter `pageToken` is not set in the request.\nServers that do not support pagination should ignore the `pageToken` parameter and return all results in a single response. The `next-page-token` must be omitted from the response.\nClients must interpret either `null` or missing response value of `next-page-token` as the end of the listing results.',
     )
 
@@ -119,7 +119,7 @@ class CatalogObjectIdentifier(RootModel[list[str]]):
 
 
 class PrimitiveType(RootModel[str]):
-    root: str = Field(..., examples=[['long', 'string', 'fixed[16]', 'decimal(10,2)']])
+    root: str = Field(..., examples=['long', 'string', 'fixed[16]', 'decimal(10,2)'])
 
 
 class VariantType(RootModel[Literal['variant']]):
@@ -130,27 +130,25 @@ class ExpressionType(RootModel[str]):
     root: str = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
 
@@ -164,27 +162,25 @@ class TrueExpression(BaseModel):
     type: Literal['true'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
 
@@ -198,27 +194,25 @@ class FalseExpression(BaseModel):
     type: Literal['false'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
 
@@ -264,7 +258,7 @@ class TermReference(RootModel[str]):
         ...,
         deprecated=True,
         description='Deprecated string-form field reference used in older REST predicates. Use Reference (IdReference or NamedReference) instead.\n',
-        examples=[['column-name']],
+        examples=['column-name'],
     )
 
 
@@ -272,7 +266,13 @@ class Transform(RootModel[str]):
     root: str = Field(
         ...,
         examples=[
-            ['identity', 'year', 'month', 'day', 'hour', 'bucket[256]', 'truncate[16]']
+            'identity',
+            'year',
+            'month',
+            'day',
+            'hour',
+            'bucket[256]',
+            'truncate[16]',
         ],
     )
 
@@ -578,7 +578,7 @@ class AssertRefSnapshotId(TableRequirement):
 
     type: Literal['assert-ref-snapshot-id']
     ref: str
-    snapshot_id: int = Field(..., alias='snapshot-id')
+    snapshot_id: int | None = Field(..., alias='snapshot-id')
 
 
 class AssertLastAssignedFieldId(TableRequirement):
@@ -1146,9 +1146,6 @@ class UUIDTypeValue(RootModel[UUID]):
         ...,
         description='UUID type values are serialized as a 36-character lowercase string in standard UUID format as specified by RFC-4122',
         examples=['eb26bdb1-a1d8-4aa6-990e-da940875492c'],
-        max_length=36,
-        min_length=36,
-        pattern='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     )
 
 
@@ -1226,10 +1223,10 @@ class CountMap(BaseModel):
 
 
 class FieldStatistics(BaseModel):
-    avg_value_size_in_bytes: int | None = Field(
+    total_bytes: int | None = Field(
         None,
-        alias='avg-value-size-in-bytes',
-        description='Avg value size in memory (uncompressed) in bytes over non-null values to estimate memory consumption',
+        alias='total-bytes',
+        description='Estimated uncompressed bytes in memory of non-null values. The estimate depends on the in-memory representation',
     )
 
 
@@ -1652,27 +1649,25 @@ class AndOrPredicate(BaseModel):
     type: Literal['and', 'or'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
     left: Predicate
@@ -1683,27 +1678,25 @@ class NotPredicate(BaseModel):
     type: Literal['not'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
     child: Predicate
@@ -1721,27 +1714,25 @@ class UnaryPredicate(BaseModel):
     type: Literal['is-null', 'not-null', 'is-nan', 'not-nan'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
     child: ValueExpression | None = None
@@ -1764,27 +1755,25 @@ class ComparisonPredicate(BaseModel):
     ] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
     left: ValueExpression | None = None
@@ -1809,27 +1798,25 @@ class SetPredicate(BaseModel):
     type: Literal['in', 'not-in'] = Field(
         ...,
         examples=[
-            [
-                'true',
-                'false',
-                'eq',
-                'and',
-                'or',
-                'not',
-                'in',
-                'not-in',
-                'lt',
-                'lt-eq',
-                'gt',
-                'gt-eq',
-                'not-eq',
-                'starts-with',
-                'not-starts-with',
-                'is-null',
-                'not-null',
-                'is-nan',
-                'not-nan',
-            ]
+            'true',
+            'false',
+            'eq',
+            'and',
+            'or',
+            'not',
+            'in',
+            'not-in',
+            'lt',
+            'lt-eq',
+            'gt',
+            'gt-eq',
+            'not-eq',
+            'starts-with',
+            'not-starts-with',
+            'is-null',
+            'not-null',
+            'is-nan',
+            'not-nan',
         ],
     )
     child: ValueExpression | None = None

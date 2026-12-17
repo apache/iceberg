@@ -32,7 +32,6 @@ import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -63,6 +62,7 @@ class SchemaUpdate implements UpdateSchema {
   private final Map<String, Integer> addedNameToId = Maps.newHashMap();
   private final Multimap<Integer, Move> moves =
       Multimaps.newListMultimap(Maps.newHashMap(), Lists::newArrayList);
+  private final TypeUtil.NextID nextColumnId = this::assignNewColumnId;
   private int lastColumnId;
   private boolean allowIncompatibleChanges = false;
   private Set<String> identifierFieldNames;
@@ -141,7 +141,7 @@ class SchemaUpdate implements UpdateSchema {
       parentId = parentField.fieldId();
       Types.NestedField currentField = findField(parent + "." + name);
       Preconditions.checkArgument(
-          !deletes.contains(parentId), "Cannot add to a column that will be deleted: %s", parent);
+          !isDeleted(parentId), "Cannot add to a column that will be deleted: %s", parent);
       Preconditions.checkArgument(
           currentField == null || deletes.contains(currentField.fieldId()),
           "Cannot add column, name already exists: %s.%s",
@@ -163,7 +163,7 @@ class SchemaUpdate implements UpdateSchema {
         fullName);
 
     // assign new IDs in order
-    int newId = assignNewColumnId();
+    int newId = nextColumnId.get(type);
 
     // update tracking for moves
     addedNameToId.put(caseSensitivityAwareName(fullName), newId);
@@ -176,7 +176,7 @@ class SchemaUpdate implements UpdateSchema {
             .withName(name)
             .isOptional(isOptional)
             .withId(newId)
-            .ofType(TypeUtil.assignFreshIds(type, this::assignNewColumnId))
+            .ofType(typeForNewColumn(type, newId))
             .withDoc(doc)
             .withInitialDefault(defaultValue)
             .withWriteDefault(defaultValue)
@@ -186,12 +186,22 @@ class SchemaUpdate implements UpdateSchema {
     parentToAddedIds.put(parentId, newId);
   }
 
+  private Type typeForNewColumn(Type type, int fieldId) {
+    if (type.isFileType()) {
+      return Types.FileType.of(fieldId);
+    }
+
+    return TypeUtil.assignFreshIds(type, nextColumnId);
+  }
+
   @Override
   public UpdateSchema deleteColumn(String name) {
     Types.NestedField field = findField(name);
     Preconditions.checkArgument(field != null, "Cannot delete missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
     Preconditions.checkArgument(
-        !parentToAddedIds.containsKey(field.fieldId()),
+        parentToAddedIds.keySet().stream()
+            .noneMatch(parentId -> isSelfOrNestedIn(parentId, field.fieldId())),
         "Cannot delete a column that has additions: %s",
         name);
     Preconditions.checkArgument(
@@ -201,10 +211,33 @@ class SchemaUpdate implements UpdateSchema {
     return this;
   }
 
+  /** Returns whether the field with the given id, or a field it is nested in, will be deleted. */
+  private boolean isDeleted(int fieldId) {
+    for (Integer id = fieldId; id != null; id = idToParent.get(id)) {
+      if (deletes.contains(id)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Returns whether the field with the given id is the other field or nested in it. */
+  private boolean isSelfOrNestedIn(int fieldId, int otherFieldId) {
+    for (Integer id = fieldId; id != null; id = idToParent.get(id)) {
+      if (id == otherFieldId) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   @Override
   public UpdateSchema renameColumn(String name, String newName) {
     Types.NestedField field = findField(name);
     Preconditions.checkArgument(field != null, "Cannot rename missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
     Preconditions.checkArgument(newName != null, "Cannot rename a column to null");
     Preconditions.checkArgument(
         !deletes.contains(field.fieldId()),
@@ -241,6 +274,7 @@ class SchemaUpdate implements UpdateSchema {
   private void internalUpdateColumnRequirement(String name, boolean isOptional) {
     Types.NestedField field = findForUpdate(name);
     Preconditions.checkArgument(field != null, "Cannot update missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
 
     if ((!isOptional && field.isRequired()) || (isOptional && field.isOptional())) {
       // if the change is a noop, allow it even if allowIncompatibleChanges is false
@@ -273,6 +307,7 @@ class SchemaUpdate implements UpdateSchema {
   public UpdateSchema updateColumn(String name, Type.PrimitiveType newType) {
     Types.NestedField field = findForUpdate(name);
     Preconditions.checkArgument(field != null, "Cannot update missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
     Preconditions.checkArgument(
         !deletes.contains(field.fieldId()),
         "Cannot update a column that will be deleted: %s",
@@ -301,6 +336,7 @@ class SchemaUpdate implements UpdateSchema {
   public UpdateSchema updateColumnDoc(String name, String doc) {
     Types.NestedField field = findForUpdate(name);
     Preconditions.checkArgument(field != null, "Cannot update missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
     Preconditions.checkArgument(
         !deletes.contains(field.fieldId()),
         "Cannot update a column that will be deleted: %s",
@@ -322,6 +358,7 @@ class SchemaUpdate implements UpdateSchema {
   public UpdateSchema updateColumnDefault(String name, Literal<?> newDefault) {
     Types.NestedField field = findForUpdate(name);
     Preconditions.checkArgument(field != null, "Cannot update missing column: %s", name);
+    checkNotNestedInFile(name, field.fieldId());
     Preconditions.checkArgument(
         !deletes.contains(field.fieldId()),
         "Cannot update a column that will be deleted: %s",
@@ -394,6 +431,15 @@ class SchemaUpdate implements UpdateSchema {
 
   private boolean isAdded(String name) {
     return addedNameToId.containsKey(caseSensitivityAwareName(name));
+  }
+
+  private void checkNotNestedInFile(String name, int fieldId) {
+    Integer parentId = idToParent.get(fieldId);
+    Types.NestedField parent = parentId != null ? schema.findField(parentId) : null;
+    Preconditions.checkArgument(
+        parent == null || !parent.type().isFileType(),
+        "Cannot change a nested field of a file column: %s",
+        name);
   }
 
   private Types.NestedField findForUpdate(String name) {
@@ -504,25 +550,12 @@ class SchemaUpdate implements UpdateSchema {
       }
     }
 
-    // Transform the metrics if they exist
+    // Keep name-keyed per-column properties in sync
     if (base != null && base.properties() != null) {
-      Schema newSchema = newMetadata.schema();
-      List<String> deletedColumns =
-          deletes.stream().map(schema::findColumnName).collect(Collectors.toList());
-      Map<String, String> renamedColumns =
-          updates.keySet().stream()
-              .filter(id -> !addedNameToId.containsValue(id)) // remove added columns
-              .filter(id -> !schema.findColumnName(id).equals(newSchema.findColumnName(id)))
-              .collect(Collectors.toMap(schema::findColumnName, newSchema::findColumnName));
-      if (!deletedColumns.isEmpty() || !renamedColumns.isEmpty()) {
-        Set<String> columnProperties =
-            ImmutableSet.of(
-                TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX,
-                TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX,
-                TableProperties.PARQUET_COLUMN_STATS_ENABLED_PREFIX);
-        Map<String, String> updatedProperties =
-            PropertyUtil.applySchemaChanges(
-                newMetadata.properties(), deletedColumns, renamedColumns, columnProperties);
+      Map<String, String> properties = newMetadata.properties();
+      Map<String, String> updatedProperties =
+          PropertyUtil.applySchemaChanges(properties, schema, newMetadata.schema());
+      if (updatedProperties != properties) {
         newMetadata = newMetadata.replaceProperties(updatedProperties);
       }
     }
@@ -651,6 +684,11 @@ class SchemaUpdate implements UpdateSchema {
       }
 
       return struct;
+    }
+
+    @Override
+    public Type file(Types.FileType file, List<Type> fieldResults) {
+      return file;
     }
 
     @Override

@@ -22,15 +22,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.spark.extensions.ExtensionsTestBase;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRoundTrip extends ExtensionsTestBase {
   @AfterEach
   public void dropTable() {
@@ -38,7 +35,7 @@ public class TestRoundTrip extends ExtensionsTestBase {
   }
 
   // Run through our Doc's Getting Started Example
-  @TestTemplate
+  @Test
   public void testGettingStarted() throws IOException {
     // Creating a table
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg", tableName);
@@ -94,7 +91,7 @@ public class TestRoundTrip extends ExtensionsTestBase {
   }
 
   // From Spark DDL Docs section
-  @TestTemplate
+  @Test
   public void testAlterTable() {
     sql(
         "CREATE TABLE %s (category int, id bigint, data string, ts timestamp) USING iceberg",
@@ -125,7 +122,7 @@ public class TestRoundTrip extends ExtensionsTestBase {
     assertThat(table.sortOrder().fields()).as("Table should be sorted on 2 fields").hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTable() {
     sql("DROP TABLE IF EXISTS %s", tableName("first"));
     sql("DROP TABLE IF EXISTS %s", tableName("second"));
@@ -163,7 +160,7 @@ public class TestRoundTrip extends ExtensionsTestBase {
     assertThat(third.spec().fields()).as("Should be partitioned on 3 columns").hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void showView() {
     sql("CREATE VIEW %s AS SELECT 1 AS id", "test");
     assertThat(sql("SHOW VIEWS")).contains(row("default", "test", false));

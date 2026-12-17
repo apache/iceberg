@@ -22,25 +22,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.stream.IntStream;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.spark.IcebergSpark;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.types.DataTypes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, targetTable = {3}")
 public class TestPartitionedWritesAsSelect extends TestBaseWithCatalog {
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private String targetTable;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, targetTable = {3}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -65,7 +63,7 @@ public class TestPartitionedWritesAsSelect extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", targetTable);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAsSelectAppend() {
     insertData(3);
     List<Object[]> expected = currentData();
@@ -88,7 +86,7 @@ public class TestPartitionedWritesAsSelect extends TestBaseWithCatalog {
         sql("SELECT * FROM %s ORDER BY id", targetTable));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAsSelectWithBucket() {
     insertData(3);
     List<Object[]> expected = currentData();
@@ -112,7 +110,7 @@ public class TestPartitionedWritesAsSelect extends TestBaseWithCatalog {
         sql("SELECT * FROM %s ORDER BY id", targetTable));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAsSelectWithTruncate() {
     insertData(3);
     List<Object[]> expected = currentData();
