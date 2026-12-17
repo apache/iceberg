@@ -47,7 +47,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.DataFileSet;
 import org.apache.iceberg.util.DeleteFileSet;
-import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.ThreadPools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -361,13 +360,12 @@ class ManifestListProducer implements ProducerActions {
     }
   }
 
-  public List<ManifestFile> apply(TableMetadata base, Snapshot snapshot, String targetBranch) {
+  public List<ManifestFile> apply(TableMetadata base, Snapshot snapshot) {
     validateDeleteFilesForVersion(base.formatVersion());
     // filter any existing manifests
     List<ManifestFile> filtered =
         filterManager.filterManifests(
-            SnapshotUtil.schemaFor(base, targetBranch),
-            snapshot != null ? snapshot.dataManifests(ops.io()) : null);
+            base.schema(), snapshot != null ? snapshot.dataManifests(ops.io()) : null);
 
     Set<DataFile> deletedFiles = filterManager.deletedFiles(filtered);
     Set<String> deletedLocations =
@@ -397,8 +395,7 @@ class ManifestListProducer implements ProducerActions {
 
     List<ManifestFile> filteredDeletes =
         deleteFilterManager.filterManifests(
-            SnapshotUtil.schemaFor(base, targetBranch),
-            snapshot != null ? snapshot.deleteManifests(ops.io()) : null);
+            base.schema(), snapshot != null ? snapshot.deleteManifests(ops.io()) : null);
 
     Set<DeleteFile> deletedDeletes = deleteFilterManager.deletedFiles(filteredDeletes);
     this.deletedDeleteFiles = ImmutableList.copyOf(deletedDeletes);
