@@ -60,6 +60,7 @@ public class GenericManifestFile extends SupportsIndexProjection
   private PartitionFieldSummary[] partitions = null;
   private byte[] keyMetadata = null;
   private Long firstRowId = null;
+  private Long snapshotTimestampMicros = null;
 
   /** Used by Avro reflection to instantiate this class when reading manifest files. */
   public GenericManifestFile(Schema avroSchema) {
@@ -92,6 +93,7 @@ public class GenericManifestFile extends SupportsIndexProjection
     this.partitions = null;
     this.keyMetadata = null;
     this.firstRowId = null;
+    this.snapshotTimestampMicros = null;
   }
 
   /** Adjust the arg order to avoid conflict with the public constructor below */
@@ -111,7 +113,8 @@ public class GenericManifestFile extends SupportsIndexProjection
       Long existingRowsCount,
       Integer deletedFilesCount,
       Long deletedRowsCount,
-      Long firstRowId) {
+      Long firstRowId,
+      Long snapshotTimestampMicros) {
     super(ManifestFile.schema().columns().size());
     this.avroSchema = AVRO_SCHEMA;
     this.manifestPath = path;
@@ -130,6 +133,7 @@ public class GenericManifestFile extends SupportsIndexProjection
     this.partitions = partitions == null ? null : partitions.toArray(new PartitionFieldSummary[0]);
     this.keyMetadata = ByteBuffers.toByteArray(keyMetadata);
     this.firstRowId = firstRowId;
+    this.snapshotTimestampMicros = snapshotTimestampMicros;
   }
 
   /**
@@ -172,6 +176,7 @@ public class GenericManifestFile extends SupportsIndexProjection
             ? null
             : Arrays.copyOf(toCopy.keyMetadata, toCopy.keyMetadata.length);
     this.firstRowId = toCopy.firstRowId;
+    this.snapshotTimestampMicros = toCopy.snapshotTimestampMicros;
   }
 
   /** Constructor for Java serialization. */
@@ -270,6 +275,11 @@ public class GenericManifestFile extends SupportsIndexProjection
   @Override
   public Long firstRowId() {
     return firstRowId;
+  }
+
+  @Override
+  public Long snapshotTimestampMicros() {
+    return snapshotTimestampMicros;
   }
 
   @Override
@@ -437,6 +447,7 @@ public class GenericManifestFile extends SupportsIndexProjection
         .add("sequence_number", sequenceNumber)
         .add("min_sequence_number", minSequenceNumber)
         .add("first_row_id", firstRowId)
+        .add("snapshot_timestamp_micros", snapshotTimestampMicros)
         .toString();
   }
 
@@ -468,12 +479,18 @@ public class GenericManifestFile extends SupportsIndexProjection
                 toCopy.existingRowsCount(),
                 toCopy.deletedFilesCount(),
                 toCopy.deletedRowsCount(),
-                toCopy.firstRowId());
+                toCopy.firstRowId(),
+                toCopy.snapshotTimestampMicros());
       }
     }
 
     public CopyBuilder withSnapshotId(Long newSnapshotId) {
       manifestFile.snapshotId = newSnapshotId;
+      return this;
+    }
+
+    public CopyBuilder withSnapshotTimestampMicros(Long newSnapshotTimestampMicros) {
+      manifestFile.snapshotTimestampMicros = newSnapshotTimestampMicros;
       return this;
     }
 
