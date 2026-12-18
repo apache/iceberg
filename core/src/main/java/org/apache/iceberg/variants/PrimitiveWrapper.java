@@ -29,30 +29,28 @@ import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.UUIDUtil;
 
 class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
-  private static final byte NULL_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_NULL);
-  private static final byte TRUE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TRUE);
-  private static final byte FALSE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_FALSE);
+  static final byte NULL_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_NULL);
+  static final byte TRUE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TRUE);
+  static final byte FALSE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_FALSE);
   private static final byte INT8_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT8);
   private static final byte INT16_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT16);
-  private static final byte INT32_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT32);
-  private static final byte INT64_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT64);
+  static final byte INT32_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT32);
+  static final byte INT64_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_INT64);
   private static final byte FLOAT_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_FLOAT);
   private static final byte DOUBLE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_DOUBLE);
-  private static final byte DATE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_DATE);
-  private static final byte TIMESTAMPTZ_HEADER =
-      VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPTZ);
-  private static final byte TIMESTAMPNTZ_HEADER =
-      VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPNTZ);
+  static final byte DATE_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_DATE);
+  static final byte TIMESTAMPTZ_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPTZ);
+  static final byte TIMESTAMPNTZ_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPNTZ);
   private static final byte DECIMAL4_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_DECIMAL4);
   private static final byte DECIMAL8_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_DECIMAL8);
   private static final byte DECIMAL16_HEADER =
       VariantUtil.primitiveHeader(Primitives.TYPE_DECIMAL16);
   private static final byte BINARY_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_BINARY);
   private static final byte STRING_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_STRING);
-  private static final byte TIME_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TIME);
-  private static final byte TIMESTAMPTZ_NANOS_HEADER =
+  static final byte TIME_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_TIME);
+  static final byte TIMESTAMPTZ_NANOS_HEADER =
       VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPTZ_NANOS);
-  private static final byte TIMESTAMPNTZ_NANOS_HEADER =
+  static final byte TIMESTAMPNTZ_NANOS_HEADER =
       VariantUtil.primitiveHeader(Primitives.TYPE_TIMESTAMPNTZ_NANOS);
   private static final byte UUID_HEADER = VariantUtil.primitiveHeader(Primitives.TYPE_UUID);
   private static final int MAX_SHORT_STRING_LENGTH = 63;
@@ -99,6 +97,20 @@ class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
   @Override
   public int sizeInBytes() {
     switch (type()) {
+      case BINARY:
+        return sizeOfBinary(binary.length);
+      case STRING:
+        if (null == buffer) {
+          this.buffer = ByteBuffer.wrap(((String) value).getBytes(StandardCharsets.UTF_8));
+        }
+        return sizeOfString(buffer.remaining());
+      default:
+        return sizeOf(type());
+    }
+  }
+
+  static int sizeOf(PhysicalType type) {
+    switch (type) {
       case NULL:
       case BOOLEAN_TRUE:
       case BOOLEAN_FALSE:
@@ -125,21 +137,11 @@ class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
         return 10; // 1 header + 1 scale + 8 unscaled value
       case DECIMAL16:
         return 18; // 1 header + 1 scale + 16 unscaled value
-      case BINARY:
-        return 5 + binary.length; // 1 header + 4 length + value length
-      case STRING:
-        if (null == buffer) {
-          this.buffer = ByteBuffer.wrap(((String) value).getBytes(StandardCharsets.UTF_8));
-        }
-        if (buffer.remaining() <= MAX_SHORT_STRING_LENGTH) {
-          return 1 + buffer.remaining(); // 1 header + value length
-        }
-        return 5 + buffer.remaining(); // 1 header + 4 length + value length
       case UUID:
         return 1 + 16; // 1 header + 16 length
     }
 
-    throw new UnsupportedOperationException("Unsupported primitive type: " + type());
+    throw new UnsupportedOperationException("Unsupported primitive type: " + type);
   }
 
   @Override
@@ -148,119 +150,170 @@ class PrimitiveWrapper<T> implements VariantPrimitive<T>, Serializable {
         outBuffer.order() == ByteOrder.LITTLE_ENDIAN, "Invalid byte order: big endian");
     switch (type()) {
       case NULL:
-        outBuffer.put(offset, NULL_HEADER);
-        return 1;
+        return writeHeader(outBuffer, offset, NULL_HEADER);
       case BOOLEAN_TRUE:
-        outBuffer.put(offset, TRUE_HEADER);
-        return 1;
+        return writeHeader(outBuffer, offset, TRUE_HEADER);
       case BOOLEAN_FALSE:
-        outBuffer.put(offset, FALSE_HEADER);
-        return 1;
+        return writeHeader(outBuffer, offset, FALSE_HEADER);
       case INT8:
-        outBuffer.put(offset, INT8_HEADER);
-        outBuffer.put(offset + 1, (Byte) value);
-        return 2;
+        return writeInt8(outBuffer, offset, (Byte) value);
       case INT16:
-        outBuffer.put(offset, INT16_HEADER);
-        outBuffer.putShort(offset + 1, (Short) value);
-        return 3;
+        return writeInt16(outBuffer, offset, (Short) value);
       case INT32:
-        outBuffer.put(offset, INT32_HEADER);
-        outBuffer.putInt(offset + 1, (Integer) value);
-        return 5;
+        return writeInt32(outBuffer, offset, INT32_HEADER, (Integer) value);
       case INT64:
-        outBuffer.put(offset, INT64_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, INT64_HEADER, (Long) value);
       case FLOAT:
-        outBuffer.put(offset, FLOAT_HEADER);
-        outBuffer.putFloat(offset + 1, (Float) value);
-        return 5;
+        return writeFloat(outBuffer, offset, (Float) value);
       case DOUBLE:
-        outBuffer.put(offset, DOUBLE_HEADER);
-        outBuffer.putDouble(offset + 1, (Double) value);
-        return 9;
+        return writeDouble(outBuffer, offset, (Double) value);
       case DATE:
-        outBuffer.put(offset, DATE_HEADER);
-        outBuffer.putInt(offset + 1, (Integer) value);
-        return 5;
+        return writeInt32(outBuffer, offset, DATE_HEADER, (Integer) value);
       case TIMESTAMPTZ:
-        outBuffer.put(offset, TIMESTAMPTZ_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, TIMESTAMPTZ_HEADER, (Long) value);
       case TIMESTAMPNTZ:
-        outBuffer.put(offset, TIMESTAMPNTZ_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, TIMESTAMPNTZ_HEADER, (Long) value);
       case DECIMAL4:
         BigDecimal decimal4 = (BigDecimal) value;
-        outBuffer.put(offset, DECIMAL4_HEADER);
-        outBuffer.put(offset + 1, decimalScale(decimal4));
-        outBuffer.putInt(offset + 2, decimal4.unscaledValue().intValueExact());
-        return 6;
+        return writeDecimal4(
+            outBuffer, offset, decimal4.unscaledValue().intValueExact(), decimalScale(decimal4));
       case DECIMAL8:
         BigDecimal decimal8 = (BigDecimal) value;
-        outBuffer.put(offset, DECIMAL8_HEADER);
-        outBuffer.put(offset + 1, decimalScale(decimal8));
-        outBuffer.putLong(offset + 2, decimal8.unscaledValue().longValueExact());
-        return 10;
+        return writeDecimal8(
+            outBuffer, offset, decimal8.unscaledValue().longValueExact(), decimalScale(decimal8));
       case DECIMAL16:
         BigDecimal decimal16 = (BigDecimal) value;
-        byte padding = (byte) (decimal16.signum() < 0 ? 0xFF : 0x00);
         byte[] bytes = decimal16.unscaledValue().toByteArray();
         Preconditions.checkState(
             bytes.length <= 16, "Invalid decimal16 value: %s needs more than 16 bytes", decimal16);
-        outBuffer.put(offset, DECIMAL16_HEADER);
-        outBuffer.put(offset + 1, decimalScale(decimal16));
-        for (int i = 0; i < 16; i += 1) {
-          if (i < bytes.length) {
-            // copy the big endian value and convert to little endian
-            outBuffer.put(offset + 2 + i, bytes[bytes.length - i - 1]);
-          } else {
-            // pad with 0x00 or 0xFF depending on the sign
-            outBuffer.put(offset + 2 + i, padding);
-          }
-        }
-        return 18;
+        return writeDecimal16(outBuffer, offset, ByteBuffer.wrap(bytes), decimalScale(decimal16));
       case BINARY:
-        outBuffer.put(offset, BINARY_HEADER);
-        outBuffer.putInt(offset + 1, binary.length);
-        outBuffer.put(offset + 5, binary, 0, binary.length);
-        return 5 + binary.length;
+        return writeBinary(outBuffer, offset, ByteBuffer.wrap(binary));
       case STRING:
         if (null == buffer) {
           this.buffer = ByteBuffer.wrap(((String) value).getBytes(StandardCharsets.UTF_8));
         }
-        if (buffer.remaining() <= MAX_SHORT_STRING_LENGTH) {
-          outBuffer.put(offset, VariantUtil.shortStringHeader(buffer.remaining()));
-          outBuffer.put(offset + 1, buffer, buffer.position(), buffer.remaining());
-          return 1 + buffer.remaining();
-        } else {
-          outBuffer.put(offset, STRING_HEADER);
-          outBuffer.putInt(offset + 1, buffer.remaining());
-          outBuffer.put(offset + 5, buffer, buffer.position(), buffer.remaining());
-          return 5 + buffer.remaining();
-        }
+        return writeString(outBuffer, offset, buffer);
       case TIME:
-        outBuffer.put(offset, TIME_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, TIME_HEADER, (Long) value);
       case TIMESTAMPTZ_NANOS:
-        outBuffer.put(offset, TIMESTAMPTZ_NANOS_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, TIMESTAMPTZ_NANOS_HEADER, (Long) value);
       case TIMESTAMPNTZ_NANOS:
-        outBuffer.put(offset, TIMESTAMPNTZ_NANOS_HEADER);
-        outBuffer.putLong(offset + 1, (Long) value);
-        return 9;
+        return writeInt64(outBuffer, offset, TIMESTAMPNTZ_NANOS_HEADER, (Long) value);
       case UUID:
-        outBuffer.put(offset, UUID_HEADER);
-        ByteBuffer uuidBuffer = UUIDUtil.convertToByteBuffer((UUID) value);
-        outBuffer.put(offset + 1, uuidBuffer, uuidBuffer.position(), uuidBuffer.remaining());
-        return 17;
+        return writeUUID(outBuffer, offset, UUIDUtil.convertToByteBuffer((UUID) value));
     }
 
     throw new UnsupportedOperationException("Unsupported primitive type: " + type());
+  }
+
+  static int writeHeader(ByteBuffer out, int offset, byte header) {
+    out.put(offset, header);
+    return sizeOf(PhysicalType.NULL);
+  }
+
+  static int writeInt8(ByteBuffer out, int offset, byte value) {
+    out.put(offset, INT8_HEADER);
+    out.put(offset + 1, value);
+    return sizeOf(PhysicalType.INT8);
+  }
+
+  static int writeInt16(ByteBuffer out, int offset, short value) {
+    out.put(offset, INT16_HEADER);
+    out.putShort(offset + 1, value);
+    return sizeOf(PhysicalType.INT16);
+  }
+
+  static int writeInt32(ByteBuffer out, int offset, byte header, int value) {
+    out.put(offset, header);
+    out.putInt(offset + 1, value);
+    return sizeOf(PhysicalType.INT32);
+  }
+
+  static int writeInt64(ByteBuffer out, int offset, byte header, long value) {
+    out.put(offset, header);
+    out.putLong(offset + 1, value);
+    return sizeOf(PhysicalType.INT64);
+  }
+
+  static int writeFloat(ByteBuffer out, int offset, float value) {
+    out.put(offset, FLOAT_HEADER);
+    out.putFloat(offset + 1, value);
+    return sizeOf(PhysicalType.FLOAT);
+  }
+
+  static int writeDouble(ByteBuffer out, int offset, double value) {
+    out.put(offset, DOUBLE_HEADER);
+    out.putDouble(offset + 1, value);
+    return sizeOf(PhysicalType.DOUBLE);
+  }
+
+  static int writeDecimal4(ByteBuffer out, int offset, int unscaledValue, int scale) {
+    out.put(offset, DECIMAL4_HEADER);
+    out.put(offset + 1, (byte) scale);
+    out.putInt(offset + 2, unscaledValue);
+    return sizeOf(PhysicalType.DECIMAL4);
+  }
+
+  static int writeDecimal8(ByteBuffer out, int offset, long unscaledValue, int scale) {
+    out.put(offset, DECIMAL8_HEADER);
+    out.put(offset + 1, (byte) scale);
+    out.putLong(offset + 2, unscaledValue);
+    return sizeOf(PhysicalType.DECIMAL8);
+  }
+
+  /** Writes a decimal16 from the remaining big-endian two's-complement unscaled bytes. */
+  static int writeDecimal16(ByteBuffer out, int offset, ByteBuffer unscaledValue, int scale) {
+    int start = unscaledValue.position();
+    int length = unscaledValue.remaining();
+    byte padding = (byte) (unscaledValue.get(start) < 0 ? 0xFF : 0x00);
+    out.put(offset, DECIMAL16_HEADER);
+    out.put(offset + 1, (byte) scale);
+    for (int i = 0; i < 16; i += 1) {
+      if (i < length) {
+        // copy the big endian value and convert to little endian
+        out.put(offset + 2 + i, unscaledValue.get(start + length - i - 1));
+      } else {
+        // pad with 0x00 or 0xFF depending on the sign
+        out.put(offset + 2 + i, padding);
+      }
+    }
+    return sizeOf(PhysicalType.DECIMAL16);
+  }
+
+  static int writeBinary(ByteBuffer out, int offset, ByteBuffer value) {
+    out.put(offset, BINARY_HEADER);
+    out.putInt(offset + 1, value.remaining());
+    out.put(offset + 5, value, value.position(), value.remaining());
+    return sizeOfBinary(value.remaining());
+  }
+
+  static int sizeOfBinary(int length) {
+    return 5 + length; // 1 header + 4 length + value length
+  }
+
+  static int sizeOfString(int length) {
+    return length <= MAX_SHORT_STRING_LENGTH ? 1 + length : 5 + length;
+  }
+
+  static int writeString(ByteBuffer out, int offset, ByteBuffer utf8) {
+    int length = utf8.remaining();
+    if (length <= MAX_SHORT_STRING_LENGTH) {
+      out.put(offset, VariantUtil.shortStringHeader(length));
+      out.put(offset + 1, utf8, utf8.position(), length);
+    } else {
+      out.put(offset, STRING_HEADER);
+      out.putInt(offset + 1, length);
+      out.put(offset + 5, utf8, utf8.position(), length);
+    }
+
+    return sizeOfString(length);
+  }
+
+  static int writeUUID(ByteBuffer out, int offset, ByteBuffer bigEndian) {
+    out.put(offset, UUID_HEADER);
+    out.put(offset + 1, bigEndian, bigEndian.position(), 16);
+    return sizeOf(PhysicalType.UUID);
   }
 
   private static byte decimalScale(BigDecimal decimal) {

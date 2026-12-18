@@ -147,7 +147,6 @@ public class ShreddedObject implements VariantObject, Serializable {
     private final Entry[] entries;
     private final int dataSize;
     private final int numElements;
-    private final boolean isLarge;
     private final int fieldIdSize;
     private final int offsetSize;
 
@@ -202,30 +201,20 @@ public class ShreddedObject implements VariantObject, Serializable {
 
       this.entries = sorted.values().toArray(new Entry[0]);
       this.numElements = entries.length;
-      // object is large if the number of elements can't be stored in 1 byte
-      this.isLarge = numElements > 0xFF;
       this.dataSize = totalDataSize;
       // offset size is the size needed to store the length of the data section
       this.offsetSize = VariantUtil.sizeOf(totalDataSize);
     }
 
     private int size() {
-      return 1 /* header */
-          + (isLarge ? 4 : 1) /* num elements size */
-          + numElements * fieldIdSize /* field ID list size */
-          + (1 + numElements) * offsetSize /* offset list size */
-          + dataSize;
+      return VariantUtil.objectHeaderSize(numElements, fieldIdSize, offsetSize) + dataSize;
     }
 
     private int writeTo(ByteBuffer buffer, int offset) {
-      int numElementsSize = isLarge ? 4 : 1;
-      int fieldIdListOffset = offset + 1 /* header size */ + numElementsSize;
+      int fieldIdListOffset =
+          VariantUtil.writeObjectHeader(buffer, offset, numElements, fieldIdSize, offsetSize);
       int offsetListOffset = fieldIdListOffset + (numElements * fieldIdSize);
       int dataOffset = offsetListOffset + ((1 + numElements) * offsetSize);
-      byte header = VariantUtil.objectHeader(isLarge, fieldIdSize, offsetSize);
-
-      ByteBuffers.writeByte(buffer, header, offset);
-      ByteBuffers.writeLittleEndianUnsigned(buffer, numElements, offset + 1, numElementsSize);
 
       int nextValueOffset = 0;
       for (int index = 0; index < numElements; index++) {
