@@ -27,6 +27,8 @@ import org.apache.flink.types.Row;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestFlinkTableSource extends TableSourceTestBase {
 
@@ -333,6 +335,44 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .as("Should contain the push down filter")
         .asString()
         .isEqualTo(expectedFilter);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"parquet", "orc"})
+  public void filterPushDownFloatMaxValue(String fileFormat) {
+    String tableName = "test_float_max_" + fileFormat;
+    sql(
+        "CREATE TABLE %s (id INT, f FLOAT) WITH ('write.format.default'='%s')",
+        tableName, fileFormat);
+    try {
+      sql(
+          "INSERT INTO %s VALUES (1, CAST(-3.4028235E38 AS FLOAT)), (2, CAST(0 AS FLOAT)), "
+              + "(3, CAST(3.4028235E38 AS FLOAT))",
+          tableName);
+
+      String max = "CAST(3.4028235E38 AS FLOAT)";
+      String min = "CAST(-3.4028235E38 AS FLOAT)";
+      assertThat(sql("SELECT id FROM %s WHERE f = %s", tableName, min))
+          .containsExactlyInAnyOrder(Row.of(1));
+      assertThat(sql("SELECT id FROM %s WHERE f <= %s", tableName, min))
+          .containsExactlyInAnyOrder(Row.of(1));
+      assertThat(sql("SELECT id FROM %s WHERE f > %s", tableName, min))
+          .containsExactlyInAnyOrder(Row.of(2), Row.of(3));
+      assertThat(sql("SELECT id FROM %s WHERE f = %s", tableName, max))
+          .containsExactlyInAnyOrder(Row.of(3));
+      assertThat(sql("SELECT id FROM %s WHERE f >= %s", tableName, max))
+          .containsExactlyInAnyOrder(Row.of(3));
+      assertThat(sql("SELECT id FROM %s WHERE f < %s", tableName, max))
+          .containsExactlyInAnyOrder(Row.of(1), Row.of(2));
+      assertThat(sql("SELECT id FROM %s WHERE f <> %s", tableName, max))
+          .containsExactlyInAnyOrder(Row.of(1), Row.of(2));
+      assertThat(lastScanEvent.filter())
+          .as("Should contain the push down filter")
+          .asString()
+          .isEqualTo("ref(name=\"f\") != 3.4028235E38");
+    } finally {
+      sql("DROP TABLE IF EXISTS %s", tableName);
+    }
   }
 
   @Test
