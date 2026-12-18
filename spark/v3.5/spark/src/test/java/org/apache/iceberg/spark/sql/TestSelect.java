@@ -367,6 +367,26 @@ public class TestSelect extends CatalogTestBase {
   }
 
   @Test
+  void incrementalScanOnBranch() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    table.manageSnapshots().createBranch("test", startSnapshotId).commit();
+
+    sql("INSERT INTO %s VALUES (4, 'd', 4.0)", tableName);
+    sql("INSERT INTO %s.branch_test VALUES (5, 'e', 5.0)", tableName);
+
+    Dataset<Row> changes =
+        spark
+            .read()
+            .format("iceberg")
+            .option(SparkReadOptions.BRANCH, "test")
+            .option(SparkReadOptions.START_SNAPSHOT_ID, startSnapshotId)
+            .load(tableName);
+
+    assertThat(changes.collectAsList()).extracting(row -> row.getLong(0)).containsExactly(5L);
+  }
+
+  @Test
   public void testBranchReference() {
     Table table = validationCatalog.loadTable(tableIdent);
     long snapshotId = table.currentSnapshot().snapshotId();
