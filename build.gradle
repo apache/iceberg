@@ -1109,6 +1109,7 @@ project(':iceberg-snowflake') {
     runtimeOnly libs.snowflake.jdbc
 
     testImplementation libs.mockito.junit.jupiter
+    testImplementation libs.awaitility
     testImplementation project(path: ':iceberg-core', configuration: 'testArtifacts')
   }
 }
