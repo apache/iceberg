@@ -160,7 +160,7 @@ public class BaseRowDelta extends MergingSnapshotProducer<RowDelta> implements R
         // validate that explicitly deleted files have not had added deletes
         if (!removedDataFiles.isEmpty()) {
           validateNoNewDeletesForDataFiles(
-              base, startingSnapshotId, conflictDetectionFilter, removedDataFiles, parent);
+              base, startingSnapshotId, removedDataFiles, null, parent);
         }
 
         // validate that previous deletes do not conflict with added deletes
