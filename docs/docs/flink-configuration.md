@@ -229,7 +229,7 @@ builder.
 
 ### Lookup options
 
-Flink lookup joins cache the whole projected dimension table in memory, and the cache is kept until the job stops or a reload replaces it, so the dimension table should be populated before the join starts. A reload briefly holds two copies of the cache, so plan for twice the cache size in memory. See [Lookup Join](flink-queries.md#lookup-join) for details. These options are set as table options in the DDL, or per query with the `OPTIONS` hint.
+Flink lookup joins cache the whole projected dimension table in memory, and the cache is kept until the job stops or a reload replaces it, so the dimension table should be populated before the join starts. A reload briefly holds two copies of the cache, so plan for twice the cache size in memory. See [Lookup Join](flink-queries.md#lookup-join) for details. These options are set as table options in the DDL, per query with the `OPTIONS` hint, or in the Flink configuration using the same option names (for example with `SET`). Table options and query hints take precedence over the Flink configuration.
 
 | Lookup option                                   | Default     | Description                                                                                                                                                                                                            |
 |-------------------------------------------------|-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|

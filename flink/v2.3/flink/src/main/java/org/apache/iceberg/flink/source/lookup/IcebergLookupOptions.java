@@ -21,10 +21,17 @@ package org.apache.iceberg.flink.source.lookup;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
+import org.apache.flink.table.connector.source.lookup.LookupOptions;
+import org.apache.flink.table.connector.source.lookup.LookupOptions.LookupCacheType;
 
 /** Lookup join options for the Iceberg table source. */
 @Internal
 public class IcebergLookupOptions {
+
+  public static final ConfigOption<LookupCacheType> CACHE_TYPE =
+      ConfigOptions.key(LookupOptions.CACHE_TYPE.key())
+          .enumType(LookupCacheType.class)
+          .noDefaultValue();
 
   public static final ConfigOption<Boolean> FULL_CACHE_EAGER_LOAD =
       ConfigOptions.key("lookup.full-cache.eager-load")

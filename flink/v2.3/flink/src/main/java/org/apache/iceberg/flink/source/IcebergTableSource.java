@@ -63,6 +63,7 @@ import org.apache.iceberg.flink.source.lookup.IcebergLookupOptions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.PropertyUtil;
 
 /** Flink Iceberg table source. */
@@ -278,6 +279,7 @@ public class IcebergTableSource
         flinkConfParser
             .enumConfParser(LookupOptions.LookupCacheType.class)
             .option(LookupOptions.CACHE_TYPE.key())
+            .flinkConfig(IcebergLookupOptions.CACHE_TYPE)
             .parseOptional();
     Preconditions.checkArgument(
         requestedCacheType == null || requestedCacheType == LookupOptions.LookupCacheType.FULL,
@@ -290,6 +292,7 @@ public class IcebergTableSource
         flinkConfParser
             .booleanConf()
             .option(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD.key())
+            .flinkConfig(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD)
             .defaultValue(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD.defaultValue())
             .parse();
 
@@ -301,8 +304,7 @@ public class IcebergTableSource
             .defaultValue(FlinkReadOptions.CASE_SENSITIVE_OPTION.defaultValue())
             .parse();
 
-    CacheReloadTrigger reloadTrigger =
-        FullCacheReloadTriggerFactory.create(Configuration.fromMap(properties));
+    CacheReloadTrigger reloadTrigger = FullCacheReloadTriggerFactory.create(lookupConfiguration());
 
     LookupFunction lookupFn =
         new IcebergFullCachingLookupFunction(
@@ -314,5 +316,11 @@ public class IcebergTableSource
             eagerLoad,
             reloadTrigger);
     return LookupFunctionProvider.of(lookupFn);
+  }
+
+  private Configuration lookupConfiguration() {
+    Map<String, String> options = Maps.newHashMap(readableConfig.toMap());
+    options.putAll(properties);
+    return Configuration.fromMap(options);
   }
 }
