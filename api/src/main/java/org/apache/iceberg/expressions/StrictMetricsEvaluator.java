@@ -74,6 +74,7 @@ public class StrictMetricsEvaluator {
     private Map<Integer, Long> nanCounts = null;
     private Map<Integer, ByteBuffer> lowerBounds = null;
     private Map<Integer, ByteBuffer> upperBounds = null;
+    private long recordCount = 0;
 
     private MetricsEvalVisitor(StructType struct) {
       super(struct);
@@ -89,6 +90,7 @@ public class StrictMetricsEvaluator {
       this.nanCounts = file.nanValueCounts();
       this.lowerBounds = file.lowerBounds();
       this.upperBounds = file.upperBounds();
+      this.recordCount = file.recordCount();
 
       return ExpressionVisitors.visitEvaluator(expr, this);
     }
@@ -122,6 +124,8 @@ public class StrictMetricsEvaluator {
       return nanCounts != null
           && nanCounts.containsKey(id)
           && valueCounts != null
+          && valueCounts.containsKey(id)
+          && valueCounts.get(id) == recordCount
           && nanCounts.get(id).equals(valueCounts.get(id));
     }
 
