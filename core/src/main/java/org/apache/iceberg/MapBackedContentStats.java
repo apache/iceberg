@@ -306,6 +306,7 @@ class MapBackedContentStats implements ContentStats {
     return new StatsUtil.PartitionSourceBounds<>(bounds.lower(), upper);
   }
 
+  // all time transforms, including deprecated Timestamps and Dates, use dedup name "time"
   private static boolean isTimeTransform(PartitionField field) {
     return "time".equals(field.transform().dedupName());
   }
