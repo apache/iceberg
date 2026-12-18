@@ -49,7 +49,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-class TestTriggerManager extends OperatorTestBase {
+class TestTriggerManager extends MiniClusterTestBase {
   private static final long DELAY = 10L;
   private static final String[] TASKS = new String[] {"task0", "task1"};
   private long processingTime = 0L;
