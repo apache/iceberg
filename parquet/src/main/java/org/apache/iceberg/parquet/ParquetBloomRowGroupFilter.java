@@ -38,6 +38,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types.StructType;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.DecimalUtil;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
@@ -302,8 +303,17 @@ public class ParquetBloomRowGroupFilter {
             case LONG:
             case TIME:
             case TIMESTAMP:
-              hashValue = bloom.hash(((Number) value).longValue());
-              return bloom.findHash(hashValue);
+              long valueToHash = ((Number) value).longValue();
+              if (type.typeId() == Type.TypeID.TIMESTAMP
+                  && ParquetConversions.isTimestampMillis(primitiveType)) {
+                if (valueToHash % DateTimeUtil.MICROS_PER_MILLIS != 0) {
+                  return ROWS_CANNOT_MATCH;
+                }
+
+                valueToHash = DateTimeUtil.microsToMillis(valueToHash);
+              }
+
+              return bloom.findHash(bloom.hash(valueToHash));
             default:
               return ROWS_MIGHT_MATCH;
           }
