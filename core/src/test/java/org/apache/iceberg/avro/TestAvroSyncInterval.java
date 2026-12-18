@@ -20,7 +20,6 @@ package org.apache.iceberg.avro;
 
 import static org.apache.iceberg.TableProperties.AVRO_COMPRESSION;
 import static org.apache.iceberg.TableProperties.AVRO_SYNC_INTERVAL_BYTES;
-import static org.apache.iceberg.TableProperties.AVRO_SYNC_INTERVAL_BYTES_DEFAULT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -66,8 +65,7 @@ class TestAvroSyncInterval {
   private static final int MAX_SYNC_INTERVAL = 1 << 30;
 
   // a block ends with the record that fills it up to the sync interval
-  private static final long DEFAULT_BLOCK_RECORDS =
-      AVRO_SYNC_INTERVAL_BYTES_DEFAULT / RECORD_BYTES + 1;
+  private static final long DEFAULT_BLOCK_RECORDS = 64_000 / RECORD_BYTES + 1;
   private static final long LARGE_BLOCK_RECORDS = LARGE_SYNC_INTERVAL / RECORD_BYTES + 1;
 
   // a multiple of both, so that every block is full
