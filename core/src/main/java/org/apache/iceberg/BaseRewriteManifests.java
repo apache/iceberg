@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -54,6 +55,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   private final long manifestTargetSizeBytes;
 
   private final Set<ManifestFile> deletedManifests = Sets.newHashSet();
+  // each deleted manifest as the first attempt found it in the current snapshot, by path
+  private final Map<String, ManifestFile> resolvedDeletedManifests = Maps.newHashMap();
   private final List<ManifestFile> addedManifests = Lists.newArrayList();
   private final List<ManifestFile> rewrittenAddedManifests = Lists.newArrayList();
 
@@ -127,7 +130,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
 
   @Override
   public RewriteManifests deleteManifest(ManifestFile manifest) {
-    deletedManifests.add(manifest);
+    // a copy compares by path, as the manifests of the current snapshot it is matched with do
+    deletedManifests.add(GenericManifestFile.copyOf(manifest).build());
     return this;
   }
 
@@ -171,11 +175,14 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   @Override
   public List<ManifestFile> apply(TableMetadata base, Snapshot snapshot) {
     List<ManifestFile> currentManifests = base.currentSnapshot().allManifests(ops().io());
-    Set<ManifestFile> currentManifestSet = ImmutableSet.copyOf(currentManifests);
+    Map<String, ManifestFile> currentManifestsByPath = Maps.newHashMap();
+    for (ManifestFile manifest : currentManifests) {
+      currentManifestsByPath.put(manifest.path(), manifest);
+    }
 
-    validateDeletedManifests(currentManifestSet, base.currentSnapshot().snapshotId());
+    validateDeletedManifests(currentManifestsByPath, base.currentSnapshot().snapshotId());
 
-    if (requiresRewrite(currentManifestSet)) {
+    if (requiresRewrite(currentManifestsByPath)) {
       performRewrite(currentManifests);
     } else {
       keepActiveManifests(currentManifests);
@@ -205,7 +212,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
         tableName, operation(), snapshotId, sequenceNumber, snapshot.summary());
   }
 
-  private boolean requiresRewrite(Set<ManifestFile> currentManifests) {
+  private boolean requiresRewrite(Map<String, ManifestFile> currentManifestsByPath) {
     if (clusterByFunc == null) {
       // manifests are deleted and added directly so don't perform a rewrite
       return false;
@@ -216,8 +223,15 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
       return true;
     }
 
-    // if any processed manifest is not in the current manifest list, perform a full rewrite
-    return rewrittenManifests.stream().anyMatch(manifest -> !currentManifests.contains(manifest));
+    // if any processed manifest is not in the current manifest list, or inherits other metadata
+    // there, such as a manifest staged earlier in a transaction that retries, perform a full
+    // rewrite
+    return rewrittenManifests.stream()
+        .anyMatch(
+            manifest -> {
+              ManifestFile current = currentManifestsByPath.get(manifest.path());
+              return current == null || !inheritsSameMetadata(manifest, current);
+            });
   }
 
   private void keepActiveManifests(List<ManifestFile> currentManifests) {
@@ -289,17 +303,42 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   private void validateDeletedManifests(
-      Set<ManifestFile> currentManifests, long currentSnapshotID) {
-    // directly deleted manifests must be still present in the current snapshot
-    deletedManifests.stream()
-        .filter(manifest -> !currentManifests.contains(manifest))
-        .findAny()
-        .ifPresent(
-            manifest -> {
-              throw new ValidationException(
-                  "Deleted manifest %s could not be found in the latest snapshot %d",
-                  manifest.path(), currentSnapshotID);
-            });
+      Map<String, ManifestFile> currentManifestsByPath, long currentSnapshotID) {
+    for (ManifestFile manifest : deletedManifests) {
+      // directly deleted manifests must be still present in the current snapshot
+      ManifestFile current = currentManifestsByPath.get(manifest.path());
+      ValidationException.check(
+          current != null,
+          "Deleted manifest %s could not be found in the latest snapshot %d",
+          manifest.path(),
+          currentSnapshotID);
+
+      // a replacement written from the entries the manifest had in the first attempt doesn't have
+      // the metadata it inherits now. The first attempt's manifest is compared, not the given one,
+      // which may not have its metadata, such as one from ManifestWriter.toManifestFile().
+      ManifestFile resolved =
+          resolvedDeletedManifests.computeIfAbsent(manifest.path(), path -> current);
+      ValidationException.check(
+          inheritsSameMetadata(resolved, current),
+          "Deleted manifest %s changed in the latest snapshot %d: "
+              + "sequence number %s -> %s, min sequence number %s -> %s, first row ID %s -> %s",
+          manifest.path(),
+          currentSnapshotID,
+          resolved.sequenceNumber(),
+          current.sequenceNumber(),
+          resolved.minSequenceNumber(),
+          current.minSequenceNumber(),
+          resolved.firstRowId(),
+          current.firstRowId());
+    }
+  }
+
+  // a manifest staged earlier in a transaction keeps its path when the transaction retries but can
+  // inherit a new sequence number and first row ID
+  private static boolean inheritsSameMetadata(ManifestFile manifest, ManifestFile current) {
+    return manifest.sequenceNumber() == current.sequenceNumber()
+        && manifest.minSequenceNumber() == current.minSequenceNumber()
+        && Objects.equals(manifest.firstRowId(), current.firstRowId());
   }
 
   private void validateFilesCounts() {
@@ -343,8 +382,11 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   private WriterWrapper getWriter(Object key, int partitionSpecId) {
+    // the current specs, as a retry can read a manifest of a spec added after this update was
+    // created
     return writers.computeIfAbsent(
-        Pair.of(key, partitionSpecId), k -> new WriterWrapper(specsById.get(partitionSpecId)));
+        Pair.of(key, partitionSpecId),
+        k -> new WriterWrapper(ops().current().specsById().get(partitionSpecId)));
   }
 
   @Override
