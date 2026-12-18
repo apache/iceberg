@@ -24,9 +24,12 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,18 +44,29 @@ import com.google.api.services.bigquery.model.TableReference;
 import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.filefilter.TrueFileFilter;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -242,6 +256,189 @@ public class TestBigQueryTableOperations {
     assertThat(loadedTable).isNotNull();
     assertThat(loadedTable.name()).isEqualTo(catalog.name() + "." + IDENTIFIER);
     assertThat(loadedTable.schema().asStruct()).isEqualTo(SCHEMA.asStruct());
+  }
+
+  @Test
+  void concurrentCommitsSendOwnMetadataLocation() throws Exception {
+    Table tableWithEtag = createTestTable().setEtag("etag");
+    reset(client);
+    when(client.load(TABLE_REFERENCE)).thenReturn(tableWithEtag);
+    tableOps.refresh();
+    TableMetadata base = tableOps.current();
+
+    CountDownLatch firstInUpdate = new CountDownLatch(1);
+    CountDownLatch bothInUpdate = new CountDownLatch(2);
+    AtomicInteger arrivals = new AtomicInteger();
+    Map<Integer, String> sentLocations = Maps.newConcurrentMap();
+    when(client.update(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              int arrival = arrivals.incrementAndGet();
+              firstInUpdate.countDown();
+              bothInUpdate.countDown();
+              // The request body is serialized only once both commits have prepared their
+              // update, which is the interleaving of two rewrite workers committing at once.
+              bothInUpdate.await(30, TimeUnit.SECONDS);
+              Table sent = invocation.getArgument(1);
+              sentLocations.put(
+                  arrival,
+                  sent.getExternalCatalogTableOptions()
+                      .getParameters()
+                      .get(METADATA_LOCATION_PROP));
+              if (arrival == 1) {
+                return sent;
+              }
+
+              // The second PATCH carries the etag the first one invalidated: 412.
+              throw new CommitFailedException("412 Precondition Failed: etag mismatch");
+            });
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> first =
+          executor.submit(() -> tableOps.commit(base, withProperty(base, "writer", "first")));
+      assertThat(firstInUpdate.await(30, TimeUnit.SECONDS)).isTrue();
+      Future<?> second =
+          executor.submit(() -> tableOps.commit(base, withProperty(base, "writer", "second")));
+
+      first.get(30, TimeUnit.SECONDS);
+      assertThatThrownBy(() -> second.get(30, TimeUnit.SECONDS))
+          .cause()
+          .isInstanceOf(CommitFailedException.class)
+          .hasMessage("412 Precondition Failed: etag mismatch");
+    } finally {
+      executor.shutdownNow();
+    }
+
+    assertThat(sentLocations).hasSize(2);
+    String committedLocation = sentLocations.get(1);
+    assertSoftly(
+        softly -> {
+          softly
+              .assertThat(sentLocations.get(2))
+              .as("each PATCH must carry the location written by its own commit")
+              .isNotEqualTo(committedLocation);
+          softly
+              .assertThat(tableOps.io().newInputFile(committedLocation).exists())
+              .as("metadata file referenced by the successful PATCH must survive the other commit")
+              .isTrue();
+          softly
+              .assertThat(tableOps.io().newInputFile(sentLocations.get(2)).exists())
+              .as("metadata file of the commit that lost must still be cleaned up")
+              .isFalse();
+        });
+  }
+
+  @Test
+  void commitFailsWhenLoadedTableIsNewerThanBase() throws Exception {
+    Table tableWithEtag = createTestTable().setEtag("etag");
+    reset(client);
+    AtomicReference<Table> catalogState = new AtomicReference<>(tableWithEtag);
+    when(client.load(TABLE_REFERENCE)).thenAnswer(invocation -> catalogState.get());
+    when(client.update(any(), any()))
+        .thenAnswer(invocation -> compareAndSet(catalogState, invocation.getArgument(1)));
+
+    FileIO io = spy(tableOps.io());
+    BigQueryTableOperations ops = new BigQueryTableOperations(client, io, TABLE_REFERENCE);
+    ops.refresh();
+    TableMetadata base = ops.current();
+
+    // Another writer commits.
+    tableOps.refresh();
+    tableOps.commit(tableOps.current(), withProperty(tableOps.current(), "writer", "other"));
+    String otherLocation =
+        catalogState
+            .get()
+            .getExternalCatalogTableOptions()
+            .getParameters()
+            .get(METADATA_LOCATION_PROP);
+
+    // A second thread refreshes: it has loaded the new table and its etag from BigQuery and is
+    // still reading the new metadata file, so current() does not return it yet.
+    CountDownLatch readingMetadata = new CountDownLatch(1);
+    CountDownLatch commitAttempted = new CountDownLatch(1);
+    doAnswer(
+            invocation -> {
+              readingMetadata.countDown();
+              commitAttempted.await(30, TimeUnit.SECONDS);
+              return invocation.callRealMethod();
+            })
+        .doCallRealMethod()
+        .when(io)
+        .newInputFile(otherLocation);
+
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> refresh = executor.submit(() -> ops.refresh());
+      assertThat(readingMetadata.await(30, TimeUnit.SECONDS)).isTrue();
+
+      assertThatThrownBy(() -> ops.commit(base, withProperty(base, "writer", "stale")))
+          .isInstanceOf(CommitFailedException.class)
+          .hasMessageContaining("is not same as the current table metadata location");
+      commitAttempted.countDown();
+      refresh.get(30, TimeUnit.SECONDS);
+    } finally {
+      commitAttempted.countDown();
+      executor.shutdownNow();
+    }
+
+    assertThat(ops.refresh().properties())
+        .as("the commit of the other writer must not be overwritten")
+        .containsEntry("writer", "other");
+  }
+
+  @Test
+  void commitSucceedsWhileAnotherThreadRefreshes() throws Exception {
+    Table tableWithEtag = createTestTable().setEtag("etag");
+    reset(client);
+    when(client.load(TABLE_REFERENCE)).thenReturn(tableWithEtag);
+    when(client.update(any(), any())).thenAnswer(invocation -> invocation.getArgument(1));
+    tableOps.refresh();
+    TableMetadata base = tableOps.current();
+
+    // A second thread refreshes and is still waiting for BigQuery to answer.
+    CountDownLatch loading = new CountDownLatch(1);
+    CountDownLatch commitAttempted = new CountDownLatch(1);
+    when(client.load(TABLE_REFERENCE))
+        .thenAnswer(
+            invocation -> {
+              loading.countDown();
+              commitAttempted.await(30, TimeUnit.SECONDS);
+              return tableWithEtag;
+            })
+        .thenReturn(tableWithEtag);
+
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> refresh = executor.submit(() -> tableOps.refresh());
+      assertThat(loading.await(30, TimeUnit.SECONDS)).isTrue();
+
+      assertThatNoException()
+          .isThrownBy(() -> tableOps.commit(base, withProperty(base, "writer", "committer")));
+      commitAttempted.countDown();
+      refresh.get(30, TimeUnit.SECONDS);
+    } finally {
+      commitAttempted.countDown();
+      executor.shutdownNow();
+    }
+
+    verify(client, times(1)).update(any(), any());
+  }
+
+  /** Applies an update like BigQuery does for a patch request that carries the etag. */
+  private static Table compareAndSet(AtomicReference<Table> catalogState, Table sent) {
+    Table current = catalogState.get();
+    if (!current.getEtag().equals(sent.getEtag())) {
+      throw new CommitFailedException("412 Precondition Failed: etag mismatch");
+    }
+
+    Table updated = sent.clone().setEtag(current.getEtag() + "-next");
+    catalogState.set(updated);
+    return updated;
+  }
+
+  private static TableMetadata withProperty(TableMetadata base, String key, String value) {
+    return TableMetadata.buildFrom(base).setProperties(ImmutableMap.of(key, value)).build();
   }
 
   /** Creates a test table to have Iceberg metadata files in place. */
