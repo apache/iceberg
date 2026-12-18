@@ -31,11 +31,13 @@ import static org.apache.iceberg.TestBase.SPEC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,6 +48,7 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
@@ -54,14 +57,25 @@ import org.apache.iceberg.Scan;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
+import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.encryption.EncryptedOutputFile;
+import org.apache.iceberg.encryption.EncryptionUtil;
+import org.apache.iceberg.encryption.UnitestKMS;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
+import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.PositionOutputStream;
+import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
 import org.apache.iceberg.rest.requests.PlanTableScanRequest;
@@ -1507,24 +1521,7 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
   @EnumSource(PlanningMode.class)
   void fileIOForRemotePlanningIsPropagated(
       Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
-    RESTCatalogAdapter adapter =
-        Mockito.spy(
-            new RESTCatalogAdapter(backendCatalog) {
-              @Override
-              public <T extends RESTResponse> T execute(
-                  HTTPRequest request,
-                  Class<T> responseType,
-                  Consumer<ErrorResponse> errorHandler,
-                  Consumer<Map<String, String>> responseHeaders,
-                  ParserContext parserContext) {
-                T response =
-                    super.execute(
-                        request, responseType, errorHandler, responseHeaders, parserContext);
-                return maybeAddStorageCredential(response);
-              }
-            });
-
-    adapter.setPlanningBehavior(planMode.apply(TestPlanningBehavior.builder()).build());
+    RESTCatalogAdapter adapter = adapterPlanningWith(backendCatalog, planMode, true);
 
     RESTCatalog catalog =
         new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter);
@@ -1537,6 +1534,7 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
             RESTCatalogProperties.ScanPlanningMode.SERVER.modeName()));
 
     Table table = restTableFor(catalog, "file_io_propagation");
+    setParserContext(table);
 
     assertThat(table.io().properties()).doesNotContainKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
 
@@ -1596,6 +1594,152 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     }
 
     return response;
+  }
+
+  // plans without storage credentials, so the scan reads files through table().io()
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void remoteScanPlanningWithEncryptedTable(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    try (RESTCatalog planningCatalog = planningCatalogWithKms();
+        RESTCatalogAdapter adapter = adapterPlanningWith(planningCatalog, planMode, false);
+        RESTCatalog catalog =
+            catalogWithKms(adapter, RESTCatalogProperties.ScanPlanningMode.SERVER)) {
+      byte[] contents = "encrypted contents".getBytes(StandardCharsets.UTF_8);
+      Table table = tableWithEncryptedFile(catalog, "encrypted_table", contents);
+
+      TableScan scan = table.newScan();
+      try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+        FileScanTask task = Iterables.getOnlyElement(tasks);
+        assertThat(readAll(scan.fileIO().get().newInputFile(task.file()))).isEqualTo(contents);
+      }
+
+      Mockito.verify(adapter)
+          .execute(
+              argThat(request -> request.body() instanceof PlanTableScanRequest),
+              any(),
+              any(),
+              any(),
+              any());
+    }
+  }
+
+  // storage credentials in plan responses make the scan use a plan-scoped FileIO
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void planScopedFileIODecryptsEncryptedFiles(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    try (RESTCatalog planningCatalog = planningCatalogWithKms();
+        RESTCatalog catalog =
+            catalogWithKms(
+                adapterPlanningWith(planningCatalog, planMode, true),
+                RESTCatalogProperties.ScanPlanningMode.SERVER)) {
+      byte[] contents = "encrypted contents".getBytes(StandardCharsets.UTF_8);
+      Table table = tableWithEncryptedFile(catalog, "plan_scoped_file_io", contents);
+
+      TableScan scan = table.newScan();
+      try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+        FileIO planFileIO = scan.fileIO().get();
+        assertThat(planFileIO.properties()).containsKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
+        assertThat(readAll(planFileIO.newInputFile(Iterables.getOnlyElement(tasks).file())))
+            .isEqualTo(contents);
+      }
+    }
+  }
+
+  // the in-memory backend can't decrypt, so the server plans with a RESTCatalog that has a KMS, in
+  // client mode so that it plans locally
+  private RESTCatalog planningCatalogWithKms() {
+    return catalogWithKms(
+        new RESTCatalogAdapter(backendCatalog), RESTCatalogProperties.ScanPlanningMode.CLIENT);
+  }
+
+  /**
+   * Returns a spied server backed by the catalog that round-trips responses through JSON and can
+   * add storage credentials to completed plans.
+   */
+  private RESTCatalogAdapter adapterPlanningWith(
+      Catalog planningCatalog,
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode,
+      boolean withStorageCredentials) {
+    RESTCatalogAdapter adapter =
+        Mockito.spy(
+            new RESTCatalogAdapter(planningCatalog) {
+              @Override
+              public <T extends RESTResponse> T execute(
+                  HTTPRequest request,
+                  Class<T> responseType,
+                  Consumer<ErrorResponse> errorHandler,
+                  Consumer<Map<String, String>> responseHeaders,
+                  ParserContext context) {
+                T response =
+                    roundTripSerialize(
+                        super.execute(
+                            request, responseType, errorHandler, responseHeaders, context),
+                        "response");
+                return withStorageCredentials ? maybeAddStorageCredential(response) : response;
+              }
+            });
+    adapter.setPlanningBehavior(planMode.apply(TestPlanningBehavior.builder()).build());
+    return adapter;
+  }
+
+  private static RESTCatalog catalogWithKms(
+      RESTClient client, RESTCatalogProperties.ScanPlanningMode planningMode) {
+    RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), config -> client);
+    catalog.initialize(
+        "catalog-with-kms",
+        ImmutableMap.of(
+            CatalogProperties.FILE_IO_IMPL,
+            InMemoryFileIO.class.getName(),
+            CatalogProperties.ENCRYPTION_KMS_IMPL,
+            UnitestKMS.class.getName(),
+            RESTCatalogProperties.SCAN_PLANNING_MODE,
+            planningMode.modeName()));
+    return catalog;
+  }
+
+  private Table tableWithEncryptedFile(RESTCatalog catalog, String tableName, byte[] contents)
+      throws IOException {
+    catalog.createNamespace(NS);
+    Table table =
+        catalog
+            .buildTable(TableIdentifier.of(NS, tableName), SCHEMA)
+            .withProperty(TableProperties.FORMAT_VERSION, "3")
+            .withProperty(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+            .create();
+    setParserContext(table);
+    table.newAppend().appendFile(writeEncryptedFile(table, contents)).commit();
+    return table;
+  }
+
+  // the contents aren't a real data file, since the tests only check that they decrypt
+  private static DataFile writeEncryptedFile(Table table, byte[] contents) throws IOException {
+    String location = table.locationProvider().newDataLocation("encrypted-file.avro");
+    EncryptedOutputFile encryptedFile =
+        table.encryption().encrypt(table.io().newOutputFile(location));
+    try (PositionOutputStream out = encryptedFile.encryptingOutputFile().create()) {
+      out.write(contents);
+    }
+
+    long length = table.io().newInputFile(location).getLength();
+    return DataFiles.builder(table.spec())
+        .withPath(location)
+        .withFileSizeInBytes(length)
+        .withRecordCount(1)
+        .withFormat(FileFormat.AVRO)
+        .withEncryptionKeyMetadata(
+            EncryptionUtil.setFileLength(encryptedFile.keyMetadata().buffer(), length))
+        .build();
+  }
+
+  private static byte[] readAll(InputFile file) throws IOException {
+    try (SeekableInputStream in = file.newStream()) {
+      return in.readAllBytes();
+    }
   }
 
   @Test
