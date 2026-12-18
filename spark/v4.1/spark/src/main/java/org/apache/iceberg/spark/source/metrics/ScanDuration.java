@@ -23,6 +23,12 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.apache.spark.sql.connector.metric.CustomSumMetric;
 
+/**
+ * Wall time spent reading data in each task, summed across tasks.
+ *
+ * <p>Row reads (without vectorization) report sampled estimates, so a single task's value can be
+ * far off and the total is closer.
+ */
 public class ScanDuration extends CustomSumMetric {
 
   public static final String NAME = "scanDuration";
