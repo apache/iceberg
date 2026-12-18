@@ -664,6 +664,53 @@ public class TestSnapshotProducer extends TestBase {
   }
 
   @Test
+  public void failedRefreshAfterFailedCommitSkipsCleanup() {
+    String tableName = "refresh-failure-after-failed-commit";
+    AtomicBoolean throwAfterCommit = new AtomicBoolean(false);
+    AtomicBoolean failRefresh = new AtomicBoolean(false);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          @Override
+          public TableMetadata refresh() {
+            if (failRefresh.get()) {
+              throw new RuntimeException("Injected refresh failure");
+            }
+
+            return super.refresh();
+          }
+
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (throwAfterCommit.getAndSet(false)) {
+              failRefresh.set(true);
+              throw new CommitFailedException("Injected failure after commit");
+            }
+          }
+        };
+    TestTables.TestTable refreshTable =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    refreshTable.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
+
+    throwAfterCommit.set(true);
+    assertThatThrownBy(() -> refreshTable.newAppend().appendFile(FILE_A).commit())
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessage("Injected failure after commit")
+        .satisfies(
+            e ->
+                assertThat(e.getSuppressed())
+                    .extracting(Throwable::getMessage)
+                    .containsExactly("Injected refresh failure"));
+
+    Snapshot committed = ops.current().currentSnapshot();
+    assertThat(new File(committed.manifestListLocation())).exists();
+    assertThat(committed.allManifests(refreshTable.io()))
+        .isNotEmpty()
+        .allSatisfy(manifest -> assertThat(new File(manifest.path())).exists());
+  }
+
+  @Test
   public void failedCherryPickFastForwardRetryIsReported() {
     // A cherry-pick whose first attempt stages a new snapshot that is not applied, and whose retry
     // fast-forwards to the existing picked snapshot and also fails. The picked snapshot is on the
