@@ -100,6 +100,10 @@ import org.slf4j.LoggerFactory;
  * transform value is a {@code long} and a string cannot be cast to one meaningfully. {@code ZORDER}
  * builds a composite index over several key columns.
  *
+ * <p>Each entry records the row's position in its source file unless {@code include-position} is
+ * {@code false}. Nothing needs the position to find the data files that may hold a key, so leaving
+ * it out makes the index smaller and the build faster. Pass the option on incremental builds too.
+ *
  * <p>The number of leaf files is derived from the table's record count, aiming for about 64 MiB
  * each (option {@code target-leaf-file-size-bytes}). Option {@code target-leaf-files} sets the
  * count directly.
@@ -121,6 +125,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
 
   static final String TARGET_LEAF_FILES_OPTION = "target-leaf-files";
   static final String TARGET_LEAF_FILE_SIZE_OPTION = "target-leaf-file-size-bytes";
+  static final String INCLUDE_POSITION_OPTION = "include-position";
   static final int DEFAULT_TARGET_LEAF_FILES = 4;
   static final long DEFAULT_TARGET_LEAF_FILE_SIZE_BYTES = 64L * 1024 * 1024;
   // Deliberately above the measured 19-23 bytes per entry, so leaf files come out smaller than the
@@ -306,7 +311,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            leafRowGroupSizeBytes(options));
+            leafRowGroupSizeBytes(options),
+            positionIncluded(options));
     List<LeafFileMetadata> leafFiles = toLeafFileMetadata(writeResults);
 
     Preconditions.checkArgument(
@@ -418,7 +424,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            leafRowGroupSizeBytes(options));
+            leafRowGroupSizeBytes(options),
+            positionIncluded(options));
     List<LeafFileMetadata> newLeafFiles = toLeafFileMetadata(newWriteResults);
     Preconditions.checkArgument(
         !newLeafFiles.isEmpty(),
@@ -469,7 +476,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       FileIO io,
       String leafDataLocation,
       int targetLeafFiles,
-      long rowGroupSizeBytes) {
+      long rowGroupSizeBytes,
+      boolean includePosition) {
     int dimensions = keyColumnNames.size();
     // Select each key column as __key_0..__key_{n-1}, plus the source file path.
     Column[] selected = new Column[dimensions + 1];
@@ -478,22 +486,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     }
     selected[dimensions] = input_file_name().as("__source_file_path");
 
-    // Compute position before any shuffle, so it reflects physical file-scan order.
-    // row_number() returns IntegerType, not LongType -- cast explicitly so __position is
-    // genuinely a long column, matching LeafFileEntry.position()'s type. Reading an
-    // Integer-backed column via row.getAs() with an inferred Long type throws
-    // ClassCastException at runtime, not a compile error, so this must be fixed at the source.
-    Dataset<Row> withPosition =
-        sourceDf
-            .select(selected)
-            .withColumn(
-                "__position",
-                row_number()
-                    .over(
-                        Window.partitionBy("__source_file_path")
-                            .orderBy(monotonically_increasing_id()))
-                    .minus(1)
-                    .cast(DataTypes.LongType));
+    Dataset<Row> projected = sourceDf.select(selected);
+    Dataset<Row> withPosition = includePosition ? addPosition(projected) : projected;
 
     Dataset<Row> withTransform = withPosition.withColumn("__transform_value", transformValueCol);
 
@@ -513,9 +507,28 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             (MapPartitionsFunction<Row, LeafFileWriteResult>)
                 rows ->
                     writeLeafFilePartition(
-                        rows, io, keyFields, leafDataLocation, rowGroupSizeBytes),
+                        rows, io, keyFields, leafDataLocation, rowGroupSizeBytes, includePosition),
             Encoders.javaSerialization(LeafFileWriteResult.class))
         .collectAsList();
+  }
+
+  /**
+   * Adds each row's position within its source file. It is computed before any shuffle, so it
+   * reflects physical file-scan order. row_number() returns IntegerType, not LongType, so it is
+   * cast explicitly: reading an Integer-backed column via row.getAs() with an inferred Long type
+   * throws ClassCastException at runtime, not a compile error, so this must be fixed at the source.
+   */
+  private static Dataset<Row> addPosition(Dataset<Row> rows) {
+    return rows.withColumn(
+        "__position",
+        row_number()
+            .over(Window.partitionBy("__source_file_path").orderBy(monotonically_increasing_id()))
+            .minus(1)
+            .cast(DataTypes.LongType));
+  }
+
+  private static boolean positionIncluded(Map<String, String> options) {
+    return PropertyUtil.propertyAsBoolean(options, INCLUDE_POSITION_OPTION, true);
   }
 
   private static List<LeafFileMetadata> toLeafFileMetadata(List<LeafFileWriteResult> writeResults) {
@@ -675,7 +688,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       FileIO io,
       List<Types.NestedField> keyFields,
       String leafDataLocation,
-      long rowGroupSizeBytes) {
+      long rowGroupSizeBytes,
+      boolean includePosition) {
     if (!rows.hasNext()) {
       return Collections.emptyIterator();
     }
@@ -687,7 +701,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     long tvMax = Long.MIN_VALUE;
 
     try (LeafFileWriter writer =
-        new LeafFileWriter(io.newOutputFile(path), keyFields, rowGroupSizeBytes)) {
+        new LeafFileWriter(io.newOutputFile(path), keyFields, rowGroupSizeBytes, includePosition)) {
       while (rows.hasNext()) {
         Row row = rows.next();
         List<Object> keyValues = Lists.newArrayListWithExpectedSize(dimensions);
@@ -696,15 +710,17 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         }
         long transformValue = row.getAs("__transform_value");
         String sourceFilePath = row.getAs("__source_file_path");
-        long position = row.getAs("__position");
-
-        writer.add(
+        LeafFileEntry.Builder entry =
             LeafFileEntry.builder()
                 .keyValues(keyValues)
                 .transformValue(transformValue)
-                .filePath(sourceFilePath)
-                .position(position)
-                .build());
+                .filePath(sourceFilePath);
+        if (includePosition) {
+          long position = row.getAs("__position");
+          entry.position(position);
+        }
+
+        writer.add(entry.build());
 
         recordCount++;
         tvMin = Math.min(tvMin, transformValue);

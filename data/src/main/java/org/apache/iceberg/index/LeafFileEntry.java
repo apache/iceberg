@@ -66,6 +66,14 @@ public class LeafFileEntry {
    * file_path}, and {@code position}.
    */
   public static Schema schema(List<Types.NestedField> keyFields) {
+    return schema(keyFields, true);
+  }
+
+  /**
+   * Build the leaf-file Parquet schema, with or without the {@code position} column. The position
+   * is optional: nothing needs it to find the data files that may hold a key.
+   */
+  public static Schema schema(List<Types.NestedField> keyFields, boolean includePosition) {
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
     List<Types.NestedField> fields = Lists.newArrayList(keyFields);
@@ -75,18 +83,32 @@ public class LeafFileEntry {
     fields.add(
         Types.NestedField.required(
             FILE_PATH_FIELD_ID, FILE_PATH_FIELD_NAME, Types.StringType.get()));
+    if (includePosition) {
+      fields.add(
+          Types.NestedField.required(POSITION_FIELD_ID, POSITION_FIELD_NAME, Types.LongType.get()));
+    }
+
+    return new Schema(fields);
+  }
+
+  /**
+   * The schema to read leaf files with. The position is optional here, so files that store it and
+   * files that do not can both be read, and the position is null when a file does not have it.
+   */
+  public static Schema readSchema(List<Types.NestedField> keyFields) {
+    List<Types.NestedField> fields = Lists.newArrayList(schema(keyFields, false).columns());
     fields.add(
-        Types.NestedField.required(POSITION_FIELD_ID, POSITION_FIELD_NAME, Types.LongType.get()));
+        Types.NestedField.optional(POSITION_FIELD_ID, POSITION_FIELD_NAME, Types.LongType.get()));
     return new Schema(fields);
   }
 
   private final List<Object> keyValues;
   private final long transformValue;
   private final String filePath;
-  private final long position;
+  private final Long position;
 
   private LeafFileEntry(
-      List<Object> keyValues, long transformValue, String filePath, long position) {
+      List<Object> keyValues, long transformValue, String filePath, Long position) {
     this.keyValues = keyValues;
     this.transformValue = transformValue;
     this.filePath = filePath;
@@ -119,9 +141,9 @@ public class LeafFileEntry {
 
   /**
    * The row's ordinal position within {@link #filePath()}, matching Iceberg's position-delete
-   * semantics (0-indexed, in file-scan order).
+   * semantics (0-indexed, in file-scan order), or null when the leaf file does not store it.
    */
-  public long position() {
+  public Long position() {
     return position;
   }
 
@@ -133,7 +155,7 @@ public class LeafFileEntry {
     private List<Object> keyValues;
     private long transformValue;
     private String filePath;
-    private long position;
+    private Long position;
 
     /** Sets a single key value (single-column indexes). */
     public Builder keyValue(Object value) {
@@ -166,7 +188,8 @@ public class LeafFileEntry {
       Preconditions.checkArgument(
           keyValues != null && !keyValues.isEmpty(), "at least one key value is required");
       Preconditions.checkArgument(filePath != null && !filePath.isEmpty(), "filePath is required");
-      Preconditions.checkArgument(position >= 0, "position must be >= 0, got: %s", position);
+      Preconditions.checkArgument(
+          position == null || position >= 0, "position must be >= 0, got: %s", position);
       return new LeafFileEntry(keyValues, transformValue, filePath, position);
     }
   }

@@ -23,11 +23,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.index.IndexCatalog;
 import org.apache.iceberg.index.IndexIdentifier;
 import org.apache.iceberg.index.IndexMetadata;
+import org.apache.iceberg.index.LeafFileEntry;
+import org.apache.iceberg.index.LeafFileReader;
+import org.apache.iceberg.index.TrackingFileEntry;
+import org.apache.iceberg.index.TrackingFileReader;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkIndexCatalogs;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -293,5 +300,62 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
             catalogName, tableIdent);
 
     assertThat((int) output.get(0)[1]).isBetween(1, 4);
+  }
+
+  private List<LeafFileEntry> leafEntries() throws Exception {
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    IndexCatalog indexCatalog = SparkIndexCatalogs.get().catalogFor(table);
+    IndexIdentifier indexIdent = IndexIdentifier.of(TableIdentifier.parse(table.name()), "id_idx");
+    String trackingFile = indexCatalog.loadIndex(indexIdent).currentSnapshot().trackingFile();
+    Types.NestedField key = table.schema().findField("id");
+
+    List<LeafFileEntry> entries = Lists.newArrayList();
+    for (TrackingFileEntry leaf :
+        TrackingFileReader.readAll(table.io().newInputFile(trackingFile))) {
+      entries.addAll(LeafFileReader.readAll(table.io().newInputFile(leaf.location()), key));
+    }
+
+    return entries;
+  }
+
+  private void createFiveRows() {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e')", tableName);
+  }
+
+  @Test
+  public void positionsAreStoredByDefault() throws Exception {
+    createFiveRows();
+
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+            + " transform => 'IDENTITY')",
+        catalogName, tableIdent);
+
+    assertThat(leafEntries())
+        .hasSize(5)
+        .allSatisfy(entry -> assertThat(entry.position()).isNotNull());
+  }
+
+  @Test
+  public void positionCanBeLeftOut() throws Exception {
+    createFiveRows();
+
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+            + " transform => 'IDENTITY', options => map('include-position', 'false'))",
+        catalogName, tableIdent);
+
+    assertThat(leafEntries())
+        .hasSize(5)
+        .allSatisfy(
+            entry -> {
+              assertThat(entry.position()).isNull();
+              assertThat(entry.filePath()).isNotBlank();
+            });
+
+    List<Object[]> result = sql("SELECT data FROM %s WHERE id = 3", tableName);
+    assertThat(result).hasSize(1);
+    assertThat(result.get(0)[0]).isEqualTo("c");
   }
 }
