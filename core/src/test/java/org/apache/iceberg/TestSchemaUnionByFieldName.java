@@ -51,6 +51,7 @@ import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.types.Types.UUIDType;
 import org.apache.iceberg.types.Types.UnknownType;
 import org.apache.iceberg.types.Types.VariantType;
+import org.apache.iceberg.types.Types.VectorType;
 import org.junit.jupiter.api.Test;
 
 public class TestSchemaUnionByFieldName {
@@ -78,7 +79,8 @@ public class TestSchemaUnionByFieldName {
         GeometryType.crs84(),
         GeometryType.of("srid:3857"),
         GeographyType.crs84(),
-        GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
+        GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
+        VectorType.of(VectorType.ElementType.FLOAT32, 768));
   }
 
   private static NestedField[] primitiveFields(
