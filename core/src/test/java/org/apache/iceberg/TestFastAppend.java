@@ -186,7 +186,6 @@ public class TestFastAppend extends TestBase {
               SnapshotSummary.ADDED_FILE_SIZE_PROP, SnapshotSummary.TOTAL_FILE_SIZE_PROP);
     }
 
-
     V2Assert.assertEquals("Snapshot sequence number should be 1", 1, snap.sequenceNumber());
     V2Assert.assertEquals(
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
