@@ -425,7 +425,6 @@ public class TestHiveCommitLocks {
           .hasMessage(
               "org.apache.iceberg.hive.LockException: "
                   + "Interrupted while waiting for lock on table hivedb.tbl");
-      // The interrupt is propagated to the caller instead of being swallowed
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
       Thread.interrupted();
