@@ -19,11 +19,16 @@
 package org.apache.iceberg.azure.adlsv2;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.azure.core.http.HttpHeaders;
+import com.azure.core.http.HttpResponse;
+import com.azure.storage.blob.models.BlobStorageException;
 import com.azure.storage.file.datalake.DataLakeFileClient;
 import com.azure.storage.file.datalake.implementation.models.InternalDataLakeFileOpenInputStreamResult;
 import com.azure.storage.file.datalake.models.PathProperties;
@@ -31,6 +36,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.io.FileIOMetricsContext;
 import org.apache.iceberg.metrics.CachingMetricsContext;
 import org.apache.iceberg.metrics.Counter;
@@ -213,5 +219,33 @@ class TestADLSInputStream {
       assertThat(readBytes.value()).isEqualTo(0);
       assertThat(readOperations.value()).isEqualTo(0);
     }
+  }
+
+  @Test
+  void readTranslatesNotFoundOnMidStreamRead() throws IOException {
+    BlobStorageException notFound = blobNotFoundException();
+    when(inputStream.read()).thenThrow(new IOException(notFound));
+
+    assertThatThrownBy(() -> adlsInputStream.read())
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("Location does not exist");
+  }
+
+  @Test
+  void readBufferTranslatesNotFoundOnMidStreamRead() throws IOException {
+    BlobStorageException notFound = blobNotFoundException();
+    when(inputStream.read(any(byte[].class), anyInt(), anyInt()))
+        .thenThrow(new IOException(notFound));
+
+    assertThatThrownBy(() -> adlsInputStream.read(new byte[10], 0, 10))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("Location does not exist");
+  }
+
+  private static BlobStorageException blobNotFoundException() {
+    HttpResponse response = mock(HttpResponse.class);
+    when(response.getHeaders())
+        .thenReturn(new HttpHeaders().set("x-ms-error-code", "BlobNotFound"));
+    return new BlobStorageException("The specified blob does not exist.", response, null);
   }
 }
