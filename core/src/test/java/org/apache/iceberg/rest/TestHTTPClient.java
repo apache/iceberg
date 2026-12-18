@@ -408,8 +408,9 @@ public class TestHTTPClient {
         ImmutableMap.of(HTTPClient.REST_TLS_CONFIGURER, Object.class.getName());
     assertThatThrownBy(() -> HTTPClient.configureConnectionManager(properties))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageStartingWith("Cannot initialize TLSConfigurer")
-        .hasMessageContaining("does not implement TLSConfigurer");
+        .hasMessage(
+            "Implementation class %s does not implement %s",
+            Object.class.getName(), TLSConfigurer.class.getName());
   }
 
   /** A TLSConfigurer that relies on the default (built-in) JSSE verifier. */
