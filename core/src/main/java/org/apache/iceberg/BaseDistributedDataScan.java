@@ -156,7 +156,7 @@ abstract class BaseDistributedDataScan
     boolean copyDataFiles = shouldCopyDataFiles(planDataLocally, loadColumnStats);
 
     if (planDataLocally && planDeletesLocally) {
-      return planFileTasksLocally(dataManifests, deleteManifests);
+      return stopAfterMinRowsRequested(planFileTasksLocally(dataManifests, deleteManifests));
     }
 
     ExecutorService monitorPool = newMonitorPool();
@@ -172,9 +172,9 @@ abstract class BaseDistributedDataScan
           toFileTasks(dataFuture, deletesFuture, copyDataFiles);
 
       if (shouldPlanWithExecutor() && (planDataLocally || mayHaveEqualityDeletes)) {
-        return new ParallelIterable<>(fileTasks, planExecutor());
+        return stopAfterMinRowsRequested(new ParallelIterable<>(fileTasks, planExecutor()));
       } else {
-        return CloseableIterable.concat(fileTasks);
+        return stopAfterMinRowsRequested(CloseableIterable.concat(fileTasks));
       }
 
     } catch (CompletionException e) {
