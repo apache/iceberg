@@ -28,7 +28,6 @@ import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -379,23 +378,18 @@ class ManifestListProducer implements ProducerActions {
             Sets.difference(filterManager.locationsToBeDeleted(), deletedLocations));
     this.duplicateDeleteCount = filterManager.duplicateDeleteCount(filtered);
 
+    // new data files can be added at a sequence number older than all existing data files
+    Iterable<ManifestFile> newDataManifests = prepareNewDataManifests();
     long minDataSequenceNumber =
-        filtered.stream()
+        Streams.stream(Iterables.concat(newDataManifests, filtered))
             .map(ManifestFile::minSequenceNumber)
             .filter(
                 seq ->
                     seq
                         != ManifestWriter
-                            .UNASSIGNED_SEQ) // filter out unassigned in rewritten manifests
+                            .UNASSIGNED_SEQ) // filter out unassigned in new and rewritten manifests
             .reduce(base.lastSequenceNumber(), Math::min);
-    // data files added at an older sequence number may still need deletes that are older than all
-    // existing data files
-    long minAddedDataSequenceNumber =
-        addedDataFiles().stream()
-            .map(DataFile::dataSequenceNumber)
-            .filter(Objects::nonNull)
-            .reduce(minDataSequenceNumber, Math::min);
-    deleteFilterManager.dropDeleteFilesOlderThan(minAddedDataSequenceNumber);
+    deleteFilterManager.dropDeleteFilesOlderThan(minDataSequenceNumber);
 
     // retrieve the data files to be deleted from the DataFileFilterManager and pass it to the
     // DeleteFileFilterManager so that it can potentially remove orphaned DVs
@@ -419,7 +413,7 @@ class ManifestListProducer implements ProducerActions {
                 || manifest.hasExistingFiles()
                 || manifest.snapshotId() == snapshotId;
     Iterable<ManifestFile> unmergedManifests =
-        Iterables.filter(Iterables.concat(prepareNewDataManifests(), filtered), shouldKeep);
+        Iterables.filter(Iterables.concat(newDataManifests, filtered), shouldKeep);
     Iterable<ManifestFile> unmergedDeleteManifests =
         Iterables.filter(Iterables.concat(prepareDeleteManifests(), filteredDeletes), shouldKeep);
 
