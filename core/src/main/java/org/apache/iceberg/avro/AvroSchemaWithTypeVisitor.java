@@ -35,10 +35,6 @@ public abstract class AvroSchemaWithTypeVisitor<T> {
   public static <T> T visit(Type iType, Schema schema, AvroSchemaWithTypeVisitor<T> visitor) {
     switch (schema.getType()) {
       case RECORD:
-        if (iType != null && iType.isFileType()) {
-          return visitRecord(iType.asFileType().asStruct(), schema, visitor);
-        }
-
         return visitRecord(iType != null ? iType.asStructType() : null, schema, visitor);
 
       case UNION:

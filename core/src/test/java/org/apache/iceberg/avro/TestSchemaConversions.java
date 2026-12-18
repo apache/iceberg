@@ -402,21 +402,33 @@ public class TestSchemaConversions {
   }
 
   @Test
-  void fileRoundTripsAsStruct() {
+  void fileConvertsBackAsStruct() {
     Types.StructType struct =
         Types.StructType.of(
             required(1, "id", Types.LongType.get()), optional(2, "photo", Types.FileType.of(2)));
+    Schema avroSchema = AvroSchemaUtil.convert(struct, "table");
+
+    Schema photoSchema = avroSchema.getField("photo").schema();
+    assertThat(photoSchema.getType()).isEqualTo(Schema.Type.UNION);
+    assertThat(photoSchema.getTypes())
+        .extracting(Schema::getType)
+        .containsExactly(Schema.Type.NULL, Schema.Type.RECORD);
+    List<Schema.Field> photoFields = photoSchema.getTypes().get(1).getFields();
+    assertThat(photoFields)
+        .extracting(Schema.Field::name)
+        .containsExactly("uri", "offset", "size", "content_type", "checksum", "inline");
+    assertThat(photoFields).extracting(AvroSchemaUtil::fieldId).containsExactly(3, 4, 5, 6, 7, 8);
 
     Types.StructType expected =
         Types.StructType.of(
             required(1, "id", Types.LongType.get()),
             optional(2, "photo", Types.FileType.of(2).asStruct()));
 
-    assertThat(AvroSchemaUtil.convert(AvroSchemaUtil.convert(struct, "table"))).isEqualTo(expected);
+    assertThat(AvroSchemaUtil.convert(avroSchema)).isEqualTo(expected);
   }
 
   @Test
-  void twoFileColumnsRoundTripAsStructs() {
+  void twoFileColumnsConvertWithDistinctRecordNames() {
     Types.StructType struct =
         Types.StructType.of(
             optional(
@@ -425,6 +437,13 @@ public class TestSchemaConversions {
                 Types.StructType.of(
                     optional(2, "photo", Types.FileType.of(2)),
                     optional(9, "thumbnail", Types.FileType.of(9)))));
+    Schema avroSchema = AvroSchemaUtil.convert(struct, "table");
+
+    Schema attachmentSchema = AvroSchemaUtil.fromOption(avroSchema.getField("attachment").schema());
+    Schema photoSchema = AvroSchemaUtil.fromOption(attachmentSchema.getField("photo").schema());
+    Schema thumbnailSchema =
+        AvroSchemaUtil.fromOption(attachmentSchema.getField("thumbnail").schema());
+    assertThat(photoSchema.getName()).isNotEqualTo(thumbnailSchema.getName());
 
     Types.StructType expected =
         Types.StructType.of(
@@ -435,6 +454,6 @@ public class TestSchemaConversions {
                     optional(2, "photo", Types.FileType.of(2).asStruct()),
                     optional(9, "thumbnail", Types.FileType.of(9).asStruct()))));
 
-    assertThat(AvroSchemaUtil.convert(AvroSchemaUtil.convert(struct, "table"))).isEqualTo(expected);
+    assertThat(AvroSchemaUtil.convert(avroSchema)).isEqualTo(expected);
   }
 }

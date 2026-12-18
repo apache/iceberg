@@ -57,7 +57,9 @@ class BuildAvroProjection extends AvroCustomOrderSchemaVisitor<Schema, Schema.Fi
   @SuppressWarnings("checkstyle:CyclomaticComplexity")
   public Schema record(Schema record, List<String> names, Iterable<Schema.Field> schemaIterable) {
     Preconditions.checkArgument(
-        current.isStructType() || current.isFileType(), "Cannot project non-struct: %s", current);
+        current.isStructType() || current.isFileType(),
+        "Cannot project a type that is not a struct or file: %s",
+        current);
 
     Type.NestedType struct = current.asNestedType();
 
