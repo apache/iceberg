@@ -68,6 +68,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.view.BaseMetastoreViewCatalog;
@@ -146,27 +147,34 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
       this.io = CatalogUtil.loadFileIO(ioImpl, properties, conf);
     }
 
-    LOG.debug("Connecting to JDBC database {}", uri);
-    if (null != clientPoolBuilder) {
-      this.connections = clientPoolBuilder.apply(properties);
-    } else {
-      this.connections = new JdbcClientPool(uri, properties);
-    }
-
-    this.initializeCatalogTables =
-        PropertyUtil.propertyAsBoolean(
-            properties, JdbcUtil.INIT_CATALOG_TABLES_PROPERTY, initializeCatalogTables);
-    if (initializeCatalogTables) {
-      initializeCatalogTables();
-    }
-
-    updateSchemaIfRequired();
-
     this.closeableGroup = new CloseableGroup();
-    closeableGroup.addCloseable(metricsReporter());
-    closeableGroup.addCloseable(connections);
     closeableGroup.addCloseable(io);
     closeableGroup.setSuppressCloseFailure(true);
+
+    try {
+      LOG.debug("Connecting to JDBC database {}", uri);
+      if (null != clientPoolBuilder) {
+        this.connections = clientPoolBuilder.apply(properties);
+      } else {
+        this.connections = new JdbcClientPool(uri, properties);
+      }
+
+      closeableGroup.addCloseable(connections);
+
+      this.initializeCatalogTables =
+          PropertyUtil.propertyAsBoolean(
+              properties, JdbcUtil.INIT_CATALOG_TABLES_PROPERTY, initializeCatalogTables);
+      if (initializeCatalogTables) {
+        initializeCatalogTables();
+      }
+
+      updateSchemaIfRequired();
+
+      closeableGroup.addCloseable(metricsReporter());
+    } catch (RuntimeException | Error e) {
+      Exceptions.close(closeableGroup, true);
+      throw e;
+    }
   }
 
   private void atomicCreateTable(String tableName, String sqlCommand, String reason)
