@@ -75,7 +75,7 @@ public class LeafFileReader {
   public static Type storedKeyType(InputFile inputFile, Types.NestedField keyField) {
     Preconditions.checkNotNull(inputFile, "inputFile is required");
     Preconditions.checkNotNull(keyField, "keyField is required");
-    Schema projection = LeafFileEntry.schema(keyField);
+    Schema projection = LeafFileEntry.readSchema(ImmutableList.of(keyField));
     Type[] storedType = new Type[1];
     boolean[] schemaSeen = new boolean[1];
     try (CloseableIterable<Record> records =
@@ -124,7 +124,7 @@ public class LeafFileReader {
     Preconditions.checkNotNull(inputFile, "inputFile is required");
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
-    Schema schema = LeafFileEntry.schema(keyFields);
+    Schema schema = LeafFileEntry.readSchema(keyFields);
     Evaluator evaluator = predicate != null ? new Evaluator(schema.asStruct(), predicate) : null;
 
     Parquet.ReadBuilder builder =
@@ -153,11 +153,16 @@ public class LeafFileReader {
     for (Types.NestedField keyField : keyFields) {
       keyValues.add(record.getField(keyField.name()));
     }
-    return LeafFileEntry.builder()
-        .keyValues(keyValues)
-        .transformValue((Long) record.getField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME))
-        .filePath((String) record.getField(LeafFileEntry.FILE_PATH_FIELD_NAME))
-        .position((Long) record.getField(LeafFileEntry.POSITION_FIELD_NAME))
-        .build();
+    LeafFileEntry.Builder entry =
+        LeafFileEntry.builder()
+            .keyValues(keyValues)
+            .transformValue((Long) record.getField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME))
+            .filePath((String) record.getField(LeafFileEntry.FILE_PATH_FIELD_NAME));
+    Long position = (Long) record.getField(LeafFileEntry.POSITION_FIELD_NAME);
+    if (position != null) {
+      entry.position(position);
+    }
+
+    return entry.build();
   }
 }

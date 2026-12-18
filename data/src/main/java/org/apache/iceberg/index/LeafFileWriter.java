@@ -60,6 +60,7 @@ public class LeafFileWriter implements AutoCloseable {
   private final FileAppender<Record> appender;
   private final Schema schema;
   private final List<Types.NestedField> keyFields;
+  private final boolean includePosition;
 
   private boolean hasWritten = false;
   private long lastTransformValue;
@@ -75,11 +76,24 @@ public class LeafFileWriter implements AutoCloseable {
 
   public LeafFileWriter(
       OutputFile outputFile, List<Types.NestedField> keyFields, long rowGroupSizeBytes) {
+    this(outputFile, keyFields, rowGroupSizeBytes, true);
+  }
+
+  /**
+   * Creates a writer that stores the row position of each entry only when {@code includePosition}
+   * is true. Entries added to a writer that stores positions must have one.
+   */
+  public LeafFileWriter(
+      OutputFile outputFile,
+      List<Types.NestedField> keyFields,
+      long rowGroupSizeBytes,
+      boolean includePosition) {
     Preconditions.checkNotNull(outputFile, "outputFile is required");
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
     this.keyFields = ImmutableList.copyOf(keyFields);
-    this.schema = LeafFileEntry.schema(this.keyFields);
+    this.includePosition = includePosition;
+    this.schema = LeafFileEntry.schema(this.keyFields, includePosition);
     try {
       this.appender =
           Parquet.write(outputFile)
@@ -106,6 +120,9 @@ public class LeafFileWriter implements AutoCloseable {
         "entry has %s key value(s) but writer expects %s",
         keyValues.size(),
         keyFields.size());
+    Preconditions.checkArgument(
+        !includePosition || entry.position() != null,
+        "entry has no position but the writer stores positions");
     checkOrder(entry);
 
     Record record = GenericRecord.create(schema);
@@ -114,7 +131,10 @@ public class LeafFileWriter implements AutoCloseable {
     }
     record.setField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME, entry.transformValue());
     record.setField(LeafFileEntry.FILE_PATH_FIELD_NAME, entry.filePath());
-    record.setField(LeafFileEntry.POSITION_FIELD_NAME, entry.position());
+    if (includePosition) {
+      record.setField(LeafFileEntry.POSITION_FIELD_NAME, entry.position());
+    }
+
     appender.add(record);
   }
 

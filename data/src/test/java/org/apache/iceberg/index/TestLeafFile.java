@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.List;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
@@ -328,5 +329,110 @@ public class TestLeafFile {
     Type storedType = LeafFileReader.storedKeyType(Files.localInput(file), LONG_KEY_FIELD);
 
     assertThat(storedType).isEqualTo(Types.LongType.get());
+  }
+
+  private LeafFileWriter writerWithoutPosition(File file, Types.NestedField keyField) {
+    return new LeafFileWriter(
+        Files.localOutput(file),
+        ImmutableList.of(keyField),
+        LeafFileWriter.DEFAULT_ROW_GROUP_SIZE_BYTES,
+        false);
+  }
+
+  private static LeafFileEntry entryWithoutPosition(String key, long transformValue) {
+    return LeafFileEntry.builder()
+        .keyValue(key)
+        .transformValue(transformValue)
+        .filePath("s3://warehouse/orders/data-0.parquet")
+        .build();
+  }
+
+  @Test
+  void entriesWithoutPositionRoundTrip() {
+    File file = newFile("leaf-no-position.parquet");
+
+    try (LeafFileWriter writer = writerWithoutPosition(file, STRING_KEY_FIELD)) {
+      writer.add(entryWithoutPosition("abc-123", 42L));
+      writer.add(entryWithoutPosition("def-456", 42L));
+    }
+
+    List<LeafFileEntry> entries = LeafFileReader.readAll(Files.localInput(file), STRING_KEY_FIELD);
+
+    assertThat(entries).hasSize(2);
+    assertThat(entries.get(0).keyValue()).isEqualTo("abc-123");
+    assertThat(entries.get(1).keyValue()).isEqualTo("def-456");
+    assertThat(entries)
+        .allSatisfy(
+            entry -> {
+              assertThat(entry.transformValue()).isEqualTo(42L);
+              assertThat(entry.filePath()).isEqualTo("s3://warehouse/orders/data-0.parquet");
+              assertThat(entry.position()).isNull();
+            });
+  }
+
+  @Test
+  void leafSchemaOmitsThePositionOnlyWhenAsked() {
+    assertThat(LeafFileEntry.schema(ImmutableList.of(STRING_KEY_FIELD)).findField("position"))
+        .isNotNull();
+    assertThat(LeafFileEntry.schema(ImmutableList.of(STRING_KEY_FIELD), true).findField("position"))
+        .isNotNull();
+    assertThat(
+            LeafFileEntry.schema(ImmutableList.of(STRING_KEY_FIELD), false).findField("position"))
+        .isNull();
+  }
+
+  @Test
+  void readMatchingWorksOnAFileWithoutPosition() {
+    File file = newFile("leaf-no-position-matching.parquet");
+
+    try (LeafFileWriter writer = writerWithoutPosition(file, STRING_KEY_FIELD)) {
+      writer.add(entryWithoutPosition("aaa", 1L));
+      writer.add(entryWithoutPosition("bbb", 1L));
+      writer.add(entryWithoutPosition("ccc", 2L));
+    }
+
+    List<LeafFileEntry> matches =
+        LeafFileReader.readMatching(
+            Files.localInput(file), STRING_KEY_FIELD, Expressions.equal("order_id", "bbb"));
+
+    assertThat(matches).hasSize(1);
+    assertThat(matches.get(0).keyValue()).isEqualTo("bbb");
+    assertThat(matches.get(0).position()).isNull();
+  }
+
+  @Test
+  void storedKeyTypeIsReadFromAFileWithoutPosition() {
+    File file = newFile("leaf-no-position-type.parquet");
+
+    try (LeafFileWriter writer = writerWithoutPosition(file, LONG_KEY_FIELD)) {
+      writer.add(
+          LeafFileEntry.builder()
+              .keyValue(5L)
+              .transformValue(5L)
+              .filePath("s3://warehouse/orders/data-0.parquet")
+              .build());
+    }
+
+    Type storedType = LeafFileReader.storedKeyType(Files.localInput(file), LONG_KEY_FIELD);
+
+    assertThat(storedType).isEqualTo(Types.LongType.get());
+  }
+
+  @Test
+  void writerThatStoresPositionsRejectsAnEntryWithoutOne() {
+    File file = newFile("leaf-missing-position.parquet");
+
+    try (LeafFileWriter writer = new LeafFileWriter(Files.localOutput(file), STRING_KEY_FIELD)) {
+      assertThatThrownBy(() -> writer.add(entryWithoutPosition("abc", 1L)))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("no position");
+    }
+  }
+
+  @Test
+  void entryBuilderAllowsAnEntryWithoutPosition() {
+    LeafFileEntry entry = entryWithoutPosition("abc", 1L);
+
+    assertThat(entry.position()).isNull();
   }
 }
