@@ -55,7 +55,8 @@ public class Deletes {
 
   public static DVFileWriter writeDVs(
       EncryptedOutputFile outputFile, Function<String, PositionDeleteIndex> loadPreviousDeletes) {
-    return new BaseDVFileWriter(loadPreviousDeletes, () -> outputFile);
+    // the caller chooses the location, so fail rather than replace an existing file
+    return new BaseDVFileWriter(loadPreviousDeletes, () -> outputFile, false);
   }
 
   public static <T> CloseableIterable<T> filter(
