@@ -36,6 +36,11 @@ public class UnboundExtract<T> implements UnboundTerm<T> {
     this.type = Types.fromPrimitiveString(type);
   }
 
+  @Override
+  public Operation op() {
+    return Operation.APPLY;
+  }
+
   /** Needed to avoid breaking binary compatibility. */
   @Override
   public BoundTerm<T> bind(Types.StructType struct, boolean caseSensitive) {

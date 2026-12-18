@@ -25,5 +25,7 @@ package org.apache.iceberg.expressions;
  */
 public interface BooleanExpression extends Expression {
   @Override
-  BooleanExpression negate();
+  default BooleanExpression negate() {
+    throw new UnsupportedOperationException(this + " cannot be negated");
+  }
 }
