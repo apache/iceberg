@@ -60,7 +60,7 @@ import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.maintenance.operator.ManualSource;
 import org.apache.iceberg.flink.maintenance.operator.MetricsReporterFactoryForTests;
-import org.apache.iceberg.flink.maintenance.operator.OperatorTestBase;
+import org.apache.iceberg.flink.maintenance.operator.MiniClusterTestBase;
 import org.apache.iceberg.flink.maintenance.operator.TableChange;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -78,7 +78,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * it, exercising the full operator graph including the framework's monitor source, trigger manager,
  * and lock remover.
  */
-class TestConvertEqualityDeletesE2E extends OperatorTestBase {
+class TestConvertEqualityDeletesE2E extends MiniClusterTestBase {
   private static final String STAGING_BRANCH = "staging";
   private static final String PROBE_TASK_NAME = "SharedLockProbe";
 
