@@ -20,6 +20,7 @@ package org.apache.iceberg.spark.source;
 
 import static org.apache.iceberg.TableProperties.CURRENT_SNAPSHOT_ID;
 import static org.apache.iceberg.TableProperties.FORMAT_VERSION;
+import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.DELETE;
 
 import java.io.IOException;
 import java.util.Map;
@@ -317,6 +318,12 @@ public class SparkTable
 
   @Override
   public RowLevelOperationBuilder newRowLevelOperationBuilder(RowLevelOperationInfo info) {
+    Preconditions.checkArgument(
+        snapshotId == null,
+        info.command() == DELETE
+            ? "Cannot delete from table at a specific snapshot: %s"
+            : "Cannot update or merge into a table at a specific snapshot: %s",
+        snapshotId);
     return new SparkRowLevelOperationBuilder(sparkSession(), icebergTable, branch, info);
   }
 
