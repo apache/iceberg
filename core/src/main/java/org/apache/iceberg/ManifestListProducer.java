@@ -28,6 +28,7 @@ import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -387,7 +388,14 @@ class ManifestListProducer implements ProducerActions {
                         != ManifestWriter
                             .UNASSIGNED_SEQ) // filter out unassigned in rewritten manifests
             .reduce(base.lastSequenceNumber(), Math::min);
-    deleteFilterManager.dropDeleteFilesOlderThan(minDataSequenceNumber);
+    // data files added at an older sequence number may still need deletes that are older than all
+    // existing data files
+    long minAddedDataSequenceNumber =
+        addedDataFiles().stream()
+            .map(DataFile::dataSequenceNumber)
+            .filter(Objects::nonNull)
+            .reduce(minDataSequenceNumber, Math::min);
+    deleteFilterManager.dropDeleteFilesOlderThan(minAddedDataSequenceNumber);
 
     // retrieve the data files to be deleted from the DataFileFilterManager and pass it to the
     // DeleteFileFilterManager so that it can potentially remove orphaned DVs
