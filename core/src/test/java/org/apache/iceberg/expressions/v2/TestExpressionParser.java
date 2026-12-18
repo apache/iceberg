@@ -78,6 +78,11 @@ class TestExpressionParser {
           Literal.of(Double.NaN),
           Literal.of(Float.NaN),
           Literal.of(Double.POSITIVE_INFINITY),
+          Literal.of(Float.POSITIVE_INFINITY),
+          Literal.of(Double.NEGATIVE_INFINITY),
+          Literal.of(Float.NEGATIVE_INFINITY),
+          Literal.of(-0.0d),
+          Literal.of(-0.0f),
           Literal.of(new BigDecimal("12.34")),
           Literal.of(Types.DateType.get(), 19000),
           Literal.of(Types.DateType.get(), Integer.MAX_VALUE),
@@ -323,6 +328,9 @@ class TestExpressionParser {
           Arguments.of(
               "{\"type\":\"literal\",\"value\":\"NaN\",\"data-type\":\"float\"}",
               Literal.of(Float.NaN)),
+          Arguments.of(
+              "{\"type\":\"literal\",\"value\":\"-Infinity\",\"data-type\":\"float\"}",
+              Literal.of(Float.NEGATIVE_INFINITY)),
           Arguments.of(
               "{\"type\":\"literal\",\"value\":1e-50,\"data-type\":\"float\"}", Literal.of(0.0f)),
           Arguments.of(

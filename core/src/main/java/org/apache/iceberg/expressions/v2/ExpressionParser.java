@@ -20,7 +20,6 @@ package org.apache.iceberg.expressions.v2;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.DoubleNode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
@@ -565,13 +564,13 @@ public final class ExpressionParser {
   private static Object typedValue(Type.PrimitiveType type, JsonNode value) {
     Preconditions.checkArgument(
         value != null && !value.isNull(), "Cannot parse null as a %s literal", type);
-    JsonNode node = value;
     switch (type.typeId()) {
       case FLOAT, DOUBLE -> {
+        // Expression literals allow non-finite values, unlike default values
         if (value.isNumber()) {
-          node = DoubleNode.valueOf(rangeCheckedValue(type, value));
+          return floatingPointValue(type, rangeCheckedValue(type, value));
         } else if (value.isTextual()) {
-          node = DoubleNode.valueOf(nonFinite(type, value.textValue()));
+          return floatingPointValue(type, nonFinite(type, value.textValue()));
         }
       }
       case DATE, TIME, TIMESTAMP, TIMESTAMP_NANO, UUID ->
@@ -584,7 +583,15 @@ public final class ExpressionParser {
       default -> {}
     }
 
-    return SingleValueParser.fromJson(type, node);
+    return SingleValueParser.fromJson(type, value);
+  }
+
+  private static Object floatingPointValue(Type.PrimitiveType type, double value) {
+    if (type.typeId() == Type.TypeID.FLOAT) {
+      return (float) value;
+    }
+
+    return value;
   }
 
   private static double rangeCheckedValue(Type.PrimitiveType type, JsonNode number) {
