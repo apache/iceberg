@@ -78,6 +78,58 @@ public class MetricsUtil {
         copyWithoutKeys(metrics.originalTypes(), excludedFieldIds));
   }
 
+  /**
+   * Copies a metrics object, dropping stats that exceed the metrics modes configured for the table.
+   *
+   * <p>Stats are only removed, never re-truncated: columns configured as {@link MetricsModes.None}
+   * lose all stats, columns configured as {@link MetricsModes.Counts} lose their bounds, and
+   * columns configured as {@link MetricsModes.Truncate} or {@link MetricsModes.Full} keep their
+   * stats unchanged. Stats for fields that are not present in the schema are left untouched.
+   *
+   * @param schema the table schema the metrics are bound against
+   * @param metricsConfig the table's metrics configuration
+   * @param metrics the metrics to prune
+   * @return a new metrics object retaining only the stats permitted by the metrics configuration
+   */
+  static Metrics pruneColumnStats(Schema schema, MetricsConfig metricsConfig, Metrics metrics) {
+    return pruneColumnStats(metrics, columnModes(schema, metricsConfig));
+  }
+
+  static Map<Integer, MetricsModes.MetricsMode> columnModes(
+      Schema schema, MetricsConfig metricsConfig) {
+    Map<Integer, MetricsModes.MetricsMode> modes = Maps.newHashMap();
+    for (Integer fieldId : TypeUtil.indexById(schema.asStruct()).keySet()) {
+      modes.put(fieldId, metricsConfig.columnMode(fieldId));
+    }
+    return modes;
+  }
+
+  static Metrics pruneColumnStats(
+      Metrics metrics, Map<Integer, MetricsModes.MetricsMode> columnModes) {
+    Set<Integer> allStatsExcludedIds = Sets.newHashSet();
+    Set<Integer> boundsExcludedIds = Sets.newHashSet();
+
+    for (Map.Entry<Integer, MetricsModes.MetricsMode> entry : columnModes.entrySet()) {
+      MetricsModes.MetricsMode mode = entry.getValue();
+      if (mode instanceof MetricsModes.None) {
+        allStatsExcludedIds.add(entry.getKey());
+        boundsExcludedIds.add(entry.getKey());
+      } else if (mode instanceof MetricsModes.Counts) {
+        boundsExcludedIds.add(entry.getKey());
+      }
+    }
+
+    return new Metrics(
+        metrics.recordCount(),
+        copyWithoutKeys(metrics.columnSizes(), allStatsExcludedIds),
+        copyWithoutKeys(metrics.valueCounts(), allStatsExcludedIds),
+        copyWithoutKeys(metrics.nullValueCounts(), allStatsExcludedIds),
+        copyWithoutKeys(metrics.nanValueCounts(), allStatsExcludedIds),
+        copyWithoutKeys(metrics.lowerBounds(), boundsExcludedIds),
+        copyWithoutKeys(metrics.upperBounds(), boundsExcludedIds),
+        copyWithoutKeys(metrics.originalTypes(), boundsExcludedIds));
+  }
+
   private static <K, V> Map<K, V> copyWithoutKeys(Map<K, V> map, Set<K> keys) {
     if (map == null) {
       return null;
