@@ -451,6 +451,9 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
 
           scan.filter(new Predicate[] {partitionEquals("A")});
 
+          assertThat(scan.taskGroups())
+              .singleElement()
+              .satisfies(taskGroup -> assertThat(taskGroup.tasks()).hasSize(2));
           assertThat(scan.taskGroups()).noneMatch(SparkOrderingUtil::needsMerging);
         });
   }
