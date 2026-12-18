@@ -174,12 +174,34 @@ public class TestFastAppend extends TestBase {
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0")
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
 
+    if (formatVersion == 1) {
+      // the manifest is copied, so per-file sizes are known
+      assertThat(snap.summary())
+          .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "20")
+          .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "20");
+    } else {
+      // the manifest is inherited without reading it, so file sizes are unknown
+      assertThat(snap.summary())
+          .doesNotContainKeys(
+              SnapshotSummary.ADDED_FILE_SIZE_PROP, SnapshotSummary.TOTAL_FILE_SIZE_PROP);
+    }
+
+
     V2Assert.assertEquals("Snapshot sequence number should be 1", 1, snap.sequenceNumber());
     V2Assert.assertEquals(
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
 
     V1Assert.assertEquals(
         "Table should end with last-sequence-number 0", 0, base.lastSequenceNumber());
+
+    table.newFastAppend().appendFile(FILE_C).commit();
+    Snapshot followUp = table.currentSnapshot();
+    assertThat(followUp.summary()).containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10");
+    if (formatVersion == 1) {
+      assertThat(followUp.summary()).containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "30");
+    } else {
+      assertThat(followUp.summary()).doesNotContainKey(SnapshotSummary.TOTAL_FILE_SIZE_PROP);
+    }
   }
 
   @Test
@@ -221,7 +243,18 @@ public class TestFastAppend extends TestBase {
     assertThat(snap.summary())
         .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "2")
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0")
-        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "4");
+
+    if (formatVersion == 1) {
+      assertThat(snap.summary())
+          .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "40")
+          .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "40");
+    } else {
+      assertThat(snap.summary())
+          .doesNotContainKeys(
+              SnapshotSummary.ADDED_FILE_SIZE_PROP, SnapshotSummary.TOTAL_FILE_SIZE_PROP);
+    }
 
     V2Assert.assertEquals("Snapshot sequence number should be 1", 1, snap.sequenceNumber());
     V2Assert.assertEquals(
