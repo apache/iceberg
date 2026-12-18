@@ -22,7 +22,6 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
@@ -35,13 +34,10 @@ import org.apache.iceberg.deletes.EqualityDeleteWriter;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.SortingPositionOnlyDeleteWriter;
 import org.apache.iceberg.encryption.EncryptedOutputFile;
-import org.apache.iceberg.relocated.com.google.common.base.MoreObjects;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.CharSequenceSet;
-import org.apache.iceberg.util.StructLikeMap;
-import org.apache.iceberg.util.StructLikeUtil;
 import org.apache.iceberg.util.StructProjection;
 import org.apache.iceberg.util.Tasks;
 import org.apache.iceberg.util.ThreadPools;
@@ -183,7 +179,7 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
     private RollingFileWriter dataWriter;
     private RollingEqDeleteWriter eqDeleteWriter;
     private PartitioningWriter<PositionDelete<T>, DeleteWriteResult> posDeleteWriter;
-    private Map<StructLike, PathOffset> insertedRowMap;
+    private InsertedRowMap insertedRowMap;
     private boolean closePosDeleteWriter;
 
     protected BaseEqualityDeltaWriter(StructLike partition, Schema schema, Schema deleteSchema) {
@@ -215,25 +211,38 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
           posDeleteWriter != null
               ? posDeleteWriter
               : createPosDeleteWriter(partition, deleteGranularity);
-      this.insertedRowMap = StructLikeMap.create(deleteSchema.asStruct());
+      this.insertedRowMap = new InsertedRowMap(deleteSchema.asStruct());
       this.partitionKey = partition;
     }
 
-    /** Wrap the data as a {@link StructLike}. */
+    /**
+     * Wrap the data as a {@link StructLike}.
+     *
+     * <p>Values of equality fields must use Iceberg's internal representation: {@code String} or
+     * Avro {@code Utf8} for strings, {@code Integer} days for dates, {@code Long} microseconds or
+     * nanoseconds for times and timestamps, {@code ByteBuffer} for fixed and binary, {@code UUID}
+     * for UUIDs, and {@code BigDecimal} with the column's scale for decimals. Other values, such as
+     * a {@code LocalDate} or a {@code byte[]}, fail the write; generic records can be wrapped with
+     * {@code InternalRecordWrapper}.
+     */
     protected abstract StructLike asStructLike(T data);
 
-    /** Wrap the passed in key of a row as a {@link StructLike} */
+    /**
+     * Wrap the passed in key of a row as a {@link StructLike}.
+     *
+     * <p>Values must use Iceberg's internal representation, as described for {@link
+     * #asStructLike(Object)}.
+     */
     protected abstract StructLike asStructLikeKey(T key);
 
     public void write(T row) throws IOException {
-      PathOffset pathOffset = PathOffset.of(dataWriter.currentPath(), dataWriter.currentRows());
-
-      // Create a copied key from this row.
-      StructLike copiedKey = StructLikeUtil.copy(structProjection.wrap(asStructLike(row)));
-
       // Adding a pos-delete to replace the old path-offset.
-      PathOffset previous = insertedRowMap.put(copiedKey, pathOffset);
-      if (previous != null) {
+      long previous =
+          insertedRowMap.put(
+              structProjection.wrap(asStructLike(row)),
+              dataWriter.currentPath(),
+              dataWriter.currentRows());
+      if (previous != InsertedRowMap.ABSENT) {
         // TODO attach the previous row if has a positional-delete row schema in appender factory.
         writePosDelete(previous);
       }
@@ -260,8 +269,8 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
       }
     }
 
-    private void writePosDelete(PathOffset pathOffset) {
-      positionDelete.set(pathOffset.path, pathOffset.rowOffset);
+    private void writePosDelete(long handle) {
+      positionDelete.set(insertedRowMap.path(handle), insertedRowMap.position(handle));
       posDeleteWriter.write(positionDelete, spec, partitionKey);
     }
 
@@ -271,9 +280,9 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
      * @param key has the same columns with the equality fields.
      */
     private boolean internalPosDelete(StructLike key) {
-      PathOffset previous = insertedRowMap.remove(key);
+      long previous = insertedRowMap.remove(key);
 
-      if (previous != null) {
+      if (previous != InsertedRowMap.ABSENT) {
         // TODO attach the previous row if has a positional-delete row schema in appender factory.
         writePosDelete(previous);
         return true;
@@ -348,28 +357,6 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
         setFailure(e);
         throw e;
       }
-    }
-  }
-
-  private static class PathOffset {
-    private final CharSequence path;
-    private final long rowOffset;
-
-    private PathOffset(CharSequence path, long rowOffset) {
-      this.path = path;
-      this.rowOffset = rowOffset;
-    }
-
-    private static PathOffset of(CharSequence path, long rowOffset) {
-      return new PathOffset(path, rowOffset);
-    }
-
-    @Override
-    public String toString() {
-      return MoreObjects.toStringHelper(this)
-          .add("path", path)
-          .add("row_offset", rowOffset)
-          .toString();
     }
   }
 
