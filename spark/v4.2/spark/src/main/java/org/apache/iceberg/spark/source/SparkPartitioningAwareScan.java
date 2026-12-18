@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionScanTask;
 import org.apache.iceberg.PartitionSpec;
@@ -44,6 +43,7 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkSQLProperties;
@@ -185,17 +185,25 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   // every task group holds a single grouping key, so its identity columns are constant: they can
   // lead the ordering ascending and be dropped from the rest of the sort prefix
   private SortOrder[] withPartitionKeysFirst(SortOrder[] prefix) {
-    SortOrder[] keyOrdering = identityKeyOrdering();
-    Set<String> keyColumns = columnsOf(keyOrdering);
-    Stream<SortOrder> rest =
-        Arrays.stream(prefix).filter(order -> !keyColumns.contains(order.expression().describe()));
-    return Stream.concat(Arrays.stream(keyOrdering), rest).toArray(SortOrder[]::new);
+    List<SortOrder> ordering = Lists.newArrayList();
+    Set<String> keyColumns = Sets.newHashSet();
+    for (SortOrder keyOrder : identityKeyOrdering()) {
+      ordering.add(keyOrder);
+      keyColumns.add(keyOrder.expression().describe());
+    }
+
+    for (SortOrder order : prefix) {
+      if (!keyColumns.contains(order.expression().describe())) {
+        ordering.add(order);
+      }
+    }
+
+    return ordering.toArray(new SortOrder[0]);
   }
 
-  private static Set<String> columnsOf(SortOrder[] ordering) {
-    return Arrays.stream(ordering)
-        .map(order -> order.expression().describe())
-        .collect(Collectors.toSet());
+  // an ordering of partition columns alone holds in any file order, so it needs no merging
+  private boolean requiresMerge(SortOrder[] ordering) {
+    return ordering.length > identityKeyOrdering().length;
   }
 
   private SortOrder[] identityKeyOrdering() {
@@ -336,7 +344,7 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
           this.reportedOrdering = reportableOrdering(plannedTaskGroups);
         }
 
-        if (reportedOrdering.length > 0) {
+        if (requiresMerge(reportedOrdering)) {
           plannedTaskGroups = asOrderedTaskGroups(plannedTaskGroups);
         }
 
@@ -366,21 +374,24 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     org.apache.iceberg.SortOrder sortOrder = table().sortOrder();
     int prefixLength =
         SparkOrderingUtil.reportablePrefixLength(sortOrder, table().schema(), projection());
-    if (prefixLength > 0
-        && SparkOrderingUtil.canMerge(tasks(), sortOrder.orderId())
-        && SparkOrderingUtil.withinFileLimit(plannedTaskGroups, maxFilesPerOrderedSplit)) {
-      SortOrder[] ordering =
-          withPartitionKeysFirst(
-              Arrays.copyOf(Spark3Util.toOrdering(sortOrder, schema()), prefixLength));
-      LOG.info(
-          "Reporting {} field(s) for sort order {} of table {}",
-          ordering.length,
-          sortOrder.orderId(),
-          table().name());
-      return ordering;
+    if (prefixLength == 0 || !SparkOrderingUtil.canMerge(tasks(), sortOrder.orderId())) {
+      return NO_ORDERING;
     }
 
-    return NO_ORDERING;
+    SortOrder[] ordering =
+        withPartitionKeysFirst(
+            Arrays.copyOf(Spark3Util.toOrdering(sortOrder, schema()), prefixLength));
+    if (requiresMerge(ordering)
+        && !SparkOrderingUtil.withinFileLimit(plannedTaskGroups, maxFilesPerOrderedSplit)) {
+      return NO_ORDERING;
+    }
+
+    LOG.info(
+        "Reporting ordering [{}] for sort order {} of table {}",
+        describe(ordering),
+        sortOrder.orderId(),
+        table().name());
+    return ordering;
   }
 
   private List<ScanTaskGroup<T>> asOrderedTaskGroups(List<ScanTaskGroup<T>> plannedTaskGroups) {
@@ -394,7 +405,7 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   protected synchronized void resetTasks(List<T> filteredTasks) {
     this.tasks = filteredTasks;
 
-    if (taskGroups != null && reportedOrdering.length > 0) {
+    if (taskGroups != null && requiresMerge(reportedOrdering)) {
       // a reader factory created before filtering must still be able to read these groups
       this.taskGroups = retainTasks(taskGroups, filteredTasks);
       if (taskGroups.isEmpty()) {
@@ -554,8 +565,10 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
   }
 
   protected String orderingDesc() {
-    return Arrays.stream(outputOrdering())
-        .map(SortOrder::describe)
-        .collect(Collectors.joining(", "));
+    return describe(outputOrdering());
+  }
+
+  private static String describe(SortOrder[] ordering) {
+    return Arrays.stream(ordering).map(SortOrder::describe).collect(Collectors.joining(", "));
   }
 }

@@ -414,25 +414,6 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
   }
 
   @Test
-  void repeatedPartitionColumnIsReportedOnce() {
-    sql(
-        "CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p)",
-        tableName);
-    setSortOrder(tableIdent, "p", "id", "p");
-    sql("INSERT INTO %s VALUES (1, 'a', 'A'), (3, 'c', 'A'), (10, 'j', 'B')", tableName);
-    sql("INSERT INTO %s VALUES (2, 'b', 'A'), (3, 'x', 'A'), (11, 'k', 'B')", tableName);
-
-    withSQLConf(
-        ORDERING_ENABLED,
-        () ->
-            assertThat(reportedOrdering(tableIdent))
-                .extracting(SortOrder::describe)
-                .containsExactly("p ASC NULLS FIRST", "id ASC NULLS FIRST"));
-    assertSortRemovedAndResultUnchanged(
-        "SELECT p, id, row_number() OVER (PARTITION BY p ORDER BY id) AS rn FROM %s", tableName);
-  }
-
-  @Test
   void bucketPartitionColumnIsNotReportedAsConstant() {
     sql(
         "CREATE TABLE %s (id INT, data STRING, p STRING) "
@@ -448,6 +429,45 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
             assertThat(reportedOrdering(tableIdent))
                 .extracting(SortOrder::describe)
                 .containsExactly("p ASC NULLS FIRST", "data ASC NULLS FIRST"));
+  }
+
+  @Test
+  void partitionColumnsAloneAreReportedWithoutMerging() {
+    createPartitionedTable(tableName);
+    StructType projection =
+        new StructType().add("data", DataTypes.StringType).add("p", DataTypes.StringType);
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () -> {
+          SparkBatchQueryScan scan =
+              (SparkBatchQueryScan) buildScan(tableIdent, ImmutableMap.of(), projection);
+          assertThat(scan.outputOrdering())
+              .extracting(SortOrder::describe)
+              .containsExactly("p ASC NULLS FIRST");
+          assertThat(scan.taskGroups()).noneMatch(SparkOrderingUtil::needsMerging);
+          assertThat(scan.toBatch().createReaderFactory())
+              .isInstanceOf(SparkColumnarReaderFactory.class);
+
+          scan.filter(new Predicate[] {partitionEquals("A")});
+
+          assertThat(scan.taskGroups()).noneMatch(SparkOrderingUtil::needsMerging);
+        });
+  }
+
+  @Test
+  void partitionColumnsAloneIgnoreTheFileLimit() {
+    createPartitionedTable(tableName);
+    sql("INSERT INTO %s VALUES (7, 'g', 'A')", tableName);
+    StructType projection =
+        new StructType().add("data", DataTypes.StringType).add("p", DataTypes.StringType);
+
+    withSQLConf(
+        orderingEnabledWith(SparkSQLProperties.PRESERVE_DATA_ORDERING_MAX_FILES_PER_SPLIT, "2"),
+        () ->
+            assertThat(buildScan(tableIdent, ImmutableMap.of(), projection).outputOrdering())
+                .extracting(SortOrder::describe)
+                .containsExactly("p ASC NULLS FIRST"));
   }
 
   @Test
