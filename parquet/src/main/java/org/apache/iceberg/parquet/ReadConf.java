@@ -29,13 +29,16 @@ import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.mapping.NameMapping;
+import org.apache.iceberg.parquet.ParquetIO.ParquetRangeReadableInputStreamAdapter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.parquet.ParquetReadOptions;
+import org.apache.parquet.column.page.DictionaryPageReadStore;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
+import org.apache.parquet.io.SeekableInputStream;
 import org.apache.parquet.schema.MessageType;
 
 /**
@@ -73,7 +76,8 @@ class ReadConf<T> {
       Integer bSize) {
     this.file = file;
     this.options = options;
-    this.reader = newReader(file, options);
+    SeekableInputStream stream = newStream(file);
+    this.reader = newReader(file, options, stream);
     MessageType fileSchema = reader.getFileMetaData().getSchema();
 
     MessageType typeWithIds;
@@ -107,7 +111,7 @@ class ReadConf<T> {
           filter == null
               || (statsFilter.shouldRead(typeWithIds, rowGroup)
                   && dictFilter.shouldRead(
-                      typeWithIds, rowGroup, reader.getDictionaryReader(rowGroup))
+                      typeWithIds, rowGroup, dictionaryStore(reader, rowGroup, stream))
                   && bloomFilter.shouldRead(
                       typeWithIds, rowGroup, reader.getBloomFilterDataReader(rowGroup)));
       this.shouldSkip[i] = !shouldRead;
@@ -152,7 +156,7 @@ class ReadConf<T> {
       return reader;
     }
 
-    ParquetFileReader newReader = newReader(file, options);
+    ParquetFileReader newReader = newReader(file, options, newStream(file));
     newReader.setRequestedSchema(projection);
     return newReader;
   }
@@ -189,12 +193,32 @@ class ReadConf<T> {
     return new ReadConf<>(this);
   }
 
-  private static ParquetFileReader newReader(InputFile file, ParquetReadOptions options) {
+  private static SeekableInputStream newStream(InputFile file) {
     try {
-      return ParquetFileReader.open(ParquetIO.file(file), options);
+      return ParquetIO.file(file).newStream();
     } catch (IOException e) {
       throw new RuntimeIOException(e, "Failed to open Parquet file: %s", file.location());
     }
+  }
+
+  private static ParquetFileReader newReader(
+      InputFile file, ParquetReadOptions options, SeekableInputStream stream) {
+    try {
+      return ParquetFileReader.open(ParquetIO.file(file), options, stream);
+    } catch (IOException e) {
+      throw new RuntimeIOException(e, "Failed to open Parquet file: %s", file.location());
+    }
+  }
+
+  private static DictionaryPageReadStore dictionaryStore(
+      ParquetFileReader reader, BlockMetaData rowGroup, SeekableInputStream stream) {
+    DictionaryPageReadStore dictionaries = reader.getDictionaryReader(rowGroup);
+    if (stream instanceof ParquetRangeReadableInputStreamAdapter) {
+      return new RangeReadDictionaryStore(
+          dictionaries, rowGroup, (ParquetRangeReadableInputStreamAdapter<?>) stream);
+    }
+
+    return dictionaries;
   }
 
   private List<Map<ColumnPath, ColumnChunkMetaData>> getColumnChunkMetadataForRowGroups() {
