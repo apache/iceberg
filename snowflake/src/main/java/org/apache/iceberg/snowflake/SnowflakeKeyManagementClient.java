@@ -59,9 +59,6 @@ import org.slf4j.LoggerFactory;
  *   spark.sql.catalog.mycat.encryption.kms-impl = org.apache.iceberg.snowflake.SnowflakeKeyManagementClient
  * </pre>
  *
- * <p>Create tables with any non-empty {@code encryption.key-id} placeholder; the catalog provisions
- * the real key and rewrites the property.
- *
  * <p>{@code wrappingKeyId} is the only per-table value Iceberg's KMS contract passes, so it doubles
  * as the table identity; this client forwards it verbatim without parsing, leaving its grammar a
  * server-side concern.
