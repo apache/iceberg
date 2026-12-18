@@ -190,4 +190,29 @@ public class TestJdbcUtil {
     assertThat(JdbcUtil.stringToTableIdentifier("", "tblName"))
         .isEqualTo(TableIdentifier.of(Namespace.empty(), "tblName"));
   }
+
+  @Test
+  public void namespaceExistsOnDatabaseWithoutLimitSupport() throws Exception {
+    // Derby, like SQL Server, does not support LIMIT
+    String jdbcUrl = "jdbc:derby:memory:namespaceExists;create=true";
+    try (JdbcClientPool connections = new JdbcClientPool(jdbcUrl, Maps.newHashMap())) {
+      connections.newClient().prepareStatement(JdbcUtil.V0_CREATE_CATALOG_SQL).executeUpdate();
+      connections
+          .newClient()
+          .prepareStatement(JdbcUtil.CREATE_NAMESPACE_PROPERTIES_TABLE_SQL)
+          .executeUpdate();
+      Namespace namespace = Namespace.of("db", "ns1");
+      JdbcUtil.doCommitCreateTable(
+          JdbcUtil.SchemaVersion.V0,
+          connections,
+          "TEST",
+          namespace,
+          TableIdentifier.of(namespace, "table1"),
+          "testLocation");
+
+      assertThat(JdbcUtil.namespaceExists("TEST", connections, namespace)).isTrue();
+      assertThat(JdbcUtil.namespaceExists("TEST", connections, Namespace.of("db"))).isTrue();
+      assertThat(JdbcUtil.namespaceExists("TEST", connections, Namespace.of("other"))).isFalse();
+    }
+  }
 }
