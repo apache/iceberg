@@ -49,7 +49,19 @@ class TestScanBroadcastReuse extends TestBaseWithCatalog {
     createTable(tableName);
 
     SparkTable sparkTable = new SparkTable(validationCatalog.loadTable(tableIdent));
-    Scan scan = sparkTable.newScanBuilder(CaseInsensitiveStringMap.empty()).build();
+    assertBroadcastReuse(sparkTable.newScanBuilder(CaseInsensitiveStringMap.empty()).build());
+  }
+
+  @Test
+  void batchesOfSameChangelogScanShareBroadcasts() {
+    createTable(tableName);
+
+    SparkChangelogTable changelogTable =
+        new SparkChangelogTable(validationCatalog.loadTable(tableIdent));
+    assertBroadcastReuse(changelogTable.newScanBuilder(CaseInsensitiveStringMap.empty()).build());
+  }
+
+  private void assertBroadcastReuse(Scan scan) {
     scan.toBatch().planInputPartitions();
 
     long idBefore = nextBroadcastId();

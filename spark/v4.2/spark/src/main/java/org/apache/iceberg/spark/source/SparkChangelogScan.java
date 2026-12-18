@@ -108,7 +108,6 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
   @Override
   public Batch toBatch() {
     return new SparkBatch(
-        table,
         fileIO,
         broadcasts,
         readConf,

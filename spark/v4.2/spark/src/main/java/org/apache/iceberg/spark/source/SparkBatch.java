@@ -44,7 +44,6 @@ import org.apache.spark.sql.connector.read.PartitionReaderFactory;
 
 class SparkBatch implements Batch {
 
-  private final Table table;
   private final Supplier<FileIO> fileIO;
   private final SparkScanBroadcasts broadcasts;
   private final SparkReadConf readConf;
@@ -58,7 +57,6 @@ class SparkBatch implements Batch {
   private final boolean cacheDeleteFilesOnExecutors;
 
   SparkBatch(
-      Table table,
       Supplier<FileIO> fileIO,
       SparkScanBroadcasts broadcasts,
       SparkReadConf readConf,
@@ -66,7 +64,6 @@ class SparkBatch implements Batch {
       List<? extends ScanTaskGroup<?>> taskGroups,
       Schema projection,
       ScanIdentity scanIdentity) {
-    this.table = table;
     this.fileIO = fileIO;
     this.broadcasts = broadcasts;
     this.readConf = readConf;

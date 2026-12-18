@@ -182,14 +182,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   @Override
   public Batch toBatch() {
     return new SparkBatch(
-        table,
-        fileIO,
-        broadcasts,
-        readConf,
-        groupingKeyType(),
-        taskGroups(),
-        projection,
-        identity());
+        fileIO, broadcasts, readConf, groupingKeyType(), taskGroups(), projection, identity());
   }
 
   @Override
