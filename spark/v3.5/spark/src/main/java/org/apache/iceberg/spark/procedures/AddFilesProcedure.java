@@ -156,6 +156,16 @@ class AddFilesProcedure extends BaseProcedure {
     return modifyIcebergTable(
         destIdent,
         table -> {
+          if (!isFileIdentifier(sourceIdent)) {
+            TableIdentifier sourceTableIdentifier = Spark3Util.toV1TableIdentifier(sourceIdent);
+            try {
+              SparkTableUtil.validateSourceColumnDefaults(
+                  spark().sessionState().catalog().getTableMetadata(sourceTableIdentifier));
+            } catch (org.apache.spark.sql.AnalysisException e) {
+              throw new IllegalArgumentException("Cannot load source table: " + sourceIdent, e);
+            }
+          }
+
           ensureNameMappingPresent(table);
 
           if (isFileIdentifier(sourceIdent)) {
