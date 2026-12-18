@@ -211,8 +211,12 @@ abstract class InclusiveEvalVisitor extends ExpressionVisitors.BoundVisitor<Bool
   public <T> Boolean gt(Bound<T> term, Literal<T> lit) {
     // all terms are null preserving. see #isNullPreserving(Bound)
     int id = term.ref().fieldId();
-    if (containsNullsOnly(id) || containsNaNsOnly(id)) {
+    if (containsNullsOnly(id)) {
       return ROWS_CANNOT_MATCH;
+    }
+
+    if (containsNaNsOnly(id)) {
+      return NaNUtil.isNaN(lit.value()) ? ROWS_CANNOT_MATCH : ROWS_MIGHT_MATCH;
     }
 
     T upper = evalUpperBound(term);
@@ -232,8 +236,12 @@ abstract class InclusiveEvalVisitor extends ExpressionVisitors.BoundVisitor<Bool
   public <T> Boolean gtEq(Bound<T> term, Literal<T> lit) {
     // all terms are null preserving. see #isNullPreserving(Bound)
     int id = term.ref().fieldId();
-    if (containsNullsOnly(id) || containsNaNsOnly(id)) {
+    if (containsNullsOnly(id)) {
       return ROWS_CANNOT_MATCH;
+    }
+
+    if (containsNaNsOnly(id)) {
+      return ROWS_MIGHT_MATCH;
     }
 
     T upper = evalUpperBound(term);
