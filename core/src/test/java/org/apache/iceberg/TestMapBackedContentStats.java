@@ -71,13 +71,13 @@ class TestMapBackedContentStats {
   private static final PartitionData EMPTY_PARTITION =
       new PartitionData(PartitionSpec.unpartitioned().partitionType());
 
+  private static final Map<Integer, PartitionSpec> UNPARTITIONED_SPECS =
+      specsById(PartitionSpec.unpartitioned());
+
   /**
    * Stats on fields 1-4; field 5 is absent. Field 3 has no value-count entry, so valueCount()
    * throws on unboxing.
    */
-  private static final Map<Integer, PartitionSpec> UNPARTITIONED_SPECS =
-      specsById(PartitionSpec.unpartitioned());
-
   private static final DataFile FILE_WITH_STATS =
       dataFile(
           100L,
@@ -528,7 +528,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void narrowestBoundsForTruncate() {
+  void narrowestBoundsFromMultipleTruncates() {
     PartitionSpec spec =
         PartitionSpec.builderFor(PARTITIONED_SCHEMA)
             .truncate("id", 10)
@@ -545,7 +545,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void narrowestBoundsForIdentityAndDay() {
+  void identityBoundsTakePrecedenceOverDay() {
     PartitionSpec spec =
         PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("ts").day("ts").build();
     long ts = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:15:30.000000+00:00");
@@ -609,8 +609,12 @@ class TestMapBackedContentStats {
   void narrowestBoundsSkipsMissingUpperBound() {
     Schema schema = new Schema(optional(1, "category", Types.StringType.get()));
     PartitionSpec spec =
-        PartitionSpec.builderFor(schema).identity("category").truncate("category", 1).build();
-    // truncate(1) of the max code point has no higher prefix, so it has no upper bound
+        PartitionSpec.builderFor(schema)
+            .truncate("category", 2, "category_trunc_2")
+            .truncate("category", 1)
+            .build();
+    // truncate(2) bounds are the value itself, and truncate(1) of the max code point has no
+    // upper bound because there is no higher prefix
     String maxCodePoint = new String(Character.toChars(Character.MAX_CODE_POINT));
     DataFile file = dataFile(spec, Row.of(maxCodePoint, maxCodePoint), new Metrics(RECORD_COUNT));
 
@@ -622,7 +626,19 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsStatsForOtherColumns() {
+  void typeIncludesPartitionSourceColumns() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("id").build();
+    DataFile file = dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT));
+
+    MapBackedContentStats stats =
+        new MapBackedContentStats(PARTITIONED_SCHEMA, specsById(spec)).wrap(file);
+
+    assertThat(stats.type())
+        .isEqualTo(StatsUtil.statsReadSchema(PARTITIONED_SCHEMA, ImmutableList.of(ID_FIELD_ID)));
+  }
+
+  @Test
+  void keepsStatsForNonPartitionSourceColumns() {
     PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).identity("id").build();
     Metrics scoreStats =
         new Metrics(
@@ -636,14 +652,10 @@ class TestMapBackedContentStats {
                 SCORE_FIELD_ID, Conversions.toByteBuffer(Types.FloatType.get(), 100.0f)));
     DataFile file = dataFile(spec, Row.of(17), scoreStats);
 
-    MapBackedContentStats stats =
-        new MapBackedContentStats(PARTITIONED_SCHEMA, specsById(spec)).wrap(file);
-
-    assertThat(stats.type())
-        .isEqualTo(
-            StatsUtil.statsReadSchema(
-                PARTITIONED_SCHEMA, ImmutableList.of(ID_FIELD_ID, SCORE_FIELD_ID)));
-    FieldStats<?> adaptedScoreStats = stats.statsFor(SCORE_FIELD_ID);
+    FieldStats<?> adaptedScoreStats =
+        new MapBackedContentStats(PARTITIONED_SCHEMA, specsById(spec))
+            .wrap(file)
+            .statsFor(SCORE_FIELD_ID);
     assertThat(adaptedScoreStats.valueCount()).isEqualTo(RECORD_COUNT);
     assertThat(adaptedScoreStats.nullValueCount()).isEqualTo(5L);
     assertThat(adaptedScoreStats.nanValueCount()).isEqualTo(3L);
@@ -664,9 +676,12 @@ class TestMapBackedContentStats {
     stats.wrap(dataFile(spec, Row.of(18), new Metrics(RECORD_COUNT)));
     assertBounds(stats.statsFor(ID_FIELD_ID), 18, 18);
 
-    stats.wrap(FILE_WITH_STATS);
-    assertThat(stats.statsFor(ID_FIELD_ID).valueCount()).isEqualTo(100L);
-    assertBounds(stats.statsFor(ID_FIELD_ID), 1, 1000);
+    stats.wrap(
+        dataFile(
+            PartitionSpec.unpartitioned(),
+            Row.of(),
+            boundsMetrics(ID_FIELD_ID, Types.IntegerType.get(), 5, 25)));
+    assertBounds(stats.statsFor(ID_FIELD_ID), 5, 25);
   }
 
   @Test
