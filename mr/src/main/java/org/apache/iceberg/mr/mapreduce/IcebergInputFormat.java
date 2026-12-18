@@ -23,6 +23,7 @@ import java.io.Serializable;
 import java.io.UncheckedIOException;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.mapreduce.InputFormat;
@@ -63,6 +64,7 @@ import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.mr.Catalogs;
 import org.apache.iceberg.mr.InputFormatConfig;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PartitionUtil;
 import org.apache.iceberg.util.SerializationUtil;
 import org.apache.iceberg.util.ThreadPools;
@@ -227,7 +229,9 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
   private static final class IcebergRecordReader<T> extends RecordReader<Void, T> {
 
     private TaskAttemptContext context;
+    private Table table;
     private Schema tableSchema;
+    private Map<Integer, Types.NestedField> historicFields;
     private Schema expectedSchema;
     private String nameMapping;
     private boolean reuseContainers;
@@ -244,13 +248,14 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
       // instances
       CombinedScanTask task = ((IcebergSplit) split).task();
       this.context = newContext;
-      Table table = ((IcebergSplit) split).table();
+      this.table = ((IcebergSplit) split).table();
       checkAndSetIoConfig(conf, table);
       this.decryptor =
           InputFilesDecryptor.fromTasks(
               task.files(), EncryptingFileIO.combine(table.io(), table.encryption()));
       this.tasks = task.files().iterator();
       this.tableSchema = InputFormatConfig.tableSchema(conf);
+      this.historicFields = null;
       this.nameMapping = table.properties().get(TableProperties.DEFAULT_NAME_MAPPING);
       this.caseSensitive =
           conf.getBoolean(
@@ -341,9 +346,24 @@ public class IcebergInputFormat<T> extends InputFormat<Void, T> {
     @SuppressWarnings("unchecked")
     private CloseableIterable<T> open(FileScanTask currentTask, Schema readSchema) {
       DeleteFilter deletes =
-          new GenericDeleteFilter(decryptor, currentTask, tableSchema, readSchema);
+          new GenericDeleteFilter(decryptor, currentTask, this::findField, readSchema);
       Schema requiredSchema = deletes.requiredSchema();
       return deletes.filter(openTask(currentTask, requiredSchema));
+    }
+
+    // equality deletes may use fields that were dropped, so fall back to older schemas; loading
+    // them can read table metadata, so only do it on the first miss and keep the index
+    private Types.NestedField findField(int id) {
+      Types.NestedField field = tableSchema.findField(id);
+      if (field != null) {
+        return field;
+      }
+
+      if (historicFields == null) {
+        this.historicFields = Schema.indexFields(table.schemas().values());
+      }
+
+      return historicFields.get(id);
     }
 
     private CloseableIterable<T> applyResidualFiltering(
