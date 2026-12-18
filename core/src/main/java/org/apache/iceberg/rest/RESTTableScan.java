@@ -28,17 +28,23 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.apache.iceberg.BaseFileScanTask;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataTableScan;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.PartitionSpecParser;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SchemaParser;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.TableScanContext;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.expressions.ResidualEvaluator;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.StorageCredential;
@@ -352,17 +358,33 @@ class RESTTableScan extends DataTableScan {
       Endpoint.check(supportedEndpoints, Endpoint.V1_FETCH_TABLE_SCAN_PLAN_TASKS);
     }
 
-    return CloseableIterable.whenComplete(
-        new ScanTaskIterable(
-            planTasks,
-            fileScanTasks == null ? List.of() : fileScanTasks,
-            client,
-            resourcePaths,
-            tableIdentifier,
-            headers,
-            planExecutor(),
-            parserContext),
-        this::cancelPlan);
+    CloseableIterable<FileScanTask> tasks =
+        CloseableIterable.whenComplete(
+            new ScanTaskIterable(
+                planTasks,
+                fileScanTasks == null ? List.of() : fileScanTasks,
+                client,
+                resourcePaths,
+                tableIdentifier,
+                headers,
+                planExecutor(),
+                parserContext),
+            this::cancelPlan);
+
+    if (shouldIgnoreResiduals()) {
+      return CloseableIterable.transform(tasks, RESTTableScan::withoutResidual);
+    }
+
+    return tasks;
+  }
+
+  private static FileScanTask withoutResidual(FileScanTask task) {
+    return new BaseFileScanTask(
+        task.file(),
+        task.deletes().toArray(new DeleteFile[0]),
+        SchemaParser.toJson(task.schema()),
+        PartitionSpecParser.toJson(task.spec()),
+        ResidualEvaluator.unpartitioned(Expressions.alwaysTrue()));
   }
 
   /** Cancels the plan on the server (if supported) and closes the plan-scoped FileIO */

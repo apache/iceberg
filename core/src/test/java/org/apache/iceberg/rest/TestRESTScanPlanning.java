@@ -30,6 +30,7 @@ import static org.apache.iceberg.TestBase.SCHEMA;
 import static org.apache.iceberg.TestBase.SPEC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 
@@ -57,6 +58,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
@@ -327,6 +329,35 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
           .anySatisfy(task -> assertThat(task.file().location()).isEqualTo(FILE_B.location()));
       assertThat(tasks.get(0).deletes()).isEmpty();
       assertThat(tasks.get(1).deletes()).isEmpty();
+    }
+  }
+
+  @Test
+  void remoteScanPlanningWithIgnoreResiduals() throws IOException {
+    configurePlanningBehavior(TestPlanningBehavior.Builder::synchronousWithPagination);
+    Table table = restTableFor(restCatalog, "ignore_residuals_table");
+    table.newFastAppend().appendFile(FILE_B).commit();
+    table.newRowDelta().addDeletes(FILE_A_DELETES).addDeletes(FILE_B_EQUALITY_DELETES).commit();
+    setParserContext(table);
+
+    try (CloseableIterable<FileScanTask> iterable =
+        table.newScan().filter(Expressions.lessThan("id", 4)).ignoreResiduals().planFiles()) {
+      List<FileScanTask> tasks = Lists.newArrayList(iterable);
+      assertThat(tasks)
+          .hasSize(2)
+          .allSatisfy(
+              task -> {
+                assertThat(task.residual()).isEqualTo(Expressions.alwaysTrue());
+                assertThat(task.spec()).isEqualTo(table.spec());
+                assertThat(task.schema().sameSchema(table.schema())).isTrue();
+              });
+      assertThat(tasks)
+          .extracting(
+              task -> task.file().location(),
+              task -> Lists.transform(task.deletes(), DeleteFile::location))
+          .containsExactlyInAnyOrder(
+              tuple(FILE_A.location(), List.of(FILE_A_DELETES.location())),
+              tuple(FILE_B.location(), List.of(FILE_B_EQUALITY_DELETES.location())));
     }
   }
 
@@ -624,6 +655,8 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
 
       // Verify scan planning works with both filtering and deletes
       assertThat(tasks).hasSize(2); // 2 data files: FILE_A, FILE_B
+      assertThat(tasks)
+          .allSatisfy(task -> assertThat(task.residual().op()).isEqualTo(Expression.Operation.LT));
 
       // FILE_A should have no delete files
       FileScanTask fileATask =
