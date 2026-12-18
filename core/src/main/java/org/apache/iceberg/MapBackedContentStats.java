@@ -37,15 +37,30 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.NaNUtil;
+import org.apache.iceberg.util.Pair;
 
-/** Reusable {@link ContentStats} view over a {@link ContentFile}'s stat maps. */
+/**
+ * Reusable {@link ContentStats} view over a {@link ContentFile}'s stat maps.
+ *
+ * <p>Stats for partition source columns are also filled from the file's partition, so the partition
+ * tuple can be derived from them:
+ *
+ * <ul>
+ *   <li>Value count is the record count. Null and NaN counts come from the partition value, except
+ *       when the partition is null or NaN and the column has bounds.
+ *   <li>Identity partition values are used as both bounds.
+ *   <li>Otherwise the column's bounds are kept, and missing bounds come from the partition. For
+ *       string and binary, the narrowest of the two is used, since column bounds may be truncated.
+ *   <li>For date and timestamp transforms, the upper bound is replaced with the partition's when it
+ *       doesn't transform to the partition value, which happens in files from 0.10.0 and earlier.
+ * </ul>
+ */
 class MapBackedContentStats implements ContentStats {
   private static final StatsUtil.PartitionSourceBounds<?> NO_BOUNDS =
       new StatsUtil.PartitionSourceBounds<>(null, null);
 
   private final Schema tableSchema;
-  private final Map<Integer, PartitionSpec> specsById;
-  private final Map<Integer, Map<Integer, List<Integer>>> partitionPositionsBySpecId;
+  private final Map<Integer, Pair<PartitionSpec, Map<Integer, List<Integer>>>> specAndPositionsById;
   private final Map<Integer, FieldStats<?>> statsById = Maps.newHashMap();
 
   private ContentFile<?> wrappedFile;
@@ -62,17 +77,17 @@ class MapBackedContentStats implements ContentStats {
     Preconditions.checkArgument(tableSchema != null, "Invalid table schema: null");
     Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
     this.tableSchema = tableSchema;
-    this.specsById = specsById;
-    this.partitionPositionsBySpecId = Maps.newHashMap();
+    this.specAndPositionsById = Maps.newHashMap();
     for (PartitionSpec spec : specsById.values()) {
-      partitionPositionsBySpecId.put(spec.specId(), partitionPositionsBySourceId(spec));
+      specAndPositionsById.put(spec.specId(), Pair.of(spec, partitionPositionsBySourceId(spec)));
     }
   }
 
   MapBackedContentStats wrap(ContentFile<?> file) {
-    PartitionSpec spec = specsById.get(file.specId());
+    Pair<PartitionSpec, Map<Integer, List<Integer>>> specAndPositions =
+        specAndPositionsById.get(file.specId());
     Preconditions.checkArgument(
-        spec != null, "Cannot find partition spec for spec ID: %s", file.specId());
+        specAndPositions != null, "Cannot find partition spec for spec ID: %s", file.specId());
 
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
@@ -81,8 +96,8 @@ class MapBackedContentStats implements ContentStats {
     this.upperBounds = file.upperBounds();
     this.type = null;
     this.wrappedFile = file;
-    this.wrappedSpec = spec;
-    this.partitionPositionsBySourceId = partitionPositionsBySpecId.get(spec.specId());
+    this.wrappedSpec = specAndPositions.first();
+    this.partitionPositionsBySourceId = specAndPositions.second();
     return this;
   }
 
@@ -202,7 +217,7 @@ class MapBackedContentStats implements ContentStats {
     Type sourceType = tableSchema.findType(sourceId);
     long recordCount = wrappedFile.recordCount();
 
-    // non-void transforms return null only for null input, so checking one field is enough
+    // the transforms here return null only for null input, so checking one field is enough
     boolean allNull = partitionValue(partitionPositions.get(0)) == null;
     // only identity partition values can be NaN
     Integer identityPosition = identityPosition(partitionPositions);
