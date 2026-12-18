@@ -40,8 +40,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
+import org.apache.iceberg.ScanPlanningAndReportingTestBase.TestMetricsReporter;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.metrics.CommitReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.Test;
@@ -632,6 +634,33 @@ public class TestSnapshotProducer extends TestBase {
                 assertThat(commitTable.io().newInputFile(manifest.path()).exists())
                     .as("Manifest of the committed snapshot must not be deleted")
                     .isTrue());
+  }
+
+  @Test
+  public void committedSnapshotAfterFailedCommitIsReported() {
+    String tableName = "report-after-failed-commit";
+    AtomicBoolean throwAfterCommit = new AtomicBoolean(false);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (throwAfterCommit.getAndSet(false)) {
+              throw new CommitFailedException("Injected failure after commit");
+            }
+          }
+        };
+    TestTables.create(tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    TestMetricsReporter reporter = new TestMetricsReporter();
+    Table reportTable = new BaseTable(ops, tableName, reporter);
+    reportTable.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
+
+    throwAfterCommit.set(true);
+    reportTable.newAppend().appendFile(FILE_A).commit();
+
+    CommitReport report = reporter.lastCommitReport();
+    assertThat(report).isNotNull();
+    assertThat(report.snapshotId()).isEqualTo(reportTable.currentSnapshot().snapshotId());
   }
 
   @Test
