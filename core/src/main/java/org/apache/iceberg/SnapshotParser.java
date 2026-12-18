@@ -30,7 +30,9 @@ import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,7 +58,12 @@ public class SnapshotParser {
   private static final String ADDED_ROWS = "added-rows";
   private static final String KEY_ID = "key-id";
 
+  @Deprecated
   static void toJson(Snapshot snapshot, JsonGenerator generator) throws IOException {
+    toJson(snapshot, JsonUtil.newJsonWriter(generator));
+  }
+
+  static void toJson(Snapshot snapshot, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     if (snapshot.sequenceNumber() > TableMetadata.INITIAL_SEQUENCE_NUMBER) {
       generator.writeNumberField(SEQUENCE_NUMBER, snapshot.sequenceNumber());
@@ -122,10 +129,15 @@ public class SnapshotParser {
   }
 
   public static String toJson(Snapshot snapshot, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(snapshot, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(snapshot, gen), pretty);
   }
 
+  @Deprecated
   static Snapshot fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  static Snapshot fromJson(JsonTree node) {
     Preconditions.checkArgument(
         node.isObject(), "Cannot parse table version from a non-object: %s", node);
 
@@ -143,7 +155,7 @@ public class SnapshotParser {
     Map<String, String> summary = null;
     String operation = null;
     if (node.has(SUMMARY)) {
-      JsonNode sNode = node.get(SUMMARY);
+      JsonTree sNode = node.get(SUMMARY);
       Preconditions.checkArgument(
           sNode != null && !sNode.isNull() && sNode.isObject(),
           "Cannot parse summary from non-object value: %s",
@@ -214,7 +226,7 @@ public class SnapshotParser {
   }
 
   public static Snapshot fromJson(String json) {
-    return JsonUtil.parse(json, SnapshotParser::fromJson);
+    return SnapshotParser.fromJson(JsonUtil.parseJson(json));
   }
 
   /**

@@ -23,7 +23,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.Locale;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class SnapshotRefParser {
 
@@ -40,10 +42,19 @@ public class SnapshotRefParser {
   }
 
   public static String toJson(SnapshotRef ref, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(ref, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(ref, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(SnapshotRef,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(SnapshotRef ref, JsonGenerator generator) throws IOException {
+    toJson(ref, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(SnapshotRef ref, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(SNAPSHOT_ID, ref.snapshotId());
     generator.writeStringField(TYPE, ref.type().name().toLowerCase(Locale.ROOT));
@@ -62,10 +73,18 @@ public class SnapshotRefParser {
   public static SnapshotRef fromJson(String json) {
     Preconditions.checkArgument(
         json != null && !json.isEmpty(), "Cannot parse snapshot ref from invalid JSON: %s", json);
-    return JsonUtil.parse(json, SnapshotRefParser::fromJson);
+    return SnapshotRefParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static SnapshotRef fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  public static SnapshotRef fromJson(JsonTree node) {
     Preconditions.checkArgument(
         node.isObject(), "Cannot parse snapshot reference from a non-object: %s", node);
     long snapshotId = JsonUtil.getLong(SNAPSHOT_ID, node);

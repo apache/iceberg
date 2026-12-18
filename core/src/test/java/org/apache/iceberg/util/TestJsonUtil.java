@@ -21,16 +21,27 @@ package org.apache.iceberg.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.io.BaseEncoding;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestJsonUtil {
 
@@ -697,5 +708,166 @@ public class TestJsonUtil {
                     node -> new AtomicLong(JsonUtil.getLong("id", node))))
         .hasMessage("Cannot parse JSON array from non-array value: not-a-list: \"value\"")
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  public void testGenerateJson() throws IOException {
+    IOConsumer<JsonWriter> object =
+        gen -> {
+          gen.writeStartObject();
+          gen.writeStringField("a", "b");
+          gen.writeEndObject();
+        };
+
+    assertThat(JsonUtil.generateJson(object, false)).isEqualTo("{\"a\":\"b\"}");
+    assertThat(JsonUtil.generateJson(object, true)).contains("\n").contains("\"a\"");
+  }
+
+  @Test
+  public void testNewJsonWriterDoesNotCloseTheWriter() throws IOException {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    StringWriter writer =
+        new StringWriter() {
+          @Override
+          public void close() throws IOException {
+            closed.set(true);
+            super.close();
+          }
+        };
+
+    try (JsonWriter gen = JsonUtil.newJsonWriter(writer, false)) {
+      gen.writeStartArray();
+      gen.writeNumber(1);
+      gen.writeEndArray();
+    }
+
+    assertThat(writer).hasToString("[1]");
+    assertThat(closed).isFalse();
+  }
+
+  @Test
+  public void testNewJsonWriterPrettyPrints() throws IOException {
+    StringWriter writer = new StringWriter();
+
+    try (JsonWriter gen = JsonUtil.newJsonWriter(writer, true)) {
+      gen.writeStartObject();
+      gen.writeStringField("a", "b");
+      gen.writeEndObject();
+    }
+
+    assertThat(writer.toString()).contains("\n").contains("\"a\"");
+  }
+
+  @Test
+  public void testNewJsonWriterFlush() throws IOException {
+    StringWriter writer = new StringWriter();
+
+    try (JsonWriter gen = JsonUtil.newJsonWriter(writer, false)) {
+      gen.writeStartArray();
+      gen.writeNumber(1);
+      gen.writeEndArray();
+      gen.flush();
+
+      assertThat(writer).hasToString("[1]");
+    }
+  }
+
+  @Test
+  public void testParseJsonDoesNotCloseTheStream() throws IOException {
+    AtomicBoolean closed = new AtomicBoolean(false);
+    InputStream stream =
+        new ByteArrayInputStream("{\"a\":1}".getBytes(StandardCharsets.UTF_8)) {
+          @Override
+          public void close() throws IOException {
+            closed.set(true);
+            super.close();
+          }
+        };
+
+    int value = JsonUtil.getInt("a", JsonUtil.parseJson(stream));
+
+    assertThat(value).isEqualTo(1);
+    assertThat(closed).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   ", "{", "{\"a\":", "[1,"})
+  public void testParseInvalidJson(String json) {
+    assertThatThrownBy(() -> JsonUtil.parseJson(json))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessageContaining("end-of-input")
+        .hasCauseInstanceOf(IOException.class);
+    assertThatThrownBy(
+            () ->
+                JsonUtil.parseJson(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8))))
+        .isInstanceOf(IOException.class)
+        .hasMessageContaining("end-of-input");
+  }
+
+  @Test
+  @SuppressWarnings("deprecation")
+  public void testNewJsonWriterOfAGeneratorDoesNotCloseIt() throws IOException {
+    StringWriter out = new StringWriter();
+    JsonGenerator generator = JsonUtil.factory().createGenerator(out);
+    try (JsonWriter writer = JsonUtil.newJsonWriter(generator)) {
+      writer.writeStartArray();
+    }
+
+    generator.writeNumber(1);
+    generator.writeEndArray();
+    generator.close();
+
+    assertThat(out.toString()).isEqualTo("[1]");
+  }
+
+  @Test
+  public void testGenerateJsonFailure() {
+    assertThatThrownBy(
+            () ->
+                JsonUtil.generateJson(
+                    gen -> {
+                      gen.writeStartObject();
+                      gen.writeStartObject();
+                    },
+                    false))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasMessageContaining("expecting")
+        .hasCauseInstanceOf(IOException.class);
+  }
+
+  @Test
+  public void testNewJsonWriterFailureOnTarget() {
+    Writer failing =
+        new Writer() {
+          @Override
+          public void write(char[] cbuf, int off, int len) throws IOException {
+            throw new IOException("disk full");
+          }
+
+          @Override
+          public void flush() throws IOException {
+            throw new IOException("disk full");
+          }
+
+          @Override
+          public void close() {}
+        };
+
+    assertThatThrownBy(
+            () -> {
+              try (JsonWriter gen = JsonUtil.newJsonWriter(failing, false)) {
+                gen.writeStartArray();
+                gen.writeEndArray();
+              }
+            })
+        .isInstanceOf(IOException.class)
+        .hasMessageContaining("disk full");
+  }
+
+  @Test
+  public void testParseJsonIgnoresTrailingContent() {
+    int value = JsonUtil.getInt("a", JsonUtil.parseJson("{\"a\":1} trailing"));
+
+    assertThat(value).isEqualTo(1);
   }
 }

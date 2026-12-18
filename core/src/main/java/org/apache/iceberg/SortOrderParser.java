@@ -27,7 +27,9 @@ import java.io.IOException;
 import java.util.Iterator;
 import java.util.Locale;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class SortOrderParser {
   private static final String ORDER_ID = "order-id";
@@ -39,7 +41,16 @@ public class SortOrderParser {
 
   private SortOrderParser() {}
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(SortOrder, JsonWriter)}
+   *     instead.
+   */
+  @Deprecated
   public static void toJson(SortOrder sortOrder, JsonGenerator generator) throws IOException {
+    toJson(sortOrder, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(SortOrder sortOrder, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(ORDER_ID, sortOrder.orderId());
     generator.writeFieldName(FIELDS);
@@ -52,7 +63,7 @@ public class SortOrderParser {
   }
 
   public static String toJson(SortOrder sortOrder, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(sortOrder, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(sortOrder, gen), pretty);
   }
 
   private static String toJson(SortDirection direction) {
@@ -63,8 +74,7 @@ public class SortOrderParser {
     return nullOrder == NULLS_FIRST ? "nulls-first" : "nulls-last";
   }
 
-  private static void toJsonFields(SortOrder sortOrder, JsonGenerator generator)
-      throws IOException {
+  private static void toJsonFields(SortOrder sortOrder, JsonWriter generator) throws IOException {
     generator.writeStartArray();
     for (SortField field : sortOrder.fields()) {
       generator.writeStartObject();
@@ -77,8 +87,17 @@ public class SortOrderParser {
     generator.writeEndArray();
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(UnboundSortOrder,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(UnboundSortOrder sortOrder, JsonGenerator generator)
       throws IOException {
+    toJson(sortOrder, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(UnboundSortOrder sortOrder, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(ORDER_ID, sortOrder.orderId());
     generator.writeFieldName(FIELDS);
@@ -91,10 +110,10 @@ public class SortOrderParser {
   }
 
   public static String toJson(UnboundSortOrder sortOrder, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(sortOrder, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(sortOrder, gen), pretty);
   }
 
-  private static void toJsonFields(UnboundSortOrder sortOrder, JsonGenerator generator)
+  private static void toJsonFields(UnboundSortOrder sortOrder, JsonWriter generator)
       throws IOException {
     generator.writeStartArray();
     for (UnboundSortOrder.UnboundSortField field : sortOrder.fields()) {
@@ -113,10 +132,19 @@ public class SortOrderParser {
   }
 
   public static SortOrder fromJson(Schema schema, String json, int defaultSortOrderId) {
-    return JsonUtil.parse(json, node -> fromJson(schema, node, defaultSortOrderId));
+    return fromJson(schema, JsonUtil.parseJson(json), defaultSortOrderId);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(Schema, JsonTree,
+   *     int)} instead.
+   */
+  @Deprecated
   public static SortOrder fromJson(Schema schema, JsonNode json, int defaultSortOrderId) {
+    return fromJson(schema, JsonUtil.wrap(json), defaultSortOrderId);
+  }
+
+  public static SortOrder fromJson(Schema schema, JsonTree json, int defaultSortOrderId) {
     UnboundSortOrder unboundSortOrder = fromJson(json);
 
     if (unboundSortOrder.orderId() == defaultSortOrderId) {
@@ -126,15 +154,32 @@ public class SortOrderParser {
     }
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(Schema, JsonTree)}
+   *     instead.
+   */
+  @Deprecated
   public static SortOrder fromJson(Schema schema, JsonNode json) {
+    return fromJson(schema, JsonUtil.wrap(json));
+  }
+
+  public static SortOrder fromJson(Schema schema, JsonTree json) {
     return fromJson(json).bind(schema);
   }
 
   public static UnboundSortOrder fromJson(String json) {
-    return JsonUtil.parse(json, SortOrderParser::fromJson);
+    return SortOrderParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static UnboundSortOrder fromJson(JsonNode json) {
+    return fromJson(JsonUtil.wrap(json));
+  }
+
+  public static UnboundSortOrder fromJson(JsonTree json) {
     Preconditions.checkArgument(
         json.isObject(), "Cannot parse sort order from non-object: %s", json);
     int orderId = JsonUtil.getInt(ORDER_ID, json);
@@ -143,14 +188,14 @@ public class SortOrderParser {
     return builder.build();
   }
 
-  private static void buildFromJsonFields(UnboundSortOrder.Builder builder, JsonNode json) {
+  private static void buildFromJsonFields(UnboundSortOrder.Builder builder, JsonTree json) {
     Preconditions.checkArgument(json != null, "Cannot parse null sort order fields");
     Preconditions.checkArgument(
         json.isArray(), "Cannot parse sort order fields, not an array: %s", json);
 
-    Iterator<JsonNode> elements = json.elements();
+    Iterator<JsonTree> elements = json.elements();
     while (elements.hasNext()) {
-      JsonNode element = elements.next();
+      JsonTree element = elements.next();
       Preconditions.checkArgument(
           element.isObject(), "Cannot parse sort field, not an object: %s", element);
 
