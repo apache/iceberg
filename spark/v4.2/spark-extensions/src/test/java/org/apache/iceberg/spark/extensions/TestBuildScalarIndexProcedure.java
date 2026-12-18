@@ -259,4 +259,39 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
             org.apache.iceberg.catalog.TableIdentifier.parse(table.name()), "data_idx");
     assertThat(indexCatalog.loadIndex(indexIdent).snapshots()).hasSize(1);
   }
+
+  @Test
+  public void smallLeafFileSizeWritesMoreLeafFiles() {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    sql("INSERT INTO TABLE %s SELECT id, concat('row-', id) FROM range(1, 41)", tableName);
+
+    // One entry is estimated at 32 bytes, so a 32 byte target asks for a leaf file per entry.
+    List<Object[]> output =
+        sql(
+            "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+                + " transform => 'IDENTITY', options => map('target-leaf-file-size-bytes', '32'))",
+            catalogName, tableIdent);
+
+    assertThat(output).hasSize(1);
+    assertThat((int) output.get(0)[1]).isGreaterThan(4);
+    assertThat((long) output.get(0)[2]).isEqualTo(40L);
+
+    List<Object[]> result = sql("SELECT data FROM %s WHERE id = 17", tableName);
+    assertThat(result).hasSize(1);
+    assertThat(result.get(0)[0]).isEqualTo("row-17");
+  }
+
+  @Test
+  public void smallTablesKeepTheDefaultLeafFileCount() {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    sql("INSERT INTO TABLE %s VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e')", tableName);
+
+    List<Object[]> output =
+        sql(
+            "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+                + " transform => 'IDENTITY')",
+            catalogName, tableIdent);
+
+    assertThat((int) output.get(0)[1]).isBetween(1, 4);
+  }
 }

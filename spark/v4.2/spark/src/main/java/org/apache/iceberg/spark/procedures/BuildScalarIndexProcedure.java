@@ -33,6 +33,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.index.IndexCatalog;
@@ -58,6 +60,7 @@ import org.apache.iceberg.spark.SparkIndexCatalogs;
 import org.apache.iceberg.spark.procedures.SparkProcedures.ProcedureBuilder;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.PropertyUtil;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
@@ -97,6 +100,10 @@ import org.slf4j.LoggerFactory;
  * transform value is a {@code long} and a string cannot be cast to one meaningfully. {@code ZORDER}
  * builds a composite index over several key columns.
  *
+ * <p>The number of leaf files is derived from the table's record count, aiming for about 64 MiB
+ * each (option {@code target-leaf-file-size-bytes}). Option {@code target-leaf-files} sets the
+ * count directly.
+ *
  * <p>Defaults to a full rebuild -- reading the entire source table and rewriting every leaf file --
  * every time it is called. Passing {@code options => map('mode', 'incremental')} builds only the
  * leaf files for data files added since the existing index's last snapshot, appending them to the
@@ -111,6 +118,15 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   static final String NAME = "build_scalar_index";
 
   private static final String INDEX_TYPE = "scalar";
+
+  static final String TARGET_LEAF_FILES_OPTION = "target-leaf-files";
+  static final String TARGET_LEAF_FILE_SIZE_OPTION = "target-leaf-file-size-bytes";
+  static final int DEFAULT_TARGET_LEAF_FILES = 4;
+  static final long DEFAULT_TARGET_LEAF_FILE_SIZE_BYTES = 64L * 1024 * 1024;
+  // Deliberately above the measured 19-23 bytes per entry, so leaf files come out smaller than the
+  // target size rather than larger.
+  static final long ESTIMATED_ENTRY_SIZE_BYTES = 32L;
+  static final long MAX_DERIVED_LEAF_FILES = 100_000L;
   private static final Logger LOG = LoggerFactory.getLogger(BuildScalarIndexProcedure.class);
 
   private static final ProcedureParameter TABLE_PARAM =
@@ -270,7 +286,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     String tableName = Spark3Util.quotedFullIdentifier(tableCatalog().name(), tableIdent);
     Dataset<Row> sourceDf = spark().read().table(tableName);
 
-    int targetLeafFiles = Integer.parseInt(options.getOrDefault("target-leaf-files", "4"));
+    int targetLeafFiles = leafFileCount(options, totalRecords(table));
     String indexLocation =
         options.getOrDefault(
             "location",
@@ -390,7 +406,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     Dataset<Row> newRowsDf =
         spark().read().table(tableName).filter(input_file_name().isInCollection(addedFilePaths));
 
-    int targetLeafFiles = Integer.parseInt(options.getOrDefault("target-leaf-files", "4"));
+    int targetLeafFiles = leafFileCount(options, addedRecords(table, existingLeafFiles));
     String leafDataLocation = existing.location() + "/data";
 
     List<LeafFileWriteResult> newWriteResults =
@@ -525,6 +541,66 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         entry.fileSizeInBytes(),
         entry.transformValueLowerBound(),
         entry.transformValueUpperBound());
+  }
+
+  /**
+   * The number of leaf files to write. An explicit {@code target-leaf-files} always wins. Otherwise
+   * enough files are written for {@code records} entries to come to about {@code
+   * target-leaf-file-size-bytes} each (default 64 MiB), and never fewer than the default of 4. The
+   * size is bounded, not the count, because a leaf file's footer grows with its size and a very
+   * large leaf is slow to open.
+   *
+   * @param records the number of entries to index, or null when unknown
+   */
+  static int leafFileCount(Map<String, String> options, Long records) {
+    String explicit = options.get(TARGET_LEAF_FILES_OPTION);
+    if (explicit != null) {
+      int count = Integer.parseInt(explicit);
+      Preconditions.checkArgument(
+          count > 0, "%s must be positive, got: %s", TARGET_LEAF_FILES_OPTION, count);
+      return count;
+    }
+
+    long targetBytes =
+        Long.parseLong(
+            options.getOrDefault(
+                TARGET_LEAF_FILE_SIZE_OPTION, Long.toString(DEFAULT_TARGET_LEAF_FILE_SIZE_BYTES)));
+    Preconditions.checkArgument(
+        targetBytes > 0, "%s must be positive, got: %s", TARGET_LEAF_FILE_SIZE_OPTION, targetBytes);
+    if (records == null) {
+      return DEFAULT_TARGET_LEAF_FILES;
+    }
+
+    long derived = (records * ESTIMATED_ENTRY_SIZE_BYTES + targetBytes - 1) / targetBytes;
+    Preconditions.checkArgument(
+        derived <= MAX_DERIVED_LEAF_FILES,
+        "%s=%s would write %s leaf files for %s entries; use a larger value or set %s",
+        TARGET_LEAF_FILE_SIZE_OPTION,
+        targetBytes,
+        derived,
+        records,
+        TARGET_LEAF_FILES_OPTION);
+    return (int) Math.max(DEFAULT_TARGET_LEAF_FILES, derived);
+  }
+
+  /** The table's record count from the snapshot summary, or null when it is not recorded. */
+  private static Long totalRecords(Table table) {
+    Snapshot snapshot = table.currentSnapshot();
+    if (snapshot == null || snapshot.summary() == null) {
+      return null;
+    }
+
+    return PropertyUtil.propertyAsNullableLong(
+        snapshot.summary(), SnapshotSummary.TOTAL_RECORDS_PROP);
+  }
+
+  /**
+   * Estimates the records added since the index was built: the table's record count less the
+   * entries the index already holds. Null when the table's record count is unknown.
+   */
+  private static Long addedRecords(Table table, List<LeafFileMetadata> existingLeafFiles) {
+    Long total = totalRecords(table);
+    return total == null ? null : Math.max(0L, total - sumRecordCount(existingLeafFiles));
   }
 
   private static long sumRecordCount(List<LeafFileMetadata> leafFiles) {
