@@ -1797,6 +1797,62 @@ public class TestRemoveSnapshots extends TestBase {
   }
 
   @Test
+  public void cleanupRetainsSchemaWithDroppedPartitionSourceType() {
+    assumeThat(incrementalCleanup).as("Independent of the cleanup mode").isFalse();
+    assumeThat(formatVersion).as("v1 replaces removed partition fields with void").isGreaterThan(1);
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    PartitionSpec byPart = PartitionSpec.builderFor(schema).identity("part").build();
+    Table droppedTable =
+        TestTables.create(
+            temp.resolve("dropped-source-cleanup").toFile(),
+            "dropped-source-cleanup",
+            schema,
+            byPart,
+            formatVersion);
+
+    droppedTable.newAppend().appendFile(dataFileOf(droppedTable.spec(), "part=10")).commit();
+    // the tag keeps the schema in which part is an int
+    droppedTable
+        .manageSnapshots()
+        .createTag("int-part", droppedTable.currentSnapshot().snapshotId())
+        .commit();
+
+    droppedTable.updateSchema().updateColumn("part", Types.LongType.get()).commit();
+    droppedTable.newAppend().appendFile(dataFileOf(droppedTable.spec(), "part=20")).commit();
+    droppedTable.updateSpec().removeField("part").addField("data").commit();
+    droppedTable.updateSchema().deleteColumn("part").commit();
+    droppedTable.newAppend().appendFile(dataFileOf(droppedTable.spec(), "data=x")).commit();
+
+    // only the current snapshot and the tagged one are retained
+    droppedTable
+        .expireSnapshots()
+        .expireOlderThan(droppedTable.currentSnapshot().timestampMillis() + 1)
+        .retainLast(1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    TableMetadata reloaded =
+        TableMetadataParser.fromJson(
+            TableMetadataParser.toJson(((HasTableOperations) droppedTable).operations().current()));
+    assertThat(reloaded.spec(0).partitionType())
+        .isEqualTo(
+            Types.StructType.of(Types.NestedField.optional(1000, "part", Types.LongType.get())));
+  }
+
+  private static DataFile dataFileOf(PartitionSpec spec, String partitionPath) {
+    return DataFiles.builder(spec)
+        .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
+        .withFileSizeInBytes(10)
+        .withPartitionPath(partitionPath)
+        .withRecordCount(1)
+        .build();
+  }
+
+  @Test
   public void testNoSchemasOrSpecsToRemove() {
     String tableName = "test_no_schemas_or_specs_to_remove";
     TestTables.TestTableOperations ops =

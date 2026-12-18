@@ -95,7 +95,13 @@ public abstract class SnapshotScan<ThisT, T extends ScanTask, G extends ScanTask
     ImmutableMap.Builder<Integer, PartitionSpec> newSpecs =
         ImmutableMap.builderWithExpectedSize(specs.size());
     for (Map.Entry<Integer, PartitionSpec> entry : specs.entrySet()) {
-      newSpecs.put(entry.getKey(), entry.getValue().toUnbound().bind(snapshotSchema, true));
+      newSpecs.put(
+          entry.getKey(),
+          entry
+              .getValue()
+              .toUnbound()
+              .bind(snapshotSchema, true)
+              .withDroppedSourceTypes(entry.getValue().droppedSourceTypes()));
     }
 
     return newSpecs.build();

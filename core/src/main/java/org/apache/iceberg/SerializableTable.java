@@ -27,6 +27,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.util.SerializableMap;
 
 /**
@@ -57,6 +58,8 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
   private final String schemaAsJson;
   private final int defaultSpecId;
   private final Map<Integer, String> specAsJsonMap;
+  // spec JSON does not carry the types of source fields that were dropped from the schema
+  private final Map<Integer, Map<Integer, Type>> droppedSourceTypesBySpecId;
   private final String sortOrderAsJson;
   private final int defaultSortOrderId;
   private final Map<Integer, String> sortOrderAsJsonMap;
@@ -81,8 +84,15 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
     this.schemaAsJson = SchemaParser.toJson(table.schema());
     this.defaultSpecId = table.spec().specId();
     this.specAsJsonMap = Maps.newHashMap();
+    this.droppedSourceTypesBySpecId = Maps.newHashMap();
     Map<Integer, PartitionSpec> specs = table.specs();
-    specs.forEach((specId, spec) -> specAsJsonMap.put(specId, PartitionSpecParser.toJson(spec)));
+    specs.forEach(
+        (specId, spec) -> {
+          specAsJsonMap.put(specId, PartitionSpecParser.toJson(spec));
+          if (!spec.droppedSourceTypes().isEmpty()) {
+            droppedSourceTypesBySpecId.put(specId, Maps.newHashMap(spec.droppedSourceTypes()));
+          }
+        });
     this.sortOrderAsJson = SortOrderParser.toJson(table.sortOrder());
     this.defaultSortOrderId = table.sortOrder().orderId();
     this.sortOrderAsJsonMap = Maps.newHashMap();
@@ -219,7 +229,13 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
           Map<Integer, PartitionSpec> specs = Maps.newHashMapWithExpectedSize(specAsJsonMap.size());
           specAsJsonMap.forEach(
               (specId, specAsJson) -> {
-                specs.put(specId, PartitionSpecParser.fromJson(schema(), specAsJson));
+                PartitionSpec spec = PartitionSpecParser.fromJson(schema(), specAsJson);
+                Map<Integer, Type> droppedSourceTypes = droppedSourceTypesBySpecId.get(specId);
+                specs.put(
+                    specId,
+                    droppedSourceTypes != null
+                        ? spec.withDroppedSourceTypes(droppedSourceTypes)
+                        : spec);
               });
           this.lazySpecs = specs;
         } else if (lazySpecs == null) {
