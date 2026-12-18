@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
@@ -121,20 +122,9 @@ public class TestSparkOrcReader extends AvroDataTestBase {
     return Iterators.concat(Iterators.transform(batches, ColumnarBatch::rowIterator));
   }
 
-  @Test
   @Override
-  public void testUnknownListType() {
-    assertThatThrownBy(super::testUnknownListType)
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageStartingWith("Cannot create ListType with unknown element type");
-  }
-
-  @Test
-  @Override
-  public void testUnknownMapType() {
-    assertThatThrownBy(super::testUnknownMapType)
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageStartingWith("Cannot create MapType with unknown value type");
+  protected FileFormat unknownCollectionElementFormat() {
+    return FileFormat.ORC;
   }
 
   @Test
