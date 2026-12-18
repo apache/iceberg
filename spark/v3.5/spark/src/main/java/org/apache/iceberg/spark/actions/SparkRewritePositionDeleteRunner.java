@@ -31,6 +31,8 @@ import org.apache.iceberg.DataFilesTable;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
@@ -46,6 +48,7 @@ import org.apache.iceberg.spark.SparkValueConverter;
 import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.PartitionUtil;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
@@ -97,8 +100,10 @@ class SparkRewritePositionDeleteRunner
     // all position deletes are of the same partition, because they are in same file group
     Preconditions.checkArgument(!group.rewrittenDeleteFiles().isEmpty(), "Empty group");
     DeleteFile deleteFile = group.rewrittenDeleteFiles().iterator().next();
-    Types.StructType partitionType = table().specs().get(deleteFile.specId()).partitionType();
-    StructLike partition = deleteFile.partition();
+    PartitionSpec spec = table().specs().get(deleteFile.specId());
+    Types.StructType partitionType = Partitioning.partitionType(table());
+    StructLike partition =
+        PartitionUtil.coercePartition(partitionType, spec, deleteFile.partition());
 
     // read the deletes packing them into splits of the required size
     Dataset<Row> posDeletes =
