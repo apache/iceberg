@@ -73,13 +73,50 @@ public abstract class DeleteFilter<T> {
       Schema expectedSchema,
       DeleteCounter counter,
       boolean needRowPosCol) {
-    this(filePath, deletes, tableSchema::findField, expectedSchema, counter, needRowPosCol);
+    this(
+        filePath,
+        deletes,
+        tableSchema::findField,
+        parentLookup(tableSchema),
+        expectedSchema,
+        counter,
+        needRowPosCol);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #DeleteFilter(String, List,
+   *     Function, Function, Schema, DeleteCounter, boolean)}, which can add an equality field
+   *     nested in a struct that the expected schema does not project. Without a parent lookup, such
+   *     a field is not supported.
+   */
+  @Deprecated
   protected DeleteFilter(
       String filePath,
       List<DeleteFile> deletes,
       Function<Integer, Types.NestedField> fieldLookup,
+      Schema expectedSchema,
+      DeleteCounter counter,
+      boolean needRowPosCol) {
+    this(filePath, deletes, fieldLookup, id -> null, expectedSchema, counter, needRowPosCol);
+  }
+
+  /**
+   * Creates a delete filter that looks fields up by ID.
+   *
+   * @param filePath the location of the data file
+   * @param deletes the delete files that apply to the data file
+   * @param fieldLookup returns the field with an ID, or null if there is none
+   * @param parentLookup returns the ID of the field that holds the field with an ID, or null if it
+   *     is a top-level field
+   * @param expectedSchema the schema to read
+   * @param counter counts deleted rows
+   * @param needRowPosCol whether to read the row position when there are position deletes
+   */
+  protected DeleteFilter(
+      String filePath,
+      List<DeleteFile> deletes,
+      Function<Integer, Types.NestedField> fieldLookup,
+      Function<Integer, Integer> parentLookup,
       Schema expectedSchema,
       DeleteCounter counter,
       boolean needRowPosCol) {
@@ -108,7 +145,8 @@ public abstract class DeleteFilter<T> {
     this.posDeletes = posDeleteBuilder.build();
     this.eqDeletes = eqDeleteBuilder.build();
     this.requiredSchema =
-        fileProjection(fieldLookup, expectedSchema, posDeletes, eqDeletes, needRowPosCol);
+        fileProjection(
+            fieldLookup, parentLookup, expectedSchema, posDeletes, eqDeletes, needRowPosCol);
     this.posAccessor = requiredSchema.accessorForField(MetadataColumns.ROW_POSITION.fieldId());
     this.hasIsDeletedColumn =
         requiredSchema.findField(MetadataColumns.IS_DELETED.fieldId()) != null;
@@ -121,7 +159,7 @@ public abstract class DeleteFilter<T> {
       Schema tableSchema,
       Schema requestedSchema,
       DeleteCounter counter) {
-    this(filePath, deletes, tableSchema::findField, requestedSchema, counter, true);
+    this(filePath, deletes, tableSchema, requestedSchema, counter, true);
   }
 
   protected DeleteFilter(
@@ -279,8 +317,14 @@ public abstract class DeleteFilter<T> {
         : Deletes.filterDeleted(records, isDeleted, counter);
   }
 
+  private static Function<Integer, Integer> parentLookup(Schema schema) {
+    Map<Integer, Integer> parents = TypeUtil.indexParents(schema.asStruct());
+    return parents::get;
+  }
+
   private static Schema fileProjection(
       Function<Integer, Types.NestedField> fieldLookup,
+      Function<Integer, Integer> parentLookup,
       Schema requestedSchema,
       List<DeleteFile> posDeletes,
       List<DeleteFile> eqDeletes,
@@ -306,8 +350,6 @@ public abstract class DeleteFilter<T> {
       return requestedSchema;
     }
 
-    // TODO: support adding nested columns. this will currently fail when finding nested columns to
-    // add
     List<Types.NestedField> columns = Lists.newArrayList(requestedSchema.columns());
     for (int fieldId : missingIds) {
       if (fieldId == MetadataColumns.ROW_POSITION.fieldId()
@@ -315,10 +357,9 @@ public abstract class DeleteFilter<T> {
         continue; // add _pos and _deleted at the end
       }
 
-      Types.NestedField field = fieldLookup.apply(fieldId);
-      Preconditions.checkArgument(field != null, "Cannot find required field for ID %s", fieldId);
-
-      columns.add(field);
+      // a field nested in a struct is added with its parents, so that it is read from its place in
+      // the file rather than as a top-level column that the file does not have
+      addField(columns, fieldPath(fieldId, fieldLookup, parentLookup));
     }
 
     if (missingIds.contains(MetadataColumns.ROW_POSITION.fieldId())) {
@@ -330,5 +371,72 @@ public abstract class DeleteFilter<T> {
     }
 
     return new Schema(columns);
+  }
+
+  /**
+   * Returns the fields from the top-level column down to the field with an ID. Equality fields may
+   * be nested in structs but not in lists or maps, like identifier fields.
+   */
+  private static List<Types.NestedField> fieldPath(
+      int fieldId,
+      Function<Integer, Types.NestedField> fieldLookup,
+      Function<Integer, Integer> parentLookup) {
+    Types.NestedField field = fieldLookup.apply(fieldId);
+    Preconditions.checkArgument(field != null, "Cannot find required field for ID %s", fieldId);
+
+    List<Types.NestedField> path = Lists.newArrayList(field);
+    Integer parentId = parentLookup.apply(fieldId);
+    while (parentId != null) {
+      Types.NestedField parent = fieldLookup.apply(parentId);
+      Preconditions.checkArgument(
+          parent != null, "Cannot find parent field %s of field %s", parentId, field);
+      Preconditions.checkArgument(
+          parent.type().isStructType(),
+          "Cannot add field %s nested in %s: only struct parents are supported",
+          field,
+          parent);
+      path.add(0, parent);
+      parentId = parentLookup.apply(parentId);
+    }
+
+    return path;
+  }
+
+  /**
+   * Adds the last field of a path to a list of fields, adding each parent struct that is missing
+   * and extending each one that is already in the list with the fields it lacks.
+   */
+  private static void addField(List<Types.NestedField> fields, List<Types.NestedField> path) {
+    Types.NestedField head = path.get(0);
+    List<Types.NestedField> rest = path.subList(1, path.size());
+
+    for (int i = 0; i < fields.size(); i++) {
+      Types.NestedField existing = fields.get(i);
+      if (existing.fieldId() == head.fieldId()) {
+        if (!rest.isEmpty()) {
+          // fields are added after the ones already projected, so their positions do not change
+          List<Types.NestedField> children =
+              Lists.newArrayList(existing.type().asStructType().fields());
+          addField(children, rest);
+          fields.set(
+              i, Types.NestedField.from(existing).ofType(Types.StructType.of(children)).build());
+        }
+
+        return;
+      }
+    }
+
+    fields.add(prune(path));
+  }
+
+  /** Returns the first field of a path with only the fields on the path below it. */
+  private static Types.NestedField prune(List<Types.NestedField> path) {
+    Types.NestedField head = path.get(0);
+    if (path.size() == 1) {
+      return head;
+    }
+
+    Types.NestedField child = prune(path.subList(1, path.size()));
+    return Types.NestedField.from(head).ofType(Types.StructType.of(child)).build();
   }
 }

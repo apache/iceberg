@@ -49,9 +49,11 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.SparkExecutorCache;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkUtil;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.util.PartitionUtil;
@@ -202,7 +204,14 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
     SparkDeleteFilter(
         String filePath, List<DeleteFile> deletes, DeleteCounter counter, boolean needRowPosCol) {
-      super(filePath, deletes, new FieldLookup(table), expectedSchema, counter, needRowPosCol);
+      super(
+          filePath,
+          deletes,
+          new FieldLookup(table),
+          new ParentLookup(table),
+          expectedSchema,
+          counter,
+          needRowPosCol);
       this.asStructLike =
           new InternalRowWrapper(
               SparkSchemaUtil.convert(requiredSchema()), requiredSchema().asStruct());
@@ -283,6 +292,39 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         return table.schemas().values().stream()
             .filter(schema -> schema.schemaId() != table.schema().schemaId())
             .collect(Collectors.toList());
+      }
+    }
+
+    // parent lookup over the same schemas as FieldLookup, indexed only when an equality field has
+    // to be added to the projection
+    private static class ParentLookup implements Function<Integer, Integer> {
+      private final Table table;
+      private volatile Map<Integer, Integer> parents;
+
+      private ParentLookup(Table table) {
+        this.table = table;
+      }
+
+      @Override
+      public Integer apply(Integer id) {
+        return parents().get(id);
+      }
+
+      private Map<Integer, Integer> parents() {
+        if (parents == null) {
+          synchronized (this) {
+            if (parents == null) {
+              // a field cannot move to another struct, so its parent is the same in every schema;
+              // the current schema is indexed last so that it wins
+              Map<Integer, Integer> index = Maps.newHashMap();
+              FieldLookup.historicSchemas(table)
+                  .forEach(schema -> index.putAll(TypeUtil.indexParents(schema.asStruct())));
+              index.putAll(TypeUtil.indexParents(table.schema().asStruct()));
+              this.parents = index;
+            }
+          }
+        }
+        return parents;
       }
     }
   }
