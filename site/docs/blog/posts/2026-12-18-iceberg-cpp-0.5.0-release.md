@@ -34,7 +34,7 @@ Apache Iceberg C++ 0.5.0 is now available. Iceberg C++ is a native library for r
 - **Parquet read enhancements:** Split and parallel scans, row-group pruning, and name mapping for files without field IDs.
 - **New maintenance APIs:** Rewrite manifests and cherry-pick snapshots.
 - **Metadata table enhancements:** Inspect manifests and snapshot references with the new `manifests` and `refs` tables, and select the columns you need.
-- **REST catalog enhancements:** Use server-side scan planning with catalogs that support it, and refresh catalog-provided storage credentials.
+- **REST catalog enhancements:** Refresh catalog-provided storage credentials.
 - **Iceberg v3 write defaults:** The data writer applies column write defaults when input omits those columns.
 
 ## Downloads
