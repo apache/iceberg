@@ -19,6 +19,7 @@
 package org.apache.iceberg.connect.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -73,6 +74,7 @@ import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StringType;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.types.Types.TimeType;
+import org.apache.iceberg.types.Types.TimestampNanoType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.types.Types.UUIDType;
 import org.apache.iceberg.types.Types.VariantType;
@@ -87,6 +89,7 @@ import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
 import org.apache.kafka.connect.data.Time;
 import org.apache.kafka.connect.data.Timestamp;
+import org.apache.kafka.connect.errors.ConnectException;
 import org.apache.kafka.connect.json.JsonConverter;
 import org.apache.kafka.connect.json.JsonConverterConfig;
 import org.apache.kafka.connect.storage.ConverterConfig;
@@ -718,6 +721,152 @@ public class TestRecordConverter {
           Temporal ts = converter.convertTimestampValue(input, type);
           assertThat(ts).isEqualTo(expected);
         });
+  }
+
+  @Test
+  void timestampNanoWithZoneConversion() {
+    OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z");
+    List<Object> inputs =
+        ImmutableList.of(
+            "2023-05-18T11:22:33.123456789Z",
+            "2023-05-18 11:22:33.123456789Z",
+            "2023-05-18T11:22:33.123456789+00",
+            "2023-05-18 11:22:33.123456789+00",
+            "2023-05-18T11:22:33.123456789+00:00",
+            "2023-05-18 11:22:33.123456789+00:00",
+            "2023-05-18T11:22:33.123456789+0000",
+            "2023-05-18 11:22:33.123456789+0000",
+            "2023-05-18T11:22:33.123456789",
+            "2023-05-18 11:22:33.123456789",
+            OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z"),
+            LocalDateTime.parse("2023-05-18T11:22:33.123456789"));
+    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withZone());
+  }
+
+  @Test
+  void timestampNanoWithZoneKeepsOffset() {
+    OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00");
+    List<Object> inputs =
+        ImmutableList.of(
+            "2023-05-18T11:22:33.123456789+02",
+            "2023-05-18 11:22:33.123456789+02",
+            "2023-05-18T11:22:33.123456789+02:00",
+            "2023-05-18 11:22:33.123456789+02:00",
+            "2023-05-18T11:22:33.123456789+0200",
+            "2023-05-18 11:22:33.123456789+0200");
+    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withZone());
+  }
+
+  @Test
+  void timestampNanoWithoutZoneConversion() {
+    LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123456789");
+    List<Object> inputs =
+        ImmutableList.of(
+            "2023-05-18T11:22:33.123456789",
+            "2023-05-18 11:22:33.123456789",
+            "2023-05-18T11:22:33.123456789Z",
+            "2023-05-18 11:22:33.123456789Z",
+            LocalDateTime.parse("2023-05-18T11:22:33.123456789"),
+            OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z"));
+    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withoutZone());
+  }
+
+  @Test
+  void timestampNanoWithoutZoneIgnoresOffset() {
+    LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123456789");
+    List<Object> inputs =
+        ImmutableList.of(
+            "2023-05-18T11:22:33.123456789+02",
+            "2023-05-18 11:22:33.123456789+02",
+            "2023-05-18T11:22:33.123456789+02:00",
+            "2023-05-18 11:22:33.123456789+02:00",
+            "2023-05-18T11:22:33.123456789+0200",
+            "2023-05-18 11:22:33.123456789+0200",
+            OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00"));
+    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withoutZone());
+  }
+
+  @Test
+  void timestampNanoWithZoneReadsEpochMillis() {
+    OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123Z");
+    assertTimestampNanoConvert(
+        expected,
+        ImmutableList.of(1684408953123L, new Date(1684408953123L)),
+        TimestampNanoType.withZone());
+  }
+
+  @Test
+  void timestampNanoWithoutZoneReadsEpochMillis() {
+    LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123");
+    assertTimestampNanoConvert(
+        expected,
+        ImmutableList.of(1684408953123L, new Date(1684408953123L)),
+        TimestampNanoType.withoutZone());
+  }
+
+  @Test
+  void timestampNanoUnsupportedInput() {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    assertThatThrownBy(
+            () -> converter.convertTimestampNanoValue(true, TimestampNanoType.withZone()))
+        .isInstanceOf(ConnectException.class)
+        .hasMessageStartingWith("Cannot convert timestamptz: true");
+    assertThatThrownBy(
+            () -> converter.convertTimestampNanoValue(true, TimestampNanoType.withoutZone()))
+        .isInstanceOf(ConnectException.class)
+        .hasMessageStartingWith("Cannot convert timestamp: true");
+  }
+
+  @Test
+  void timestampNanoMapConversion() {
+    Map<String, Object> data =
+        ImmutableMap.of(
+            "ts", "2023-05-18T11:22:33.123456789", "tstz", "2023-05-18T11:22:33.123456789+02:00");
+    assertTimestampNanoRecordConvert(data);
+  }
+
+  @Test
+  void timestampNanoStructConversion() {
+    Schema connectSchema =
+        SchemaBuilder.struct()
+            .field("ts", Schema.STRING_SCHEMA)
+            .field("tstz", Schema.STRING_SCHEMA)
+            .build();
+    Struct data =
+        new Struct(connectSchema)
+            .put("ts", "2023-05-18T11:22:33.123456789")
+            .put("tstz", "2023-05-18T11:22:33.123456789+02:00");
+    assertTimestampNanoRecordConvert(data);
+  }
+
+  private void assertTimestampNanoRecordConvert(Object data) {
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "ts", TimestampNanoType.withoutZone()),
+                NestedField.required(2, "tstz", TimestampNanoType.withZone())));
+    RecordConverter converter = new RecordConverter(table, config);
+
+    Record record = converter.convert(data);
+
+    assertThat(record.getField("ts"))
+        .isEqualTo(LocalDateTime.parse("2023-05-18T11:22:33.123456789"));
+    assertThat(record.getField("tstz"))
+        .isEqualTo(OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00"));
+  }
+
+  private void assertTimestampNanoConvert(
+      Temporal expected, List<Object> inputList, TimestampNanoType type) {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    inputList.forEach(
+        input -> assertThat(converter.convertTimestampNanoValue(input, type)).isEqualTo(expected));
   }
 
   @Test
