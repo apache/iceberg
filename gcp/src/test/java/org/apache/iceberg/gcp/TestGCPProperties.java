@@ -27,6 +27,8 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIAL
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
@@ -110,5 +112,32 @@ public class TestGCPProperties {
     GCPProperties gcpProperties =
         new GCPProperties(ImmutableMap.of(GCS_NO_AUTH, "true", GCS_KMS_ENDPOINT, "example.com"));
     assertThat(gcpProperties.kmsEndpoint()).hasValue("example.com");
+  }
+
+  @Test
+  public void testWriteObjectContextsEmpty() {
+    GCPProperties props = new GCPProperties(ImmutableMap.of(GCPProperties.GCS_PROJECT_ID, "p"));
+    assertThat(props.writeObjectContexts()).isEmpty();
+  }
+
+  @Test
+  public void testWriteObjectContextsParsing() {
+    GCPProperties props =
+        new GCPProperties(
+            ImmutableMap.of(
+                "gcs.write.object-context.env", "prod",
+                "gcs.write.object-context.team", "data",
+                "gcs.project-id", "p"));
+
+    assertThat(props.writeObjectContexts())
+        .containsOnly(entry("env", "prod"), entry("team", "data"));
+  }
+
+  @Test
+  public void testWriteObjectContextWithEmptyKeyIsRejected() {
+    assertThatThrownBy(
+            () -> new GCPProperties(ImmutableMap.of("gcs.write.object-context.", "value")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("context key must not be empty");
   }
 }
