@@ -154,18 +154,20 @@ abstract class BaseTableCreationSparkAction<ThisT> extends BaseSparkAction<ThisT
   }
 
   protected StagedSparkTable stageDestTable() {
+    return stageDestTable(destTableIdent());
+  }
+
+  protected StagedSparkTable stageDestTable(Identifier ident) {
     try {
       Map<String, String> props = destTableProps();
       StructType schema = sourceTable.schema();
       Transform[] partitioning = sourceTable.partitioning();
-      return (StagedSparkTable)
-          destCatalog().stageCreate(destTableIdent(), schema, partitioning, props);
+      return (StagedSparkTable) destCatalog().stageCreate(ident, schema, partitioning, props);
     } catch (org.apache.spark.sql.catalyst.analysis.NoSuchNamespaceException e) {
       throw new NoSuchNamespaceException(
-          "Cannot create table %s as the namespace does not exist", destTableIdent());
+          "Cannot create table %s as the namespace does not exist", ident);
     } catch (org.apache.spark.sql.catalyst.analysis.TableAlreadyExistsException e) {
-      throw new AlreadyExistsException(
-          "Cannot create table %s as it already exists", destTableIdent());
+      throw new AlreadyExistsException("Cannot create table %s as it already exists", ident);
     }
   }
 

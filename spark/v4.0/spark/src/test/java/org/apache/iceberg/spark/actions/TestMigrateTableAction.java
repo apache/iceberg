@@ -19,6 +19,7 @@
 package org.apache.iceberg.spark.actions;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.IOException;
@@ -35,6 +36,21 @@ public class TestMigrateTableAction extends CatalogTestBase {
   public void removeTables() {
     sql("DROP TABLE IF EXISTS %s", tableName);
     sql("DROP TABLE IF EXISTS %s_BACKUP_", tableName);
+  }
+
+  @Test
+  void rejectChangedSourceDuringInPlaceMigration() {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql("CREATE TABLE %s (id bigint) USING parquet LOCATION '%s'", tableName, temp);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    MigrateTableSparkAction action = SparkActions.get().migrateTable(tableName).inPlace();
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('updated' = 'true')", tableName);
+
+    assertThatThrownBy(action::execute)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Source table changed");
+    assertThat(validationCatalog.tableExists(tableIdent)).isFalse();
+    assertThat(scalarSql("SELECT id FROM %s", tableName)).isEqualTo(1L);
   }
 
   @Test
