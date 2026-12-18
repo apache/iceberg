@@ -583,9 +583,7 @@ public class TestSnapshotProducer extends TestBase {
   @Test
   public void committedSnapshotFilesSurviveFailedCommitCleanup() {
     // Simulates a catalog that applies a commit but reports it as failed, followed by a retry
-    // that fails validation because the snapshot is already on the table. The failure-path
-    // cleanup must not delete the manifest list or manifests of the committed snapshot. Because
-    // the snapshot is on the table, the reported failure is not propagated to the caller.
+    // that fails validation because the snapshot is already on the table.
     String tableName = "apply-but-report-failure";
     AtomicLong appliedSnapshotId = new AtomicLong(-1L);
     TestTables.TestTableOperations ops =
@@ -616,8 +614,7 @@ public class TestSnapshotProducer extends TestBase {
                         .mapToLong(Snapshot::snapshotId)
                         .noneMatch(id -> id == appliedSnapshotId.get()));
 
-    // The snapshot was committed despite the reported failure, so commit returns normally
-    // instead of throwing the stale validation failure.
+    // the snapshot is on the table, so the validation failure is not reported
     append.commit();
 
     Snapshot committed = commitTable.currentSnapshot();
@@ -769,7 +766,7 @@ public class TestSnapshotProducer extends TestBase {
 
     assertThatThrownBy(cherryPick::commit)
         .isInstanceOf(CommitFailedException.class)
-        .hasMessageContaining("Injected failure 2");
+        .hasMessage("Injected failure 2");
 
     commitTable.refresh();
     assertThat(commitTable.currentSnapshot().snapshotId())
