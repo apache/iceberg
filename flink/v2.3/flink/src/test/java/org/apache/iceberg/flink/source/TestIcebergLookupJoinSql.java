@@ -112,6 +112,48 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
   }
 
   @Test
+  void lookupJoinReadsFromBranch() throws Exception {
+    Table dimTable =
+        CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, DIM_SCHEMA);
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(dimTable, FileFormat.PARQUET, temporaryFolder);
+    helper.appendToTable(helper.writeFile(Lists.newArrayList(dimRecord(1L, "alice", "beijing"))));
+    dimTable.manageSnapshots().createBranch("b1", dimTable.currentSnapshot().snapshotId()).commit();
+
+    helper.appendToTable(
+        "b1", helper.writeFile(Lists.newArrayList(dimRecord(2L, "bob-branch", "shanghai"))));
+    helper.appendToTable(
+        helper.writeFile(Lists.newArrayList(dimRecord(3L, "carol-main", "guangzhou"))));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    createOrdersTable(streamEnv, "orders_branch", 3);
+
+    String joinSql =
+        lookupJoinSql("o.user_id, u.name", "orders_branch", "OPTIONS('branch'='b1')", null);
+
+    assertThat(SqlHelpers.sql(streamEnv, joinSql))
+        .containsExactlyInAnyOrder(Row.of(1L, "alice"), Row.of(2L, "bob-branch"), Row.of(3L, null));
+  }
+
+  @Test
+  void lookupJoinRejectsMissingBranch() throws Exception {
+    createDefaultDimTable();
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    createOrdersTable(streamEnv, "orders_missing_branch", 1);
+
+    String joinSql =
+        lookupJoinSql(
+            "o.order_id, u.name", "orders_missing_branch", "OPTIONS('branch'='missing')", null);
+
+    assertThatThrownBy(() -> SqlHelpers.sql(streamEnv, joinSql))
+        .as("A lookup join on a missing branch must fail instead of reading main")
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Branch does not exist: missing");
+  }
+
+  @Test
   void lookupJoinWithDuplicateKeysInDimTable() throws Exception {
     // The dimension table has two rows sharing the same join key, so every probe row
     // matching that key must be joined with both of them.

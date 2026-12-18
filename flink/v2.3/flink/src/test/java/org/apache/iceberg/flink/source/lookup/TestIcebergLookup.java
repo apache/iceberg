@@ -300,6 +300,61 @@ class TestIcebergLookup {
   }
 
   @Test
+  void lookupFunctionLoadsCacheFromBranch() throws Exception {
+    Table table = createTableWithRecords();
+    table.manageSnapshots().createBranch("b1", table.currentSnapshot().snapshotId()).commit();
+
+    appendRecords(table, "b1", ImmutableList.of(record(6L, "frank", "D")));
+    appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null, "b1");
+    lookupFunction.open(new FunctionContext(null));
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("Rows appended to the branch must be loaded into the cache")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(7L)))
+        .as("Rows only appended to main must not be loaded when reading the branch")
+        .isEmpty();
+  }
+
+  @Test
+  void lookupFunctionRejectsMissingBranch() throws Exception {
+    createTableWithRecords();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null, "missing-branch");
+    assertThatThrownBy(() -> lookupFunction.open(new FunctionContext(null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Branch does not exist: missing-branch");
+  }
+
+  @Test
+  void lookupFunctionReloadsCacheFromBranch() throws Exception {
+    Table table = createTableWithRecords();
+    table.manageSnapshots().createBranch("b1", table.currentSnapshot().snapshotId()).commit();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger, "b1");
+    lookupFunction.open(new FunctionContext(null));
+
+    appendRecords(table, "b1", ImmutableList.of(record(6L, "frank", "D")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("A reload must pick up the rows appended to the branch")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+
+    appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(7L)))
+        .as("A reload must not read rows committed to main when the lookup reads a branch")
+        .isEmpty();
+  }
+
+  @Test
   void lookupFunctionWithMultiColumnKey() throws Exception {
     Table table = createTableWithRecords();
 
@@ -385,6 +440,7 @@ class TestIcebergLookup {
     lookupFunction =
         new IcebergFullCachingLookupFunction(
             CATALOG_EXTENSION.tableLoader().clone(),
+            null,
             ROW_TYPE,
             ID_KEY_INDEXES,
             ImmutableList.of(Expressions.equal("category", "B")),
@@ -671,8 +727,17 @@ class TestIcebergLookup {
 
   private IcebergFullCachingLookupFunction newLookupFunction(
       int[] lookupKeyIndexes, boolean eagerLoad, @Nullable CacheReloadTrigger reloadTrigger) {
+    return newLookupFunction(lookupKeyIndexes, eagerLoad, reloadTrigger, null);
+  }
+
+  private IcebergFullCachingLookupFunction newLookupFunction(
+      int[] lookupKeyIndexes,
+      boolean eagerLoad,
+      @Nullable CacheReloadTrigger reloadTrigger,
+      @Nullable String branch) {
     return new IcebergFullCachingLookupFunction(
         CATALOG_EXTENSION.tableLoader().clone(),
+        branch,
         ROW_TYPE,
         lookupKeyIndexes,
         ImmutableList.of(),
@@ -720,10 +785,15 @@ class TestIcebergLookup {
   }
 
   private DataFile appendRecords(Table table, List<Record> records) throws Exception {
+    return appendRecords(table, null, records);
+  }
+
+  private DataFile appendRecords(Table table, @Nullable String branch, List<Record> records)
+      throws Exception {
     GenericAppenderHelper helper =
         new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder);
     DataFile dataFile = helper.writeFile(records);
-    helper.appendToTable(dataFile);
+    helper.appendToTable(branch, dataFile);
     return dataFile;
   }
 

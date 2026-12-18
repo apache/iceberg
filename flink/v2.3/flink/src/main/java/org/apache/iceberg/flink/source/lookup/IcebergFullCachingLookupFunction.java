@@ -39,6 +39,7 @@ import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expression;
@@ -46,6 +47,8 @@ import org.apache.iceberg.flink.FlinkRowData;
 import org.apache.iceberg.flink.FlinkSchemaUtil;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -70,6 +73,7 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
   private static final long UNINITIALIZED = -1L;
 
   private final TableLoader tableLoader;
+  private final @Nullable String branch;
   private final RowType projectedRowType;
   private final int[] lookupKeyIndexes;
   private final List<Expression> pushedFilters;
@@ -100,6 +104,7 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
 
   public IcebergFullCachingLookupFunction(
       TableLoader tableLoader,
+      @Nullable String branch,
       RowType projectedRowType,
       int[] lookupKeyIndexes,
       List<Expression> pushedFilters,
@@ -107,6 +112,7 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
       boolean eagerLoad,
       @Nullable CacheReloadTrigger reloadTrigger) {
     this.tableLoader = tableLoader;
+    this.branch = branch;
     this.projectedRowType = projectedRowType;
     this.lookupKeyIndexes = lookupKeyIndexes;
     this.pushedFilters = pushedFilters;
@@ -233,7 +239,7 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     }
 
     table.refresh();
-    Snapshot snapshot = table.currentSnapshot();
+    Snapshot snapshot = latestSnapshot();
     long snapshotId = snapshot == null ? IcebergLookupReader.NO_SNAPSHOT_ID : snapshot.snapshotId();
 
     if (cache != null && snapshotId == currentSnapshotId) {
@@ -257,6 +263,15 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     }
 
     loadFull(snapshotId);
+  }
+
+  private Snapshot latestSnapshot() {
+    Snapshot snapshot = SnapshotUtil.latestSnapshot(table, branch);
+    Preconditions.checkArgument(
+        branch == null || SnapshotRef.MAIN_BRANCH.equals(branch) || snapshot != null,
+        "Branch does not exist: %s",
+        branch);
+    return snapshot;
   }
 
   private boolean tryLoadDelta(long fromExclusive, long toInclusive) {

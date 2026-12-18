@@ -108,6 +108,8 @@ Iceberg implements lookup join with a full cache: the whole projected dimension 
 
 `lookup.cache` can be left unset. If it is set, the only supported value is `FULL`, and it must be upper case: unlike in Flink's built-in connectors, `'lookup.cache'='full'` is rejected.
 
+`branch` sets the branch of the dimension table to read. The cache, including reloads, is loaded from the current snapshot of the branch instead of main, and the join fails when the branch does not exist.
+
 `lookup.full-cache.eager-load` decides whether the job blocks at startup or on the first lookup. With the default `true`, the lookup function loads the cache when it is opened, so the job blocks during deployment, before it processes any data, and fails at startup if the dimension table cannot be read; with `false`, the load is deferred to the first lookup, so the data flow blocks only when the first probe row arrives, and the subtasks of the join can end up on different snapshots of the dimension table.
 
 By default there is no background refresh: each subtask keeps the snapshot it loaded, so subtasks can serve different snapshots of the dimension table. Populate the dimension table before the join starts. To pick up changes to the dimension table, configure a full cache reload:
