@@ -28,6 +28,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.hadoop.conf.Configuration;
@@ -37,6 +38,7 @@ import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -269,6 +271,74 @@ public class TestJdbcViewCatalog extends ViewCatalogTests<JdbcCatalog> {
       assertThatThrownBy(() -> ops.commit(null, metadata))
           .isInstanceOf(AlreadyExistsException.class)
           .hasMessageStartingWith("View already exists: " + newIdent);
+    }
+  }
+
+  @Test
+  public void testCommitReadFailureWithRecoverableException() {
+    TableIdentifier identifier = TableIdentifier.of("namespace1", "view_read_failure");
+    BaseView view =
+        (BaseView)
+            catalog
+                .buildView(identifier)
+                .withQuery("spark", "select * from tbl")
+                .withSchema(SCHEMA)
+                .withDefaultNamespace(Namespace.of("namespace1"))
+                .create();
+    ViewOperations ops = view.operations();
+    ViewMetadata metadataV1 = ops.current();
+
+    view.updateProperties().set("k1", "v1").commit();
+    ops.refresh();
+
+    try (MockedStatic<JdbcUtil> mockedStatic = Mockito.mockStatic(JdbcUtil.class)) {
+      mockedStatic
+          .when(() -> JdbcUtil.loadView(any(), any(), any(), any()))
+          .thenThrow(new SQLRecoverableException("read failed", "08S01"));
+      mockedStatic.when(() -> JdbcUtil.isConstraintViolation(any())).thenCallRealMethod();
+
+      assertThatThrownBy(() -> ops.commit(ops.current(), metadataV1))
+          .isInstanceOf(UncheckedSQLException.class)
+          .hasMessageStartingWith("Unknown failure")
+          .hasCauseInstanceOf(SQLRecoverableException.class)
+          .hasRootCauseMessage("read failed");
+      mockedStatic.verify(
+          () -> JdbcUtil.updateView(any(), anyString(), any(), anyString(), anyString()),
+          Mockito.never());
+    }
+  }
+
+  @Test
+  public void testCommitWriteFailureWithRecoverableException() {
+    TableIdentifier identifier = TableIdentifier.of("namespace1", "view_write_failure");
+    BaseView view =
+        (BaseView)
+            catalog
+                .buildView(identifier)
+                .withQuery("spark", "select * from tbl")
+                .withSchema(SCHEMA)
+                .withDefaultNamespace(Namespace.of("namespace1"))
+                .create();
+    ViewOperations ops = view.operations();
+    ViewMetadata metadataV1 = ops.current();
+
+    view.updateProperties().set("k1", "v1").commit();
+    ops.refresh();
+
+    Map<String, String> viewEntry = Maps.newHashMap();
+    viewEntry.put(JdbcTableOperations.METADATA_LOCATION_PROP, ops.current().metadataFileLocation());
+
+    try (MockedStatic<JdbcUtil> mockedStatic = Mockito.mockStatic(JdbcUtil.class)) {
+      mockedStatic.when(() -> JdbcUtil.loadView(any(), any(), any(), any())).thenReturn(viewEntry);
+      mockedStatic
+          .when(() -> JdbcUtil.updateView(any(), anyString(), any(), anyString(), anyString()))
+          .thenThrow(new SQLRecoverableException("connection lost", "08S01"));
+      mockedStatic.when(() -> JdbcUtil.isConstraintViolation(any())).thenCallRealMethod();
+
+      assertThatThrownBy(() -> ops.commit(ops.current(), metadataV1))
+          .isInstanceOf(CommitStateUnknownException.class)
+          .hasMessageContaining("recoverable database connection error")
+          .hasRootCauseMessage("connection lost");
     }
   }
 

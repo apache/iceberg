@@ -209,7 +209,8 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
             }
             throw e;
           }
-        });
+        },
+        false);
   }
 
   private void initializeCatalogTables() {
@@ -264,7 +265,8 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
                 }
               }
             }
-          });
+          },
+          false);
     } catch (SQLTimeoutException e) {
       throw new UncheckedSQLException(e, "Cannot update JDBC catalog: Query timed out");
     } catch (SQLTransientConnectionException | SQLNonTransientConnectionException e) {
@@ -821,7 +823,8 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
 
               return preparedStatement.executeUpdate();
             }
-          });
+          },
+          false);
     } catch (SQLException e) {
       sqlErrorHandler.accept(e);
       throw new UncheckedSQLException(e, "Failed to execute: %s", sql);
