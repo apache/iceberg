@@ -49,6 +49,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,7 +71,8 @@ class TestMetadataLogEntriesTableProperties {
   @BeforeEach
   public void setupTableWithProperties() {
     this.catalog = new InMemoryCatalog();
-    catalog.initialize("test", ImmutableMap.of());
+    catalog.initialize(
+        "test", ImmutableMap.of(CatalogProperties.WAREHOUSE_LOCATION, "memory://wh"));
     catalog.createNamespace(TABLE_IDENTIFIER.namespace());
     this.table =
         (BaseTable)
@@ -106,6 +108,24 @@ class TestMetadataLogEntriesTableProperties {
                 .description(
                     "Current metadata should be reused rather than loading the file twice"))
         .newInputFile(current.metadataFileLocation());
+  }
+
+  @Test
+  void readsHistoricalPropertiesFromRelativeMetadataFile() throws IOException {
+    TableMetadata current = table.operations().current();
+    String relativeFile =
+        LocationUtil.relativizeLocation(current.location(), current.metadataFileLocation());
+    TableMetadata upgraded =
+        TableMetadata.buildFrom(current)
+            .upgradeFormatVersion(4)
+            .setPreviousFileLocation(relativeFile)
+            .setProperties(ImmutableMap.of(PROPERTY, "latest"))
+            .build();
+    table.operations().commit(current, upgraded);
+
+    TableScan scan = new MetadataLogEntriesTable(table).newScan().select("properties");
+    assertThat(firstColumnValues(planTask(scan)))
+        .containsExactly(initialProperties, updatedProperties, table.properties());
   }
 
   @Test
