@@ -54,6 +54,7 @@ import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.TestHelpers;
 import org.apache.iceberg.flink.data.RowDataToRowMapper;
 import org.apache.iceberg.flink.source.assigner.SimpleSplitAssignerFactory;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,20 @@ import org.junit.jupiter.api.io.TempDir;
 public class TestIcebergSourceContinuous {
 
   public static final InMemoryReporter METRIC_REPORTER = InMemoryReporter.create();
+
+  private static final ImmutableList<String> SCAN_METRIC_GAUGES =
+      ImmutableList.of(
+          "lastScanDurationMs",
+          "lastScanResultDataFiles",
+          "lastScanResultDeleteFiles",
+          "lastScanScannedDataManifests",
+          "lastScanSkippedDataManifests",
+          "lastScanTotalDataManifests",
+          "lastScanTotalFileSizeInBytes",
+          "lastScanIndexedDeleteFiles",
+          "lastScanEqualityDeleteFiles",
+          "lastScanPositionalDeleteFiles",
+          "lastScanDvs");
 
   @TempDir protected Path temporaryFolder;
 
@@ -558,6 +573,9 @@ public class TestIcebergSourceContinuous {
         "enumerator", "coordinator.enumerator.elapsedSecondsSinceLastSplitDiscovery");
     assertThatIcebergSourceMetricExists("enumerator", "coordinator.enumerator.unassignedSplits");
     assertThatIcebergSourceMetricExists("enumerator", "coordinator.enumerator.pendingRecords");
+    for (String metricName : SCAN_METRIC_GAUGES) {
+      assertThatIcebergSourceMetricExists("enumerator", "coordinator.enumerator." + metricName);
+    }
   }
 
   private static void assertThatIcebergSourceMetricExists(
