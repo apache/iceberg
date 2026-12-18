@@ -159,8 +159,6 @@ class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements 
   protected void validate(TableMetadata base, Snapshot parent) {
     validateReplacedAndAddedFiles();
     if (!replacedDataFiles.isEmpty()) {
-      // concurrent deletes for replaced data files would be lost. With a configured data sequence
-      // number, the rewrite relies on concurrent equality deletes applying to its new data files
       CommitValidator validator = newValidator(base, parent).startingSnapshotId(startingSnapshotId);
       if (dataFileSequenceNumber != null) {
         validator.assertNoNewPositionDeletesFor(replacedDataFiles);

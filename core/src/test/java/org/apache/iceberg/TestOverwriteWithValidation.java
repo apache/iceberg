@@ -943,7 +943,7 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
-  void rowFilterAllowsAddsOutsideRowFilter() {
+  void testConcurrentNonConflictingAppendByFilter() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
 
     Snapshot firstSnapshot = latestSnapshot(table, branch);
@@ -964,7 +964,7 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
-  void rowFilterWithExplicitDeleteDetectsAddsOutsideRowFilter() {
+  void testConcurrentConflictingAppendByFilterAndFile() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
 
     Snapshot firstSnapshot = latestSnapshot(table, branch);
@@ -988,7 +988,7 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
-  void rowFilterWithExplicitDeleteDetectsRowDeletesForDeletedFileOutsideRowFilter() {
+  void testConcurrentConflictingPositionDeletesByFilterAndFile() {
     assumeThat(formatVersion).isEqualTo(2);
 
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
@@ -1011,7 +1011,7 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
-  void rowFilterWithExplicitDeleteAllowsRowDeletesForUntouchedFile() {
+  void testConcurrentNonConflictingPositionDeletesByFilterAndFile() {
     assumeThat(formatVersion).isEqualTo(2);
 
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
@@ -1036,7 +1036,7 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
-  void rowFilterWithExplicitDeleteAllowsRemovalOfUntouchedFile() {
+  void testConcurrentNonConflictingDataFileDeleteByFilterAndFile() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
     Snapshot firstSnapshot = latestSnapshot(table, branch);
