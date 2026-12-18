@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
@@ -214,9 +215,8 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    * @return an array of filtered manifests
    */
   List<ManifestFile> filterManifests(Schema tableSchema, List<ManifestFile> manifests) {
-    // count only the manifests that this attempt replaces, including copies reused from a retry
-    replacedManifestsCount.set(0);
     if (manifests == null || manifests.isEmpty()) {
+      replacedManifestsCount.set(0);
       validateRequiredDeletes();
       return ImmutableList.of();
     }
@@ -234,6 +234,13 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
                   filterManifest(tableSchema, manifests.get(index), trustManifestReferences);
               filtered[index] = manifest;
             });
+
+    // count the manifests that this attempt replaces, including copies reused from a retry
+    replacedManifestsCount.set(
+        (int)
+            IntStream.range(0, filtered.length)
+                .filter(index -> !filtered[index].path().equals(manifests.get(index).path()))
+                .count());
 
     deleteFiles.addAll(deletedFiles(filtered));
 
@@ -364,7 +371,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
         // only delete if the filtered copy was created (manifest was replaced)
         if (!key.location().equals(filtered.path())) {
           deleteFile(filtered.path());
-          replacedManifestsCount.decrementAndGet();
         }
 
         // remove the entry from the cache
@@ -387,10 +393,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     ManifestCacheKey key = ManifestCacheKey.of(manifest);
     ManifestFile cached = filteredManifests.get(key);
     if (cached != null) {
-      if (!cached.path().equals(manifest.path())) {
-        replacedManifestsCount.incrementAndGet();
-      }
-
       return cached;
     }
 
@@ -407,9 +409,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
       // manifest without copying data. if a manifest does have a file to remove, this will break
       // out of the loop and move on to filtering the manifest.
       if (manifestHasDeletedFiles(evaluator, manifest, reader)) {
-        ManifestFile filtered = filterManifestWithDeletedFiles(evaluator, manifest, reader);
-        replacedManifestsCount.incrementAndGet();
-        return filtered;
+        return filterManifestWithDeletedFiles(evaluator, manifest, reader);
       } else {
         filteredManifests.put(key, manifest);
         return manifest;
