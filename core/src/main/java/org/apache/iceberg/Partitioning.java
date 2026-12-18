@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.FluentIterable;
@@ -218,12 +219,20 @@ public class Partitioning {
    * <p>If the provided schema is not null, this method will only take into account partition fields
    * on top of columns present in the schema. Otherwise, all partition fields will be considered.
    *
+   * <p>The grouping key fields are ordered as in the most recent of the given specs. Field IDs
+   * don't follow that order when partition fields are removed and added back, as v2+ tables reuse
+   * the IDs of re-added fields.
+   *
    * @param schema a schema specifying a set of source columns to consider (null to consider all)
    * @param specs one or many specs
-   * @return the constructed grouping key type
+   * @return the constructed grouping key type, with fields in the order of the most recent spec
    */
   public static StructType groupingKeyType(Schema schema, Collection<PartitionSpec> specs) {
-    return buildPartitionProjectionType("grouping key", specs, commonActiveFieldIds(schema, specs));
+    return buildPartitionProjectionType(
+        "grouping key",
+        specs,
+        commonActiveFieldIds(schema, specs),
+        PartitionProjectTypeOrderingMode.ORDERED_BY_LATEST_SPEC);
   }
 
   /**
@@ -235,12 +244,15 @@ public class Partitioning {
    * partition fields.
    *
    * @param table a table with one or many specs
-   * @return the constructed unified partition type
+   * @return the constructed unified partition type, with fields ordered by field ID
    */
   public static StructType partitionType(Table table) {
     Collection<PartitionSpec> specs = table.specs().values();
     return buildPartitionProjectionType(
-        "table partition", specs, allActiveFieldIds(table.schema(), specs));
+        "table partition",
+        specs,
+        allActiveFieldIds(table.schema(), specs),
+        PartitionProjectTypeOrderingMode.ORDERED_BY_FIELD_ID);
   }
 
   /**
@@ -248,10 +260,14 @@ public class Partitioning {
    * fields whose source columns are no longer present in the table schema.
    *
    * @param specs the partition specs to unify
-   * @return the constructed unified partition type
+   * @return the constructed unified partition type, with fields ordered by field ID
    */
   static StructType unionPartitionTypes(Collection<PartitionSpec> specs) {
-    return buildPartitionProjectionType("union partition", specs, allFieldIds(specs));
+    return buildPartitionProjectionType(
+        "union partition",
+        specs,
+        allFieldIds(specs),
+        PartitionProjectTypeOrderingMode.ORDERED_BY_FIELD_ID);
   }
 
   /**
@@ -264,8 +280,18 @@ public class Partitioning {
     return table.specs().values().stream().anyMatch(PartitionSpec::isPartitioned);
   }
 
+  private enum PartitionProjectTypeOrderingMode {
+    /** Orders partition fields by field ID, in ascending order. */
+    ORDERED_BY_FIELD_ID,
+    /** Orders partition fields as they appear in the most recent spec. */
+    ORDERED_BY_LATEST_SPEC
+  }
+
   private static StructType buildPartitionProjectionType(
-      String typeName, Collection<PartitionSpec> specs, Set<Integer> projectedFieldIds) {
+      String typeName,
+      Collection<PartitionSpec> specs,
+      Set<Integer> projectedFieldIds,
+      PartitionProjectTypeOrderingMode orderingMode) {
 
     // we currently don't know the output type of unknown transforms
     List<Transform<?, ?>> unknownTransforms = collectUnknownTransforms(specs);
@@ -275,7 +301,8 @@ public class Partitioning {
         typeName,
         unknownTransforms);
 
-    Map<Integer, PartitionField> fieldMap = Maps.newHashMap();
+    // insertion order puts the fields of the most recent spec first, in that spec's order
+    Map<Integer, PartitionField> fieldMap = Maps.newLinkedHashMap();
     Map<Integer, Type> typeMap = Maps.newHashMap();
     Map<Integer, String> nameMap = Maps.newHashMap();
 
@@ -318,14 +345,18 @@ public class Partitioning {
       }
     }
 
-    List<NestedField> sortedStructFields =
-        fieldMap.keySet().stream()
-            .sorted(Comparator.naturalOrder())
+    Stream<Integer> fieldIds = fieldMap.keySet().stream();
+    if (orderingMode == PartitionProjectTypeOrderingMode.ORDERED_BY_FIELD_ID) {
+      fieldIds = fieldIds.sorted(Comparator.naturalOrder());
+    }
+
+    List<NestedField> structFields =
+        fieldIds
             .map(
                 fieldId ->
                     NestedField.optional(fieldId, nameMap.get(fieldId), typeMap.get(fieldId)))
             .collect(Collectors.toList());
-    return StructType.of(sortedStructFields);
+    return StructType.of(structFields);
   }
 
   private static boolean isVoidTransform(PartitionField field) {

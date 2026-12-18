@@ -21,11 +21,13 @@ package org.apache.iceberg.spark.sql;
 import static org.apache.iceberg.PlanningMode.DISTRIBUTED;
 import static org.apache.iceberg.PlanningMode.LOCAL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -363,6 +365,60 @@ public class TestStoragePartitionedJoins extends TestBaseWithCatalog {
     // the first table: `dep` (an intersection of all active partition fields across scanned specs)
     // the second table: `other_dep` (the only partition field).
 
+    assertPartitioningAwarePlan(
+        1, /* expected num of shuffles with SPJ */
+        3, /* expected num of shuffles without SPJ */
+        "SELECT * "
+            + "FROM %s "
+            + "INNER JOIN %s "
+            + "ON id = other_id AND int_col = other_int_col AND dep = other_dep "
+            + "ORDER BY id, int_col, dep",
+        tableName,
+        tableName(OTHER_TABLE_NAME));
+  }
+
+  @Test
+  public void testJoinsWithPartitionFieldsReorderedBySpecEvolution() {
+    sql(
+        "CREATE TABLE %s (id BIGINT, int_col INT, dep STRING)"
+            + "USING iceberg "
+            + "PARTITIONED BY (bucket(8, id), int_col, dep)"
+            + "TBLPROPERTIES (%s)",
+        tableName, tablePropsAsString(TABLE_PROPERTIES));
+
+    // write one row with the initial spec
+    sql("INSERT INTO %s VALUES (1L, 100, 'software')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    // reorder the last two partition fields of the first table by removing and re-adding them
+    table.updateSpec().removeField("int_col").commit();
+    table.updateSpec().removeField("dep").commit();
+    table.updateSpec().addField("dep").commit();
+    table.updateSpec().addField("int_col").commit();
+
+    // re-added fields reuse their old field IDs, so the current spec lists them out of ID order
+    table.refresh();
+    assertThat(table.spec().fields())
+        .extracting(PartitionField::name, PartitionField::fieldId)
+        .containsExactly(tuple("id_bucket", 1000), tuple("dep", 1002), tuple("int_col", 1001));
+
+    // write another row with the reordered spec, so the scan reads files of both specs
+    sql("REFRESH TABLE %s", tableName);
+    sql("INSERT INTO %s VALUES (2L, 200, 'hr')", tableName);
+
+    // create another table partitioned like the current spec of the first table
+    sql(
+        "CREATE TABLE %s (other_id BIGINT, other_int_col INT, other_dep STRING)"
+            + "USING iceberg "
+            + "PARTITIONED BY (bucket(8, other_id), other_dep, other_int_col)"
+            + "TBLPROPERTIES (%s)",
+        tableName(OTHER_TABLE_NAME), tablePropsAsString(TABLE_PROPERTIES));
+
+    sql("INSERT INTO %s VALUES (1L, 100, 'software')", tableName(OTHER_TABLE_NAME));
+    sql("INSERT INTO %s VALUES (2L, 200, 'hr')", tableName(OTHER_TABLE_NAME));
+
+    // SPJ should apply as both tables are partitioned by `bucket(8, id)`, `dep`, `int_col`
     assertPartitioningAwarePlan(
         1, /* expected num of shuffles with SPJ */
         3, /* expected num of shuffles without SPJ */
