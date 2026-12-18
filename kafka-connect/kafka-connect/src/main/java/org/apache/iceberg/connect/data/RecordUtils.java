@@ -24,8 +24,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.events.TableReference;
 import org.apache.iceberg.data.GenericFileWriterFactory;
@@ -97,6 +99,34 @@ class RecordUtils {
     return map.get(fields.get(fields.size() - 1));
   }
 
+  static Set<Integer> idColumnFieldIds(
+      Schema schema, List<String> idCols, boolean caseInsensitive, TableIdentifier tableId) {
+    Set<Integer> fieldIds = Sets.newHashSet();
+    for (String colName : idCols) {
+      // exact match first: caseInsensitiveFindField indexes every name and throws on any
+      // case collision in the schema, even when this column is unambiguous
+      NestedField field = schema.findField(colName);
+      if (field == null && caseInsensitive) {
+        field = schema.caseInsensitiveFindField(colName);
+      }
+
+      if (field == null) {
+        throw new IllegalArgumentException(
+            String.format(
+                "ID column not found: %s (table: %s, top-level columns: %s)",
+                colName,
+                tableId,
+                schema.columns().stream()
+                    .map(NestedField::name)
+                    .collect(Collectors.joining(", "))));
+      }
+
+      fieldIds.add(field.fieldId());
+    }
+
+    return fieldIds;
+  }
+
   public static TaskWriter<Record> createTableWriter(
       Table table, TableReference tableReference, IcebergSinkConfig config) {
     Map<String, String> tableProps = Maps.newHashMap(table.properties());
@@ -119,16 +149,8 @@ class RecordUtils {
     List<String> idCols = config.tableConfig(tableReference.identifier().toString()).idColumns();
     if (!idCols.isEmpty()) {
       identifierFieldIds =
-          idCols.stream()
-              .map(
-                  colName -> {
-                    NestedField field = table.schema().findField(colName);
-                    if (field == null) {
-                      throw new IllegalArgumentException("ID column not found: " + colName);
-                    }
-                    return field.fieldId();
-                  })
-              .collect(Collectors.toSet());
+          idColumnFieldIds(
+              table.schema(), idCols, config.schemaCaseInsensitive(), tableReference.identifier());
     }
 
     FileWriterFactory<Record> writerFactory;

@@ -23,13 +23,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.events.TableReference;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.types.Types;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
@@ -182,6 +188,74 @@ public class TestRecordUtils extends WriterTestBase {
     // the per-table id-columns config is only found when looked up by the full table identifier
     assertThatThrownBy(() -> RecordUtils.createTableWriter(table, tableReference, sinkConfig))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("ID column not found: missing_col");
+        .hasMessage(
+            "ID column not found: missing_col (table: default.events, top-level columns: id, data, id2)");
+  }
+
+  @Test
+  public void createTableWriterWithIdColumnCaseMismatch() {
+    Map<String, String> props =
+        ImmutableMap.of(
+            "iceberg.catalog.type", "rest",
+            "topics", "source-topic",
+            "iceberg.tables", "default.events",
+            "iceberg.table.default.events.id-columns", "ID");
+    IcebergSinkConfig sinkConfig = new IcebergSinkConfig(props);
+    TableReference tableReference =
+        TableReference.of(
+            "test_catalog", TableIdentifier.of("default", "events"), UUID.randomUUID());
+
+    assertThatThrownBy(() -> RecordUtils.createTableWriter(table, tableReference, sinkConfig))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "ID column not found: ID (table: default.events, top-level columns: id, data, id2)");
+  }
+
+  @Test
+  public void createTableWriterWithIdColumnCaseInsensitive() throws IOException {
+    Map<String, String> props =
+        ImmutableMap.of(
+            "iceberg.catalog.type", "rest",
+            "topics", "source-topic",
+            "iceberg.tables", "default.events",
+            "iceberg.tables.schema-case-insensitive", "true",
+            "iceberg.table.default.events.id-columns", "ID");
+    IcebergSinkConfig sinkConfig = new IcebergSinkConfig(props);
+    TableReference tableReference =
+        TableReference.of(
+            "test_catalog", TableIdentifier.of("default", "events"), UUID.randomUUID());
+
+    try (TaskWriter<Record> writer =
+        RecordUtils.createTableWriter(table, tableReference, sinkConfig)) {
+      assertThat(writer).isNotNull();
+    }
+  }
+
+  @Test
+  public void idColumnFieldIdsCaseInsensitive() {
+    TableIdentifier tableId = TableIdentifier.of("default", "events");
+
+    assertThat(RecordUtils.idColumnFieldIds(SCHEMA, List.of("ID"), true, tableId))
+        .isEqualTo(Set.of(1));
+    assertThatThrownBy(() -> RecordUtils.idColumnFieldIds(SCHEMA, List.of("ID"), false, tableId))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("ID column not found: ID");
+  }
+
+  @Test
+  public void idColumnFieldIdsPrefersExactMatchWithCaseCollision() {
+    org.apache.iceberg.Schema schema =
+        new org.apache.iceberg.Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.required(2, "data", Types.StringType.get()),
+            Types.NestedField.required(3, "DATA", Types.StringType.get()),
+            Types.NestedField.required(4, "ID", Types.LongType.get()));
+    TableIdentifier tableId = TableIdentifier.of("default", "events");
+
+    // data/DATA and id/ID collide in a lower-case index, but exact names still resolve
+    assertThat(RecordUtils.idColumnFieldIds(schema, List.of("id"), true, tableId))
+        .isEqualTo(Set.of(1));
+    assertThat(RecordUtils.idColumnFieldIds(schema, List.of("ID"), true, tableId))
+        .isEqualTo(Set.of(4));
   }
 }
