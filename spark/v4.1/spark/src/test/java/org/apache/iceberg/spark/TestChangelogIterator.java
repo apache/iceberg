@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
 import org.apache.iceberg.ChangelogOperation;
@@ -361,10 +362,65 @@ public class TestChangelogIterator extends SparkTestHelperBase {
             row(type, RowFactory.create(new byte[] {1}, 0.0), INSERT, 0)));
   }
 
+  @Test
+  public void testBinaryMapOrderAndNullValues() {
+    DataType type = DataTypes.createMapType(DataTypes.StringType, DataTypes.BinaryType);
+    Map<String, byte[]> left = new java.util.LinkedHashMap<>();
+    left.put("a", new byte[] {1});
+    left.put("b", null);
+
+    Map<String, byte[]> right = new java.util.LinkedHashMap<>();
+    right.put("b", null);
+    right.put("a", new byte[] {1});
+
+    assertRemoved(type, List.of(row(type, left, DELETE, 0), row(type, right, INSERT, 0)));
+
+    right.put("b", new byte[] {2});
+    assertRetained(type, List.of(row(type, left, DELETE, 0), row(type, right, INSERT, 0)));
+
+    right.remove("b");
+    assertRetained(type, List.of(row(type, left, DELETE, 0), row(type, right, INSERT, 0)));
+
+    right.put("c", null);
+    assertRetained(type, List.of(row(type, left, DELETE, 0), row(type, right, INSERT, 0)));
+  }
+
+  @Test
+  public void testEmptyMaps() {
+    DataType type = DataTypes.createMapType(DataTypes.StringType, DataTypes.BinaryType);
+    assertRemoved(type, List.of(row(type, Map.of(), DELETE, 0), row(type, Map.of(), INSERT, 0)));
+  }
+
   static Stream<Arguments> values() {
     StructType struct =
         new StructType().add("patch", DataTypes.BinaryType).add("number", DataTypes.IntegerType);
     return Stream.of(
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.BinaryType, DataTypes.StringType),
+            (IntFunction<Object>) value -> Map.of(new byte[] {(byte) value}, "data")),
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.BinaryType, DataTypes.BinaryType),
+            (IntFunction<Object>) value -> Map.of(new byte[] {1}, new byte[] {(byte) value})),
+        Arguments.of(
+            DataTypes.createMapType(
+                DataTypes.StringType,
+                DataTypes.createMapType(DataTypes.StringType, DataTypes.BinaryType)),
+            (IntFunction<Object>)
+                value -> Map.of("outer", Map.of("inner", new byte[] {(byte) value}))),
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.StringType, DataTypes.BinaryType),
+            (IntFunction<Object>) value -> Map.of("k", new byte[] {(byte) value})),
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.StringType, BINARY_ARRAY),
+            (IntFunction<Object>)
+                value -> Map.of("k", Arrays.asList(new byte[] {(byte) value}, null))),
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.StringType, struct),
+            (IntFunction<Object>)
+                value -> Map.of("k", RowFactory.create(new byte[] {(byte) value}, 7))),
+        Arguments.of(
+            DataTypes.createMapType(DataTypes.StringType, DataTypes.StringType),
+            (IntFunction<Object>) value -> Map.of("k", String.valueOf(value))),
         Arguments.of(
             DataTypes.BinaryType, (IntFunction<Object>) value -> new byte[] {(byte) value}),
         Arguments.of(
