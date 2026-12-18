@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import org.apache.iceberg.data.IdentityPartitionConverters;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -56,6 +57,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -459,12 +461,15 @@ class TestFilePlanner {
     FileScanTask task =
         Iterables.getOnlyElement(plan(root, ImmutableMap.of(BY_ID_SPEC.specId(), BY_ID_SPEC)));
 
-    Map<Integer, ?> constants = PartitionUtil.constantsMap(task);
-    assertThat(constants.get(MetadataColumns.ROW_ID.fieldId())).isEqualTo(FIRST_ROW_ID);
-    assertThat(constants.get(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()))
-        .isEqualTo(SEQUENCE_NUMBER);
-    assertThat(constants.get(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()))
-        .isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    Map<Integer, Object> constants =
+        Maps.newHashMap(
+            PartitionUtil.constantsMap(task, IdentityPartitionConverters::convertConstant));
+    assertThat(constants)
+        .containsEntry(MetadataColumns.ROW_ID.fieldId(), FIRST_ROW_ID)
+        .containsEntry(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId(), SEQUENCE_NUMBER)
+        .containsEntry(
+            MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(),
+            DateTimeUtil.timestamptzFromMicros(SNAPSHOT_TIMESTAMP_MICROS));
   }
 
   @ParameterizedTest
