@@ -30,7 +30,6 @@ class SparkScanBroadcasts {
   private final Table table;
   private final Supplier<FileIO> fileIO;
 
-  // lazy variables
   private Broadcast<Table> tableBroadcast = null;
   private Broadcast<FileIO> fileIOBroadcast = null;
 

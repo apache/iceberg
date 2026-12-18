@@ -21,16 +21,13 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.broadcast.Broadcast;
 import org.apache.spark.sql.connector.read.Scan;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 class TestScanBroadcastReuse extends TestBaseWithCatalog {
 
   private static final int NUM_JOINS = 6;
@@ -47,7 +44,7 @@ class TestScanBroadcastReuse extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   void batchesOfSameScanShareBroadcasts() {
     createTable(tableName);
 
@@ -62,7 +59,7 @@ class TestScanBroadcastReuse extends TestBaseWithCatalog {
     assertThat(broadcastsCreatedSince(idBefore)).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   void nestedRuntimeFiltersDoNotMultiplyBroadcasts() {
     createTable(tableName);
     for (int index = 1; index <= NUM_JOINS; index++) {
