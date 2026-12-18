@@ -2467,15 +2467,16 @@ public abstract class ReadFormatModelTests<T> {
     Schema projectionSchema = new Schema(MetadataColumns.LAST_UPDATED_TIMESTAMP);
 
     assertThatThrownBy(
-            () ->
-                readAndAssertMetadataColumn(
-                    fileFormat,
-                    projectionSchema,
-                    ImmutableMap.of(),
-                    baseRecords,
-                    ignored -> GenericRecord.create(projectionSchema)))
+            () -> {
+              try (CloseableIterable<T> reader =
+                  readBuilder(fileFormat, encryptedFile.encryptingOutputFile().toInputFile())
+                      .project(projectionSchema)
+                      .build()) {
+                ImmutableList.copyOf(reader);
+              }
+            })
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining(
+        .hasMessage(
             "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
             MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
   }
@@ -2504,15 +2505,16 @@ public abstract class ReadFormatModelTests<T> {
     Schema projectionSchema = new Schema(MetadataColumns.ROW_ID);
 
     assertThatThrownBy(
-            () ->
-                readAndAssertMetadataColumn(
-                    fileFormat,
-                    projectionSchema,
-                    ImmutableMap.of(),
-                    List.of(),
-                    ignored -> GenericRecord.create(projectionSchema)))
+            () -> {
+              try (CloseableIterable<T> reader =
+                  readBuilder(fileFormat, encryptedFile.encryptingOutputFile().toInputFile())
+                      .project(projectionSchema)
+                      .build()) {
+                ImmutableList.copyOf(reader);
+              }
+            })
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining(
+        .hasMessage(
             "Cannot read %s: the file stores the column but has no first row ID to inherit",
             MetadataColumns.ROW_ID.name());
   }
@@ -2543,15 +2545,20 @@ public abstract class ReadFormatModelTests<T> {
         new Schema(MetadataColumns.ROW_ID, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
 
     assertThatThrownBy(
-            () ->
-                readAndAssertMetadataColumn(
-                    fileFormat,
-                    projectionSchema,
-                    ImmutableMap.of(MetadataColumns.ROW_ID.fieldId(), 100L),
-                    List.of(),
-                    ignored -> GenericRecord.create(projectionSchema)))
+            () -> {
+              try (CloseableIterable<T> reader =
+                  readBuilder(fileFormat, encryptedFile.encryptingOutputFile().toInputFile())
+                      .project(projectionSchema)
+                      .idToConstant(
+                          convertConstantsToEngine(
+                              projectionSchema,
+                              ImmutableMap.of(MetadataColumns.ROW_ID.fieldId(), 100L)))
+                      .build()) {
+                ImmutableList.copyOf(reader);
+              }
+            })
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining(
+        .hasMessage(
             "Cannot read %s: the file stores the column but has no data sequence number to inherit",
             MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
   }

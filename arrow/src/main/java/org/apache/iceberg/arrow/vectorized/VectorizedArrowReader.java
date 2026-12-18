@@ -465,6 +465,10 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
           fileSeqNumber != null || reader == null,
           "Cannot read %s: the file stores the column but has no data sequence number to inherit",
           MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID, so null values cannot be inherited",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return VectorizedArrowReader.lastUpdated(
           baseRowId, fileSeqNumber, (VectorizedArrowReader) reader);
     } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {

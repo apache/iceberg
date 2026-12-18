@@ -272,6 +272,10 @@ public class ValueReaders {
           fileSeqNumber != null,
           "Cannot read %s: the file stores the column but has no data sequence number to inherit",
           MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+      Preconditions.checkArgument(
+          firstRowId != null,
+          "Cannot read %s: the file stores the column but has no first row ID, so null values cannot be inherited",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return Pair.of(
           projectionPos, ValueReaders.lastUpdated(firstRowId, fileSeqNumber, fieldReader));
     } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId())) {
