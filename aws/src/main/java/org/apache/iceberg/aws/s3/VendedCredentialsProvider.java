@@ -36,6 +36,7 @@ import org.apache.iceberg.rest.auth.AuthManagers;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
+import org.apache.iceberg.util.LocationUtil;
 import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
@@ -46,6 +47,8 @@ import software.amazon.awssdk.utils.cache.RefreshResult;
 
 public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAutoCloseable {
   public static final String URI = "credentials.uri";
+  // Internal: set by PrefixedS3Client to the storage prefix it serves; not a user property
+  static final String STORAGE_PREFIX = "s3.credentials.storage-prefix";
   private volatile HTTPClient client;
   private HTTPClient rootClient;
   private final Map<String, String> properties;
@@ -158,10 +161,8 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
             .collect(Collectors.toList());
 
     Preconditions.checkState(!s3Credentials.isEmpty(), "Invalid S3 Credentials: empty");
-    Preconditions.checkState(
-        s3Credentials.size() == 1, "Invalid S3 Credentials: only one S3 credential should exist");
 
-    Credential s3Credential = s3Credentials.get(0);
+    Credential s3Credential = selectCredential(s3Credentials);
     checkCredential(s3Credential, S3FileIOProperties.ACCESS_KEY_ID);
     checkCredential(s3Credential, S3FileIOProperties.SECRET_ACCESS_KEY);
     checkCredential(s3Credential, S3FileIOProperties.SESSION_TOKEN);
@@ -186,6 +187,30 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
         .staleTime(expiresAt)
         .prefetchTime(prefetchAt)
         .build();
+  }
+
+  private Credential selectCredential(List<Credential> s3Credentials) {
+    if (s3Credentials.size() == 1) {
+      return s3Credentials.get(0);
+    }
+
+    String storagePrefix = properties.get(STORAGE_PREFIX);
+    Preconditions.checkState(
+        null != storagePrefix, "Invalid S3 Credentials: only one S3 credential should exist");
+
+    Map<String, Credential> credentialByPrefix =
+        s3Credentials.stream()
+            .collect(
+                Collectors.toMap(
+                    Credential::prefix, credential -> credential, (first, second) -> first));
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePrefix, credentialByPrefix.keySet());
+    Preconditions.checkState(
+        null != matchingPrefix,
+        "Invalid S3 Credentials: no S3 credential for storage prefix %s",
+        storagePrefix);
+
+    return credentialByPrefix.get(matchingPrefix);
   }
 
   private void checkCredential(Credential credential, String property) {

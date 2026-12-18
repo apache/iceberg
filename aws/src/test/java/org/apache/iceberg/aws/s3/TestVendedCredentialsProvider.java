@@ -617,6 +617,82 @@ public class TestVendedCredentialsProvider {
     mockServer.verify(mockRequest, VerificationTimes.once());
   }
 
+  @Test
+  void multipleS3CredentialsUseLongestPrefix() {
+    Credential selected = credential("s3://bucket/table/", "selected");
+    respondWithCredentials(
+        credential("s3://bucket/", "parent"),
+        selected,
+        credential("s3://bucket/table/child/", "child"),
+        credential("s3://another-bucket/longer-prefix/", "unrelated"));
+
+    try (VendedCredentialsProvider provider =
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/data/"))) {
+      verifyCredentials(provider.resolveCredentials(), selected);
+    }
+  }
+
+  @Test
+  void multipleS3CredentialsWithoutMatchingPrefix() {
+    respondWithCredentials(
+        credential("s3://another-bucket/", "unrelated"),
+        credential("s3://bucket/table/child/", "child"));
+
+    try (VendedCredentialsProvider provider =
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
+      assertThatThrownBy(provider::resolveCredentials)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(
+              "Invalid S3 Credentials: no S3 credential for storage prefix s3://bucket/table/");
+    }
+  }
+
+  @Test
+  void singleS3CredentialIgnoresStoragePrefix() {
+    Credential single = credential("s3://another-bucket/", "single");
+    respondWithCredentials(single);
+
+    try (VendedCredentialsProvider provider =
+        VendedCredentialsProvider.create(propertiesForPrefix("s3://bucket/table/"))) {
+      verifyCredentials(provider.resolveCredentials(), single);
+    }
+  }
+
+  private static Map<String, String> propertiesForPrefix(String prefix) {
+    return ImmutableMap.<String, String>builder()
+        .putAll(PROPERTIES)
+        .put(VendedCredentialsProvider.STORAGE_PREFIX, prefix)
+        .build();
+  }
+
+  private static Credential credential(String prefix, String token) {
+    return ImmutableCredential.builder()
+        .prefix(prefix)
+        .config(
+            ImmutableMap.of(
+                S3FileIOProperties.ACCESS_KEY_ID,
+                token + "-access-key",
+                S3FileIOProperties.SECRET_ACCESS_KEY,
+                token + "-secret-key",
+                S3FileIOProperties.SESSION_TOKEN,
+                token,
+                S3FileIOProperties.SESSION_TOKEN_EXPIRES_AT_MS,
+                Long.toString(Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli())))
+        .build();
+  }
+
+  private static void respondWithCredentials(Credential... credentials) {
+    mockServer
+        .when(request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder()
+                            .addCredentials(credentials)
+                            .build()))
+                .withStatusCode(200));
+  }
+
   private void verifyCredentials(AwsCredentials awsCredentials, Credential credential) {
     assertThat(awsCredentials).isInstanceOf(AwsSessionCredentials.class);
     AwsSessionCredentials creds = (AwsSessionCredentials) awsCredentials;
