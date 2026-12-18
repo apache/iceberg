@@ -74,6 +74,8 @@ public class TestTypes {
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 768));
     assertThat(Types.fromTypeName("Vector(Float32, 3)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
+    assertThat(Types.fromTypeName("vector(float32, 1)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 1));
     assertThat(Types.fromTypeName("vector(INT8, 16)"))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT8, 16));
     assertThat(Types.fromTypeName("vector(Int16, 64)"))
@@ -246,7 +248,7 @@ public class TestTypes {
   }
 
   @Test
-  public void vectorType() {
+  void vectorType() {
     Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768);
 
     assertThat(vector.typeId()).isEqualTo(Type.TypeID.VECTOR);
@@ -257,7 +259,7 @@ public class TestTypes {
   }
 
   @Test
-  public void vectorTypeEquality() {
+  void vectorTypeEquality() {
     assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
         .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
         .hasSameHashCodeAs(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8));
@@ -273,13 +275,13 @@ public class TestTypes {
 
   @ParameterizedTest
   @EnumSource(Types.VectorType.ElementType.class)
-  public void vectorTypeToStringRoundTrip(Types.VectorType.ElementType elementType) {
+  void vectorTypeToStringRoundTrip(Types.VectorType.ElementType elementType) {
     Types.VectorType vector = Types.VectorType.of(elementType, 128);
     assertThat(Types.fromTypeName(vector.toString())).isEqualTo(vector);
   }
 
   @Test
-  public void vectorTypeInvalidDimension() {
+  void vectorTypeInvalidDimension() {
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 0))
         .withMessage("Vector dimension must be at least 1: 0");
@@ -290,7 +292,7 @@ public class TestTypes {
   }
 
   @Test
-  public void vectorTypeInvalidElementType() {
+  void vectorTypeInvalidElementType() {
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.VectorType.ElementType.fromName("string"))
         .withMessage("Invalid vector element type: string");
@@ -309,7 +311,7 @@ public class TestTypes {
   }
 
   @Test
-  public void vectorRejectsNonNullDefault() {
+  void vectorRejectsNonNullDefault() {
     Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 3);
     Literal<?> defaultValue = Literal.of("unused");
 
