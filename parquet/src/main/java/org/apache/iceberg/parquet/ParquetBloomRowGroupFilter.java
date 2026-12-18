@@ -19,6 +19,7 @@
 package org.apache.iceberg.parquet;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Set;
@@ -36,7 +37,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
-import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.util.DecimalUtil;
 import org.apache.iceberg.util.UUIDUtil;
@@ -283,9 +283,7 @@ public class ParquetBloomRowGroupFilter {
         case INT32:
           switch (type.typeId()) {
             case DECIMAL:
-              BigDecimal decimalValue = (BigDecimal) value;
-              hashValue = bloom.hash(decimalValue.unscaledValue().intValue());
-              return bloom.findHash(hashValue);
+              return shouldReadDecimal(primitiveType, (BigDecimal) value, bloom);
             case INTEGER:
             case DATE:
               hashValue = bloom.hash(((Number) value).intValue());
@@ -296,9 +294,7 @@ public class ParquetBloomRowGroupFilter {
         case INT64:
           switch (type.typeId()) {
             case DECIMAL:
-              BigDecimal decimalValue = (BigDecimal) value;
-              hashValue = bloom.hash(decimalValue.unscaledValue().longValue());
-              return bloom.findHash(hashValue);
+              return shouldReadDecimal(primitiveType, (BigDecimal) value, bloom);
             case LONG:
             case TIME:
             case TIMESTAMP:
@@ -324,16 +320,7 @@ public class ParquetBloomRowGroupFilter {
               hashValue = bloom.hash(Binary.fromConstantByteBuffer((ByteBuffer) value));
               return bloom.findHash(hashValue);
             case DECIMAL:
-              DecimalLogicalTypeAnnotation metadata =
-                  (DecimalLogicalTypeAnnotation) primitiveType.getLogicalTypeAnnotation();
-              int scale = metadata.getScale();
-              int precision = metadata.getPrecision();
-              byte[] requiredBytes = new byte[TypeUtil.decimalRequiredBytes(precision)];
-              byte[] binary =
-                  DecimalUtil.toReusedFixLengthBytes(
-                      precision, scale, (BigDecimal) value, requiredBytes);
-              hashValue = bloom.hash(Binary.fromConstantByteArray(binary));
-              return bloom.findHash(hashValue);
+              return shouldReadDecimal(primitiveType, (BigDecimal) value, bloom);
             case UUID:
               hashValue = bloom.hash(Binary.fromConstantByteArray(UUIDUtil.convert((UUID) value)));
               return bloom.findHash(hashValue);
@@ -345,9 +332,58 @@ public class ParquetBloomRowGroupFilter {
       }
     }
 
+    private boolean shouldReadDecimal(
+        PrimitiveType primitiveType, BigDecimal value, BloomFilter bloom) {
+      if (!(primitiveType.getLogicalTypeAnnotation()
+          instanceof DecimalLogicalTypeAnnotation metadata)) {
+        return ROWS_MIGHT_MATCH;
+      }
+
+      int precision = metadata.getPrecision();
+      int scale = metadata.getScale();
+      BigDecimal scaled = scaleDecimal(value, precision, scale);
+      if (scaled == null) {
+        return ROWS_CANNOT_MATCH;
+      }
+
+      return switch (primitiveType.getPrimitiveTypeName()) {
+        case INT32 -> bloom.findHash(bloom.hash(scaled.unscaledValue().intValueExact()));
+        case INT64 -> bloom.findHash(bloom.hash(scaled.unscaledValue().longValueExact()));
+        case FIXED_LEN_BYTE_ARRAY -> {
+          byte[] binary =
+              DecimalUtil.toReusedFixLengthBytes(
+                  precision, scale, scaled, new byte[primitiveType.getTypeLength()]);
+          yield bloom.findHash(bloom.hash(Binary.fromConstantByteArray(binary)));
+        }
+        case BINARY -> ROWS_MIGHT_MATCH;
+        default -> ROWS_MIGHT_MATCH;
+      };
+    }
+
     @Override
     public <T> Boolean handleNonReference(Bound<T> term) {
       return ROWS_MIGHT_MATCH;
+    }
+  }
+
+  private static BigDecimal scaleDecimal(BigDecimal value, int precision, int scale) {
+    if (value.signum() == 0) {
+      return BigDecimal.valueOf(0, scale);
+    }
+
+    long expectedPrecision = (long) value.precision() - (long) value.scale() + (long) scale;
+    if (expectedPrecision <= 0 || expectedPrecision > precision) {
+      return null;
+    }
+
+    if (value.scale() == scale) {
+      return value;
+    }
+
+    try {
+      return value.setScale(scale, RoundingMode.UNNECESSARY);
+    } catch (ArithmeticException e) {
+      return null;
     }
   }
 }
