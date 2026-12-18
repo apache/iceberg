@@ -20,6 +20,9 @@ package org.apache.iceberg.flink.sink;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
 import org.apache.flink.core.io.SimpleVersionedSerialization;
 import org.apache.flink.runtime.checkpoint.CheckpointIDCounter;
 import org.apache.flink.runtime.state.StateInitializationContext;
@@ -34,14 +37,22 @@ import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Operator which aggregates the individual {@link WriteResult} objects) to a single {@link
+ * Operator which aggregates the individual {@link WriteResult} objects to a single {@link
  * IcebergCommittable} per checkpoint (storing the serialized {@link
- * org.apache.iceberg.flink.sink.DeltaManifests}, jobId, operatorId, checkpointId)
+ * org.apache.iceberg.flink.sink.DeltaManifests}, jobId, operatorId, checkpointId).
+ *
+ * <p>The {@link WriteResult}s are grouped by the checkpoint id of the writer which produced them.
+ * If a checkpoint is aborted after the writers emitted their results, but before this operator
+ * flushed them, the results are emitted with the next checkpoint as a separate {@link
+ * IcebergCommittable}, so the committer commits them in a separate Iceberg snapshot. Merging them
+ * would give the equality deletes of both checkpoints the same data sequence number, so the deletes
+ * of the later checkpoint would not apply to the data files of the earlier one.
  */
 class IcebergWriteAggregator extends AbstractStreamOperator<CommittableMessage<IcebergCommittable>>
     implements OneInputStreamOperator<
@@ -50,7 +61,7 @@ class IcebergWriteAggregator extends AbstractStreamOperator<CommittableMessage<I
   private static final Logger LOG = LoggerFactory.getLogger(IcebergWriteAggregator.class);
   private static final byte[] EMPTY_MANIFEST_DATA = new byte[0];
 
-  private final Collection<WriteResult> results;
+  private final NavigableMap<Long, List<WriteResult>> results;
   private final TableLoader tableLoader;
   private final String sinkId;
 
@@ -60,7 +71,7 @@ class IcebergWriteAggregator extends AbstractStreamOperator<CommittableMessage<I
   private transient Table table;
 
   IcebergWriteAggregator(TableLoader tableLoader, String sinkId) {
-    this.results = Sets.newHashSet();
+    this.results = Maps.newTreeMap();
     this.tableLoader = tableLoader;
     this.sinkId = sinkId;
   }
@@ -115,22 +126,48 @@ class IcebergWriteAggregator extends AbstractStreamOperator<CommittableMessage<I
       return;
     }
 
+    long previousCheckpointId = lastCheckpointId;
     this.lastCheckpointId = checkpointId;
 
-    IcebergCommittable committable =
-        new IcebergCommittable(
-            writeToManifest(results, checkpointId),
-            getContainingTask().getEnvironment().getJobID().toString(),
-            sinkId,
-            getRuntimeContext().getOperatorUniqueID(),
-            checkpointId);
+    NavigableMap<Long, List<WriteResult>> resultsPerCheckpoint = Maps.newTreeMap();
+    for (Map.Entry<Long, List<WriteResult>> entry : results.entrySet()) {
+      // Results of an aborted checkpoint keep their own checkpoint id. The id must stay above the
+      // previously emitted checkpoint, so the committer does not skip it as already committed, and
+      // must not exceed the current checkpoint.
+      long committableCheckpointId =
+          Math.min(Math.max(entry.getKey(), previousCheckpointId + 1), checkpointId);
+      resultsPerCheckpoint
+          .computeIfAbsent(committableCheckpointId, id -> Lists.newArrayList())
+          .addAll(entry.getValue());
+    }
+
+    if (resultsPerCheckpoint.isEmpty()) {
+      resultsPerCheckpoint.put(checkpointId, Lists.newArrayList());
+    }
+
+    String flinkJobId = getContainingTask().getEnvironment().getJobID().toString();
+    String operatorId = getRuntimeContext().getOperatorUniqueID();
+    int numberOfCommittables = resultsPerCheckpoint.size();
     CommittableMessage<IcebergCommittable> summary =
-        new CommittableSummary<>(0, 1, checkpointId, 1, 1, 0);
+        new CommittableSummary<>(0, 1, checkpointId, numberOfCommittables, numberOfCommittables, 0);
     output.collect(new StreamRecord<>(summary));
-    CommittableMessage<IcebergCommittable> message =
-        new CommittableWithLineage<>(committable, checkpointId, 0);
-    output.collect(new StreamRecord<>(message));
-    LOG.info("Emitted commit message to downstream committer operator");
+    for (Map.Entry<Long, List<WriteResult>> entry : resultsPerCheckpoint.entrySet()) {
+      IcebergCommittable committable =
+          new IcebergCommittable(
+              writeToManifest(entry.getValue(), entry.getKey()),
+              flinkJobId,
+              sinkId,
+              operatorId,
+              entry.getKey());
+      CommittableMessage<IcebergCommittable> message =
+          new CommittableWithLineage<>(committable, checkpointId, 0);
+      output.collect(new StreamRecord<>(message));
+    }
+
+    LOG.info(
+        "Emitted {} commit message(s) for checkpoint(s) {} to downstream committer operator",
+        numberOfCommittables,
+        resultsPerCheckpoint.keySet());
     results.clear();
   }
 
@@ -161,7 +198,11 @@ class IcebergWriteAggregator extends AbstractStreamOperator<CommittableMessage<I
       throws Exception {
 
     if (element.isRecord() && element.getValue() instanceof CommittableWithLineage) {
-      results.add(((CommittableWithLineage<WriteResult>) element.getValue()).getCommittable());
+      CommittableWithLineage<WriteResult> committable =
+          (CommittableWithLineage<WriteResult>) element.getValue();
+      results
+          .computeIfAbsent(committable.getCheckpointId(), id -> Lists.newArrayList())
+          .add(committable.getCommittable());
     }
   }
 }
