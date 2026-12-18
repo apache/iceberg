@@ -114,7 +114,7 @@ Thank you to everyone who contributed to the release and helped verify it!
 
 ## Looking Ahead
 
-The community is tracking [Iceberg v4 support](https://github.com/apache/iceberg-cpp/issues/1107) separately. Iceberg C++ 0.5.0 does not enable v4 tables.
+The community is actively finishing the remaining Iceberg v3 work and has started building [v4 support](https://github.com/apache/iceberg-cpp/issues/1107).
 
 ## Getting Involved
 
