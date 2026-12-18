@@ -76,6 +76,14 @@ public class TestBaseSnapshotDeltaLakeKernelTableAction {
   }
 
   @Test
+  void defaultActionsUsesDeltaKernelAction() {
+    assertThat(
+            DeltaLakeToIcebergMigrationActionsProvider.defaultActions()
+                .snapshotDeltaLakeTable(sourceTableLocation))
+        .isInstanceOf(BaseSnapshotDeltaLakeKernelTableAction.class);
+  }
+
+  @Test
   public void testRequiredTableIdentifier() {
     SnapshotDeltaLakeTable testAction =
         new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
