@@ -18,29 +18,12 @@
  */
 package org.apache.iceberg.expressions;
 
-import java.util.Comparator;
-import org.apache.iceberg.types.Comparators;
-import org.apache.iceberg.types.Type;
-
 /**
  * Represents a bound term.
  *
  * @param <T> the Java type of values produced by this term
  */
-public interface BoundTerm<T> extends Bound<T>, Term {
-  /** Returns the type produced by this expression. */
-  Type type();
-
-  /** Returns whether values produced by this expression may be null. */
-  default boolean producesNull() {
-    return true;
-  }
-
-  /** Returns a {@link Comparator} for values produced by this term. */
-  default Comparator<T> comparator() {
-    return Comparators.forType(type().asPrimitiveType());
-  }
-
+public interface BoundTerm<T> extends Bound<T>, Term, BoundValueExpression<T> {
   /**
    * Returns whether this term is equivalent to another.
    *
@@ -48,4 +31,13 @@ public interface BoundTerm<T> extends Bound<T>, Term {
    * @return true if this term returns the same values as the other, false otherwise
    */
   boolean isEquivalentTo(BoundTerm<?> other);
+
+  @Override
+  default boolean isEquivalentTo(Expression other) {
+    if (other instanceof BoundTerm<?> term) {
+      return isEquivalentTo(term);
+    }
+
+    return false;
+  }
 }

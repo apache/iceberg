@@ -33,6 +33,11 @@ public class BoundExtract<T> implements BoundTerm<T> {
   }
 
   @Override
+  public Operation op() {
+    return Operation.APPLY;
+  }
+
+  @Override
   public BoundReference<?> ref() {
     return ref;
   }

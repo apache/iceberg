@@ -56,6 +56,14 @@ public class ExpressionVisitors {
       return null;
     }
 
+    R comparison(UnboundComparison cmp) {
+      throw comparisonNotSupported(cmp);
+    }
+
+    R comparison(BoundComparison cmp) {
+      throw comparisonNotSupported(cmp);
+    }
+
     public <T, C> R aggregate(BoundAggregate<T, C> agg) {
       throw new UnsupportedOperationException("Cannot visit aggregate expression");
     }
@@ -340,7 +348,11 @@ public class ExpressionVisitors {
    * @return the value returned by the visitor for the root expression node
    */
   public static <R> R visit(Expression expr, ExpressionVisitor<R> visitor) {
-    if (expr instanceof Predicate) {
+    if (expr instanceof UnboundComparison cmp) {
+      return visitor.comparison(cmp);
+    } else if (expr instanceof BoundComparison cmp) {
+      return visitor.comparison(cmp);
+    } else if (expr instanceof Predicate) {
       if (expr instanceof BoundPredicate) {
         return visitor.predicate((BoundPredicate<?>) expr);
       } else {
@@ -385,7 +397,11 @@ public class ExpressionVisitors {
    * @return the value returned by the visitor for the root expression node
    */
   public static Boolean visitEvaluator(Expression expr, ExpressionVisitor<Boolean> visitor) {
-    if (expr instanceof Predicate) {
+    if (expr instanceof UnboundComparison cmp) {
+      return visitor.comparison(cmp);
+    } else if (expr instanceof BoundComparison cmp) {
+      return visitor.comparison(cmp);
+    } else if (expr instanceof Predicate) {
       if (expr instanceof BoundPredicate) {
         return visitor.predicate((BoundPredicate<?>) expr);
       } else {
@@ -443,6 +459,14 @@ public class ExpressionVisitors {
 
     public <T> R predicate(UnboundPredicate<T> pred) {
       throw new UnsupportedOperationException("Not a bound predicate: " + pred);
+    }
+
+    R comparison(UnboundComparison cmp) {
+      throw comparisonNotSupported(cmp);
+    }
+
+    R comparison(BoundComparison cmp) {
+      throw comparisonNotSupported(cmp);
     }
 
     public <T> R predicate(BoundPredicate<T> pred) {
@@ -576,7 +600,11 @@ public class ExpressionVisitors {
 
   private static <R> Supplier<R> visitExpr(
       Expression expr, CustomOrderExpressionVisitor<R> visitor) {
-    if (expr instanceof Predicate) {
+    if (expr instanceof UnboundComparison cmp) {
+      return () -> visitor.comparison(cmp);
+    } else if (expr instanceof BoundComparison cmp) {
+      return () -> visitor.comparison(cmp);
+    } else if (expr instanceof Predicate) {
       if (expr instanceof BoundPredicate) {
         return () -> visitor.predicate((BoundPredicate<?>) expr);
       } else {
@@ -601,5 +629,10 @@ public class ExpressionVisitors {
           throw new UnsupportedOperationException("Unknown operation: " + expr.op());
       }
     }
+  }
+
+  private static UnsupportedOperationException comparisonNotSupported(Expression expr) {
+    return new UnsupportedOperationException(
+        "Cannot visit comparison of two value expressions: " + expr);
   }
 }

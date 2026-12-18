@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.Comparator;
 import java.util.UUID;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.types.Type;
 
 /**
@@ -30,7 +31,7 @@ import org.apache.iceberg.types.Type;
  *
  * @param <T> The Java type of the value wrapped by a {@link Literal}
  */
-public interface Literal<T> extends Serializable {
+public interface Literal<T> extends BoundValueExpression<T>, Serializable {
   static Literal<Boolean> of(boolean value) {
     return new Literals.BooleanLiteral(value);
   }
@@ -71,8 +72,34 @@ public interface Literal<T> extends Serializable {
     return new Literals.DecimalLiteral(value);
   }
 
+  @Override
+  default Operation op() {
+    return Operation.LITERAL;
+  }
+
   /** Returns the value wrapped by this literal. */
   T value();
+
+  /**
+   * Returns the Iceberg type of this literal's value.
+   *
+   * @return the type of this literal
+   * @throws UnsupportedOperationException if this literal does not have a type
+   */
+  @Override
+  default Type type() {
+    throw new UnsupportedOperationException(getClass().getSimpleName() + " does not have a type");
+  }
+
+  @Override
+  default T eval(StructLike ignored) {
+    return value();
+  }
+
+  @Override
+  default boolean producesNull() {
+    return false;
+  }
 
   /**
    * Converts this literal to a literal of the given type.
@@ -101,6 +128,7 @@ public interface Literal<T> extends Serializable {
    *
    * @return a comparator for T objects
    */
+  @Override
   Comparator<T> comparator();
 
   /**
