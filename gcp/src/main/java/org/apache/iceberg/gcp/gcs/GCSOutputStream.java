@@ -19,15 +19,20 @@
 package org.apache.iceberg.gcp.gcs;
 
 import com.google.cloud.WriteChannel;
+import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.Storage.BlobGetOption;
 import com.google.cloud.storage.Storage.BlobWriteOption;
+import com.google.cloud.storage.StorageException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.channels.Channels;
+import java.nio.file.FileAlreadyExistsException;
 import java.util.Arrays;
 import java.util.List;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.FileIOMetricsContext;
 import org.apache.iceberg.io.PositionOutputStream;
@@ -50,6 +55,7 @@ class GCSOutputStream extends PositionOutputStream {
   private final Storage storage;
   private final BlobId blobId;
   private final GCPProperties gcpProperties;
+  private final boolean createOnly;
 
   private OutputStream stream;
 
@@ -60,18 +66,23 @@ class GCSOutputStream extends PositionOutputStream {
   private boolean closed = false;
 
   GCSOutputStream(
-      Storage storage, BlobId blobId, GCPProperties gcpProperties, MetricsContext metrics)
+      Storage storage,
+      BlobId blobId,
+      GCPProperties gcpProperties,
+      MetricsContext metrics,
+      boolean overwrite)
       throws IOException {
     this.storage = storage;
     this.blobId = blobId;
     this.gcpProperties = gcpProperties;
+    this.createOnly = gcpProperties.writeGenerationMatchEnabled() && !overwrite;
 
     createStack = Thread.currentThread().getStackTrace();
 
     this.writeBytes = metrics.counter(FileIOMetricsContext.WRITE_BYTES, Unit.BYTES);
     this.writeOperations = metrics.counter(FileIOMetricsContext.WRITE_OPERATIONS);
 
-    openStream();
+    openStream(overwrite);
   }
 
   @Override
@@ -81,12 +92,23 @@ class GCSOutputStream extends PositionOutputStream {
 
   @Override
   public void flush() throws IOException {
-    stream.flush();
+    try {
+      stream.flush();
+    } catch (IOException | StorageException e) {
+      checkCreateConflict(e);
+      throw e;
+    }
   }
 
   @Override
   public void write(int b) throws IOException {
-    stream.write(b);
+    try {
+      stream.write(b);
+    } catch (IOException | StorageException e) {
+      checkCreateConflict(e);
+      throw e;
+    }
+
     pos += 1;
     writeBytes.increment();
     writeOperations.increment();
@@ -94,13 +116,19 @@ class GCSOutputStream extends PositionOutputStream {
 
   @Override
   public void write(byte[] b, int off, int len) throws IOException {
-    stream.write(b, off, len);
+    try {
+      stream.write(b, off, len);
+    } catch (IOException | StorageException e) {
+      checkCreateConflict(e);
+      throw e;
+    }
+
     pos += len;
     writeBytes.increment(len);
     writeOperations.increment();
   }
 
-  private void openStream() {
+  private void openStream(boolean overwrite) {
     List<BlobWriteOption> writeOptions = Lists.newArrayList();
 
     gcpProperties
@@ -113,13 +141,34 @@ class GCSOutputStream extends PositionOutputStream {
         .userProject()
         .ifPresent(userProject -> writeOptions.add(BlobWriteOption.userProject(userProject)));
 
-    WriteChannel channel =
-        storage.writer(
-            BlobInfo.newBuilder(blobId).build(), writeOptions.toArray(new BlobWriteOption[0]));
+    if (gcpProperties.writeGenerationMatchEnabled()) {
+      if (overwrite) {
+        List<BlobGetOption> getOptions =
+            Lists.newArrayList(BlobGetOption.fields(Storage.BlobField.GENERATION));
+        gcpProperties
+            .userProject()
+            .ifPresent(project -> getOptions.add(BlobGetOption.userProject(project)));
+        Blob existing = storage.get(blobId, getOptions.toArray(new BlobGetOption[0]));
+        // Keep the condition fixed across retries to avoid replacing a concurrent write.
+        writeOptions.add(
+            BlobWriteOption.generationMatch(existing == null ? 0L : existing.getGeneration()));
+      } else {
+        writeOptions.add(BlobWriteOption.doesNotExist());
+      }
+    }
 
-    gcpProperties.channelWriteChunkSize().ifPresent(channel::setChunkSize);
+    try {
+      WriteChannel channel =
+          storage.writer(
+              BlobInfo.newBuilder(blobId).build(), writeOptions.toArray(new BlobWriteOption[0]));
 
-    stream = Channels.newOutputStream(channel);
+      gcpProperties.channelWriteChunkSize().ifPresent(channel::setChunkSize);
+
+      stream = Channels.newOutputStream(channel);
+    } catch (StorageException e) {
+      checkCreateConflict(e);
+      throw e;
+    }
   }
 
   @Override
@@ -130,7 +179,28 @@ class GCSOutputStream extends PositionOutputStream {
 
     super.close();
     closed = true;
-    stream.close();
+    try {
+      stream.close();
+    } catch (IOException | StorageException e) {
+      checkCreateConflict(e);
+      throw e;
+    }
+  }
+
+  private void checkCreateConflict(Exception failure) {
+    if (createOnly) {
+      Throwable cause = failure;
+      while (cause != null) {
+        if ((cause instanceof StorageException storageException
+                && storageException.getCode() == 412)
+            || cause instanceof FileAlreadyExistsException) {
+          throw new AlreadyExistsException(
+              failure, "Location already exists: %s", blobId.toGsUtilUri());
+        }
+
+        cause = cause.getCause();
+      }
+    }
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})

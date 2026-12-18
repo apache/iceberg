@@ -25,6 +25,7 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_NO_AUTH;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENABLED;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
+import static org.apache.iceberg.gcp.GCPProperties.GCS_WRITE_GENERATION_MATCH_ENABLED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
@@ -32,6 +33,20 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
 
 public class TestGCPProperties {
+
+  @Test
+  void generationMatchWritesAreDisabledByDefault() {
+    assertThat(new GCPProperties().writeGenerationMatchEnabled()).isFalse();
+    assertThat(new GCPProperties(ImmutableMap.of()).writeGenerationMatchEnabled()).isFalse();
+  }
+
+  @Test
+  void generationMatchWritesCanBeEnabled() {
+    assertThat(
+            new GCPProperties(ImmutableMap.of(GCS_WRITE_GENERATION_MATCH_ENABLED, "true"))
+                .writeGenerationMatchEnabled())
+        .isTrue();
+  }
 
   @Test
   public void testOAuthWithNoAuth() {
