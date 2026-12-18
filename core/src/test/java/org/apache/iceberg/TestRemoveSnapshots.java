@@ -1797,6 +1797,254 @@ public class TestRemoveSnapshots extends TestBase {
   }
 
   @Test
+  public void testSchemasNeededByLiveEqualityDeletesAreRetained() throws IOException {
+    assumeThat(formatVersion).as("Equality deletes require V2 or later").isGreaterThanOrEqualTo(2);
+
+    table.updateSchema().addColumn("unused_col", Types.StringType.get()).commit();
+    int unusedSchemaId = table.schema().schemaId();
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    int extraColId = table.schema().findField("extra_col").fieldId();
+    int schemaWithExtraColId = table.schema().schemaId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+
+    DeleteFile equalityDelete = equalityDelete("/path/to/equality-deletes.parquet", extraColId);
+    table.newRowDelta().addDeletes(equalityDelete).commit();
+
+    table.updateSchema().deleteColumn("extra_col").deleteColumn("unused_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("Only the equality delete schema and the current schema survive")
+        .containsExactlyInAnyOrder(schemaWithExtraColId, currentSchemaId)
+        .doesNotContain(unusedSchemaId);
+    assertThat(schemaWithExtraColId).isNotEqualTo(currentSchemaId);
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      List<FileScanTask> plannedTasks = Lists.newArrayList(tasks);
+      assertThat(plannedTasks).hasSize(2);
+      FileScanTask fileATask =
+          plannedTasks.stream()
+              .filter(task -> task.file().location().equals(FILE_A.location()))
+              .findFirst()
+              .orElseThrow();
+      FileScanTask fileBTask =
+          plannedTasks.stream()
+              .filter(task -> task.file().location().equals(FILE_B.location()))
+              .findFirst()
+              .orElseThrow();
+      assertThat(fileATask.deletes())
+          .extracting(DeleteFile::location)
+          .containsExactly(equalityDelete.location());
+      assertThat(fileBTask.deletes()).isEmpty();
+    }
+  }
+
+  @Test
+  public void testEqualityDeletesRetainHighestSchemaForField() {
+    assumeThat(formatVersion).as("Equality deletes require V2 or later").isGreaterThanOrEqualTo(2);
+
+    table.updateSchema().addColumn("extra_col", Types.IntegerType.get()).commit();
+    int olderSchemaId = table.schema().schemaId();
+    table.updateSchema().updateColumn("extra_col", Types.LongType.get()).commit();
+    int promotedSchemaId = table.schema().schemaId();
+    int extraColId = table.schema().findField("extra_col").fieldId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+
+    table
+        .newRowDelta()
+        .addDeletes(equalityDelete("/path/to/equality-deletes.parquet", extraColId))
+        .commit();
+
+    table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("Only the latest schema containing the equality delete field must be retained")
+        .containsExactlyInAnyOrder(promotedSchemaId, currentSchemaId)
+        .doesNotContain(olderSchemaId);
+  }
+
+  @Test
+  public void testRetainedSnapshotKeepsSchemaUntilExpired() {
+    assumeThat(formatVersion).as("Equality deletes require V2 or later").isGreaterThanOrEqualTo(2);
+
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    int extraColId = table.schema().findField("extra_col").fieldId();
+    int schemaWithExtraColId = table.schema().schemaId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+    DeleteFile equalityDelete = equalityDelete("/path/to/equality-deletes.parquet", extraColId);
+    table.newRowDelta().addDeletes(equalityDelete).commit();
+
+    table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+
+    table.newRowDelta().removeDeletes(equalityDelete).commit();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .retainLast(3)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("Schema used by a retained older snapshot must stay reachable")
+        .containsExactlyInAnyOrder(schemaWithExtraColId, currentSchemaId);
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .retainLast(2)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("Schema should be removed after the snapshot referencing it expires")
+        .containsExactly(currentSchemaId);
+  }
+
+  @Test
+  public void testPositionDeletesDoNotRetainSchemas() {
+    assumeThat(formatVersion).as("Position delete files require V2").isEqualTo(2);
+
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    int unusedSchemaId = table.schema().schemaId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newRowDelta().addDeletes(FILE_A_DELETES).commit();
+
+    table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(unusedSchemaId).isNotEqualTo(currentSchemaId);
+    assertThat(table.schemas().keySet())
+        .as("Position deletes must not retain unused schemas")
+        .containsExactly(currentSchemaId);
+  }
+
+  @Test
+  public void testDeletionVectorsDoNotRetainSchemas() {
+    assumeThat(formatVersion).as("Deletion vectors require V3 or later").isGreaterThanOrEqualTo(3);
+
+    table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    int unusedSchemaId = table.schema().schemaId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+    DeleteFile deletionVector =
+        deletionVector("/path/to/deletes-" + UUID.randomUUID() + ".puffin", FILE_A, 4L);
+    table.newRowDelta().addDeletes(deletionVector).commit();
+
+    table.updateSchema().deleteColumn("extra_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(unusedSchemaId).isNotEqualTo(currentSchemaId);
+    assertThat(table.schemas().keySet())
+        .as("Deletion vectors must not retain unused schemas")
+        .containsExactly(currentSchemaId);
+  }
+
+  @Test
+  public void testDeletedEqualityDeleteEntriesDoNotRetainSchemas() throws IOException {
+    assumeThat(formatVersion).as("Equality deletes require V2 or later").isGreaterThanOrEqualTo(2);
+
+    table.updateSchema().addColumn("unused_eq_col", Types.StringType.get()).commit();
+    int unusedOnlySchemaId = table.schema().schemaId();
+    table.updateSchema().addColumn("live_eq_col", Types.StringType.get()).commit();
+    int schemaWithBothFieldsId = table.schema().schemaId();
+    int unusedEqFieldId = table.schema().findField("unused_eq_col").fieldId();
+    int liveEqFieldId = table.schema().findField("live_eq_col").fieldId();
+
+    table.newAppend().appendFile(FILE_A).commit();
+
+    DeleteFile unusedEqualityDelete =
+        equalityDelete("/path/to/unused-equality-deletes.parquet", unusedEqFieldId);
+    DeleteFile liveEqualityDelete =
+        equalityDelete("/path/to/live-equality-deletes.parquet", liveEqFieldId);
+    table.newRowDelta().addDeletes(unusedEqualityDelete).addDeletes(liveEqualityDelete).commit();
+
+    table.updateSchema().deleteColumn("unused_eq_col").commit();
+    int schemaWithLiveFieldId = table.schema().schemaId();
+    table.newRowDelta().removeDeletes(unusedEqualityDelete).commit();
+
+    table.updateSchema().deleteColumn("live_eq_col").commit();
+    int currentSchemaId = table.schema().schemaId();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    boolean hasDeletedEqualityDeleteEntry = false;
+    for (ManifestFile manifest : table.currentSnapshot().deleteManifests(table.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, table.io(), table.specs())) {
+        for (ManifestEntry<DeleteFile> entry : reader.entries()) {
+          if (entry.status() == Status.DELETED
+              && entry.file().location().equals(unusedEqualityDelete.location())) {
+            hasDeletedEqualityDeleteEntry = true;
+          }
+        }
+      }
+    }
+    assertThat(hasDeletedEqualityDeleteEntry)
+        .as("Retained delete manifests should contain a DELETED equality delete entry")
+        .isTrue();
+
+    removeSnapshots(table)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .commit();
+
+    assertThat(table.schemas().keySet())
+        .as("DELETED equality delete manifest entries must not retain unused schemas")
+        .containsExactlyInAnyOrder(currentSchemaId, schemaWithLiveFieldId)
+        .doesNotContain(unusedOnlySchemaId, schemaWithBothFieldsId);
+  }
+
+  @Test
+  public void testRootManifestSnapshotsSkipMetadataCleanup() {
+    String tableName = "test_v4_root_manifest";
+    TestTables.TestTable v4Table =
+        TestTables.create(tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), 4);
+    v4Table.updateSchema().addColumn("extra_col", Types.StringType.get()).commit();
+    v4Table.newAppend().appendFile(FILE_A).commit();
+    assertThat(v4Table.currentSnapshot().rootManifestLocation()).isNotNull();
+    assertThat(v4Table.schemas()).hasSize(2);
+
+    removeSnapshots(v4Table)
+        .expireOlderThan(v4Table.currentSnapshot().timestampMillis() + 1)
+        .cleanExpiredMetadata(true)
+        .cleanupLevel(ExpireSnapshots.CleanupLevel.NONE)
+        .commit();
+
+    assertThat(v4Table.schemas())
+        .as("Metadata cleanup should be skipped for root manifest snapshots")
+        .hasSize(2);
+  }
+
+  @Test
   public void testNoSchemasOrSpecsToRemove() {
     String tableName = "test_no_schemas_or_specs_to_remove";
     TestTables.TestTableOperations ops =
@@ -2212,6 +2460,16 @@ public class TestRemoveSnapshots extends TestBase {
 
     assertThat(table.snapshots()).hasSize(1);
     assertThat(deletedFiles).contains(sharedPuffinPath);
+  }
+
+  private DeleteFile equalityDelete(String path, int fieldId) {
+    return FileMetadata.deleteFileBuilder(table.spec())
+        .ofEqualityDeletes(fieldId)
+        .withPath(path)
+        .withFileSizeInBytes(10)
+        .withPartitionPath("data_bucket=0")
+        .withRecordCount(1)
+        .build();
   }
 
   private DeleteFile deletionVector(String puffinPath, DataFile dataFile, long contentOffset) {
