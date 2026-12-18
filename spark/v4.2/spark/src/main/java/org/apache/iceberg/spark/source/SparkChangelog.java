@@ -19,27 +19,45 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.Arrays;
+import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.types.TypeUtil;
+import org.apache.iceberg.spark.Spark3Util;
 import org.apache.spark.sql.connector.catalog.Changelog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
+import org.apache.spark.sql.connector.catalog.ChangelogContext.DeduplicationMode;
 import org.apache.spark.sql.connector.catalog.Column;
+import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.read.ScanBuilder;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 
 /** Exposes Iceberg changes through Spark's native CDC API. */
 public class SparkChangelog extends SparkChangelogBase implements Changelog {
 
+  private final ChangelogContext context;
+  private final boolean requiresRowLineage;
+  private final Schema schema;
+
   public SparkChangelog(Table table, ChangelogContext context) {
     super(table);
-    Preconditions.checkNotNull(context, "Changelog context cannot be null");
+    this.context = Preconditions.checkNotNull(context, "Changelog context cannot be null");
+    Preconditions.checkArgument(
+        TableUtil.formatVersion(table) >= 2,
+        "Spark CDC requires format version 2 or later for commit sequence numbers");
+    this.requiresRowLineage =
+        context.deduplicationMode() != DeduplicationMode.NONE || context.computeUpdates();
+    Preconditions.checkArgument(
+        !requiresRowLineage || TableUtil.supportsRowLineage(table),
+        "Spark CDC post-processing requires row lineage. "
+            + "Use deduplicationMode=none with computeUpdates=false for raw changes");
+    this.schema = SparkNativeChangelogUtil.changelogSchema(table.schema(), requiresRowLineage);
   }
 
   @Override
   Schema changelogSchema() {
-    return TypeUtil.join(table().schema(), SparkChangelogConstant.CDC_METADATA_SCHEMA);
+    return schema;
   }
 
   @Override
@@ -68,7 +86,23 @@ public class SparkChangelog extends SparkChangelogBase implements Changelog {
   }
 
   @Override
+  public NamedReference[] rowId() {
+    return new NamedReference[] {Spark3Util.toNamedReference(MetadataColumns.ROW_ID.name())};
+  }
+
+  @Override
+  public NamedReference rowVersion() {
+    return Spark3Util.toNamedReference(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+  }
+
+  @Override
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
-    throw new UnsupportedOperationException("Spark CDC scan is not implemented");
+    SparkNativeChangelogUtil.validateOptions(options);
+    return new SparkChangelogScanBuilder(
+        spark(),
+        table(),
+        schema,
+        options,
+        SparkChangelogSnapshotRange.fromContext(table(), context.range(), requiresRowLineage));
   }
 }
