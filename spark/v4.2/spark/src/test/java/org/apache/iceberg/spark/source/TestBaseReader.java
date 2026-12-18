@@ -21,6 +21,7 @@ package org.apache.iceberg.spark.source;
 import static org.apache.iceberg.FileFormat.PARQUET;
 import static org.apache.iceberg.Files.localOutput;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
@@ -237,6 +238,110 @@ public class TestBaseReader {
             .isFalse();
       }
     }
+  }
+
+  // Row-style reader: times a whole task as one window instead of timing each next() call.
+  private static class TaskWindowReader extends BaseReader<Integer, FileScanTask> {
+    private final int failOnTask;
+    private int opened = 0;
+
+    TaskWindowReader(Table table, List<FileScanTask> tasks, int failOnTask) {
+      super(table, table.io(), new BaseCombinedScanTask(tasks), null, false, true);
+      this.failOnTask = failOnTask;
+    }
+
+    @Override
+    protected boolean timePerCall() {
+      return false;
+    }
+
+    @Override
+    protected CloseableIterator<Integer> open(FileScanTask task) {
+      opened += 1;
+      sleepQuietly();
+      if (opened == failOnTask) {
+        throw new IllegalStateException("simulated read failure");
+      }
+
+      return new CloseableIntegerRange(task.file().recordCount());
+    }
+
+    long duration() {
+      return scanDurationNanos();
+    }
+
+    private static void sleepQuietly() {
+      try {
+        Thread.sleep(2);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  @Test
+  public void testTaskWindowScanDurationAcrossTasks() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(3, 10);
+    TaskWindowReader reader = new TaskWindowReader(table, tasks, -1);
+
+    int count = 0;
+    while (reader.next()) {
+      count += 1;
+    }
+
+    assertThat(count).isEqualTo(30);
+    long afterRead = reader.duration();
+    assertThat(afterRead).as("Duration should cover all tasks").isGreaterThan(0L);
+
+    reader.close();
+    reader.close();
+    assertThat(reader.duration()).as("close() must not double count").isEqualTo(afterRead);
+  }
+
+  @Test
+  public void testTaskWindowScanDurationOnEarlyClose() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(3, 10);
+    TaskWindowReader reader = new TaskWindowReader(table, tasks, -1);
+
+    assertThat(reader.next()).isTrue();
+    assertThat(reader.duration()).as("Task is still in flight").isEqualTo(0L);
+
+    reader.close();
+    long afterClose = reader.duration();
+    assertThat(afterClose).as("Early close must stop the timer").isGreaterThan(0L);
+
+    reader.close();
+    assertThat(reader.duration()).as("close() must be idempotent").isEqualTo(afterClose);
+  }
+
+  @Test
+  public void testTaskWindowScanDurationOnException() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(3, 10);
+    TaskWindowReader reader = new TaskWindowReader(table, tasks, 2);
+
+    assertThatThrownBy(
+            () -> {
+              while (reader.next()) {
+                // drain until the second task fails to open
+              }
+            })
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("simulated read failure");
+
+    reader.close();
+    assertThat(reader.duration()).as("Failed task must still be timed").isGreaterThan(0L);
+  }
+
+  @Test
+  public void testPerCallScanDurationStillTracked() throws IOException {
+    List<FileScanTask> tasks = createFileScanTasks(2, 10);
+    ClosureTrackingReader reader = new ClosureTrackingReader(table, tasks);
+
+    while (reader.next()) {
+      // drain
+    }
+
+    assertThat(reader.scanDurationNanos()).isGreaterThan(0L);
   }
 
   private List<FileScanTask> createFileScanTasks(Integer totalTasks, Integer recordPerTask)
