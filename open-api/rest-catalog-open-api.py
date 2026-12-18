@@ -1590,6 +1590,24 @@ class SetStatisticsUpdate(BaseUpdate):
     statistics: StatisticsFile
 
 
+class CreateFunctionDefinitionVersion(BaseModel):
+    """
+    The implementation of a function definition to create.
+    """
+
+    representations: list[FunctionRepresentation] = Field(
+        ..., description='UDF implementations.'
+    )
+    deterministic: bool | None = Field(
+        False, description='Whether the function is deterministic.'
+    )
+    on_null_input: Literal['return-null', 'call'] | None = Field(
+        'call',
+        alias='on-null-input',
+        description='Defines how the UDF behaves when any input parameter is NULL.',
+    )
+
+
 class FunctionDefinitionVersion(BaseModel):
     version_id: int = Field(
         ...,
@@ -2131,6 +2149,66 @@ class LoadFunctionResult(BaseModel):
     metadata: FunctionMetadata
 
 
+class CreateFunctionRequest(BaseModel):
+    """
+    Request to create a function with all of its definitions.
+
+
+    The server assigns `function-uuid` and `definition-log`, so those fields are not part of
+    this request.
+
+    """
+
+    name: str
+    format_version: int | None = Field(
+        None,
+        alias='format-version',
+        description='UDF specification format version. If omitted, the server uses the latest version it supports. The server rejects unsupported versions with a 400.\n',
+    )
+    location: str | None = Field(
+        None,
+        description="The function's base location. This is used to store function metadata files.",
+    )
+    definitions: list[CreateFunctionDefinition] = Field(
+        ...,
+        description="List of function definitions to create. The server derives each `definition-id` from the definition's parameter types as the UDF spec defines, and assigns the version's `version-id` and `timestamp-ms` and the definition's `current-version-id`. The server rejects the request with a 400 if two definitions derive the same `definition-id` or set the same `specific-name`.\n",
+    )
+    properties: dict[str, str] | None = Field(
+        None, description='A string-to-string map of properties.'
+    )
+    secure: bool | None = Field(False, description='Whether it is a secure function.')
+    doc: str | None = Field(None, description='Documentation string.')
+
+
+class CreateFunctionDefinition(BaseModel):
+    """
+    A function definition to create, with the single version it starts with.
+    """
+
+    specific_name: str | None = Field(
+        None,
+        alias='specific-name',
+        description='A user-assignable name for this definition that must be unique among all definitions within the UDF metadata.',
+    )
+    parameters: list[FunctionParameter] = Field(
+        ...,
+        description='Ordered list of function parameters. Invocation order must match this list.',
+    )
+    return_type: FunctionDataType = Field(..., alias='return-type')
+    return_nullable: bool | None = Field(
+        True,
+        alias='return-nullable',
+        description='A hint to indicate whether the return value is nullable or not.',
+    )
+    version: CreateFunctionDefinitionVersion
+    function_type: Literal['udf', 'udtf'] = Field(
+        ...,
+        alias='function-type',
+        description='Function type. When set to "udtf", "return-type" must be a struct describing the output schema.',
+    )
+    doc: str | None = Field(None, description='Documentation string.')
+
+
 class FunctionMetadata(BaseModel):
     """
     Portable UDF metadata format.
@@ -2176,7 +2254,7 @@ class FunctionDefinition(BaseModel):
     definition_id: str = Field(
         ...,
         alias='definition-id',
-        description='A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces.',
+        description='A canonical string derived from the parameter types, formatted as a comma-separated list with no spaces after the separators. Parameterized types keep their own spaces as described in the UDF spec Definition ID section, e.g. "decimal(9, 2)".\n',
     )
     specific_name: str | None = Field(
         None,
@@ -2463,7 +2541,7 @@ class FunctionDataType(
 ):
     root: str | FunctionListType | FunctionMapType | FunctionStructType = Field(
         ...,
-        description='A type for function parameters or return value. It is encoded either as a type string or as a JSON object for nested types (struct, list, map) following the UDF spec Types section.\n\nPrimitive and semi-structured type strings are encoded based on the Iceberg type JSON representation (e.g., "int", "string", "timestamp", "decimal(9,2)", "variant"). Type strings must contain no spaces or quote characters.\n\nNested types are based on the Iceberg type JSON representation, but the UDF spec only requires a subset of fields (e.g., list requires `type` and `element`; map requires `type`, `key`, and `value`; struct requires `type` and `fields`). Any other fields must be ignored.\n',
+        description='A type for function parameters or return value. It is encoded either as a type string or as a JSON object for nested types (struct, list, map) following the UDF spec Types section.\n\nPrimitive and semi-structured type strings are encoded based on the Iceberg type JSON representation (e.g., "int", "string", "timestamp", "decimal(9, 2)", "variant"). Type strings must contain no quote characters.\n\nNested types are based on the Iceberg type JSON representation, but the UDF spec only requires a subset of fields (e.g., list requires `type` and `element`; map requires `type`, `key`, and `value`; struct requires `type` and `fields`). Any other fields must be ignored.\n',
     )
 
 
@@ -2532,6 +2610,8 @@ CreateTableRequest.model_rebuild()
 CreateViewRequest.model_rebuild()
 ScanReport.model_rebuild()
 LoadFunctionResult.model_rebuild()
+CreateFunctionRequest.model_rebuild()
+CreateFunctionDefinition.model_rebuild()
 FunctionMetadata.model_rebuild()
 FunctionDefinition.model_rebuild()
 FunctionParameter.model_rebuild()
