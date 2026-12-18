@@ -188,18 +188,37 @@ public class Variants {
     return ofTimestampntz(DateTimeUtil.isoTimestampToMicros(value));
   }
 
+  /**
+   * Returns a decimal in the smallest decimal type that holds its precision and scale.
+   *
+   * <p>A value with a negative scale is returned with scale 0. It is numerically equal to the input
+   * but not {@code equals} to it.
+   *
+   * @throws NullPointerException if the value is null
+   * @throws UnsupportedOperationException if the value needs more than 38 digits
+   */
   public static VariantPrimitive<BigDecimal> of(BigDecimal value) {
-    int precision = value.precision();
-
-    if (precision >= 1 && precision <= 9) {
-      return new PrimitiveWrapper<>(PhysicalType.DECIMAL4, value);
-    } else if (precision >= 10 && precision <= 18) {
-      return new PrimitiveWrapper<>(PhysicalType.DECIMAL8, value);
-    } else if (precision <= 38) {
-      return new PrimitiveWrapper<>(PhysicalType.DECIMAL16, value);
+    // long because precision - scale overflows int when the scale is near Integer.MIN_VALUE
+    long scale = value.scale();
+    long precision = value.precision();
+    if (scale < 0) {
+      precision = value.signum() == 0 ? 1 : precision - scale;
+      scale = 0;
     }
 
-    throw new UnsupportedOperationException("Unsupported decimal precision: " + precision);
+    precision = Math.max(precision, scale);
+    if (precision > 38) {
+      throw new UnsupportedOperationException("Unsupported decimal precision: " + precision);
+    }
+
+    BigDecimal decimal = value.scale() < 0 ? value.setScale(0) : value;
+    if (precision <= 9) {
+      return new PrimitiveWrapper<>(PhysicalType.DECIMAL4, decimal);
+    } else if (precision <= 18) {
+      return new PrimitiveWrapper<>(PhysicalType.DECIMAL8, decimal);
+    } else {
+      return new PrimitiveWrapper<>(PhysicalType.DECIMAL16, decimal);
+    }
   }
 
   public static VariantPrimitive<ByteBuffer> of(ByteBuffer value) {
