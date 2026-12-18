@@ -46,6 +46,7 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
@@ -55,6 +56,7 @@ import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableScan;
+import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.expressions.Expressions;
@@ -647,6 +649,19 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     }
   }
 
+  @Test
+  void synchronousScanPlanningWithZeroRowsRequested() throws IOException {
+    configurePlanningBehavior(PlanningMode.SYNCHRONOUS);
+    Table table = restTableFor(restCatalog, "zero_rows_requested_table");
+    setParserContext(table);
+
+    assertThat(table.currentSnapshot()).isNotNull();
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().minRowsRequested(0L).planFiles()) {
+      assertThat(tasks).isEmpty();
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(PlanningMode.class)
   void scanPlanningWithMinRowsRequested(
@@ -706,6 +721,233 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
 
     // Verify cancellation method is still accessible
     assertThat(restTableScan.cancelPlan()).isFalse(); // No active plan at this point
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void remoteScanPlanningAfterPartitionSourcePromotionAndDrop(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    configurePlanningBehavior(builder -> planMode.apply(builder).tasksPerPage(1));
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.required(2, "p", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("p").build();
+
+    restCatalog.createNamespace(NS);
+    Table table =
+        restCatalog
+            .buildTable(TableIdentifier.of(NS, "partition_promotion_time_travel"), schema)
+            .withPartitionSpec(spec)
+            .create();
+
+    DataFile originalFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/original.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartitionPath("p=42")
+            .build();
+
+    table.newAppend().appendFile(originalFile).commit();
+    long originalSnapshotId = table.currentSnapshot().snapshotId();
+    Schema originalSchema = table.schema();
+
+    TestHelpers.waitUntilAfter(table.currentSnapshot().timestampMillis());
+
+    table.updateSchema().updateColumn("p", Types.LongType.get()).commit();
+
+    DataFile promotedFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/promoted.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartitionPath("p=43")
+            .build();
+
+    table.newAppend().appendFile(promotedFile).commit();
+    long promotedSnapshotId = table.currentSnapshot().snapshotId();
+    Schema promotedSchema = table.schema();
+
+    table.manageSnapshots().createTag("promoted", promotedSnapshotId).commit();
+    table.updateSpec().removeField("p").commit();
+    table.updateSchema().deleteColumn("p").commit();
+
+    parserContext =
+        ParserContext.builder()
+            .add("specsById", specsForSchema(table, originalSchema))
+            .add("caseSensitive", false)
+            .build();
+
+    for (TableScan scan :
+        List.of(
+            table.newScan().useSnapshot(originalSnapshotId),
+            table.newScan().useRef("main").useSnapshot(originalSnapshotId),
+            table
+                .newScan()
+                .useRef("main")
+                .asOfTime(table.snapshot(originalSnapshotId).timestampMillis()))) {
+      assertThat(scan.schema().findType("p")).isEqualTo(Types.IntegerType.get());
+
+      try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+        assertThat(Lists.newArrayList(tasks))
+            .hasSize(1)
+            .allSatisfy(
+                task -> {
+                  assertThat(task.spec().partitionType().fields().get(0).type())
+                      .isEqualTo(Types.IntegerType.get());
+                  assertThat(task.file().partition().get(0, Object.class)).isEqualTo(42);
+                });
+      }
+    }
+
+    parserContext =
+        ParserContext.builder()
+            .add("specsById", specsForSchema(table, promotedSchema))
+            .add("caseSensitive", false)
+            .build();
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().useRef("promoted").planFiles()) {
+      List<FileScanTask> files = Lists.newArrayList(tasks);
+
+      assertThat(files)
+          .hasSize(2)
+          .allSatisfy(
+              task ->
+                  assertThat(task.spec().partitionType().fields().get(0).type())
+                      .isEqualTo(Types.LongType.get()));
+
+      assertThat(files)
+          .extracting(task -> task.file().partition().get(0, Object.class))
+          .containsExactlyInAnyOrder(42L, 43L);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void remoteScanPlanningWithHistoricalEqualityDelete(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    configurePlanningBehavior(builder -> planMode.apply(builder).tasksPerPage(1));
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.required(2, "p", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("p").build();
+
+    restCatalog.createNamespace(NS);
+    Table table =
+        restCatalog
+            .buildTable(TableIdentifier.of(NS, "historical_equality_delete"), schema)
+            .withPartitionSpec(spec)
+            .create();
+
+    DataFile originalFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/original.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartitionPath("p=42")
+            .build();
+
+    table.newAppend().appendFile(originalFile).commit();
+
+    DeleteFile historicalDelete =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .ofEqualityDeletes(1)
+            .withPath("/path/to/historical-delete.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartitionPath("p=42")
+            .build();
+
+    table.newRowDelta().addDeletes(historicalDelete).commit();
+
+    long originalSnapshotId = table.currentSnapshot().snapshotId();
+    Schema originalSchema = table.schema();
+
+    table.updateSchema().updateColumn("p", Types.LongType.get()).commit();
+
+    DataFile promotedFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/promoted.parquet")
+            .withFileSizeInBytes(100)
+            .withRecordCount(1)
+            .withPartitionPath("p=43")
+            .build();
+
+    table.newAppend().appendFile(promotedFile).commit();
+    long promotedSnapshotId = table.currentSnapshot().snapshotId();
+    Schema promotedSchema = table.schema();
+
+    table.manageSnapshots().createTag("promoted", promotedSnapshotId).commit();
+    table.updateSpec().removeField("p").commit();
+    table.updateSchema().deleteColumn("p").commit();
+
+    parserContext =
+        ParserContext.builder()
+            .add("specsById", specsForSchema(table, originalSchema))
+            .add("caseSensitive", false)
+            .build();
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(originalSnapshotId).planFiles()) {
+      assertThat(Lists.newArrayList(tasks))
+          .hasSize(1)
+          .allSatisfy(
+              task -> {
+                assertThat(task.spec().partitionType().fields().get(0).type())
+                    .isEqualTo(Types.IntegerType.get());
+                assertThat(task.file().partition().get(0, Object.class)).isEqualTo(42);
+                assertThat(task.deletes()).hasSize(1);
+                DeleteFile delete = task.deletes().get(0);
+                assertThat(delete.location()).isEqualTo(historicalDelete.location());
+                assertThat(delete.specId()).isEqualTo(historicalDelete.specId());
+                assertThat(delete.partition().get(0, Object.class)).isEqualTo(42);
+              });
+    }
+
+    parserContext =
+        ParserContext.builder()
+            .add("specsById", specsForSchema(table, promotedSchema))
+            .add("caseSensitive", false)
+            .build();
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().useRef("promoted").planFiles()) {
+      List<FileScanTask> files = Lists.newArrayList(tasks);
+
+      assertThat(files)
+          .hasSize(2)
+          .allSatisfy(
+              task ->
+                  assertThat(task.spec().partitionType().fields().get(0).type())
+                      .isEqualTo(Types.LongType.get()));
+
+      assertThat(files)
+          .extracting(task -> task.file().partition().get(0, Object.class))
+          .containsExactlyInAnyOrder(42L, 43L);
+
+      FileScanTask originalTask =
+          files.stream()
+              .filter(task -> task.file().location().equals(originalFile.location()))
+              .findFirst()
+              .orElseThrow();
+
+      assertThat(originalTask.deletes()).hasSize(1);
+      DeleteFile delete = originalTask.deletes().get(0);
+      assertThat(delete.location()).isEqualTo(historicalDelete.location());
+      assertThat(delete.specId()).isEqualTo(historicalDelete.specId());
+      assertThat(delete.partition().get(0, Object.class)).isEqualTo(42L);
+
+      assertThat(files)
+          .filteredOn(task -> task.file().location().equals(promotedFile.location()))
+          .allMatch(task -> task.deletes().isEmpty());
+    }
   }
 
   @ParameterizedTest
@@ -1741,5 +1983,76 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     } else {
       assertThat(table).isInstanceOf(RESTTable.class);
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void remoteScanPlanningWithFractionalFloatPromotion(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    configurePlanningBehavior(builder -> planMode.apply(builder).tasksPerPage(1));
+
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.required(2, "p", Types.FloatType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("p").build();
+
+    restCatalog.createNamespace(NS);
+    Table table =
+        restCatalog
+            .buildTable(TableIdentifier.of(NS, "fractional_float_promotion"), schema)
+            .withPartitionSpec(spec)
+            .create();
+
+    table
+        .newAppend()
+        .appendFile(
+            DataFiles.builder(table.spec())
+                .withPath("/path/to/first.parquet")
+                .withFileSizeInBytes(100)
+                .withRecordCount(1)
+                .withPartitionPath("p=1.1")
+                .build())
+        .appendFile(
+            DataFiles.builder(table.spec())
+                .withPath("/path/to/second.parquet")
+                .withFileSizeInBytes(100)
+                .withRecordCount(1)
+                .withPartitionPath("p=2.2")
+                .build())
+        .commit();
+
+    long snapshotId = table.currentSnapshot().snapshotId();
+    table.manageSnapshots().createBranch("dev", snapshotId).commit();
+    table.updateSchema().updateColumn("p", Types.DoubleType.get()).commit();
+
+    parserContext =
+        ParserContext.builder()
+            .add("specsById", specsForSchema(table, table.schema()))
+            .add("caseSensitive", false)
+            .build();
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().useRef("dev").planFiles()) {
+      List<FileScanTask> files = Lists.newArrayList(tasks);
+
+      assertThat(files)
+          .hasSize(2)
+          .allSatisfy(
+              task ->
+                  assertThat(task.spec().partitionType().fields().get(0).type())
+                      .isEqualTo(Types.DoubleType.get()));
+
+      assertThat(files)
+          .extracting(task -> task.file().partition().get(0, Object.class))
+          .containsExactlyInAnyOrder((double) 1.1f, (double) 2.2f);
+    }
+  }
+
+  private static java.util.Map<Integer, PartitionSpec> specsForSchema(Table table, Schema schema) {
+    java.util.Map<Integer, PartitionSpec> specs = new java.util.HashMap<>(table.specs());
+    specs.replaceAll((id, spec) -> spec.toUnbound().bind(schema, true));
+    return specs;
   }
 }
