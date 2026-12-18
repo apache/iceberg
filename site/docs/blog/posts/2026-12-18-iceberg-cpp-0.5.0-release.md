@@ -37,7 +37,6 @@ The Apache Iceberg community is pleased to announce the 0.5.0 release of Apache 
 
 - Large Parquet files can be [split into scan tasks](https://github.com/apache/iceberg-cpp/pull/1113) and [read in parallel](https://github.com/apache/iceberg-cpp/pull/1167) through the Arrow reader.
 - Parquet scans can skip row groups using [column statistics](https://github.com/apache/iceberg-cpp/pull/956), [dictionaries](https://github.com/apache/iceberg-cpp/pull/1112), and [Bloom filters](https://github.com/apache/iceberg-cpp/pull/1114).
-- [Name mapping](https://github.com/apache/iceberg-cpp/pull/1044) lets readers resolve columns in Parquet files written without Iceberg field IDs.
 
 ### Table Maintenance APIs
 
