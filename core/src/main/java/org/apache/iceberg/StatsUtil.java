@@ -213,7 +213,7 @@ class StatsUtil {
   }
 
   /** Lower and upper bounds are excluded for vector type. */
-  private static boolean typeHasBounds(Type type) {
+  static boolean typeHasBounds(Type type) {
     return type.typeId() != Type.TypeID.VECTOR;
   }
 
