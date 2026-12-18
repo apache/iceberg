@@ -28,6 +28,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -121,6 +123,23 @@ class Coordinator extends Channel {
                 .build());
     this.commitState = new CommitState(config);
     this.taskId = config.connectorName() + "-" + config.taskId();
+  }
+
+  @Override
+  void start() {
+    super.start();
+
+    // a coordinator is created on startup and whenever the leader partition is assigned, continue
+    // the commit interval of the previous coordinator rather than waiting for a full interval
+    lastCommitTimeMillis()
+        .ifPresent(
+            lastCommitTimeMs -> {
+              LOG.info(
+                  "Coordinator {} resuming commit interval from last commit at {}",
+                  taskId,
+                  lastCommitTimeMs);
+              commitState.resumeCommitInterval(lastCommitTimeMs);
+            });
   }
 
   void process() {
@@ -392,26 +411,66 @@ class Coordinator extends Channel {
     return table.snapshot(branch);
   }
 
-  private Map<Integer, Long> lastCommittedOffsetsForTable(Table table, String branch) {
+  private Iterable<Snapshot> branchAncestry(Table table, String branch) {
     Snapshot snapshot = latestSnapshot(table, branch);
 
     if (snapshot == null) {
-      return Map.of();
+      return List.of();
     }
 
-    Iterable<Snapshot> branchAncestry =
-        SnapshotUtil.ancestorsOf(snapshot.snapshotId(), table::snapshot);
-    return lastCommittedOffsets(branchAncestry);
+    return SnapshotUtil.ancestorsOf(snapshot.snapshotId(), table::snapshot);
+  }
+
+  private Map<Integer, Long> lastCommittedOffsetsForTable(Table table, String branch) {
+    return lastCommittedOffsets(branchAncestry(table, branch));
   }
 
   private Map<Integer, Long> lastCommittedOffsets(Iterable<Snapshot> snapshots) {
+    return lastCommittedSnapshot(snapshots)
+        .map(snapshot -> snapshot.summary().get(snapshotOffsetsProp))
+        .map(this::parseOffsets)
+        .orElseGet(Map::of);
+  }
+
+  /** Returns the first of the given snapshots that was committed by this connector. */
+  private Optional<Snapshot> lastCommittedSnapshot(Iterable<Snapshot> snapshots) {
     return Streams.stream(snapshots)
         .filter(Objects::nonNull)
         .filter(snapshot -> snapshot.summary().containsKey(snapshotOffsetsProp))
-        .map(snapshot -> snapshot.summary().get(snapshotOffsetsProp))
-        .map(this::parseOffsets)
-        .findFirst()
-        .orElseGet(Map::of);
+        .findFirst();
+  }
+
+  /**
+   * Returns the time of the most recent commit made by this connector to any of the configured
+   * tables, or empty if there is no such commit or if tables are routed dynamically.
+   */
+  OptionalLong lastCommitTimeMillis() {
+    if (config.dynamicTablesEnabled() || config.tables() == null) {
+      return OptionalLong.empty();
+    }
+
+    return config.tables().stream()
+        .map(this::lastCommitTimeMillis)
+        .flatMap(Optional::stream)
+        .mapToLong(Long::longValue)
+        .max();
+  }
+
+  private Optional<Long> lastCommitTimeMillis(String tableName) {
+    TableIdentifier tableIdentifier = TableIdentifier.parse(tableName);
+    try {
+      Table table = catalog.loadTable(tableIdentifier);
+      String branch = config.tableConfig(tableIdentifier.toString()).commitBranch();
+      return lastCommittedSnapshot(branchAncestry(table, branch)).map(Snapshot::timestampMillis);
+    } catch (NoSuchTableException e) {
+      return Optional.empty();
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "Unable to read the last commit time of table {}, ignoring it for the commit interval",
+          tableIdentifier,
+          e);
+      return Optional.empty();
+    }
   }
 
   private Map<Integer, Long> parseOffsets(String value) {
