@@ -473,7 +473,8 @@ public class FlinkParquetWriters {
 
     @Override
     public void write(int repetitionLevel, TimestampData value) {
-      column.writeLong(repetitionLevel, RowDataUtil.nanosFromTimestampData(value));
+      column.writeLong(
+          repetitionLevel, value.getMillisecond() * 1_000_000L + value.getNanoOfMillisecond());
     }
   }
 

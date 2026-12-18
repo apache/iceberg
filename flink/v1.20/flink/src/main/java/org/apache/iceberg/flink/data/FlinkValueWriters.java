@@ -143,7 +143,8 @@ public class FlinkValueWriters {
 
     @Override
     public void write(TimestampData timestampData, Encoder encoder) throws IOException {
-      long nanos = RowDataUtil.nanosFromTimestampData(timestampData);
+      long nanos =
+          timestampData.getMillisecond() * 1_000_000 + timestampData.getNanoOfMillisecond();
       encoder.writeLong(nanos);
     }
   }
