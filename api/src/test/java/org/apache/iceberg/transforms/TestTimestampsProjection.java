@@ -794,4 +794,19 @@ public class TestTimestampsProjection {
     assertProjectionInclusiveValue(
         spec, notIn("timestamp", date, anotherDate), Expression.Operation.TRUE);
   }
+
+  @Test
+  public void testNegativeDayInclusiveWithinFirstSecond() {
+    // a timestamp in the first second of 1969-12-31 belongs to that day, not to the day before
+    Long date = (long) Literal.of("1969-12-31T00:00:00.999999").to(TYPE).value();
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("timestamp").build();
+
+    assertProjectionInclusive(
+        spec, equal("timestamp", date), Expression.Operation.IN, "[1969-12-31, 1970-01-01]");
+    assertProjectionInclusive(
+        spec,
+        greaterThanOrEqual("timestamp", date - 500_000),
+        Expression.Operation.GT_EQ,
+        "1969-12-31");
+  }
 }

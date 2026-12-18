@@ -21,11 +21,18 @@ package org.apache.iceberg.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestDateTimeUtil {
+  private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
   @Test
   public void microsToMillis() {
     assertThat(DateTimeUtil.microsToMillis(1510871468000001L)).isEqualTo(1510871468000L);
@@ -133,5 +140,81 @@ public class TestDateTimeUtil {
     assertThat(DateTimeUtil.formatTimestampMillis(0L)).isEqualTo("1970-01-01T00:00:00+00:00");
     assertThat(DateTimeUtil.formatTimestampMillis(-1510871468000L))
         .isEqualTo("1922-02-15T01:28:52+00:00");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ChronoUnit.class,
+      names = {"YEARS", "MONTHS", "DAYS", "HOURS"})
+  public void preEpochMicrosAtStartOfUnit(ChronoUnit granularity) {
+    long unitStart = microsAt(preEpochUnitStart(granularity));
+    int expected = fromMicros(unitStart, granularity);
+
+    assertThat(fromMicros(unitStart + 999_998, granularity))
+        .as("Microsecond before the end of the first second of the %s", granularity)
+        .isEqualTo(expected);
+    assertThat(fromMicros(unitStart + 999_999, granularity))
+        .as("Last microsecond of the first second of the %s", granularity)
+        .isEqualTo(expected);
+    assertThat(fromMicros(unitStart + 1_000_000, granularity))
+        .as("First second after the start of the %s", granularity)
+        .isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ChronoUnit.class,
+      names = {"YEARS", "MONTHS", "DAYS", "HOURS"})
+  public void preEpochNanosAtStartOfUnit(ChronoUnit granularity) {
+    long unitStart = nanosAt(preEpochUnitStart(granularity));
+    int expected = fromNanos(unitStart, granularity);
+
+    assertThat(fromNanos(unitStart + 999_999_998, granularity))
+        .as("Nanosecond before the end of the first second of the %s", granularity)
+        .isEqualTo(expected);
+    assertThat(fromNanos(unitStart + 999_999_999, granularity))
+        .as("Last nanosecond of the first second of the %s", granularity)
+        .isEqualTo(expected);
+    assertThat(fromNanos(unitStart + 1_000_000_000, granularity))
+        .as("First second after the start of the %s", granularity)
+        .isEqualTo(expected);
+  }
+
+  private static OffsetDateTime preEpochUnitStart(ChronoUnit granularity) {
+    return switch (granularity) {
+      case YEARS -> OffsetDateTime.of(1969, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+      case MONTHS -> OffsetDateTime.of(1969, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+      case DAYS -> OffsetDateTime.of(1969, 12, 31, 0, 0, 0, 0, ZoneOffset.UTC);
+      case HOURS -> OffsetDateTime.of(1969, 12, 31, 23, 0, 0, 0, ZoneOffset.UTC);
+      default -> throw new IllegalArgumentException("Unsupported granularity: " + granularity);
+    };
+  }
+
+  private static long microsAt(OffsetDateTime timestamp) {
+    return timestamp.toEpochSecond() * DateTimeUtil.MICROS_PER_SECOND;
+  }
+
+  private static long nanosAt(OffsetDateTime timestamp) {
+    return timestamp.toEpochSecond() * NANOS_PER_SECOND;
+  }
+
+  private static int fromMicros(long micros, ChronoUnit granularity) {
+    return switch (granularity) {
+      case YEARS -> DateTimeUtil.microsToYears(micros);
+      case MONTHS -> DateTimeUtil.microsToMonths(micros);
+      case DAYS -> DateTimeUtil.microsToDays(micros);
+      case HOURS -> DateTimeUtil.microsToHours(micros);
+      default -> throw new IllegalArgumentException("Unsupported granularity: " + granularity);
+    };
+  }
+
+  private static int fromNanos(long nanos, ChronoUnit granularity) {
+    return switch (granularity) {
+      case YEARS -> DateTimeUtil.nanosToYears(nanos);
+      case MONTHS -> DateTimeUtil.nanosToMonths(nanos);
+      case DAYS -> DateTimeUtil.nanosToDays(nanos);
+      case HOURS -> DateTimeUtil.nanosToHours(nanos);
+      default -> throw new IllegalArgumentException("Unsupported granularity: " + granularity);
+    };
   }
 }
