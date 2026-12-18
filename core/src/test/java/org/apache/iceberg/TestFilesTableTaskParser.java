@@ -69,6 +69,15 @@ public class TestFilesTableTaskParser {
   }
 
   @Test
+  public void testManifestTaskRequiresFullJson() {
+    BaseFilesTable.ManifestReadTask task = createTask();
+    assertThat(FileScanTaskParser.supportsJsonWithoutSchemaAndSpec(task)).isFalse();
+    assertThatThrownBy(() -> FileScanTaskParser.toJsonWithoutSchemaAndSpec(task))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported file scan task: %s", task.getClass().getName());
+  }
+
+  @Test
   public void testParser() {
     BaseFilesTable.ManifestReadTask task = createTask();
     String jsonStr = ScanTaskParser.toJson(task);

@@ -101,6 +101,7 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
   private final SerializableComparator<IcebergSourceSplit> splitComparator;
   private final SerializableRecordEmitter<T> emitter;
   private final String tableName;
+  private final boolean useEnumeratorCheckpointV3;
 
   // cache the discovered splits by planSplitsForBatch, which can be called twice. And they come
   // from two different threads: (1) source/stream construction by main thread (2) enumerator
@@ -114,7 +115,8 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
       SplitAssignerFactory assignerFactory,
       SerializableComparator<IcebergSourceSplit> splitComparator,
       Table table,
-      SerializableRecordEmitter<T> emitter) {
+      SerializableRecordEmitter<T> emitter,
+      boolean useEnumeratorCheckpointV3) {
     Preconditions.checkNotNull(tableLoader, "tableLoader is required.");
     Preconditions.checkNotNull(readerFunction, "readerFunction is required.");
     Preconditions.checkNotNull(assignerFactory, "assignerFactory is required.");
@@ -126,6 +128,7 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
     this.splitComparator = splitComparator;
     this.emitter = emitter;
     this.tableName = table.name();
+    this.useEnumeratorCheckpointV3 = useEnumeratorCheckpointV3;
   }
 
   String name() {
@@ -201,7 +204,8 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
 
   @Override
   public SimpleVersionedSerializer<IcebergEnumeratorState> getEnumeratorCheckpointSerializer() {
-    return new IcebergEnumeratorStateSerializer(scanContext.caseSensitive());
+    return new IcebergEnumeratorStateSerializer(
+        scanContext.caseSensitive(), useEnumeratorCheckpointV3);
   }
 
   private SplitEnumerator<IcebergSourceSplit, IcebergEnumeratorState> createEnumerator(
@@ -593,6 +597,12 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
 
       SerializableRecordEmitter<T> emitter = SerializableRecordEmitter.defaultEmitter();
       FlinkReadConf flinkReadConf = new FlinkReadConf(table, readOptions, flinkConfig);
+      int enumeratorCheckpointVersion = flinkReadConf.enumeratorCheckpointVersion();
+      Preconditions.checkArgument(
+          enumeratorCheckpointVersion == 2 || enumeratorCheckpointVersion == 3,
+          "%s must be 2 or 3: %s",
+          FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION,
+          enumeratorCheckpointVersion);
       String watermarkColumn = flinkReadConf.watermarkColumn();
       TimeUnit watermarkTimeUnit = flinkReadConf.watermarkColumnTimeUnit();
 
@@ -629,7 +639,8 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
           splitAssignerFactory,
           splitComparator,
           table,
-          emitter);
+          emitter,
+          enumeratorCheckpointVersion == 3);
     }
 
     /**
