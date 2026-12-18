@@ -378,14 +378,16 @@ class ManifestListProducer implements ProducerActions {
             Sets.difference(filterManager.locationsToBeDeleted(), deletedLocations));
     this.duplicateDeleteCount = filterManager.duplicateDeleteCount(filtered);
 
+    // new data files can be added at a sequence number older than all existing data files
+    Iterable<ManifestFile> newDataManifests = prepareNewDataManifests();
     long minDataSequenceNumber =
-        filtered.stream()
+        Streams.stream(Iterables.concat(newDataManifests, filtered))
             .map(ManifestFile::minSequenceNumber)
             .filter(
                 seq ->
                     seq
                         != ManifestWriter
-                            .UNASSIGNED_SEQ) // filter out unassigned in rewritten manifests
+                            .UNASSIGNED_SEQ) // filter out unassigned in new and rewritten manifests
             .reduce(base.lastSequenceNumber(), Math::min);
     deleteFilterManager.dropDeleteFilesOlderThan(minDataSequenceNumber);
 
@@ -411,7 +413,7 @@ class ManifestListProducer implements ProducerActions {
                 || manifest.hasExistingFiles()
                 || manifest.snapshotId() == snapshotId;
     Iterable<ManifestFile> unmergedManifests =
-        Iterables.filter(Iterables.concat(prepareNewDataManifests(), filtered), shouldKeep);
+        Iterables.filter(Iterables.concat(newDataManifests, filtered), shouldKeep);
     Iterable<ManifestFile> unmergedDeleteManifests =
         Iterables.filter(Iterables.concat(prepareDeleteManifests(), filteredDeletes), shouldKeep);
 
