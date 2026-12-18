@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.flink;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -34,7 +35,10 @@ import org.apache.flink.table.expressions.ResolvedExpression;
 import org.apache.flink.table.expressions.ValueLiteralExpression;
 import org.apache.flink.table.functions.BuiltInFunctionDefinitions;
 import org.apache.flink.table.functions.FunctionDefinition;
+import org.apache.flink.table.types.logical.LogicalType;
+import org.apache.flink.table.types.logical.LogicalTypeFamily;
 import org.apache.flink.table.types.logical.LogicalTypeRoot;
+import org.apache.flink.table.types.logical.utils.LogicalTypeChecks;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expression.Operation;
 import org.apache.iceberg.expressions.Expressions;
@@ -224,60 +228,44 @@ public class FlinkFilters {
             return DateTimeUtil.microsFromTime((LocalTime) o);
           } else if (o instanceof LocalDate) {
             return DateTimeUtil.daysFromDate((LocalDate) o);
+          } else if (o instanceof Byte || o instanceof Short) {
+            return ((Number) o).intValue();
           }
 
           return o;
         });
   }
 
-  private static boolean hasUnsafeNumericConversion(
+  private static boolean canPushDown(
       FieldReferenceExpression field, ValueLiteralExpression literal) {
-    LogicalTypeRoot fieldType = field.getOutputDataType().getLogicalType().getTypeRoot();
-    LogicalTypeRoot literalType = literal.getOutputDataType().getLogicalType().getTypeRoot();
+    LogicalType fieldType = field.getOutputDataType().getLogicalType();
+    LogicalType literalType = literal.getOutputDataType().getLogicalType();
 
-    if (!isNumeric(fieldType) || !isNumeric(literalType)) {
-      return false;
+    if (!fieldType.is(LogicalTypeFamily.NUMERIC) || !literalType.is(LogicalTypeFamily.NUMERIC)) {
+      return true;
     }
 
-    if (fieldType == literalType) {
-      return false;
-    }
-
-    if (isSafeIntegerWidening(fieldType, literalType)) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private static boolean isSafeIntegerWidening(
-      LogicalTypeRoot fieldType, LogicalTypeRoot literalType) {
-    if (fieldType == LogicalTypeRoot.BIGINT) {
-      return literalType == LogicalTypeRoot.INTEGER
-          || literalType == LogicalTypeRoot.SMALLINT
-          || literalType == LogicalTypeRoot.TINYINT;
-    }
-
-    if (fieldType == LogicalTypeRoot.INTEGER) {
-      return literalType == LogicalTypeRoot.SMALLINT || literalType == LogicalTypeRoot.TINYINT;
-    }
-
-    return fieldType == LogicalTypeRoot.SMALLINT && literalType == LogicalTypeRoot.TINYINT;
-  }
-
-  private static boolean isNumeric(LogicalTypeRoot type) {
-    switch (type) {
-      case TINYINT:
-      case SMALLINT:
-      case INTEGER:
-      case BIGINT:
-      case FLOAT:
-      case DOUBLE:
-      case DECIMAL:
-        return true;
-      default:
-        return false;
-    }
+    // Only push down exact conversions. A lossy predicate can discard matching rows,
+    // which Flink cannot recover by evaluating the original filter.
+    return switch (fieldType.getTypeRoot()) {
+      case TINYINT, SMALLINT, INTEGER, BIGINT -> literalType.is(LogicalTypeFamily.INTEGER_NUMERIC);
+      case FLOAT -> literalType.is(LogicalTypeRoot.FLOAT);
+      case DOUBLE ->
+          switch (literalType.getTypeRoot()) {
+            case TINYINT, SMALLINT, INTEGER, FLOAT, DOUBLE -> true;
+            default -> false;
+          };
+      case DECIMAL ->
+          literalType.is(LogicalTypeFamily.INTEGER_NUMERIC)
+              || (literalType.is(LogicalTypeRoot.DECIMAL)
+                  && LogicalTypeChecks.getScale(literalType)
+                      == LogicalTypeChecks.getScale(fieldType)
+                  && literal
+                      .getValueAs(BigDecimal.class)
+                      .map(value -> value.scale() == LogicalTypeChecks.getScale(fieldType))
+                      .orElse(false));
+      default -> false;
+    };
   }
 
   private static Optional<Expression> convertFieldAndLiteral(
@@ -298,10 +286,10 @@ public class FlinkFilters {
     org.apache.flink.table.expressions.Expression right = args.get(1);
 
     if (left instanceof FieldReferenceExpression && right instanceof ValueLiteralExpression) {
-      if (hasUnsafeNumericConversion(
-          (FieldReferenceExpression) left, (ValueLiteralExpression) right)) {
+      if (!canPushDown((FieldReferenceExpression) left, (ValueLiteralExpression) right)) {
         return Optional.empty();
       }
+
       String name = ((FieldReferenceExpression) left).getName();
       Optional<Object> lit = convertLiteral((ValueLiteralExpression) right);
       if (lit.isPresent()) {
@@ -309,10 +297,10 @@ public class FlinkFilters {
       }
     } else if (left instanceof ValueLiteralExpression
         && right instanceof FieldReferenceExpression) {
-      if (hasUnsafeNumericConversion(
-          (FieldReferenceExpression) right, (ValueLiteralExpression) left)) {
+      if (!canPushDown((FieldReferenceExpression) right, (ValueLiteralExpression) left)) {
         return Optional.empty();
       }
+
       Optional<Object> lit = convertLiteral((ValueLiteralExpression) left);
       String name = ((FieldReferenceExpression) right).getName();
       if (lit.isPresent()) {

@@ -296,6 +296,80 @@ public class TestFlinkFilters {
   }
 
   @Test
+  public void testPreservesExactNumericConversions() {
+    assertGreaterThanConversion("field4", 1, 1);
+    assertGreaterThanConversion("field4", 1.5F, 1.5F);
+    assertGreaterThanConversion("field8", 1, 1);
+    assertGreaterThanConversion("field8", 1L, 1L);
+    assertGreaterThanConversion("field1", 6L, 6L);
+    assertGreaterThanConversion("field1", Long.MAX_VALUE, Long.MAX_VALUE);
+    assertGreaterThanConversion("field1", Long.MIN_VALUE, Long.MIN_VALUE);
+  }
+
+  @Test
+  public void testTinyIntLiteralConversion() {
+    assertGreaterThanConversion("field1", (byte) 6, 6);
+    assertGreaterThanConversion("field2", (byte) 6, 6);
+  }
+
+  @Test
+  public void testSmallIntLiteralConversion() {
+    assertGreaterThanConversion("field1", (short) 6, 6);
+    assertGreaterThanConversion("field2", (short) 6, 6);
+  }
+
+  @Test
+  public void testRejectsDecimalLiteralForDoubleColumn() {
+    assertThat(
+            FlinkFilters.convert(
+                resolve(
+                    Expressions.$("field4").isGreater(Expressions.lit(new BigDecimal("15.5"))))))
+        .isEmpty();
+  }
+
+  @Test
+  public void testRejectsDecimalScaleMismatch() {
+    assertThat(
+            FlinkFilters.convert(
+                resolve(Expressions.$("field8").isEqual(Expressions.lit(new BigDecimal("1.5"))))))
+        .isEmpty();
+
+    assertThat(
+            FlinkFilters.convert(
+                resolve(Expressions.lit(new BigDecimal("1.5")).isEqual(Expressions.$("field8")))))
+        .isEmpty();
+
+    assertThat(
+            FlinkFilters.convert(
+                resolve(
+                    Expressions.$("field8").isNotEqual(Expressions.lit(new BigDecimal("1.5"))))))
+        .isEmpty();
+  }
+
+  @Test
+  public void testAllowsMatchingDecimalScale() {
+    assertGreaterThanConversion("field8", new BigDecimal("1.50"), new BigDecimal("1.50"));
+  }
+
+  private void assertGreaterThanConversion(
+      String field, Object flinkLiteral, Object icebergLiteral) {
+    Optional<org.apache.iceberg.expressions.Expression> actual =
+        FlinkFilters.convert(
+            resolve(Expressions.$(field).isGreater(Expressions.lit(flinkLiteral))));
+    assertThat(actual).isPresent();
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.greaterThan(field, icebergLiteral),
+        actual.get());
+
+    Optional<org.apache.iceberg.expressions.Expression> reversed =
+        FlinkFilters.convert(resolve(Expressions.lit(flinkLiteral).isLess(Expressions.$(field))));
+    assertThat(reversed).isPresent();
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.greaterThan(field, icebergLiteral),
+        reversed.get());
+  }
+
+  @Test
   public void testIsNull() {
     Expression expr = resolve(Expressions.$("field1").isNull());
     Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
