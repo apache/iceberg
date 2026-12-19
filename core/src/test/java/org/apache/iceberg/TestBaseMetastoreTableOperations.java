@@ -76,4 +76,72 @@ class TestBaseMetastoreTableOperations {
 
     assertThat(ops.checkCommitStatus(METADATA_LOCATION, METADATA)).isEqualTo(CommitStatus.UNKNOWN);
   }
+
+  @Test
+  void strictStatusCheckIsUnknownWhenBaseLeftMetadataLog() {
+    TableMetadata base = commit(rootKeepingTwoPreviousFiles(), "v1");
+    TableMetadata ours = update(base);
+    TableMetadata current = commit(commit(commit(atLocation(ours, "ours"), "v2"), "v3"), "v4");
+
+    assertThat(new CommittedTableOperations(current).checkCommitStatusStrict("ours", ours))
+        .isEqualTo(CommitStatus.UNKNOWN);
+  }
+
+  @Test
+  void strictStatusCheckIsFailureWhenBaseIsInMetadataLog() {
+    TableMetadata base = commit(rootKeepingTwoPreviousFiles(), "v1");
+    TableMetadata ours = update(base);
+    TableMetadata current = commit(commit(base, "v2"), "v3");
+
+    assertThat(new CommittedTableOperations(current).checkCommitStatusStrict("ours", ours))
+        .isEqualTo(CommitStatus.FAILURE);
+  }
+
+  private static TableMetadata rootKeepingTwoPreviousFiles() {
+    return atLocation(
+        TableMetadata.buildFrom(METADATA)
+            .setProperties(ImmutableMap.of(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, "2"))
+            .build(),
+        "v0");
+  }
+
+  private static TableMetadata update(TableMetadata base) {
+    return TableMetadata.buildFrom(base)
+        .setProperties(ImmutableMap.of("built-on", base.metadataFileLocation()))
+        .build();
+  }
+
+  private static TableMetadata commit(TableMetadata base, String location) {
+    return atLocation(update(base), location);
+  }
+
+  private static TableMetadata atLocation(TableMetadata metadata, String location) {
+    return TableMetadata.buildFrom(metadata)
+        .discardChanges()
+        .withMetadataLocation(location)
+        .build();
+  }
+
+  private static class CommittedTableOperations extends BaseMetastoreTableOperations {
+    private final TableMetadata committed;
+
+    private CommittedTableOperations(TableMetadata committed) {
+      this.committed = committed;
+    }
+
+    @Override
+    protected String tableName() {
+      return "db.tbl";
+    }
+
+    @Override
+    public FileIO io() {
+      return null;
+    }
+
+    @Override
+    protected void doRefresh() {
+      refreshFromMetadataLocation(committed.metadataFileLocation(), null, 1, location -> committed);
+    }
+  }
 }
