@@ -24,8 +24,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -38,14 +36,11 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.extensions.IcebergParseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestTagDDL extends ExtensionsTestBase {
   private static final String[] TIME_UNITS = {"DAYS", "HOURS", "MINUTES"};
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -66,7 +61,7 @@ public class TestTagDDL extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagWithRetain() throws NoSuchTableException {
     Table table = insertRows();
     long firstSnapshotId = table.currentSnapshot().snapshotId();
@@ -115,7 +110,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .hasMessageContaining("mismatched input 'SECONDS' expecting {'DAYS', 'HOURS', 'MINUTES'}");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagOnEmptyTable() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s CREATE TAG %s", tableName, "abc"))
         .isInstanceOf(IllegalArgumentException.class)
@@ -124,7 +119,7 @@ public class TestTagDDL extends ExtensionsTestBase {
             tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagUseDefaultConfig() throws NoSuchTableException {
     Table table = insertRows();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -170,7 +165,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagIfNotExists() throws NoSuchTableException {
     long maxSnapshotAge = 2L;
     Table table = insertRows();
@@ -188,7 +183,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .isEqualTo(TimeUnit.DAYS.toMillis(maxSnapshotAge));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTagFailsForBranch() throws NoSuchTableException {
     String branchName = "branch1";
     Table table = insertRows();
@@ -202,7 +197,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .hasMessageContaining("Ref branch1 is a branch not a tag");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTag() throws NoSuchTableException {
     Table table = insertRows();
     long first = table.currentSnapshot().snapshotId();
@@ -228,7 +223,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .isEqualTo(expectedMaxRefAgeMs);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTagDoesNotExist() throws NoSuchTableException {
     Table table = insertRows();
 
@@ -241,7 +236,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .hasMessageContaining("Tag does not exist");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTagWithRetain() throws NoSuchTableException {
     Table table = insertRows();
     long first = table.currentSnapshot().snapshotId();
@@ -267,7 +262,7 @@ public class TestTagDDL extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateOrReplace() throws NoSuchTableException {
     Table table = insertRows();
     long first = table.currentSnapshot().snapshotId();
@@ -284,7 +279,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .isEqualTo(first);
   }
 
-  @TestTemplate
+  @Test
   public void testDropTag() throws NoSuchTableException {
     insertRows();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -298,21 +293,21 @@ public class TestTagDDL extends ExtensionsTestBase {
     assertThat(table.refs()).doesNotContainKey(tagName);
   }
 
-  @TestTemplate
+  @Test
   public void testDropTagNonConformingName() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s DROP TAG %s", tableName, "123"))
         .isInstanceOf(IcebergParseException.class)
         .hasMessageContaining("no viable alternative at input '123'");
   }
 
-  @TestTemplate
+  @Test
   public void testDropTagDoesNotExist() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s DROP TAG %s", tableName, "nonExistingTag"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Tag does not exist: nonExistingTag");
   }
 
-  @TestTemplate
+  @Test
   public void testDropTagFailesForBranch() throws NoSuchTableException {
     String branchName = "b1";
     Table table = insertRows();
@@ -323,7 +318,7 @@ public class TestTagDDL extends ExtensionsTestBase {
         .hasMessageContaining("Ref b1 is a branch not a tag");
   }
 
-  @TestTemplate
+  @Test
   public void testDropTagIfExists() throws NoSuchTableException {
     String tagName = "nonExistingTag";
     Table table = insertRows();
@@ -343,7 +338,7 @@ public class TestTagDDL extends ExtensionsTestBase {
     assertThat(table.refs()).doesNotContainKey(tagName);
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceWithNonExistingTag() throws NoSuchTableException {
     Table table = insertRows();
     String tagName = "t1";

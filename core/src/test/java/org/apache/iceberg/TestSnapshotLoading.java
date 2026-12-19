@@ -33,11 +33,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.SerializableSupplier;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotLoading extends TestBase {
 
   private Snapshot currentSnapshot;
@@ -78,7 +76,7 @@ public class TestSnapshotLoading extends TestBase {
             .build();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotsAreLoadedOnce() {
     latestTableMetadata.snapshots();
     latestTableMetadata.snapshots();
@@ -90,7 +88,7 @@ public class TestSnapshotLoading extends TestBase {
         .containsExactlyElementsOf(originalTableMetadata.snapshots());
   }
 
-  @TestTemplate
+  @Test
   public void testCurrentAndMainSnapshotDoesNotLoad() {
     latestTableMetadata.currentSnapshot();
     latestTableMetadata.snapshot(latestTableMetadata.ref(SnapshotRef.MAIN_BRANCH).snapshotId());
@@ -98,7 +96,7 @@ public class TestSnapshotLoading extends TestBase {
     verify(snapshotsSupplierMock, times(0)).get();
   }
 
-  @TestTemplate
+  @Test
   public void testUnloadedSnapshotLoadsOnce() {
     Snapshot unloadedSnapshot =
         allSnapshots.stream().filter(s -> !s.equals(currentSnapshot)).findFirst().get();
@@ -109,7 +107,7 @@ public class TestSnapshotLoading extends TestBase {
     verify(snapshotsSupplierMock, times(1)).get();
   }
 
-  @TestTemplate
+  @Test
   public void testCurrentTableScanDoesNotLoad() {
     latestTableMetadata.currentSnapshot();
 
@@ -121,7 +119,7 @@ public class TestSnapshotLoading extends TestBase {
     verify(snapshotsSupplierMock, times(0)).get();
   }
 
-  @TestTemplate
+  @Test
   public void testFutureSnapshotsAreRemoved() {
     assumeThat(formatVersion)
         .as("Future snapshots are only removed for V2 tables")
@@ -143,7 +141,7 @@ public class TestSnapshotLoading extends TestBase {
         .containsExactlyInAnyOrderElementsOf(originalTableMetadata.snapshots());
   }
 
-  @TestTemplate
+  @Test
   public void testRemovedCurrentSnapshotFails() {
     List<Snapshot> snapshotsMissingCurrent =
         allSnapshots.stream()
@@ -165,7 +163,7 @@ public class TestSnapshotLoading extends TestBase {
         .hasMessage("Invalid table metadata: Cannot find current version");
   }
 
-  @TestTemplate
+  @Test
   public void testRemovedRefSnapshotFails() {
     Snapshot referencedSnapshot =
         allSnapshots.stream().filter(Predicate.isEqual(currentSnapshot).negate()).findFirst().get();
@@ -185,7 +183,7 @@ public class TestSnapshotLoading extends TestBase {
         .hasMessageEndingWith("does not exist in the existing snapshots list");
   }
 
-  @TestTemplate
+  @Test
   public void testBuildingNewMetadataTriggersSnapshotLoad() {
     TableMetadata.buildFrom(latestTableMetadata).removeRef(SnapshotRef.MAIN_BRANCH).build();
 

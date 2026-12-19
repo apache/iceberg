@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import org.apache.iceberg.mumbling.MumblingBitmaps;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,8 +32,8 @@ import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class TestTrackingStruct {
-  private static final byte[] DELETED_POSITIONS = new byte[] {1, 2};
-  private static final byte[] REPLACED_POSITIONS = new byte[] {3, 4};
+  private static final ManifestBitmap DELETED_POSITIONS = MumblingBitmaps.newMutableBitmap(1, 3);
+  private static final ManifestBitmap REPLACED_POSITIONS = MumblingBitmaps.newMutableBitmap(2, 4);
 
   private static final int MANIFEST_LOCATION_ORDINAL = Tracking.schema().fields().size();
   private static final int MANIFEST_POSITION_ORDINAL = Tracking.schema().fields().size() + 1;
@@ -41,7 +42,15 @@ class TestTrackingStruct {
   void fieldAccess() {
     TrackingStruct tracking =
         new TrackingStruct(
-            EntryStatus.ADDED, 42L, 10L, 11L, 43L, 1000L, DELETED_POSITIONS, REPLACED_POSITIONS);
+            EntryStatus.ADDED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            11L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            DELETED_POSITIONS,
+            REPLACED_POSITIONS,
+            1_700_000_000_123_456L); // timestampMicros
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
 
@@ -49,10 +58,11 @@ class TestTrackingStruct {
     assertThat(tracking.snapshotId()).isEqualTo(42L);
     assertThat(tracking.dataSequenceNumber()).isEqualTo(10L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(11L);
-    assertThat(tracking.dvSnapshotId()).isEqualTo(43L);
+    assertThat(tracking.modifiedSnapshotId()).isEqualTo(43L);
     assertThat(tracking.firstRowId()).isEqualTo(1000L);
-    assertThat(tracking.deletedPositions()).isEqualTo(ByteBuffer.wrap(DELETED_POSITIONS));
-    assertThat(tracking.replacedPositions()).isEqualTo(ByteBuffer.wrap(REPLACED_POSITIONS));
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
     assertThat(tracking.manifestLocation()).isEqualTo("manifest-location");
     assertThat(tracking.manifestPos()).isEqualTo(7L);
   }
@@ -65,10 +75,11 @@ class TestTrackingStruct {
     tracking.set(pos("snapshot_id"), 42L);
     tracking.set(pos("sequence_number"), 10L);
     tracking.set(pos("file_sequence_number"), 11L);
-    tracking.set(pos("dv_snapshot_id"), 43L);
+    tracking.set(pos("modified_snapshot_id"), 43L);
     tracking.set(pos("first_row_id"), 1000L);
-    tracking.set(pos("deleted_positions"), ByteBuffer.wrap(DELETED_POSITIONS));
-    tracking.set(pos("replaced_positions"), ByteBuffer.wrap(REPLACED_POSITIONS));
+    tracking.set(pos("deleted_positions"), DELETED_POSITIONS.buffer());
+    tracking.set(pos("replaced_positions"), REPLACED_POSITIONS.buffer());
+    tracking.set(pos("snapshot_timestamp"), 1_700_000_000_123_456L);
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
 
@@ -76,19 +87,43 @@ class TestTrackingStruct {
     assertThat(tracking.snapshotId()).isEqualTo(42L);
     assertThat(tracking.dataSequenceNumber()).isEqualTo(10L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(11L);
-    assertThat(tracking.dvSnapshotId()).isEqualTo(43L);
+    assertThat(tracking.modifiedSnapshotId()).isEqualTo(43L);
     assertThat(tracking.firstRowId()).isEqualTo(1000L);
-    assertThat(tracking.deletedPositions()).isEqualTo(ByteBuffer.wrap(DELETED_POSITIONS));
-    assertThat(tracking.replacedPositions()).isEqualTo(ByteBuffer.wrap(REPLACED_POSITIONS));
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
     assertThat(tracking.manifestLocation()).isEqualTo("manifest-location");
     assertThat(tracking.manifestPos()).isEqualTo(7L);
+  }
+
+  @Test
+  void setReplacesPreviouslyReadPositions() {
+    TrackingStruct tracking = new TrackingStruct();
+    tracking.set(pos("deleted_positions"), DELETED_POSITIONS.buffer());
+    tracking.set(pos("replaced_positions"), REPLACED_POSITIONS.buffer());
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+
+    tracking.set(pos("deleted_positions"), REPLACED_POSITIONS.buffer());
+    tracking.set(pos("replaced_positions"), null);
+
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions()).isNull();
   }
 
   @Test
   void getByPosition() {
     TrackingStruct tracking =
         new TrackingStruct(
-            EntryStatus.ADDED, 42L, 10L, 11L, 43L, 1000L, DELETED_POSITIONS, REPLACED_POSITIONS);
+            EntryStatus.ADDED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            11L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            DELETED_POSITIONS,
+            REPLACED_POSITIONS,
+            1_700_000_000_123_456L); // timestampMicros
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
 
@@ -96,12 +131,14 @@ class TestTrackingStruct {
     assertThat(tracking.get(pos("snapshot_id"), Long.class)).isEqualTo(42L);
     assertThat(tracking.get(pos("sequence_number"), Long.class)).isEqualTo(10L);
     assertThat(tracking.get(pos("file_sequence_number"), Long.class)).isEqualTo(11L);
-    assertThat(tracking.get(pos("dv_snapshot_id"), Long.class)).isEqualTo(43L);
+    assertThat(tracking.get(pos("modified_snapshot_id"), Long.class)).isEqualTo(43L);
     assertThat(tracking.get(pos("first_row_id"), Long.class)).isEqualTo(1000L);
     assertThat(tracking.get(pos("deleted_positions"), ByteBuffer.class))
-        .isEqualTo(ByteBuffer.wrap(DELETED_POSITIONS));
+        .isEqualTo(DELETED_POSITIONS.buffer());
     assertThat(tracking.get(pos("replaced_positions"), ByteBuffer.class))
-        .isEqualTo(ByteBuffer.wrap(REPLACED_POSITIONS));
+        .isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.get(pos("snapshot_timestamp"), Long.class))
+        .isEqualTo(1_700_000_000_123_456L);
     assertThat(tracking.get(MANIFEST_LOCATION_ORDINAL, String.class))
         .isEqualTo("manifest-location");
     assertThat(tracking.get(MANIFEST_POSITION_ORDINAL, Long.class)).isEqualTo(7L);
@@ -111,45 +148,64 @@ class TestTrackingStruct {
   void copy() {
     TrackingStruct tracking =
         new TrackingStruct(
-            EntryStatus.MODIFIED, 42L, 10L, 11L, 43L, 1000L, DELETED_POSITIONS, REPLACED_POSITIONS);
+            EntryStatus.MODIFIED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            11L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            DELETED_POSITIONS,
+            REPLACED_POSITIONS,
+            1_700_000_000_123_456L); // timestampMicros
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
 
-    Tracking copy = tracking.copy();
+    TrackingStruct copy = tracking.copy();
 
     assertThat(copy.status()).isEqualTo(EntryStatus.MODIFIED);
     assertThat(copy.snapshotId()).isEqualTo(tracking.snapshotId());
     assertThat(copy.dataSequenceNumber()).isEqualTo(tracking.dataSequenceNumber());
     assertThat(copy.fileSequenceNumber()).isEqualTo(tracking.fileSequenceNumber());
-    assertThat(copy.dvSnapshotId()).isEqualTo(tracking.dvSnapshotId());
+    assertThat(copy.modifiedSnapshotId()).isEqualTo(tracking.modifiedSnapshotId());
     assertThat(copy.firstRowId()).isEqualTo(tracking.firstRowId());
-    assertThat(copy.deletedPositions()).isEqualTo(tracking.deletedPositions());
-    assertThat(copy.replacedPositions()).isEqualTo(tracking.replacedPositions());
+    assertThat(copy.deletedPositions().buffer()).isEqualTo(tracking.deletedPositions().buffer());
+    assertThat(copy.replacedPositions().buffer()).isEqualTo(tracking.replacedPositions().buffer());
+    assertThat(copy.timestampMicros()).isEqualTo(tracking.timestampMicros());
     assertThat(copy.manifestLocation()).isEqualTo(tracking.manifestLocation());
     assertThat(copy.manifestPos()).isEqualTo(tracking.manifestPos());
 
-    // verify deep copy of ByteBuffer backing arrays
-    assertThat(copy.deletedPositions().array()).isNotSameAs(tracking.deletedPositions().array());
-    assertThat(copy.replacedPositions().array()).isNotSameAs(tracking.replacedPositions().array());
+    byte[] originalDeleted = tracking.get(pos("deleted_positions"), ByteBuffer.class).array();
+    assertThat(copy.get(pos("deleted_positions"), ByteBuffer.class).array())
+        .as("copy should not share the deleted positions array")
+        .isNotSameAs(originalDeleted)
+        .containsExactly(originalDeleted);
+    byte[] originalReplaced = tracking.get(pos("replaced_positions"), ByteBuffer.class).array();
+    assertThat(copy.get(pos("replaced_positions"), ByteBuffer.class).array())
+        .as("copy should not share the replaced positions array")
+        .isNotSameAs(originalReplaced)
+        .containsExactly(originalReplaced);
   }
 
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void inheritSnapshotIdOnly(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, null, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, null, null, null, null, null, null, null, null);
 
     tracking.inherit(100L);
 
     assertThat(tracking.snapshotId()).isEqualTo(100L);
     assertThat(tracking.dataSequenceNumber()).isNull();
+    assertThat(tracking.timestampMicros()).isNull();
   }
 
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void inheritSnapshotId(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, null, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, null, null, null, null, null, null, null, null);
 
-    tracking.inherit(100L, 60L);
+    tracking.inherit(100L, 60L, 1_700_000_000_123_456L);
 
     assertThat(tracking.snapshotId()).isEqualTo(100L);
   }
@@ -157,51 +213,68 @@ class TestTrackingStruct {
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void inheritancePreservesExplicitValues(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, 200L, 75L, 76L, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 200L, 75L, 76L, null, null, null, null, 1_600_000_000_123_456L);
 
-    tracking.inherit(100L, 60L);
+    tracking.inherit(100L, 60L, 1_700_000_000_123_456L);
 
     assertThat(tracking.snapshotId()).isEqualTo(200L);
     assertThat(tracking.dataSequenceNumber()).isEqualTo(75L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(76L);
+    assertThat(tracking.timestampMicros()).isEqualTo(1_600_000_000_123_456L);
   }
 
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void inheritanceAllStatusesInheritSeq0(EntryStatus status) {
     // Sequence number 0 is inherited for all statuses for reading pre-seq v1 tables
-    TrackingStruct tracking = new TrackingStruct(status, 42L, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 42L, null, null, null, null, null, null, null);
 
-    tracking.inherit(100L, 0L);
+    tracking.inherit(100L, 0L, 1_700_000_000_123_456L);
 
     assertThat(tracking.dataSequenceNumber()).isEqualTo(0L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(0L);
   }
 
   @Test
-  void inheritanceAddedEntriesInheritSequenceNumber() {
+  void inheritanceAddedEntriesInheritSequenceNumberAndTimestamp() {
     TrackingStruct tracking =
-        new TrackingStruct(EntryStatus.ADDED, 42L, null, null, null, null, null, null);
+        new TrackingStruct(EntryStatus.ADDED, 42L, null, null, null, null, null, null, null);
 
-    tracking.inherit(100L, 60L);
+    tracking.inherit(100L, 60L, 1_700_000_000_123_456L);
 
     assertThat(tracking.dataSequenceNumber()).isEqualTo(60L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(60L);
+    assertThat(tracking.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
+  }
+
+  @Test
+  void inheritanceModifiedEntriesInheritDataSequenceNumberAndTimestamp() {
+    TrackingStruct tracking =
+        new TrackingStruct(EntryStatus.MODIFIED, 42L, null, null, null, null, null, null, null);
+
+    tracking.inherit(100L, 60L, 1_700_000_000_123_456L);
+
+    assertThat(tracking.dataSequenceNumber()).isEqualTo(60L);
+    assertThat(tracking.fileSequenceNumber()).isNull();
+    assertThat(tracking.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
   }
 
   private static final List<EntryStatus> NON_INHERITING_STATUSES =
-      List.of(
-          EntryStatus.EXISTING, EntryStatus.MODIFIED, EntryStatus.DELETED, EntryStatus.REPLACED);
+      List.of(EntryStatus.EXISTING, EntryStatus.DELETED, EntryStatus.REPLACED);
 
   @ParameterizedTest
   @FieldSource("NON_INHERITING_STATUSES")
   void inheritanceWithNonInheritingStatus(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, 42L, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 42L, null, null, null, null, null, null, null);
 
-    tracking.inherit(100L, 60L);
+    tracking.inherit(100L, 60L, 1_700_000_000_123_456L);
 
     assertThat(tracking.dataSequenceNumber()).isNull();
     assertThat(tracking.fileSequenceNumber()).isNull();
+    assertThat(tracking.timestampMicros()).isNull();
   }
 
   private static final List<EntryStatus> ASSIGNING_STATUSES =
@@ -212,7 +285,8 @@ class TestTrackingStruct {
   @ParameterizedTest
   @FieldSource("ASSIGNING_STATUSES")
   void assignmentFirstRowIdAssigned(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, 42L, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 42L, null, null, null, null, null, null, null);
 
     assertThat(tracking.assignFirstRowId(10_000L)).as("Should return true when assigned").isTrue();
 
@@ -222,7 +296,8 @@ class TestTrackingStruct {
   @ParameterizedTest
   @FieldSource("NON_ASSIGNING_STATUSES")
   void assignmentFirstRowIdNotAssigned(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, 42L, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 42L, null, null, null, null, null, null, null);
 
     assertThat(tracking.assignFirstRowId(10_000L))
         .as("Should return false when not assigned")
@@ -234,7 +309,8 @@ class TestTrackingStruct {
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void assignmentFirstRowIdAlreadyAssigned(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, 42L, null, null, null, 5_000L, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, 42L, null, null, null, 5_000L, null, null, null);
 
     assertThat(tracking.assignFirstRowId(10_000L))
         .as("Should return false when not assigned")
@@ -249,7 +325,7 @@ class TestTrackingStruct {
   @EnumSource(EntryStatus.class)
   void assignmentNullFirstRowId(EntryStatus status) {
     TrackingStruct tracking =
-        new TrackingStruct(status, 42L, null, null, null, 10_000L, null, null);
+        new TrackingStruct(status, 42L, null, null, null, 10_000L, null, null, null);
 
     assertThat(tracking.assignFirstRowId(null))
         .as("Should return false when not assigned")
@@ -261,7 +337,8 @@ class TestTrackingStruct {
   @ParameterizedTest
   @EnumSource(EntryStatus.class)
   void isLiveDelegatesToStatus(EntryStatus status) {
-    TrackingStruct tracking = new TrackingStruct(status, null, null, null, null, null, null, null);
+    TrackingStruct tracking =
+        new TrackingStruct(status, null, null, null, null, null, null, null, null);
 
     assertThat(tracking.isLive()).isEqualTo(status.isLive());
   }
@@ -270,7 +347,15 @@ class TestTrackingStruct {
   void internalSetIgnoresUnknownOrdinal() {
     TrackingStruct tracking =
         new TrackingStruct(
-            EntryStatus.ADDED, 42L, 10L, 11L, 43L, 1000L, DELETED_POSITIONS, REPLACED_POSITIONS);
+            EntryStatus.ADDED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            11L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            DELETED_POSITIONS,
+            REPLACED_POSITIONS,
+            1_700_000_000_123_456L); // timestampMicros
 
     // unknown ordinals from a newer format version are silently ignored
     tracking.internalSet(99, "value from a newer format");
@@ -280,10 +365,11 @@ class TestTrackingStruct {
     assertThat(tracking.snapshotId()).isEqualTo(42L);
     assertThat(tracking.dataSequenceNumber()).isEqualTo(10L);
     assertThat(tracking.fileSequenceNumber()).isEqualTo(11L);
-    assertThat(tracking.dvSnapshotId()).isEqualTo(43L);
+    assertThat(tracking.modifiedSnapshotId()).isEqualTo(43L);
     assertThat(tracking.firstRowId()).isEqualTo(1000L);
-    assertThat(tracking.deletedPositions()).isEqualTo(ByteBuffer.wrap(DELETED_POSITIONS));
-    assertThat(tracking.replacedPositions()).isEqualTo(ByteBuffer.wrap(REPLACED_POSITIONS));
+    assertThat(tracking.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(tracking.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(tracking.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
   }
 
   @Test
@@ -311,9 +397,20 @@ class TestTrackingStruct {
       throws IOException, ClassNotFoundException {
     TrackingStruct tracking =
         new TrackingStruct(
-            EntryStatus.MODIFIED, 42L, 10L, 11L, 43L, 1000L, DELETED_POSITIONS, REPLACED_POSITIONS);
+            EntryStatus.MODIFIED,
+            42L, // snapshotId
+            10L, // dataSequenceNumber
+            11L, // fileSequenceNumber
+            43L, // modifiedSnapshotId
+            1000L, // firstRowId
+            DELETED_POSITIONS,
+            REPLACED_POSITIONS,
+            1_700_000_000_123_456L); // timestampMicros
     tracking.set(MANIFEST_LOCATION_ORDINAL, "manifest-location");
     tracking.set(MANIFEST_POSITION_ORDINAL, 7L);
+    // parse the positions so the round trip starts from a struct with parsed bitmaps
+    tracking.deletedPositions();
+    tracking.replacedPositions();
 
     Tracking deserialized = roundTripSerializer.apply(tracking);
 
@@ -321,10 +418,11 @@ class TestTrackingStruct {
     assertThat(deserialized.snapshotId()).isEqualTo(42L);
     assertThat(deserialized.dataSequenceNumber()).isEqualTo(10L);
     assertThat(deserialized.fileSequenceNumber()).isEqualTo(11L);
-    assertThat(deserialized.dvSnapshotId()).isEqualTo(43L);
+    assertThat(deserialized.modifiedSnapshotId()).isEqualTo(43L);
     assertThat(deserialized.firstRowId()).isEqualTo(1000L);
-    assertThat(deserialized.deletedPositions()).isEqualTo(ByteBuffer.wrap(DELETED_POSITIONS));
-    assertThat(deserialized.replacedPositions()).isEqualTo(ByteBuffer.wrap(REPLACED_POSITIONS));
+    assertThat(deserialized.deletedPositions().buffer()).isEqualTo(DELETED_POSITIONS.buffer());
+    assertThat(deserialized.replacedPositions().buffer()).isEqualTo(REPLACED_POSITIONS.buffer());
+    assertThat(deserialized.timestampMicros()).isEqualTo(1_700_000_000_123_456L);
     assertThat(deserialized.manifestLocation()).isEqualTo("manifest-location");
     assertThat(deserialized.manifestPos()).isEqualTo(7L);
   }

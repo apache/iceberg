@@ -577,6 +577,11 @@ class V2Metadata {
     }
 
     @Override
+    public Long lastUpdatedTimestampMicros() {
+      return wrapped.lastUpdatedTimestampMicros();
+    }
+
+    @Override
     public F copy() {
       throw new UnsupportedOperationException("Cannot copy IndexedDataFile wrapper");
     }

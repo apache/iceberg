@@ -26,9 +26,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.apache.iceberg.DataOperations;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -38,13 +35,14 @@ import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.spark.sql.DataFrameReader;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestChangelogTable extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -62,7 +60,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   @AfterEach
@@ -70,7 +68,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilters() {
     createTableWithDefaultRows();
 
@@ -94,7 +92,26 @@ public class TestChangelogTable extends ExtensionsTestBase {
         sql("SELECT * FROM %s.changes WHERE id = 3 ORDER BY _change_ordinal, id", tableName));
   }
 
-  @TestTemplate
+  @Test
+  public void testChangelogMetadataColumnFilter() {
+    createTableWithDefaultRows();
+
+    sql("INSERT INTO %s VALUES (3, 'c')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    Snapshot snap3 = table.currentSnapshot();
+
+    assertEquals(
+        "Should have expected row",
+        ImmutableList.of(row(3, "c", "INSERT", 2, snap3.snapshotId())),
+        sql(
+            "SELECT * FROM %s.changes WHERE id = 3 AND _change_type = 'INSERT' "
+                + "AND _change_ordinal = 2 AND _commit_snapshot_id = %s",
+            tableName, snap3.snapshotId()));
+  }
+
+  @Test
   public void testOverwrites() {
     createTableWithDefaultRows();
 
@@ -116,7 +133,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(snap2, snap3));
   }
 
-  @TestTemplate
+  @Test
   public void testQueryWithTimeRange() {
     createTable();
 
@@ -186,7 +203,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(rightAfterSnap2, snap3.timestampMillis() - 1));
   }
 
-  @TestTemplate
+  @Test
   public void testTimeRangeValidation() {
     createTableWithDefaultRows();
 
@@ -203,7 +220,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         .hasMessage("Cannot set start-timestamp to be greater than end-timestamp for changelogs");
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataDeletes() {
     createTableWithDefaultRows();
 
@@ -224,7 +241,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(snap2, snap3));
   }
 
-  @TestTemplate
+  @Test
   public void testExistingEntriesInNewDataManifestsAreIgnored() {
     sql(
         "CREATE TABLE %s (id INT, data STRING) "
@@ -256,7 +273,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         changelogRecords(snap1, snap2));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestRewritesAreIgnored() {
     createTableWithDefaultRows();
 
@@ -271,7 +288,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         sql("SELECT id, _change_type FROM %s.changes ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataColumns() {
     createTableWithDefaultRows();
     List<Object[]> rows =
@@ -290,7 +307,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         rows);
   }
 
-  @TestTemplate
+  @Test
   public void testQueryWithRollback() {
     createTable();
 
@@ -409,7 +426,7 @@ public class TestChangelogTable extends ExtensionsTestBase {
         .collectAsList();
   }
 
-  @TestTemplate
+  @Test
   public void testChangelogViewOutsideTimeRange() {
     createTableWithDefaultRows();
 

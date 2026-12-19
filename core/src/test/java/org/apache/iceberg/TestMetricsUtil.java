@@ -18,56 +18,38 @@
  */
 package org.apache.iceberg;
 
+import static org.apache.iceberg.types.Types.NestedField.optional;
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 class TestMetricsUtil {
 
   @Test
-  void copyWithoutFieldCountsDropsAvgValueSizesForExcludedFields() {
-    Metrics copy =
-        MetricsUtil.copyWithoutFieldCounts(metricsWithAvgValueSizes(), ImmutableSet.of(1));
+  void readableMetricsSchemaOmitsVectorBounds() {
+    Schema schema =
+        new Schema(
+            required(1, "id", Types.LongType.get()),
+            optional(2, "emb", Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 2)));
 
-    assertThat(copy.avgValueSizes()).isEqualTo(ImmutableMap.of(2, 20));
+    Types.StructType readableMetrics =
+        MetricsUtil.readableMetricsSchema(schema, new Schema())
+            .findField(MetricsUtil.READABLE_METRICS)
+            .type()
+            .asStructType();
+
+    assertThat(fieldNames(readableMetrics.field("emb")))
+        .doesNotContain("lower_bound", "upper_bound");
+    assertThat(fieldNames(readableMetrics.field("id"))).contains("lower_bound", "upper_bound");
   }
 
-  @Test
-  void copyWithoutFieldCountsAndBoundsDropsAvgValueSizesForExcludedFields() {
-    Metrics copy =
-        MetricsUtil.copyWithoutFieldCountsAndBounds(metricsWithAvgValueSizes(), ImmutableSet.of(1));
-
-    assertThat(copy.avgValueSizes()).isEqualTo(ImmutableMap.of(2, 20));
-  }
-
-  @Test
-  void copyDropsAvgValueSizesEntirelyWhenAllFieldsExcluded() {
-    // once every tracked field is excluded the filtered map is empty, and copyWithoutKeys returns
-    // null rather than an empty map, matching the "null otherwise" contract of avgValueSizes()
-    Metrics copy =
-        MetricsUtil.copyWithoutFieldCounts(metricsWithAvgValueSizes(), ImmutableSet.of(1, 2));
-
-    assertThat(copy.avgValueSizes()).isNull();
-  }
-
-  @Test
-  void copyWithStatsReturnsNullAvgValueSizesWhenNoRequestedColumnMatches() {
-    DataFile file =
-        DataFiles.builder(PartitionSpec.unpartitioned())
-            .withPath("/path/to/data.parquet")
-            .withFileSizeInBytes(10)
-            .withRecordCount(1)
-            .withMetrics(metricsWithAvgValueSizes())
-            .build();
-
-    assertThat(file.copyWithStats(ImmutableSet.of(2)).avgValueSizes())
-        .isEqualTo(ImmutableMap.of(2, 20));
-    assertThat(file.copyWithStats(ImmutableSet.of(3)).avgValueSizes()).isNull();
-  }
-
-  private static Metrics metricsWithAvgValueSizes() {
-    return new Metrics(3L, null, null, null, null, null, null, ImmutableMap.of(1, 10, 2, 20), null);
+  private static List<String> fieldNames(Types.NestedField field) {
+    return field.type().asStructType().fields().stream()
+        .map(Types.NestedField::name)
+        .collect(Collectors.toList());
   }
 }

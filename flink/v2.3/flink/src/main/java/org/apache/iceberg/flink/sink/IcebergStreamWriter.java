@@ -27,11 +27,14 @@ import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.base.MoreObjects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 class IcebergStreamWriter<T> extends AbstractStreamOperator<FlinkWriteResult>
     implements OneInputStreamOperator<T, FlinkWriteResult>, BoundedOneInput {
 
   private static final long serialVersionUID = 1L;
+  private static final Logger LOG = LoggerFactory.getLogger(IcebergStreamWriter.class);
   static final long END_INPUT_CHECKPOINT_ID = Long.MAX_VALUE;
 
   private final String fullTableName;
@@ -75,8 +78,23 @@ class IcebergStreamWriter<T> extends AbstractStreamOperator<FlinkWriteResult>
   public void close() throws Exception {
     super.close();
     if (writer != null) {
-      writer.close();
-      writer = null;
+      // Every flush emits the writer's files and replaces or clears the writer, so a writer that
+      // still holds files here belongs to a task that failed or was cancelled: its files are
+      // never committed. An exception thrown while Flink cleans up a failed task is fatal for the
+      // whole TaskManager.
+      try {
+        writer.abort();
+      } catch (Exception e) {
+        LOG.warn(
+            "Failed to abort the writer for table {} subtask {} attempt {}, "
+                + "uncommitted files may be left behind",
+            fullTableName,
+            subTaskId,
+            attemptId,
+            e);
+      } finally {
+        this.writer = null;
+      }
     }
   }
 

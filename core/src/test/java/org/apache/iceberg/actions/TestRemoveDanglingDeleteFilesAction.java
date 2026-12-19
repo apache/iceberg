@@ -45,9 +45,6 @@ import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Metrics;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -68,11 +65,13 @@ import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestRemoveDanglingDeleteFilesAction {
 
   private static final HadoopTables TABLES = new HadoopTables(new Configuration());
@@ -249,11 +248,12 @@ public class TestRemoveDanglingDeleteFilesAction {
           .build();
 
   @TempDir private File tableDir;
-  @Parameter private int formatVersion;
 
-  @Parameters(name = "formatVersion = {0}")
+  @Parameter(0)
+  private int formatVersion;
+
   protected static List<Integer> parameters() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V2_AND_V3;
   }
 
   private String tableLocation = null;
@@ -321,7 +321,7 @@ public class TestRemoveDanglingDeleteFilesAction {
     return new RemoveDanglingDeleteFilesAction(actionTable);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedDeletesWithLesserSeqNo() {
     // a DV with a lower sequence number than its referenced data file can only exist if
     // metadata is corrupted: the spec requires writers to remove a DV synchronously when its
@@ -396,7 +396,7 @@ public class TestRemoveDanglingDeleteFilesAction {
     assertThat(actualAfter).containsExactlyInAnyOrderElementsOf(expectedAfter);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedDeletesWithEqSeqNo() {
     setupPartitionedTable();
 
@@ -453,7 +453,7 @@ public class TestRemoveDanglingDeleteFilesAction {
     assertThat(actualAfter).containsExactlyInAnyOrderElementsOf(expectedAfter);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() {
     // a DV with a lower sequence number than its referenced data file can only exist if
     // metadata is corrupted: the spec requires writers to remove a DV synchronously when its
@@ -476,7 +476,7 @@ public class TestRemoveDanglingDeleteFilesAction {
         .containsExactlyInAnyOrder(posDelete.location(), FILE_UNPARTITIONED_EQ_DELETE.location());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedDeletesWithDanglingDvs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     setupPartitionedTable();
@@ -520,7 +520,7 @@ public class TestRemoveDanglingDeleteFilesAction {
     assertThat(actualAfter).containsExactlyInAnyOrderElementsOf(expectedAfter);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyTable() {
     setupPartitionedTable();
 
@@ -532,6 +532,8 @@ public class TestRemoveDanglingDeleteFilesAction {
 
   @Test
   public void testPlanningUsesStartingSnapshot() {
+    assumeThat(formatVersion).as("Test always uses a V2 table").isEqualTo(2);
+
     setupPartitionedTable(2);
     DeleteFile deletes = FILE_A_POS_DELETES;
     long originalSnapshotId = prepareDanglingDeletes(deletes);
@@ -555,6 +557,8 @@ public class TestRemoveDanglingDeleteFilesAction {
 
   @Test
   public void testRollbackBeforeCommit() {
+    assumeThat(formatVersion).as("Test always uses a V2 table").isEqualTo(2);
+
     setupPartitionedTable(2);
     DeleteFile deletes = FILE_A_POS_DELETES;
     long rollbackSnapshotId = prepareDanglingDeletes(deletes);
@@ -582,6 +586,8 @@ public class TestRemoveDanglingDeleteFilesAction {
 
   @Test
   public void testRollbackDuringCommitRetry() {
+    assumeThat(formatVersion).as("Test always uses a V2 table").isEqualTo(2);
+
     setupPartitionedTable(2);
     DeleteFile deletes = FILE_A_POS_DELETES;
     long rollbackSnapshotId = prepareDanglingDeletes(deletes);

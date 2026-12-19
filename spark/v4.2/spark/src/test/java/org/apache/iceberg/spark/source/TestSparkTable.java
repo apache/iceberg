@@ -24,24 +24,29 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkSQLProperties;
+import org.apache.iceberg.spark.SparkTableProperties;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.CatalogManager;
 import org.apache.spark.sql.connector.catalog.Identifier;
+import org.apache.spark.sql.connector.catalog.TableCapability;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
+import org.apache.spark.sql.connector.catalog.TableChange;
 import org.apache.spark.sql.connector.catalog.constraints.Constraint;
 import org.apache.spark.sql.connector.catalog.constraints.PrimaryKey;
 import org.apache.spark.sql.connector.expressions.NamedReference;
+import org.apache.spark.sql.types.DataType;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructType;
+import org.apache.spark.sql.types.VariantType$;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkTable extends CatalogTestBase {
 
   @BeforeEach
@@ -56,7 +61,242 @@ public class TestSparkTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
+  public void testSupportedSchemaEvolutionChanges() {
+    SparkTable table = loadSparkTable();
+
+    assertThat(table.capabilities()).contains(TableCapability.AUTOMATIC_SCHEMA_EVOLUTION);
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.addColumn(new String[] {"new_col"}, DataTypes.IntegerType, true)))
+        .isTrue();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.addColumn(new String[] {"new_col"}, DataTypes.IntegerType, false)))
+        .isFalse();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"id"}, DataTypes.LongType)))
+        .isTrue();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"id"}, DataTypes.IntegerType)))
+        .isFalse();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnNullability(new String[] {"data"}, true)))
+        .isTrue();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnNullability(new String[] {"data"}, false)))
+        .isFalse();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnDefaultValue(new String[] {"data"}, "'default'")))
+        .isFalse();
+  }
+
+  @Test
+  void addColumnsRespectFormatVersion() {
+    List<DataType> types =
+        Arrays.asList(
+            VariantType$.MODULE$,
+            DataTypes.NullType,
+            new StructType().add("v", VariantType$.MODULE$),
+            DataTypes.createMapType(DataTypes.StringType, VariantType$.MODULE$),
+            DataTypes.createArrayType(VariantType$.MODULE$));
+
+    for (int formatVersion : new int[] {2, 3}) {
+      sql(
+          "ALTER TABLE %s SET TBLPROPERTIES ('%s' = '%s')",
+          tableName, TableProperties.FORMAT_VERSION, formatVersion);
+      SparkTable table = loadSparkTable();
+
+      for (DataType type : types) {
+        assertThat(
+                table.supportsColumnChange(
+                    (TableChange.ColumnChange)
+                        TableChange.addColumn(new String[] {"new_col"}, type, true)))
+            .as("Adding %s to a v%s table", type, formatVersion)
+            .isEqualTo(formatVersion >= 3);
+      }
+    }
+  }
+
+  @Test
+  void variantTypeUpdatesAreNotSupported() {
+    for (int formatVersion : new int[] {2, 3}) {
+      sql(
+          "ALTER TABLE %s SET TBLPROPERTIES ('%s' = '%s')",
+          tableName, TableProperties.FORMAT_VERSION, formatVersion);
+      SparkTable table = loadSparkTable();
+
+      assertThat(
+              table.supportsColumnChange(
+                  (TableChange.ColumnChange)
+                      TableChange.updateColumnType(new String[] {"data"}, VariantType$.MODULE$)))
+          .as("Updating a column to variant in a v%s table", formatVersion)
+          .isFalse();
+    }
+  }
+
+  @Test
+  void identifierColumnCannotBecomeNullable() {
+    SparkTable table = loadSparkTable();
+    table.table().updateSchema().allowIncompatibleChanges().setIdentifierFields("id").commit();
+    table = loadSparkTable();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnNullability(new String[] {"id"}, true)))
+        .isFalse();
+  }
+
+  @Test
+  void identifierStructCannotBecomeNullable() {
+    SparkTable table = loadSparkTable();
+    table
+        .table()
+        .updateSchema()
+        .allowIncompatibleChanges()
+        .addRequiredColumn(
+            "parent",
+            Types.StructType.of(Types.NestedField.required(1, "id", Types.LongType.get())))
+        .setIdentifierFields("parent.id")
+        .commit();
+    table = loadSparkTable();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnNullability(new String[] {"parent"}, true)))
+        .isFalse();
+  }
+
+  @Test
+  void missingColumnCannotBecomeNullable() {
+    SparkTable table = loadSparkTable();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnNullability(new String[] {"missing"}, true)))
+        .isFalse();
+  }
+
+  @Test
+  void collectionElementsCannotBeDeleted() {
+    sql("ALTER TABLE %s ADD COLUMN items array<struct<x: int, y: int>>", tableName);
+    sql("ALTER TABLE %s ADD COLUMN m map<int, string>", tableName);
+    SparkTable table = loadSparkTable();
+
+    for (String[] path : new String[][] {{"items", "element"}, {"m", "key"}, {"m", "value"}}) {
+      assertThat(
+              table.supportsColumnChange(
+                  (TableChange.ColumnChange) TableChange.deleteColumn(path, false)))
+          .as("Deleting %s", String.join(".", path))
+          .isFalse();
+    }
+
+    // a field of a list element struct can still be deleted
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.deleteColumn(new String[] {"items", "element", "x"}, false)))
+        .isTrue();
+  }
+
+  @Test
+  public void testMapKeySchemaEvolutionChanges() {
+    sql("ALTER TABLE %s ADD COLUMN m map<int, string>", tableName);
+    sql("ALTER TABLE %s ADD COLUMN value_map map<int, int>", tableName);
+    sql("ALTER TABLE %s ADD COLUMN struct_key_map map<struct<key_field: int>, string>", tableName);
+    sql("ALTER TABLE %s ADD COLUMN struct_value_map map<int, struct<value_field: int>>", tableName);
+    SparkTable table = loadSparkTable();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"m", "key"}, DataTypes.LongType)))
+        .isFalse();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(
+                        new String[] {"struct_key_map", "key", "key_field"}, DataTypes.LongType)))
+        .isFalse();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.addColumn(
+                        new String[] {"struct_key_map", "key", "new_field"},
+                        DataTypes.IntegerType,
+                        true)))
+        .isFalse();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(
+                        new String[] {"value_map", "value"}, DataTypes.LongType)))
+        .isTrue();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.addColumn(
+                        new String[] {"struct_value_map", "value", "new_field"},
+                        DataTypes.IntegerType,
+                        true)))
+        .isTrue();
+  }
+
+  @Test
+  void typeUpdatesMustRoundTripToSparkType() {
+    sql("ALTER TABLE %s ADD COLUMN int_col int", tableName);
+    SparkTable table = loadSparkTable();
+
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"int_col"}, DataTypes.ShortType)))
+        .isFalse();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"int_col"}, DataTypes.ByteType)))
+        .isFalse();
+    assertThat(
+            table.supportsColumnChange(
+                (TableChange.ColumnChange)
+                    TableChange.updateColumnType(new String[] {"int_col"}, DataTypes.LongType)))
+        .isTrue();
+  }
+
+  @Test
+  void schemaEvolutionWithAcceptAnySchema() {
+    sql(
+        "ALTER TABLE %s SET TBLPROPERTIES ('%s' = 'true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+    SparkTable table = loadSparkTable();
+    TableChange.ColumnChange change =
+        (TableChange.ColumnChange)
+            TableChange.addColumn(new String[] {"new_col"}, DataTypes.IntegerType, true);
+
+    assertThat(table.supportsColumnChange(change)).isTrue();
+    assertThat(table.supportsColumnChange(change)).isTrue();
+  }
+
+  @Test
   public void testTableEquality() {
     SparkTable table1 = loadSparkTable();
     SparkTable table2 = loadSparkTable();
@@ -66,7 +306,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(table1).as("Tables must be equivalent").isEqualTo(table2);
   }
 
-  @TestTemplate
+  @Test
   public void testNoIdentifierFieldsRelyByDefault() {
     SparkTable sparkTable = loadSparkTable();
     assertThat(primaryKeys(sparkTable)).isEmpty();
@@ -79,7 +319,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaTableProperty() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable
@@ -115,7 +355,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaSessionConf() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable.table().updateSchema().allowIncompatibleChanges().setIdentifierFields("id").commit();

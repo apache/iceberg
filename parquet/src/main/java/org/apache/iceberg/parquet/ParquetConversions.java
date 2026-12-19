@@ -25,6 +25,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Function;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
@@ -41,7 +42,6 @@ class ParquetConversions {
       case BOOLEAN:
       case INTEGER:
       case DATE:
-      case TIME:
       case TIMESTAMP_NANO:
       case LONG:
       case FLOAT:
@@ -49,6 +49,8 @@ class ParquetConversions {
         return (T) value;
       case TIMESTAMP:
         return isTimestampMillis(parquetType) ? (T) (Long) (1000L * (Long) value) : (T) value;
+      case TIME:
+        return (T) converterFromParquet(parquetType).apply(value);
       case STRING:
         return (T) ((Binary) value).toStringUsingUTF8();
       case UUID:
@@ -98,6 +100,8 @@ class ParquetConversions {
   static Function<Object, Object> converterFromParquet(PrimitiveType type) {
     if (type.getOriginalType() != null) {
       switch (type.getOriginalType()) {
+        case TIME_MILLIS:
+          return value -> (Integer) value * DateTimeUtil.MICROS_PER_MILLIS;
         case UTF8:
         case ENUM:
         case JSON:

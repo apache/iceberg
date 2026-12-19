@@ -22,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Arrays;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -34,10 +33,8 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class PartitionedWritesTestBase extends CatalogTestBase {
 
   @BeforeEach
@@ -53,7 +50,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAppend() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Rows before insert")
@@ -74,7 +71,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertOverwrite() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Rows before overwrite")
@@ -96,7 +93,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Append() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -120,7 +117,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2DynamicOverwrite() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -144,7 +141,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Overwrite() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -167,7 +164,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testViewsReturnRecentResults() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -207,7 +204,7 @@ public abstract class PartitionedWritesTestBase extends CatalogTestBase {
         rowsToJava(actualPartitionRows.collectAsList()));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteWithOutputSpec() throws NoSuchTableException {
     Table table = validationCatalog.loadTable(tableIdent);
 

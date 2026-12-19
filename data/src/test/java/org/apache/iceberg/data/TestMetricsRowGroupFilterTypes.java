@@ -39,9 +39,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.orc.GenericOrcReader;
 import org.apache.iceberg.data.orc.GenericOrcWriter;
@@ -76,10 +73,13 @@ import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.io.DelegatingSeekableInputStream;
 import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, column = {1}, readValue = {2}, skipValue = {3}")
+@MethodSource("parameters")
 public class TestMetricsRowGroupFilterTypes {
   private static final Schema SCHEMA =
       new Schema(
@@ -225,19 +225,18 @@ public class TestMetricsRowGroupFilterTypes {
     PARQUET_FILE.deleteOnExit();
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String column;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private Object readValue;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private Object skipValue;
 
-  @Parameters(name = "format = {0}, column = {1}, readValue = {2}, skipValue = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, "boolean", false, true},
@@ -299,7 +298,7 @@ public class TestMetricsRowGroupFilterTypes {
     };
   }
 
-  @TestTemplate
+  @Test
   public void testEq() {
     boolean shouldRead = shouldRead(readValue);
     assertThat(shouldRead).as("Should read: value is in the row group: " + readValue).isTrue();

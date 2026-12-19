@@ -25,6 +25,7 @@ import static org.apache.iceberg.TableProperties.METRICS_MAX_INFERRED_COLUMN_DEF
 import static org.apache.iceberg.TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX;
 
 import java.io.Serializable;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +50,18 @@ import org.slf4j.LoggerFactory;
 public final class MetricsConfig implements Serializable {
 
   private static final Logger LOG = LoggerFactory.getLogger(MetricsConfig.class);
+  private static final int FILE_URI_ID_OFFSET = 1;
+  private static final int FILE_OFFSET_ID_OFFSET = 2;
+  private static final int FILE_SIZE_ID_OFFSET = 3;
+  private static final int FILE_CONTENT_TYPE_ID_OFFSET = 4;
+  private static final int FILE_CHECKSUM_ID_OFFSET = 5;
+  private static final int FILE_INLINE_ID_OFFSET = 6;
+  private static final int[] FILE_INFERRED_METRIC_ID_OFFSETS = {
+    FILE_URI_ID_OFFSET, FILE_SIZE_ID_OFFSET, FILE_CONTENT_TYPE_ID_OFFSET
+  };
+  private static final int[] FILE_COUNTS_METRIC_ID_OFFSETS = {
+    FILE_OFFSET_ID_OFFSET, FILE_CHECKSUM_ID_OFFSET, FILE_INLINE_ID_OFFSET
+  };
 
   // Disable metrics by default for wide tables to prevent excessive metadata
   private static final MetricsMode DEFAULT_MODE =
@@ -77,9 +90,9 @@ public final class MetricsConfig implements Serializable {
       Map<String, MetricsMode> columnModes,
       MetricsMode defaultMode,
       Map<Integer, String> idToName) {
-    this.columnModes = SerializableMap.copyOf(columnModes).immutableMap();
+    this.columnModes = SerializableMap.copyOf(columnModes);
     this.defaultMode = defaultMode;
-    this.idToName = idToName != null ? SerializableMap.copyOf(idToName).immutableMap() : null;
+    this.idToName = idToName != null ? SerializableMap.copyOf(idToName) : null;
   }
 
   public static MetricsConfig getDefault() {
@@ -88,17 +101,6 @@ public final class MetricsConfig implements Serializable {
 
   public static MetricsConfig forPositionDelete() {
     return POSITION_DELETE_MODE;
-  }
-
-  /**
-   * Creates a metrics config from table configuration.
-   *
-   * @param props table configuration
-   * @deprecated use {@link MetricsConfig#forTable(Table)}. Will be removed in 1.13.0
-   */
-  @Deprecated
-  public static MetricsConfig fromProperties(Map<String, String> props) {
-    return from(props, null, null);
   }
 
   /**
@@ -121,9 +123,19 @@ public final class MetricsConfig implements Serializable {
     return from(table.properties(), table.schema(), table.sortOrder(), table.spec());
   }
 
+  /**
+   * Creates a metrics config from table metadata.
+   *
+   * @param meta a {@link TableMetadata}
+   * @return a metrics config for the given table
+   */
+  static MetricsConfig forTable(TableMetadata meta) {
+    return from(meta.properties(), meta.schema(), meta.sortOrder(), meta.spec());
+  }
+
   public Iterable<Integer> metricsFieldIds() {
     Preconditions.checkState(idToName != null, "Cannot resolve column mode by ID: missing schema");
-    return idToName.keySet();
+    return Collections.unmodifiableSet(idToName.keySet());
   }
 
   public MetricsMode columnMode(int id) {
@@ -201,6 +213,17 @@ public final class MetricsConfig implements Serializable {
           }
 
           @Override
+          public Set<Integer> file(Types.FileType file, Iterable<Set<Integer>> fieldResults) {
+            for (int offset : FILE_INFERRED_METRIC_ID_OFFSETS) {
+              if (shouldContinue()) {
+                idSet.add(file.baseId() + offset);
+              }
+            }
+
+            return null;
+          }
+
+          @Override
           @SuppressWarnings("ReturnValueIgnored")
           public Set<Integer> field(Types.NestedField field, Supplier<Set<Integer>> fieldResult) {
             fieldResult.get();
@@ -266,7 +289,11 @@ public final class MetricsConfig implements Serializable {
 
     // Handle configured default mode
     MetricsMode configuredDefault = configuredDefault(props);
-    Map<String, MetricsMode> defaultColumnConf = defaultColumnModes(schema, maxDefaultColumns);
+    Map<String, MetricsMode> defaultColumnConf =
+        defaultColumnModes(
+            schema,
+            configuredDefault != null ? configuredDefault : DEFAULT_MODE,
+            maxDefaultColumns);
 
     MetricsMode defaultMode;
     if (configuredDefault != null) {
@@ -281,9 +308,9 @@ public final class MetricsConfig implements Serializable {
 
     Map<String, MetricsMode> columnModes = Maps.newHashMap();
 
-    if (configuredDefault == null) {
-      columnModes.putAll(defaultColumnConf);
-    }
+    columnModes.putAll(fileColumnModes(schema, defaultMode));
+
+    columnModes.putAll(defaultColumnConf);
 
     // Default sort columns to at least truncate (overridden by config)
     columnModes.putAll(sortColumnModes(order, configuredDefault));
@@ -309,11 +336,31 @@ public final class MetricsConfig implements Serializable {
     return null;
   }
 
-  private static Map<String, MetricsMode> defaultColumnModes(Schema schema, int maxColumns) {
+  private static Map<String, MetricsMode> defaultColumnModes(
+      Schema schema, MetricsMode defaultMode, int maxColumns) {
     ImmutableMap.Builder<String, MetricsMode> builder = ImmutableMap.builder();
     if (schema != null) {
       for (int id : limitFieldIds(schema, maxColumns)) {
-        builder.put(schema.findColumnName(id), DEFAULT_MODE);
+        builder.put(schema.findColumnName(id), defaultMode);
+      }
+    }
+
+    return builder.build();
+  }
+
+  private static Map<String, MetricsMode> fileColumnModes(Schema schema, MetricsMode defaultMode) {
+    ImmutableMap.Builder<String, MetricsMode> builder = ImmutableMap.builder();
+    if (schema != null) {
+      MetricsMode fileMode =
+          defaultMode == MetricsModes.None.get()
+              ? MetricsModes.None.get()
+              : MetricsModes.Counts.get();
+      for (Types.NestedField field : TypeUtil.indexById(schema.asStruct()).values()) {
+        if (field.type().isFileType()) {
+          for (int offset : FILE_COUNTS_METRIC_ID_OFFSETS) {
+            builder.put(schema.findColumnName(field.fieldId() + offset), fileMode);
+          }
+        }
       }
     }
 
@@ -367,15 +414,15 @@ public final class MetricsConfig implements Serializable {
   private static Map<Integer, String> idToName(
       Schema schema, Map<String, MetricsMode> columnModes) {
     if (schema != null) {
-      ImmutableMap.Builder<Integer, String> builder = ImmutableMap.builder();
-      for (String name : columnModes.keySet()) {
-        Types.NestedField field = schema.findField(name);
-        if (field != null) {
-          builder.put(field.fieldId(), name);
+      Map<Integer, String> idToName = Maps.newLinkedHashMap();
+      for (int fieldId : SchemaOrder.allFieldIds(schema)) {
+        String name = schema.findColumnName(fieldId);
+        if (columnModes.containsKey(name)) {
+          idToName.put(fieldId, name);
         }
       }
 
-      return builder.buildKeepingLast();
+      return idToName;
     }
 
     return null;

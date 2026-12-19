@@ -18,9 +18,13 @@
  */
 package org.apache.iceberg;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Evaluator;
 import org.apache.iceberg.expressions.Expression;
@@ -37,6 +41,8 @@ import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTest
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.RestoreColumns;
@@ -44,7 +50,6 @@ import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.LocationUtil;
-import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.StructProjection;
 
 /** Reader that reads a v4+ manifest file as {@link TrackedFile}s. */
@@ -57,52 +62,85 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           TrackedFile.CONTENT_TYPE.fieldId(), // needed for content filtering
           TrackedFile.RECORD_COUNT.fieldId()); // needed for first_row_id assignment and filtering
 
+  /**
+   * Reads leaf manifest locations from a root manifest file.
+   *
+   * @param root a root {@link ManifestFile}
+   * @param io a {@link FileIO}
+   * @return a list of manifest locations tracked by the root manifest
+   */
+  static List<String> readManifestLocations(ManifestFile root, FileIO io) {
+    try (V4ManifestReader reader =
+        builder(root, io, new Schema(), ImmutableMap.of())
+            .metricsConfig(MetricsConfig.getDefault())
+            .select(TrackedFile.CONTENT_TYPE.name(), TrackedFile.LOCATION.name())
+            .build()) {
+      Iterable<TrackedFile> manifests =
+          Iterables.filter(
+              reader,
+              file ->
+                  file.contentType() == FileContent.DATA_MANIFEST
+                      || file.contentType() == FileContent.DELETE_MANIFEST);
+      return Lists.newArrayList(Iterables.transform(manifests, TrackedFile::location));
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to read root manifest: " + root.path(), e);
+    }
+  }
+
   static Builder builder(
       ManifestFile manifest, FileIO io, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
-    return new Builder(manifest, io, tableSchema, specsById, false /* committed */);
+    return new Builder(
+        manifest, io.newInputFile(manifest), tableSchema, specsById, false /* committed */);
+  }
+
+  static Builder builder(
+      ManifestFile manifest,
+      InputFile file,
+      Schema tableSchema,
+      Map<Integer, PartitionSpec> specsById) {
+    return new Builder(manifest, file, tableSchema, specsById, false /* committed */);
   }
 
   static Builder uncommitted(
       ManifestFile manifest, FileIO io, Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
-    return new Builder(manifest, io, tableSchema, specsById, true /* uncommitted */);
+    return new Builder(
+        manifest, io.newInputFile(manifest), tableSchema, specsById, true /* uncommitted */);
   }
 
   private final ManifestFile manifest;
   private final ManifestBitmap dv;
-  private final FileIO io;
+  private final InputFile input;
   private final Schema readSchema;
   private final String tableLocation;
   private final InclusiveStatsEvaluator statsFilter;
-  private final Map<Integer, Pair<Evaluator, StructProjection>> partitionFilters; // by spec ID
+  private final Map<Integer, Evaluator> partitionFilters; // by spec ID
+  private final Map<Integer, StructProjection> partitionProjections; // by spec ID
   private final Set<Integer> requestedStatsFieldIds;
   private final boolean isUncommitted;
   private final ScanMetrics scanMetrics;
 
-  private Long nextRowId = null;
-
   private V4ManifestReader(
       ManifestFile manifest,
-      FileIO io,
+      InputFile input,
       Schema readSchema,
       String tableLocation,
       InclusiveStatsEvaluator statsFilter,
-      Map<Integer, Pair<Evaluator, StructProjection>> partitionFilters,
+      Map<Integer, Evaluator> partitionFilters,
+      Map<Integer, StructProjection> partitionProjections,
       Set<Integer> requestedStatsFieldIds,
       boolean isUncommitted,
       ScanMetrics scanMetrics) {
     this.manifest = manifest;
     this.dv = manifest.manifestDeletionVector();
-    this.io = io;
+    this.input = input;
     this.readSchema = readSchema;
     this.tableLocation = tableLocation;
     this.statsFilter = statsFilter;
     this.partitionFilters = partitionFilters;
+    this.partitionProjections = partitionProjections;
     this.requestedStatsFieldIds = requestedStatsFieldIds;
     this.isUncommitted = isUncommitted;
     this.scanMetrics = scanMetrics;
-
-    // initialize the next row ID to the manifest's first row ID
-    this.nextRowId = manifest.firstRowId();
   }
 
   @VisibleForTesting
@@ -114,8 +152,9 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   public CloseableIterator<TrackedFile> iterator() {
     // first row ID assignment must happen first to maintain consistent assignment when files are
     // removed or filtered
-    CloseableIterable<TrackedFile> files =
-        CloseableIterable.transform(open(), this::applyInheritance);
+    CloseableIterable<TrackedFile> files = CloseableIterable.transform(open(), applyInheritance());
+
+    files = CloseableIterable.transform(files, this::projectPartition);
 
     if (dv != null) {
       files =
@@ -145,17 +184,57 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
     return CloseableIterable.transform(files, this::copyResolved).iterator();
   }
 
-  private TrackedFile applyInheritance(TrackedFile file) {
-    // the reader uses TrackingStruct to read tracking so this cast is safe
-    TrackingStruct tracking = (TrackingStruct) file.tracking();
+  private Function<TrackedFile, TrackedFile> applyInheritance() {
     if (isUncommitted) {
       // uncommitted files cannot have a sequence number or assign first row ID
-      tracking.inherit(manifest.snapshotId());
+      return file -> {
+        // the reader uses TrackingStruct to read tracking so this cast is safe
+        ((TrackingStruct) file.tracking()).inherit(manifest.snapshotId());
+        return file;
+      };
+    }
+
+    Long snapshotTimestampMicros = manifest.timestampMicros();
+    Preconditions.checkArgument(
+        snapshotTimestampMicros != null,
+        "Invalid snapshot timestamp for committed manifest %s: null",
+        manifest.path());
+
+    Long firstRowId = manifest.firstRowId();
+    if (firstRowId != null) {
+      return new Function<>() {
+        private long nextRowId = firstRowId;
+
+        @Override
+        public TrackedFile apply(TrackedFile file) {
+          TrackingStruct tracking = (TrackingStruct) file.tracking();
+          tracking.inherit(
+              manifest.snapshotId(), manifest.sequenceNumber(), snapshotTimestampMicros);
+          if (file.contentType() == FileContent.DATA && tracking.assignFirstRowId(nextRowId)) {
+            nextRowId += file.recordCount();
+          }
+
+          return file;
+        }
+      };
+    }
+
+    // committed manifest with null manifest-level first row ID (pre-v3 upgrade path)
+    return file -> {
+      TrackingStruct tracking = (TrackingStruct) file.tracking();
+      tracking.inherit(manifest.snapshotId(), manifest.sequenceNumber(), snapshotTimestampMicros);
+      tracking.assignFirstRowId(null);
+      return file;
+    };
+  }
+
+  private TrackedFile projectPartition(TrackedFile file) {
+    Integer specId = file.specId();
+    TrackedFileStruct struct = (TrackedFileStruct) file;
+    if (specId != null && !partitionProjections.containsKey(specId)) {
+      struct.clearPartition();
     } else {
-      tracking.inherit(manifest.snapshotId(), manifest.sequenceNumber());
-      if (tracking.assignFirstRowId(nextRowId)) {
-        this.nextRowId += file.recordCount();
-      }
+      struct.setPartitionProjection(partitionProjections.get(specId));
     }
 
     return file;
@@ -172,15 +251,13 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       return true;
     }
 
-    Pair<Evaluator, StructProjection> partitionFilter = partitionFilters.get(specId);
-    if (partitionFilter == null) {
+    Evaluator evaluator = partitionFilters.get(specId);
+    if (evaluator == null) {
       // the row filter does not project to a partition filter for this spec
       return true;
     }
 
-    Evaluator evaluator = partitionFilter.first();
-    StructProjection projection = partitionFilter.second();
-    boolean matches = evaluator.eval(projection.wrap(trackedFile.partition()));
+    boolean matches = evaluator.eval(trackedFile.partition());
     if (!matches) {
       incrementSkipCount(trackedFile);
     }
@@ -191,8 +268,10 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   private void incrementSkipCount(TrackedFile file) {
     switch (file.contentType()) {
       case DATA -> scanMetrics.skippedDataFiles().increment();
-      case EQUALITY_DELETES -> scanMetrics.skippedDeleteFiles().increment();
-      case DATA_MANIFEST -> scanMetrics.skippedDataManifests().increment();
+      case DATA_MANIFEST -> {
+        scanMetrics.skippedDataManifests().increment();
+        scanMetrics.totalDataManifests().increment();
+      }
       case DELETE_MANIFEST -> scanMetrics.skippedDeleteManifests().increment();
       default ->
           throw new UnsupportedOperationException(
@@ -201,18 +280,20 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
   }
 
   private CloseableIterable<TrackedFile> open() {
-    InputFile file = io.newInputFile(manifest);
-    FileFormat format = FileFormat.fromFileName(file.location());
+    FileFormat format = FileFormat.fromFileName(input.location());
 
     scanMetrics.scannedDataManifests().increment();
+    scanMetrics.totalDataManifests().increment();
 
     InternalData.ReadBuilder readBuilder =
-        InternalData.read(format, file)
+        InternalData.read(format, input)
             .project(readSchema)
             .setRootType(TrackedFileStruct.class)
             .setCustomType(TrackedFile.TRACKING.fieldId(), TrackingStruct.class)
             .setCustomType(TrackedFile.DELETION_VECTOR.fieldId(), DeletionVectorStruct.class)
             .setCustomType(TrackedFile.MANIFEST_INFO.fieldId(), ManifestInfoStruct.class)
+            .setCustomType(
+                TrackedFile.COLUMN_FILES.type().asListType().elementId(), ColumnFileStruct.class)
             .reuseContainers();
 
     Types.NestedField partitionField = readSchema.findField(TrackedFile.PARTITION_ID);
@@ -226,6 +307,12 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       readBuilder.setCustomType(TrackedFile.CONTENT_STATS_ID, ContentStatsStruct.class);
       for (Types.NestedField fieldStats : statsField.type().asStructType().fields()) {
         readBuilder.setCustomType(fieldStats.fieldId(), FieldStatsStruct.class);
+        for (Types.NestedField stat : fieldStats.type().asStructType().fields()) {
+          // geo lower and upper bounds are the only struct stats
+          if (stat.type().isStructType()) {
+            readBuilder.setCustomType(stat.fieldId(), GeoBoundStruct.class);
+          }
+        }
       }
     }
 
@@ -252,6 +339,16 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           .setLocation(LocationUtil.resolveLocation(tableLocation, deletionVector.location()));
     }
 
+    List<ColumnFile> columnFiles = copy.columnFiles();
+    if (columnFiles != null) {
+      for (ColumnFile columnFile : columnFiles) {
+        if (columnFile.location() != null) {
+          ((ColumnFileStruct) columnFile)
+              .setLocation(LocationUtil.resolveLocation(tableLocation, columnFile.location()));
+        }
+      }
+    }
+
     return copy;
   }
 
@@ -262,7 +359,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
   static class Builder {
     private final ManifestFile manifest;
-    private final FileIO io;
+    private final InputFile file;
     private final Schema tableSchema;
     private final Types.StructType unionPartitionType;
     private final Map<Integer, PartitionSpec> specsById;
@@ -279,7 +376,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
     private Builder(
         ManifestFile manifest,
-        FileIO io,
+        InputFile file,
         Schema tableSchema,
         Map<Integer, PartitionSpec> specsById,
         boolean isUncommitted) {
@@ -300,7 +397,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
           format != null, "Cannot determine format of manifest: %s", manifest.path());
 
       this.manifest = manifest;
-      this.io = io;
+      this.file = file;
       this.tableSchema = tableSchema;
       this.unionPartitionType = Partitioning.unionPartitionTypes(specsById.values());
       this.specsById = specsById;
@@ -408,15 +505,16 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
         requestedStatsFieldIds = ImmutableSet.of();
       }
 
-      Map<Integer, Pair<Evaluator, StructProjection>> partitionFilters = projectFilters();
+      Map<Integer, Evaluator> partitionFilters = projectFilters();
 
       return new V4ManifestReader(
           manifest,
-          io,
+          file,
           readSchema(!partitionFilters.isEmpty()),
           tableLocation,
           statsFilter(),
           partitionFilters,
+          partitionProjections(),
           requestedStatsFieldIds,
           isUncommitted,
           scanMetrics);
@@ -430,21 +528,33 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       }
     }
 
-    private Map<Integer, Pair<Evaluator, StructProjection>> projectFilters() {
-      Map<Integer, Pair<Evaluator, StructProjection>> evaluatorAndProjections = Maps.newHashMap();
+    private Map<Integer, Evaluator> projectFilters() {
+      Map<Integer, Evaluator> evaluators = Maps.newHashMap();
       if (rowFilter != Expressions.alwaysTrue() && !unionPartitionType.fields().isEmpty()) {
         for (PartitionSpec spec : specsById.values()) {
           Expression partFilter = Projections.inclusive(spec, caseSensitive).project(rowFilter);
           if (partFilter != Expressions.alwaysTrue()) {
-            Evaluator evaluator = new Evaluator(spec.partitionType(), partFilter, caseSensitive);
-            StructProjection projection =
-                StructProjection.create(unionPartitionType, spec.partitionType());
-            evaluatorAndProjections.put(spec.specId(), Pair.of(evaluator, projection));
+            evaluators.put(
+                spec.specId(), new Evaluator(spec.partitionType(), partFilter, caseSensitive));
           }
         }
       }
 
-      return evaluatorAndProjections;
+      return evaluators;
+    }
+
+    private Map<Integer, StructProjection> partitionProjections() {
+      Map<Integer, StructProjection> projections = Maps.newHashMap();
+      for (PartitionSpec spec : specsById.values()) {
+        Types.StructType partitionType = spec.partitionType();
+        StructProjection projection =
+            partitionType.equals(unionPartitionType)
+                ? null
+                : StructProjection.create(unionPartitionType, partitionType);
+        projections.put(spec.specId(), projection);
+      }
+
+      return projections;
     }
 
     private Schema readSchema(boolean includePartition) {
@@ -465,7 +575,9 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
 
       if (requestedProjection != null) {
         return RestoreColumns.restore(
-            tableManifestSchema, requestedProjection, idsToRestore(includePartition));
+            tableManifestSchema,
+            requestedProjection,
+            idsToRestore(projectsPartition(includePartition, requestedProjection)));
       }
 
       if (requestedColumns != null) {
@@ -475,10 +587,16 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
                 : tableManifestSchema.caseInsensitiveSelect(requestedColumns);
 
         return RestoreColumns.restore(
-            tableManifestSchema, projection, idsToRestore(includePartition));
+            tableManifestSchema,
+            projection,
+            idsToRestore(projectsPartition(includePartition, projection)));
       }
 
       return tableManifestSchema;
+    }
+
+    private boolean projectsPartition(boolean includePartition, Schema projection) {
+      return includePartition || projection.findField(TrackedFile.PARTITION_ID) != null;
     }
 
     /** Return a set of manifest field IDs that should be projected. */
@@ -486,7 +604,12 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       Set<Integer> ids = Sets.newHashSet(REQUIRED_COLUMN_IDS);
 
       // project the full stats struct that corresponds to each field for which stats are needed
-      statsFieldIds().stream().map(StatsUtil::toBaseId).forEach(ids::add);
+      Set<Integer> statsIds = statsFieldIds();
+      statsIds.stream().map(StatsUtil::toBaseId).forEach(ids::add);
+
+      if (!statsIds.isEmpty()) {
+        ids.add(TrackedFile.TIGHT_STATS.fieldId());
+      }
 
       if (includePartition) {
         ids.add(TrackedFile.SPEC_ID.fieldId());

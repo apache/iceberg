@@ -22,14 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Date;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkDaysFunction extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -37,7 +34,7 @@ public class TestSparkDaysFunction extends TestBaseWithCatalog {
     sql("USE %s", catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testDates() {
     assertThat(scalarSql("SELECT system.days(date('2017-12-01'))"))
         .as("Expected to produce 2017-12-01")
@@ -51,7 +48,7 @@ public class TestSparkDaysFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.days(CAST(null AS DATE))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestamps() {
     assertThat(scalarSql("SELECT system.days(TIMESTAMP '2017-12-01 10:12:55.038194 UTC+00:00')"))
         .as("Expected to produce 2017-12-01")
@@ -65,7 +62,7 @@ public class TestSparkDaysFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.days(CAST(null AS TIMESTAMP))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampNtz() {
     assertThat(scalarSql("SELECT system.days(TIMESTAMP_NTZ '2017-12-01 10:12:55.038194 UTC')"))
         .as("Expected to produce 2017-12-01")
@@ -79,7 +76,7 @@ public class TestSparkDaysFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.days(CAST(null AS TIMESTAMP_NTZ))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testWrongNumberOfArguments() {
     assertThatThrownBy(() -> scalarSql("SELECT system.days()"))
         .isInstanceOf(AnalysisException.class)
@@ -92,7 +89,7 @@ public class TestSparkDaysFunction extends TestBaseWithCatalog {
             "Function 'days' cannot process input: (date, date): Wrong number of inputs");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidInputTypes() {
     assertThatThrownBy(() -> scalarSql("SELECT system.days(1)"))
         .isInstanceOf(AnalysisException.class)

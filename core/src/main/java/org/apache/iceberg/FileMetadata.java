@@ -29,6 +29,7 @@ import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Type;
+import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.ByteBuffers;
 
 public class FileMetadata {
@@ -57,7 +58,6 @@ public class FileMetadata {
     private Map<Integer, Long> nanValueCounts = null;
     private Map<Integer, ByteBuffer> lowerBounds = null;
     private Map<Integer, ByteBuffer> upperBounds = null;
-    private Map<Integer, Integer> avgValueSizes = null;
     private Map<Integer, Type> originalTypes = null;
     private ByteBuffer keyMetadata = null;
     private Integer sortOrderId = null;
@@ -77,6 +77,8 @@ public class FileMetadata {
       if (isPartitioned) {
         partitionData.clear();
       }
+      this.content = null;
+      this.equalityFieldIds = null;
       this.filePath = null;
       this.format = null;
       this.recordCount = -1L;
@@ -87,8 +89,13 @@ public class FileMetadata {
       this.nanValueCounts = null;
       this.lowerBounds = null;
       this.upperBounds = null;
-      this.avgValueSizes = null;
+      this.originalTypes = null;
+      this.keyMetadata = null;
       this.sortOrderId = null;
+      this.splitOffsets = null;
+      this.referencedDataFile = null;
+      this.contentOffset = null;
+      this.contentSizeInBytes = null;
     }
 
     public Builder copy(DeleteFile toCopy) {
@@ -98,6 +105,7 @@ public class FileMetadata {
         this.partitionData = DataFiles.copyPartitionData(spec, toCopy.partition(), partitionData);
       }
       this.content = toCopy.content();
+      this.equalityFieldIds = ArrayUtil.toIntArray(toCopy.equalityFieldIds());
       this.filePath = toCopy.location();
       this.format = toCopy.format();
       this.recordCount = toCopy.recordCount();
@@ -108,7 +116,6 @@ public class FileMetadata {
       this.nanValueCounts = toCopy.nanValueCounts();
       this.lowerBounds = toCopy.lowerBounds();
       this.upperBounds = toCopy.upperBounds();
-      this.avgValueSizes = toCopy.avgValueSizes();
       this.keyMetadata =
           toCopy.keyMetadata() == null ? null : ByteBuffers.copy(toCopy.keyMetadata());
       this.sortOrderId = toCopy.sortOrderId();
@@ -205,7 +212,6 @@ public class FileMetadata {
       this.nanValueCounts = metrics.nanValueCounts();
       this.lowerBounds = metrics.lowerBounds();
       this.upperBounds = metrics.upperBounds();
-      this.avgValueSizes = metrics.avgValueSizes();
       this.originalTypes = metrics.originalTypes();
       return this;
     }
@@ -304,7 +310,6 @@ public class FileMetadata {
               nanValueCounts,
               lowerBounds,
               upperBounds,
-              avgValueSizes,
               originalTypes),
           equalityFieldIds,
           sortOrderId,

@@ -62,6 +62,7 @@ abstract class BaseFile<F> extends SupportsIndexProjection
   private long fileSizeInBytes = -1L;
   private Long dataSequenceNumber = null;
   private Long fileSequenceNumber = null;
+  private Long lastUpdatedTimestampMicros = null;
 
   // optional fields
   private Map<Integer, Long> columnSizes = null;
@@ -70,7 +71,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
   private Map<Integer, Long> nanValueCounts = null;
   private Map<Integer, ByteBuffer> lowerBounds = null;
   private Map<Integer, ByteBuffer> upperBounds = null;
-  private Map<Integer, Integer> avgValueSizes = null;
   private long[] splitOffsets = null;
   private int[] equalityIds = null;
   private byte[] keyMetadata = null;
@@ -149,7 +149,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
       Map<Integer, Long> nanValueCounts,
       Map<Integer, ByteBuffer> lowerBounds,
       Map<Integer, ByteBuffer> upperBounds,
-      Map<Integer, Integer> avgValueSizes,
       List<Long> splitOffsets,
       int[] equalityFieldIds,
       Integer sortOrderId,
@@ -182,7 +181,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
     this.nanValueCounts = nanValueCounts;
     this.lowerBounds = SerializableByteBufferMap.wrap(lowerBounds);
     this.upperBounds = SerializableByteBufferMap.wrap(upperBounds);
-    this.avgValueSizes = avgValueSizes;
     this.splitOffsets = ArrayUtil.toLongArray(splitOffsets);
     this.equalityIds = equalityFieldIds;
     this.sortOrderId = sortOrderId;
@@ -202,6 +200,14 @@ abstract class BaseFile<F> extends SupportsIndexProjection
    *     column stat is kept.
    */
   BaseFile(BaseFile<F> toCopy, boolean copyStats, Set<Integer> requestedColumnIds) {
+    this(toCopy, copyStats, requestedColumnIds, toCopy.referencedDataFile);
+  }
+
+  BaseFile(
+      BaseFile<F> toCopy,
+      boolean copyStats,
+      Set<Integer> requestedColumnIds,
+      String referencedDataFile) {
     super(toCopy);
     this.fileOrdinal = toCopy.fileOrdinal;
     this.manifestLocation = toCopy.manifestLocation;
@@ -220,7 +226,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
       this.nanValueCounts = copyMap(toCopy.nanValueCounts, requestedColumnIds);
       this.lowerBounds = copyByteBufferMap(toCopy.lowerBounds, requestedColumnIds);
       this.upperBounds = copyByteBufferMap(toCopy.upperBounds, requestedColumnIds);
-      this.avgValueSizes = copyAvgValueSizes(toCopy.avgValueSizes, requestedColumnIds);
     } else {
       this.columnSizes = null;
       this.valueCounts = null;
@@ -228,7 +233,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
       this.nanValueCounts = null;
       this.lowerBounds = null;
       this.upperBounds = null;
-      this.avgValueSizes = null;
     }
     this.keyMetadata =
         toCopy.keyMetadata == null
@@ -245,8 +249,9 @@ abstract class BaseFile<F> extends SupportsIndexProjection
     this.sortOrderId = toCopy.sortOrderId;
     this.dataSequenceNumber = toCopy.dataSequenceNumber;
     this.fileSequenceNumber = toCopy.fileSequenceNumber;
+    this.lastUpdatedTimestampMicros = toCopy.lastUpdatedTimestampMicros;
     this.firstRowId = toCopy.firstRowId;
-    this.referencedDataFile = toCopy.referencedDataFile;
+    this.referencedDataFile = referencedDataFile;
     this.contentOffset = toCopy.contentOffset;
     this.contentSizeInBytes = toCopy.contentSizeInBytes;
   }
@@ -285,6 +290,15 @@ abstract class BaseFile<F> extends SupportsIndexProjection
 
   public void setFileSequenceNumber(Long fileSequenceNumber) {
     this.fileSequenceNumber = fileSequenceNumber;
+  }
+
+  @Override
+  public Long lastUpdatedTimestampMicros() {
+    return lastUpdatedTimestampMicros;
+  }
+
+  void setLastUpdatedTimestampMicros(Long lastUpdatedTimestampMicros) {
+    this.lastUpdatedTimestampMicros = lastUpdatedTimestampMicros;
   }
 
   @Override
@@ -527,11 +541,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
   }
 
   @Override
-  public Map<Integer, Integer> avgValueSizes() {
-    return toReadableMap(avgValueSizes);
-  }
-
-  @Override
   public ByteBuffer keyMetadata() {
     return keyMetadata != null ? ByteBuffer.wrap(keyMetadata) : null;
   }
@@ -585,12 +594,6 @@ abstract class BaseFile<F> extends SupportsIndexProjection
 
   private static <K, V> Map<K, V> copyMap(Map<K, V> map, Set<K> keys) {
     return keys == null ? SerializableMap.copyOf(map) : SerializableMap.filteredCopyOf(map, keys);
-  }
-
-  private static Map<Integer, Integer> copyAvgValueSizes(
-      Map<Integer, Integer> map, Set<Integer> keys) {
-    Map<Integer, Integer> copy = copyMap(map, keys);
-    return copy == null || copy.isEmpty() ? null : copy;
   }
 
   private static Map<Integer, ByteBuffer> copyByteBufferMap(
@@ -666,13 +669,15 @@ abstract class BaseFile<F> extends SupportsIndexProjection
         .add("nan_value_counts", nanValueCounts)
         .add("lower_bounds", lowerBounds)
         .add("upper_bounds", upperBounds)
-        .add("avg_value_sizes", avgValueSizes)
         .add("key_metadata", keyMetadata == null ? "null" : "(redacted)")
         .add("split_offsets", splitOffsets == null ? "null" : splitOffsets())
         .add("equality_ids", equalityIds == null ? "null" : equalityFieldIds())
         .add("sort_order_id", sortOrderId)
         .add("data_sequence_number", dataSequenceNumber == null ? "null" : dataSequenceNumber)
         .add("file_sequence_number", fileSequenceNumber == null ? "null" : fileSequenceNumber)
+        .add(
+            "last_updated_timestamp_micros",
+            lastUpdatedTimestampMicros == null ? "null" : lastUpdatedTimestampMicros)
         .add("first_row_id", firstRowId == null ? "null" : firstRowId)
         .add("referenced_data_file", referencedDataFile == null ? "null" : referencedDataFile)
         .add("content_offset", contentOffset == null ? "null" : contentOffset)

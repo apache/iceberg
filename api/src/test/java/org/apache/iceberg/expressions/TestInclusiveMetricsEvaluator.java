@@ -56,6 +56,8 @@ import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.StringType;
 import org.apache.iceberg.util.UnicodeUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestInclusiveMetricsEvaluator<F> {
   protected static final Schema SCHEMA =
@@ -94,6 +96,32 @@ public class TestInclusiveMetricsEvaluator<F> {
 
   protected static final int INT_MIN_VALUE = 30;
   protected static final int INT_MAX_VALUE = 79;
+
+  private static final List<Expression> MISSING_STATS_EXPRESSIONS =
+      List.of(
+          lessThan("no_stats", 5),
+          lessThanOrEqual("no_stats", 30),
+          equal("no_stats", 70),
+          greaterThan("no_stats", 78),
+          greaterThanOrEqual("no_stats", 90),
+          notEqual("no_stats", 101),
+          isNull("no_stats"),
+          notNull("no_stats"),
+          isNaN("some_nans"),
+          notNaN("some_nans"));
+
+  private static final List<Expression> ZERO_RECORD_FILE_EXPRESSIONS =
+      List.of(
+          lessThan("id", 5),
+          lessThanOrEqual("id", 30),
+          equal("id", 70),
+          greaterThan("id", 78),
+          greaterThanOrEqual("id", 90),
+          notEqual("id", 101),
+          isNull("some_nulls"),
+          notNull("some_nulls"),
+          isNaN("some_nans"),
+          notNaN("some_nans"));
 
   private static final DataFile FILE =
       new TestDataFile(
@@ -507,48 +535,18 @@ public class TestInclusiveMetricsEvaluator<F> {
         .hasMessageContaining("Cannot find field 'missing'");
   }
 
-  @Test
-  public void testMissingStats() {
-    Expression[] exprs =
-        new Expression[] {
-          lessThan("no_stats", 5),
-          lessThanOrEqual("no_stats", 30),
-          equal("no_stats", 70),
-          greaterThan("no_stats", 78),
-          greaterThanOrEqual("no_stats", 90),
-          notEqual("no_stats", 101),
-          isNull("no_stats"),
-          notNull("no_stats"),
-          isNaN("some_nans"),
-          notNaN("some_nans")
-        };
-
-    for (Expression expr : exprs) {
-      boolean shouldRead = shouldRead(SCHEMA, expr, missingStats());
-      assertThat(shouldRead).as("Should read when missing stats for expr: " + expr).isTrue();
-    }
+  @ParameterizedTest
+  @FieldSource("MISSING_STATS_EXPRESSIONS")
+  public void readWhenMissingStats(Expression expr) {
+    boolean shouldRead = shouldRead(SCHEMA, expr, missingStats());
+    assertThat(shouldRead).as("Should read when missing stats for expr: " + expr).isTrue();
   }
 
-  @Test
-  public void testZeroRecordFile() {
-    Expression[] exprs =
-        new Expression[] {
-          lessThan("id", 5),
-          lessThanOrEqual("id", 30),
-          equal("id", 70),
-          greaterThan("id", 78),
-          greaterThanOrEqual("id", 90),
-          notEqual("id", 101),
-          isNull("some_nulls"),
-          notNull("some_nulls"),
-          isNaN("some_nans"),
-          notNaN("some_nans"),
-        };
-
-    for (Expression expr : exprs) {
-      boolean shouldRead = shouldRead(SCHEMA, expr, emptyFile());
-      assertThat(shouldRead).as("Should never read 0-record file: " + expr).isFalse();
-    }
+  @ParameterizedTest
+  @FieldSource("ZERO_RECORD_FILE_EXPRESSIONS")
+  public void skipZeroRecordFile(Expression expr) {
+    boolean shouldRead = shouldRead(SCHEMA, expr, emptyFile());
+    assertThat(shouldRead).as("Should never read 0-record file: " + expr).isFalse();
   }
 
   @Test

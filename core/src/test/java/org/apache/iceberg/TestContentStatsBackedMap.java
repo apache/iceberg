@@ -25,8 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.types.Conversions;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
@@ -78,18 +80,6 @@ public class TestContentStatsBackedMap {
   public void testNanValueCountsOnlyForFloatingColumns() {
     Map<Integer, Long> map = ContentStatsBackedMap.nanValueCounts(POPULATED_STATS);
     assertThat(map).containsOnly(Map.entry(3, 4L));
-  }
-
-  @Test
-  public void avgValueSizes() {
-    Schema schema = new Schema(optional(4, "str", Types.StringType.get()));
-    Types.StructType statsType = StatsUtil.statsReadSchema(schema, List.of(4));
-    Types.StructType fieldStatsType = statsType.field("str").type().asStructType();
-    ContentStatsStruct stats = new ContentStatsStruct(statsType);
-    stats.setStats(4, StatsTestUtil.mockFieldStats(fieldStatsType, 4, "a", "z", 10L, 1L, null, 12));
-
-    Map<Integer, Integer> map = ContentStatsBackedMap.avgValueSizes(stats);
-    assertThat(map).containsOnly(Map.entry(4, 12));
   }
 
   @Test
@@ -205,6 +195,41 @@ public class TestContentStatsBackedMap {
   }
 
   @Test
+  void projectedGeoBoundUsesSinglePointEncoding() {
+    Schema geoSchema = new Schema(optional(10, "geom", Types.GeometryType.crs84()));
+    Types.StructType fullStatsType = StatsUtil.statsReadSchema(geoSchema, List.of(10));
+    Types.StructType fullGeomStats = fullStatsType.fieldType("geom").asStructType();
+    Types.StructType statsType =
+        TypeUtil.selectNot(
+                new Schema(fullStatsType.fields()),
+                Set.of(
+                    fullGeomStats.fieldType("lower_bound").asStructType().field("z").fieldId(),
+                    fullGeomStats.fieldType("upper_bound").asStructType().field("z").fieldId()))
+            .asStruct();
+    Types.StructType geomStats = statsType.fieldType("geom").asStructType();
+
+    GeoBoundStruct lowerBound =
+        new GeoBoundStruct(geomStats.fieldType("lower_bound").asStructType());
+    lowerBound.set(0, 1.0);
+    lowerBound.set(1, 2.0);
+    lowerBound.set(2, 3.0);
+    GeoBoundStruct upperBound =
+        new GeoBoundStruct(geomStats.fieldType("upper_bound").asStructType());
+    upperBound.set(0, 5.0);
+    upperBound.set(1, 6.0);
+    upperBound.set(2, 7.0);
+
+    ContentStatsStruct stats = new ContentStatsStruct(statsType);
+    stats.setStats(
+        10, StatsTestUtil.mockFieldStats(geomStats, 10, lowerBound, upperBound, 26L, 2L, null));
+
+    assertThat(ContentStatsBackedMap.lowerBounds(stats))
+        .containsOnly(Map.entry(10, GeospatialBound.createXYM(1.0, 2.0, 3.0).toByteBuffer()));
+    assertThat(ContentStatsBackedMap.upperBounds(stats))
+        .containsOnly(Map.entry(10, GeospatialBound.createXYM(5.0, 6.0, 7.0).toByteBuffer()));
+  }
+
+  @Test
   public void testGeoFieldWithoutLowerBoundIsAbsentFromView() {
     Schema geoSchema =
         new Schema(
@@ -257,7 +282,6 @@ public class TestContentStatsBackedMap {
     // only a required long column: it tracks neither null_value_count nor nan_value_count
     assertThat(ContentStatsBackedMap.nullValueCounts(ONLY_REQUIRED_STATS)).isNull();
     assertThat(ContentStatsBackedMap.nanValueCounts(ONLY_REQUIRED_STATS)).isNull();
-    assertThat(ContentStatsBackedMap.avgValueSizes(ONLY_REQUIRED_STATS)).isNull();
 
     Map<Integer, Long> valueCounts = ContentStatsBackedMap.valueCounts(ONLY_REQUIRED_STATS);
     assertThat(valueCounts).isNotNull().containsOnly(Map.entry(1, 10L));

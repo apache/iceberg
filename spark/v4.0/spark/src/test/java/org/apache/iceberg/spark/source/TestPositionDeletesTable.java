@@ -40,9 +40,6 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Partitioning;
@@ -83,10 +80,13 @@ import org.apache.iceberg.util.StructLikeSet;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name =
+        "catalogName = {0}, implementation = {1}, config = {2}, fileFormat = {3}, formatVersion = {4}")
 public class TestPositionDeletesTable extends CatalogTestBase {
 
   public static final Schema SCHEMA =
@@ -107,15 +107,12 @@ public class TestPositionDeletesTable extends CatalogTestBase {
           .add("content_size_in_bytes")
           .build();
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private FileFormat format;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private int formatVersion;
 
-  @Parameters(
-      name =
-          "catalogName = {1}, implementation = {2}, config = {3}, fileFormat = {4}, formatVersion = {5}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -149,7 +146,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     };
   }
 
-  @TestTemplate
+  @Test
   public void testNullRows() throws IOException {
     String tableName = "null_rows";
     Table tab = createTable(tableName, SCHEMA, PartitionSpec.unpartitioned());
@@ -180,7 +177,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testArrayColumnFilter() throws IOException {
     assumeThat(formatVersion)
         .as("Row content in position_deletes is required for array column filter test")
@@ -234,7 +231,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSelectWithDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     String tableName = "select_with_dvs";
@@ -301,7 +298,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitTasks() throws IOException {
     String tableName = "big_table";
     Table tab = createTable(tableName, SCHEMA, PartitionSpec.unpartitioned());
@@ -354,7 +351,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionFilter() throws IOException {
     // Create table with two partitions
     String tableName = "partition_filter";
@@ -398,7 +395,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionTransformFilter() throws IOException {
     // Create table with two partitions
     String tableName = "partition_filter";
@@ -443,7 +440,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionEvolutionReplace() throws Exception {
     // Create table with spec (data)
     String tableName = "partition_evolution";
@@ -493,7 +490,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionEvolutionAdd() throws Exception {
     // Create unpartitioned table
     String tableName = "partition_evolution_add";
@@ -548,7 +545,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionEvolutionRemove() throws Exception {
     // Create table with spec (data)
     String tableName = "partition_evolution_remove";
@@ -604,7 +601,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testSpecIdFilter() throws Exception {
     // Create table with spec (data)
     String tableName = "spec_id_filter";
@@ -657,7 +654,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWrite() throws IOException, NoSuchTableException {
     String tableName = "test_write";
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("data").build();
@@ -722,7 +719,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteUnpartitionedNullRows() throws Exception {
     String tableName = "write_null_rows";
     Table tab = createTable(tableName, SCHEMA, PartitionSpec.unpartitioned());
@@ -787,7 +784,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteMixedRows() throws Exception {
     String tableName = "write_mixed_rows";
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("data").build();
@@ -871,7 +868,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWritePartitionEvolutionAdd() throws Exception {
     // Create unpartitioned table
     String tableName = "write_partition_evolution_add";
@@ -994,7 +991,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWritePartitionEvolutionDisallowed() throws Exception {
     // Create unpartitioned table
     String tableName = "write_partition_evolution_write";
@@ -1047,7 +1044,7 @@ public class TestPositionDeletesTable extends CatalogTestBase {
     dropTable(posDeletesTableName);
   }
 
-  @TestTemplate
+  @Test
   public void testNormalWritesNotAllowed() throws IOException {
     String tableName = "test_normal_write_not_allowed";
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("data").build();

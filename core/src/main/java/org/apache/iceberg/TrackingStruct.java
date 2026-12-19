@@ -22,6 +22,7 @@ import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import org.apache.iceberg.avro.SupportsIndexProjection;
+import org.apache.iceberg.mumbling.MumblingBitmaps;
 import org.apache.iceberg.relocated.com.google.common.base.MoreObjects;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
@@ -35,10 +36,11 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
           Tracking.SNAPSHOT_ID,
           Tracking.SEQUENCE_NUMBER,
           Tracking.FILE_SEQUENCE_NUMBER,
-          Tracking.DV_SNAPSHOT_ID,
+          Tracking.MODIFIED_SNAPSHOT_ID,
           Tracking.FIRST_ROW_ID,
           Tracking.DELETED_POSITIONS,
           Tracking.REPLACED_POSITIONS,
+          Tracking.SNAPSHOT_TIMESTAMP,
           MetadataColumns.FILE_PATH,
           MetadataColumns.ROW_POSITION);
 
@@ -51,6 +53,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
           Tracking.SEQUENCE_NUMBER,
           Tracking.FILE_SEQUENCE_NUMBER,
           Tracking.FIRST_ROW_ID,
+          Tracking.SNAPSHOT_TIMESTAMP,
           MetadataColumns.FILE_PATH,
           MetadataColumns.ROW_POSITION);
 
@@ -58,10 +61,14 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   private Long snapshotId = null;
   private Long dataSequenceNumber = null;
   private Long fileSequenceNumber = null;
-  private Long dvSnapshotId = null;
+  private Long modifiedSnapshotId = null;
   private Long firstRowId = null;
   private byte[] deletedPositions = null;
   private byte[] replacedPositions = null;
+  private Long timestampMicros = null;
+
+  private transient ManifestBitmap deletedPositionsBitmap = null;
+  private transient ManifestBitmap replacedPositionsBitmap = null;
 
   // set by manifest readers, not written to manifests
   private String manifestLocation = null;
@@ -82,7 +89,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
     this.snapshotId = toCopy.snapshotId;
     this.dataSequenceNumber = toCopy.dataSequenceNumber;
     this.fileSequenceNumber = toCopy.fileSequenceNumber;
-    this.dvSnapshotId = toCopy.dvSnapshotId;
+    this.modifiedSnapshotId = toCopy.modifiedSnapshotId;
     this.firstRowId = toCopy.firstRowId;
     this.deletedPositions =
         toCopy.deletedPositions != null
@@ -92,6 +99,7 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         toCopy.replacedPositions != null
             ? Arrays.copyOf(toCopy.replacedPositions, toCopy.replacedPositions.length)
             : null;
+    this.timestampMicros = toCopy.timestampMicros;
     this.manifestLocation = toCopy.manifestLocation;
     this.manifestPos = toCopy.manifestPos;
   }
@@ -101,19 +109,23 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
       Long snapshotId,
       Long dataSequenceNumber,
       Long fileSequenceNumber,
-      Long dvSnapshotId,
+      Long modifiedSnapshotId,
       Long firstRowId,
-      byte[] deletedPositions,
-      byte[] replacedPositions) {
+      ManifestBitmap deletedPositions,
+      ManifestBitmap replacedPositions,
+      Long timestampMicros) {
     super(BASE_TYPE.fields().size());
     this.status = status;
     this.snapshotId = snapshotId;
     this.dataSequenceNumber = dataSequenceNumber;
     this.fileSequenceNumber = fileSequenceNumber;
-    this.dvSnapshotId = dvSnapshotId;
+    this.modifiedSnapshotId = modifiedSnapshotId;
     this.firstRowId = firstRowId;
-    this.deletedPositions = deletedPositions;
-    this.replacedPositions = replacedPositions;
+    this.deletedPositions =
+        deletedPositions != null ? ByteBuffers.toByteArray(deletedPositions.buffer()) : null;
+    this.replacedPositions =
+        replacedPositions != null ? ByteBuffers.toByteArray(replacedPositions.buffer()) : null;
+    this.timestampMicros = timestampMicros;
   }
 
   /**
@@ -130,24 +142,30 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   }
 
   /**
-   * Inherit a commit's snapshot ID and sequence number if either is unset.
+   * Inherit a commit's snapshot ID, sequence number, and snapshot timestamp if any is unset.
    *
    * @param manifestSnapshotId the manifest's snapshot ID
    * @param manifestSeqNumber the manifest's sequence number, determined by a successful commit
+   * @param manifestTimestampMicros the timestamp in microseconds of the manifest's snapshot
    */
-  void inherit(long manifestSnapshotId, long manifestSeqNumber) {
+  void inherit(long manifestSnapshotId, long manifestSeqNumber, long manifestTimestampMicros) {
     if (null == snapshotId) {
       this.snapshotId = manifestSnapshotId;
     }
 
     boolean isAdded = status == EntryStatus.ADDED;
+    boolean isModified = status == EntryStatus.MODIFIED;
 
-    if (null == dataSequenceNumber && (isAdded || manifestSeqNumber == 0)) {
+    if (null == dataSequenceNumber && (isAdded || isModified || manifestSeqNumber == 0)) {
       this.dataSequenceNumber = manifestSeqNumber;
     }
 
     if (null == fileSequenceNumber && (isAdded || manifestSeqNumber == 0)) {
       this.fileSequenceNumber = manifestSeqNumber;
+    }
+
+    if (null == timestampMicros && (isAdded || isModified)) {
+      this.timestampMicros = manifestTimestampMicros;
     }
   }
 
@@ -200,8 +218,8 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   }
 
   @Override
-  public Long dvSnapshotId() {
-    return dvSnapshotId;
+  public Long modifiedSnapshotId() {
+    return modifiedSnapshotId;
   }
 
   @Override
@@ -210,13 +228,26 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
   }
 
   @Override
-  public ByteBuffer deletedPositions() {
-    return deletedPositions != null ? ByteBuffer.wrap(deletedPositions) : null;
+  public ManifestBitmap deletedPositions() {
+    if (deletedPositionsBitmap == null && deletedPositions != null) {
+      this.deletedPositionsBitmap = MumblingBitmaps.read(ByteBuffer.wrap(deletedPositions));
+    }
+
+    return deletedPositionsBitmap;
   }
 
   @Override
-  public ByteBuffer replacedPositions() {
-    return replacedPositions != null ? ByteBuffer.wrap(replacedPositions) : null;
+  public ManifestBitmap replacedPositions() {
+    if (replacedPositionsBitmap == null && replacedPositions != null) {
+      this.replacedPositionsBitmap = MumblingBitmaps.read(ByteBuffer.wrap(replacedPositions));
+    }
+
+    return replacedPositionsBitmap;
+  }
+
+  @Override
+  public Long timestampMicros() {
+    return timestampMicros;
   }
 
   @Override
@@ -250,16 +281,18 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
       case 3:
         return fileSequenceNumber();
       case 4:
-        return dvSnapshotId;
+        return modifiedSnapshotId;
       case 5:
         return firstRowId;
       case 6:
-        return deletedPositions();
+        return deletedPositions != null ? ByteBuffer.wrap(deletedPositions) : null;
       case 7:
-        return replacedPositions();
+        return replacedPositions != null ? ByteBuffer.wrap(replacedPositions) : null;
       case 8:
-        return manifestLocation;
+        return timestampMicros;
       case 9:
+        return manifestLocation;
+      case 10:
         return manifestPos;
       default:
         throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
@@ -282,21 +315,26 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         this.fileSequenceNumber = (Long) value;
         break;
       case 4:
-        this.dvSnapshotId = (Long) value;
+        this.modifiedSnapshotId = (Long) value;
         break;
       case 5:
         this.firstRowId = (Long) value;
         break;
       case 6:
         this.deletedPositions = ByteBuffers.toByteArray((ByteBuffer) value);
+        this.deletedPositionsBitmap = null;
         break;
       case 7:
         this.replacedPositions = ByteBuffers.toByteArray((ByteBuffer) value);
+        this.replacedPositionsBitmap = null;
         break;
       case 8:
-        this.manifestLocation = (String) value;
+        this.timestampMicros = (Long) value;
         break;
       case 9:
+        this.manifestLocation = (String) value;
+        break;
+      case 10:
         this.manifestPos = (long) value;
         break;
       default:
@@ -311,10 +349,11 @@ class TrackingStruct extends SupportsIndexProjection implements Tracking, Serial
         .add("snapshot_id", snapshotId)
         .add("data_sequence_number", dataSequenceNumber)
         .add("file_sequence_number", fileSequenceNumber)
-        .add("dv_snapshot_id", dvSnapshotId)
+        .add("modified_snapshot_id", modifiedSnapshotId)
         .add("first_row_id", firstRowId)
         .add("deleted_positions", deletedPositions == null ? "null" : "(binary)")
         .add("replaced_positions", replacedPositions == null ? "null" : "(binary)")
+        .add("timestamp_micros", timestampMicros)
         .toString();
   }
 }

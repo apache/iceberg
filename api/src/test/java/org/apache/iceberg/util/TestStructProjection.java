@@ -48,6 +48,11 @@ class TestStructProjection {
   private static final StructType DATA_STRUCT_MISSING_NESTED_FIELD =
       TypeUtil.selectNot(PROJECTED_STRUCT, Set.of(4));
 
+  private static final StructType FILE_STRUCT =
+      StructType.of(
+          NestedField.required(1, "id", Types.LongType.get()),
+          NestedField.optional(2, "photo", Types.FileType.of(2)));
+
   @Test
   void createAllowMissingAllowsMissingOptionalFieldInNestedStruct() {
     Row row = Row.of(1L, Row.of("John", "Doe"));
@@ -68,5 +73,47 @@ class TestStructProjection {
             () -> StructProjection.create(DATA_STRUCT_MISSING_NESTED_FIELD, PROJECTED_STRUCT))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith("Cannot find field");
+  }
+
+  @Test
+  void toStringRendersNestedProjectionRecursively() {
+    StructProjection projection = StructProjection.create(PROJECTED_STRUCT, PROJECTED_STRUCT);
+    projection.wrap(Row.of(1L, Row.of("John", "Q", "Doe")));
+
+    assertThat(projection)
+        .hasToString(
+            "StructProjection{id=1, person=StructProjection{first=John, middle=Q, last=Doe}}");
+  }
+
+  @Test
+  void toStringRendersNullNestedStructAsNull() {
+    StructProjection projection = StructProjection.create(PROJECTED_STRUCT, PROJECTED_STRUCT);
+    projection.wrap(Row.of(1L, null));
+
+    assertThat(projection).hasToString("StructProjection{id=1, person=null}");
+  }
+
+  @Test
+  void toStringRendersMissingNestedFieldAsNull() {
+    StructProjection projection =
+        StructProjection.createAllowMissing(DATA_STRUCT_MISSING_NESTED_FIELD, PROJECTED_STRUCT);
+    projection.wrap(Row.of(1L, Row.of("John", "Doe")));
+
+    assertThat(projection)
+        .hasToString(
+            "StructProjection{id=1, person=StructProjection{first=John, middle=null, last=Doe}}");
+  }
+
+  @Test
+  void projectsASingleNestedFieldOfAFileColumn() {
+    StructType projected =
+        StructType.of(
+            NestedField.optional(2, "photo", StructType.of(Types.FileType.of(2).field("uri"))));
+
+    StructProjection projection = StructProjection.create(FILE_STRUCT, projected);
+    projection.wrap(Row.of(1L, Row.of("s3://bucket/key", 0L, 1024L, "image/png", null, null)));
+
+    assertThat(projection)
+        .hasToString("StructProjection{photo=StructProjection{uri=s3://bucket/key}}");
   }
 }

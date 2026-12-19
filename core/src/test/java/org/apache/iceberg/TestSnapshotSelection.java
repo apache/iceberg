@@ -24,13 +24,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotSelection extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionById() {
     assertThat(listManifestFiles()).hasSize(0);
 
@@ -45,7 +43,7 @@ public class TestSnapshotSelection extends TestBase {
     validateSnapshot(firstSnapshot, table.snapshot(secondSnapshot.snapshotId()), FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotStatsForAddedFiles() {
     DataFile fileWithStats =
         DataFiles.builder(SPEC)

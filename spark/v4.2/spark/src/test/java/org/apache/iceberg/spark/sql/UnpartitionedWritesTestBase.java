@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.source.SimpleRecord;
@@ -33,10 +32,8 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
 
   @BeforeEach
@@ -50,7 +47,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAppend() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -71,7 +68,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertOverwrite() {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -91,7 +88,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testInsertAppendAtSnapshot() {
     assumeThat(tableName.equals(commitTarget())).isTrue();
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -104,7 +101,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         .hasMessageStartingWith("Cannot write to table with time travel");
   }
 
-  @TestTemplate
+  @Test
   public void testInsertOverwriteAtSnapshot() {
     assumeThat(tableName.equals(commitTarget())).isTrue();
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -119,7 +116,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         .hasMessageStartingWith("Cannot write to table with time travel");
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Append() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -143,7 +140,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2DynamicOverwrite() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")
@@ -166,7 +163,7 @@ public abstract class UnpartitionedWritesTestBase extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDataFrameV2Overwrite() throws NoSuchTableException {
     assertThat(scalarSql("SELECT count(*) FROM %s", selectTarget()))
         .as("Should have 3 rows")

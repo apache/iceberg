@@ -21,20 +21,17 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Tests for verifying that insert metrics from Spark's InsertSummary are persisted in Iceberg's
  * snapshot summary.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestInsertMetrics extends SparkRowLevelOperationsTestBase {
 
   @AfterEach
@@ -47,7 +44,7 @@ public class TestInsertMetrics extends SparkRowLevelOperationsTestBase {
     return ImmutableMap.of();
   }
 
-  @TestTemplate
+  @Test
   public void testInsertMetrics() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 1, \"dep\": \"hr\" }");
 
