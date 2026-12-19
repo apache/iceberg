@@ -34,7 +34,9 @@ import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.not;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
+import static org.apache.iceberg.expressions.Expressions.notStartsWith;
 import static org.apache.iceberg.expressions.Expressions.or;
+import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -334,6 +336,29 @@ public class TestResiduals {
     assertThat(notGtEqEval.residualFor(Row.of((Object) null)))
         .as("not (null >= 20170815) => false")
         .isEqualTo(alwaysFalse());
+  }
+
+@Test
+  public void startsWithWithNullPartition() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "category", Types.StringType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("category").build();
+
+    ResidualEvaluator startsWithEval =
+        ResidualEvaluator.of(spec, startsWith("category", "ab"), true);
+    assertThat(startsWithEval.residualFor(Row.of("abcd"))).isEqualTo(alwaysTrue());
+    assertThat(startsWithEval.residualFor(Row.of("wxyz"))).isEqualTo(alwaysFalse());
+    assertThat(startsWithEval.residualFor(Row.of((Object) null)))
+        .as("null startsWith ab => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator notStartsWithEval =
+        ResidualEvaluator.of(spec, notStartsWith("category", "ab"), true);
+    assertThat(notStartsWithEval.residualFor(Row.of("abcd"))).isEqualTo(alwaysFalse());
+    assertThat(notStartsWithEval.residualFor(Row.of("wxyz"))).isEqualTo(alwaysTrue());
+    assertThat(notStartsWithEval.residualFor(Row.of((Object) null)))
+        .as("null notStartsWith ab => true")
+        .isEqualTo(alwaysTrue());
   }
 
   @Test
