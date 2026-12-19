@@ -88,6 +88,19 @@ public class LeafFileWriter implements AutoCloseable {
       List<Types.NestedField> keyFields,
       long rowGroupSizeBytes,
       boolean includePosition) {
+    this(outputFile, keyFields, rowGroupSizeBytes, includePosition, null);
+  }
+
+  /**
+   * Creates a writer that compresses with {@code compressionCodec} (for example {@code zstd}), or
+   * with the Parquet writer's default when it is null.
+   */
+  public LeafFileWriter(
+      OutputFile outputFile,
+      List<Types.NestedField> keyFields,
+      long rowGroupSizeBytes,
+      boolean includePosition,
+      String compressionCodec) {
     Preconditions.checkNotNull(outputFile, "outputFile is required");
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
@@ -95,12 +108,16 @@ public class LeafFileWriter implements AutoCloseable {
     this.includePosition = includePosition;
     this.schema = LeafFileEntry.schema(this.keyFields, includePosition);
     try {
-      this.appender =
+      Parquet.WriteBuilder builder =
           Parquet.write(outputFile)
               .schema(schema)
               .set(TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES, Long.toString(rowGroupSizeBytes))
-              .createWriterFunc(GenericParquetWriter::create)
-              .build();
+              .createWriterFunc(GenericParquetWriter::create);
+      if (compressionCodec != null) {
+        builder = builder.set(TableProperties.PARQUET_COMPRESSION, compressionCodec);
+      }
+
+      this.appender = builder.build();
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to create leaf file writer", e);
     }

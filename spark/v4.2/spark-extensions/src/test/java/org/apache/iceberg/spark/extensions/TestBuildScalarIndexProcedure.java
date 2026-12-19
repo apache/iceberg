@@ -21,6 +21,9 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.URI;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -35,6 +38,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkIndexCatalogs;
 import org.apache.iceberg.types.Types;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
+import org.apache.parquet.io.LocalInputFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -302,20 +308,44 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat((int) output.get(0)[1]).isBetween(1, 4);
   }
 
-  private List<LeafFileEntry> leafEntries() throws Exception {
+  private List<String> leafLocations() throws Exception {
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
     IndexCatalog indexCatalog = SparkIndexCatalogs.get().catalogFor(table);
     IndexIdentifier indexIdent = IndexIdentifier.of(TableIdentifier.parse(table.name()), "id_idx");
     String trackingFile = indexCatalog.loadIndex(indexIdent).currentSnapshot().trackingFile();
+
+    List<String> locations = Lists.newArrayList();
+    for (TrackingFileEntry leaf :
+        TrackingFileReader.readAll(table.io().newInputFile(trackingFile))) {
+      locations.add(leaf.location());
+    }
+
+    return locations;
+  }
+
+  private List<LeafFileEntry> leafEntries() throws Exception {
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
     Types.NestedField key = table.schema().findField("id");
 
     List<LeafFileEntry> entries = Lists.newArrayList();
-    for (TrackingFileEntry leaf :
-        TrackingFileReader.readAll(table.io().newInputFile(trackingFile))) {
-      entries.addAll(LeafFileReader.readAll(table.io().newInputFile(leaf.location()), key));
+    for (String location : leafLocations()) {
+      entries.addAll(LeafFileReader.readAll(table.io().newInputFile(location), key));
     }
 
     return entries;
+  }
+
+  private List<CompressionCodecName> leafCodecs() throws Exception {
+    List<CompressionCodecName> codecs = Lists.newArrayList();
+    for (String location : leafLocations()) {
+      Path path =
+          location.startsWith("file:") ? Paths.get(URI.create(location)) : Paths.get(location);
+      try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(path))) {
+        codecs.add(reader.getFooter().getBlocks().get(0).getColumns().get(0).getCodec());
+      }
+    }
+
+    return codecs;
   }
 
   private void createFiveRows() {
@@ -357,5 +387,47 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     List<Object[]> result = sql("SELECT data FROM %s WHERE id = 3", tableName);
     assertThat(result).hasSize(1);
     assertThat(result.get(0)[0]).isEqualTo("c");
+  }
+
+  @Test
+  public void leafFilesAreGzipByDefault() throws Exception {
+    createFiveRows();
+
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+            + " transform => 'IDENTITY')",
+        catalogName, tableIdent);
+
+    assertThat(leafCodecs()).isNotEmpty().containsOnly(CompressionCodecName.GZIP);
+  }
+
+  @Test
+  public void leafCompressionCodecCanBeChosen() throws Exception {
+    createFiveRows();
+
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+            + " transform => 'IDENTITY', options => map('leaf.compression-codec', 'zstd'))",
+        catalogName, tableIdent);
+
+    assertThat(leafCodecs()).isNotEmpty().containsOnly(CompressionCodecName.ZSTD);
+    assertThat(leafEntries()).hasSize(5);
+    List<Object[]> result = sql("SELECT data FROM %s WHERE id = 4", tableName);
+    assertThat(result).hasSize(1);
+    assertThat(result.get(0)[0]).isEqualTo("d");
+  }
+
+  @Test
+  public void unsupportedLeafCompressionCodecIsRejected() {
+    createFiveRows();
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.build_scalar_index(table => '%s', columns => array('id'),"
+                        + " transform => 'IDENTITY', options => map('leaf.compression-codec',"
+                        + " 'lzo'))",
+                    catalogName, tableIdent))
+        .hasMessageContaining("leaf.compression-codec");
   }
 }
