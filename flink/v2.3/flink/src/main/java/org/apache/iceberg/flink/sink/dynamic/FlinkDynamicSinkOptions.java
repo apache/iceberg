@@ -74,10 +74,11 @@ public class FlinkDynamicSinkOptions {
           .booleanType()
           .defaultValue(false)
           .withDescription(
-              "Converts the Avro logical types time-millis and time-micros to Iceberg int and long "
-                  + "instead of time, for generators that derive the table schema from an Avro schema. "
-                  + "A Flink time holds milliseconds only, so the microseconds of a time-micros are lost "
-                  + "as a time and kept as a long.");
+              "Whether VariantAvroDynamicTableRecordGenerator maps Avro time-millis to Iceberg int "
+                  + "and time-micros to long instead of time. Numeric values retain milliseconds "
+                  + "and microseconds since midnight, respectively. The default mapping cannot read "
+                  + "BIGINT time-micros values as Flink time. Changing this option for existing time "
+                  + "columns fails because time and int/long cannot be promoted to each other.");
 
   public static final ConfigOption<String> GENERATOR_SLOT_SHARING_GROUP =
       ConfigOptions.key("dynamic-sink.generator-slot-sharing-group")

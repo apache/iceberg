@@ -32,10 +32,6 @@ class SchemaToType extends AvroSchemaVisitor<Type> {
   private final Schema root;
   private final boolean timeAsNumber;
 
-  SchemaToType(Schema root) {
-    this(root, false);
-  }
-
   SchemaToType(Schema root, boolean timeAsNumber) {
     this.root = root;
     this.timeAsNumber = timeAsNumber;

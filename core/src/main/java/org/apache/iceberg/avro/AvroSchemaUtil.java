@@ -93,7 +93,7 @@ public class AvroSchemaUtil {
    *     to a long, which is how Avro stores them, instead of to an Iceberg time
    * @return the Iceberg type
    */
-  public static Type convert(Schema schema, boolean timeAsNumber) {
+  static Type convert(Schema schema, boolean timeAsNumber) {
     return AvroSchemaVisitor.visit(schema, new SchemaToType(schema, timeAsNumber));
   }
 
