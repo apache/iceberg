@@ -1604,6 +1604,13 @@ public class TestRecordConverter {
   }
 
   @Test
+  void convertVariantValueFromDecimal() {
+    Variant variant = variantConverter().convertVariantValue(DEC_VAL);
+    assertThat(variant.value().type()).isEqualTo(PhysicalType.DECIMAL4);
+    assertThat(variant.value().asPrimitive().get()).isEqualTo(DEC_VAL);
+  }
+
+  @Test
   public void testConvertVariantValueFromBoolean() {
     Variant variant = variantConverter().convertVariantValue(true);
     assertThat(variant).isNotNull();

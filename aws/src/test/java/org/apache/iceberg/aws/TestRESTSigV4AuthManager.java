@@ -210,6 +210,7 @@ class TestRESTSigV4AuthManager {
                 .tokenType(OAuth2Properties.ACCESS_TOKEN_TYPE)
                 .scope("scope1")
                 .keepRefreshed(expectedKeepRefreshed)
+                .clientCredentialsRefreshEnabled(false)
                 .optionalOAuthParams(Map.of(OAuth2Properties.SCOPE, "scope1"))
                 .build());
   }

@@ -327,9 +327,8 @@ public class TestTableEncryption extends CatalogTestBase {
 
     assertThatThrownBy(() -> validationCatalog.loadTable(tableIdent))
         .hasMessageContaining(
-            String.format(
-                "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
-                metadataFile));
+            "The current metadata file %s might have been modified. Hash of metadata loaded from storage differs from HMS-stored metadata hash.",
+            metadataFile);
   }
 
   @Test
@@ -348,6 +347,23 @@ public class TestTableEncryption extends CatalogTestBase {
         .isInstanceOf(SparkException.class)
         .hasMessage(
             "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot modify key ID of an encrypted table SQLSTATE: 0A000");
+  }
+
+  @Test
+  public void addKeyIdToUnencryptedTable() {
+    sql("DROP TABLE %s", tableName);
+    sql(
+        "CREATE TABLE %s (id bigint) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        tableName);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "ALTER TABLE %s SET TBLPROPERTIES ('encryption.key-id'='%s')",
+                    tableName, UnitestKMS.MASTER_KEY_NAME1))
+        .isInstanceOf(SparkException.class)
+        .hasMessage(
+            "[UNSUPPORTED_TABLE_CHANGE] Unsupported table change: Cannot add key ID to an existing table SQLSTATE: 0A000");
   }
 
   @Test

@@ -623,9 +623,8 @@ public class TestSelect extends CatalogTestBase {
             })
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Can specify only one of snapshot-id (%s), as-of-timestamp (%s)",
-                snapshotId, timestamp));
+            "Can specify only one of snapshot-id (%s), as-of-timestamp (%s)",
+            snapshotId, timestamp);
   }
 
   @Test

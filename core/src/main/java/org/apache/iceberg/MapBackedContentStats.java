@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -150,13 +151,15 @@ class MapBackedContentStats implements ContentStats {
     private final int fieldId;
     private final Types.StructType struct;
     private final Type fieldType;
-    private final Type boundType;
+    private final Type lowerBoundType;
+    private final Type upperBoundType;
 
     private MapBackedFieldStats(int fieldId, Type fieldType, Types.StructType struct) {
       this.fieldId = fieldId;
       this.fieldType = fieldType;
       this.struct = struct;
-      this.boundType = struct.fieldType(StatsUtil.LOWER_BOUND_NAME);
+      this.lowerBoundType = struct.fieldType(StatsUtil.LOWER_BOUND_NAME);
+      this.upperBoundType = struct.fieldType(StatsUtil.UPPER_BOUND_NAME);
     }
 
     @Override
@@ -171,21 +174,28 @@ class MapBackedContentStats implements ContentStats {
 
     @Override
     public T lowerBound() {
-      return decodeBound(lowerBounds);
+      return decodeBound(lowerBounds, lowerBoundType);
     }
 
     @Override
     public T upperBound() {
-      return decodeBound(upperBounds);
+      return decodeBound(upperBounds, upperBoundType);
     }
 
     @SuppressWarnings("unchecked")
-    private T decodeBound(Map<Integer, ByteBuffer> bounds) {
+    private T decodeBound(Map<Integer, ByteBuffer> bounds, Type boundType) {
       if (boundType == null || bounds == null) {
         return null;
       }
 
-      return (T) Conversions.fromByteBuffer(fieldType, bounds.get(fieldId));
+      Object bound = Conversions.fromByteBuffer(fieldType, bounds.get(fieldId));
+      if (bound instanceof GeospatialBound geo) {
+        GeoBoundStruct geoBound = new GeoBoundStruct(boundType.asStructType());
+        geoBound.fromGeospatialBound(geo);
+        return (T) geoBound;
+      }
+
+      return (T) bound;
     }
 
     @Override

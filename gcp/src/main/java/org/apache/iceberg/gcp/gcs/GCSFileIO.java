@@ -53,6 +53,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.SerializableSupplier;
@@ -87,6 +88,8 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   private volatile List<StorageCredential> storageCredentials = Lists.newArrayList();
   private transient volatile Map<String, PrefixedStorage> storageByPrefix;
   private transient volatile ScheduledFuture<?> refreshFuture;
+  // don't schedule refresh on deserialized copies
+  private transient boolean refreshCredentialsInBackground;
 
   /**
    * No-arg constructor to load the FileIO dynamically.
@@ -146,17 +149,10 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   }
 
   private PrefixedStorage clientForStoragePath(String storagePath) {
-    PrefixedStorage client;
-    String matchingPrefix = ROOT_STORAGE_PREFIX;
-
-    for (String storagePrefix : storageByPrefix().keySet()) {
-      if (storagePath.startsWith(storagePrefix)
-          && storagePrefix.length() > matchingPrefix.length()) {
-        matchingPrefix = storagePrefix;
-      }
-    }
-
-    client = storageByPrefix().getOrDefault(matchingPrefix, null);
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePath, storageByPrefix().keySet());
+    PrefixedStorage client =
+        storageByPrefix().get(null != matchingPrefix ? matchingPrefix : ROOT_STORAGE_PREFIX);
 
     Preconditions.checkState(
         null != client, "[BUG] GCS client for storage path not available: %s", storagePath);
@@ -166,6 +162,7 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   @Override
   public void initialize(Map<String, String> props) {
     this.properties = SerializableMap.copyOf(props);
+    this.refreshCredentialsInBackground = true;
     initMetrics(properties);
   }
 
@@ -223,6 +220,10 @@ public class GCSFileIO implements DelegateFileIO, SupportsStorageCredentials {
   }
 
   private void scheduleCredentialRefresh() {
+    if (!refreshCredentialsInBackground) {
+      return;
+    }
+
     if (!PropertyUtil.propertyAsBoolean(
         properties, GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENABLED, true)) {
       return;

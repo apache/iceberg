@@ -104,7 +104,7 @@ public class TestOSSOutputFile extends AliyunOSSTestBase {
       ByteStreams.copy(is, os);
     }
     assertThat(ossDataLength(uri))
-        .as(String.format("Should overwrite object length from %d to %d", dataSize, expectSize))
+        .as("Should overwrite object length from %d to %d", dataSize, expectSize)
         .isEqualTo(expectSize);
 
     byte[] actual = ossDataContent(uri, expectSize);
