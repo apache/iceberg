@@ -469,6 +469,36 @@ project(':iceberg-core') {
     testImplementation libs.bouncycastle.bcutil
     testImplementation libs.bouncycastle.bcprov
   }
+
+  sourceSets {
+    integration {
+      java.srcDir "$projectDir/src/integration/java"
+      resources.srcDir "$projectDir/src/integration/resources"
+      compileClasspath += main.output + test.output
+      runtimeClasspath += main.output + test.output
+    }
+  }
+
+  configurations {
+    integrationImplementation.extendsFrom testImplementation
+    integrationRuntimeOnly.extendsFrom testRuntimeOnly
+  }
+
+  dependencies {
+    integrationImplementation libs.testcontainers
+    integrationImplementation libs.testcontainers.junit.jupiter
+    integrationRuntimeOnly libs.mssql.jdbc
+    integrationRuntimeOnly libs.postgresql
+  }
+
+  // Runs the JDBC catalog against real databases in Docker containers. Not part of check, because
+  // it pulls large database images; run it with ./gradlew :iceberg-core:integrationTest
+  task integrationTest(type: Test) {
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.integration.output.classesDirs
+    classpath = sourceSets.integration.runtimeClasspath
+    jvmArgs += project.property('extraJvmArgs')
+  }
 }
 
 project(':iceberg-data') {

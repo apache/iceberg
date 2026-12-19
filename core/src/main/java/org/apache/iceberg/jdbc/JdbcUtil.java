@@ -161,7 +161,7 @@ final class JdbcUtil {
           + ")"
           + ")";
   static final String V1_UPDATE_CATALOG_SQL =
-      "ALTER TABLE " + CATALOG_TABLE_VIEW_NAME + " ADD COLUMN " + RECORD_TYPE + " VARCHAR(5)";
+      "ALTER TABLE " + CATALOG_TABLE_VIEW_NAME + " ADD " + RECORD_TYPE + " VARCHAR(5)";
 
   private static final String GET_VIEW_SQL =
       "SELECT * FROM "
@@ -360,8 +360,7 @@ final class JdbcUtil {
           + TABLE_NAMESPACE
           + " = ? OR "
           + TABLE_NAMESPACE
-          + " LIKE ? ESCAPE '!')"
-          + " LIMIT 1";
+          + " LIKE ? ESCAPE '!')";
   static final String LIST_NAMESPACES_SQL =
       "SELECT DISTINCT "
           + TABLE_NAMESPACE
@@ -846,6 +845,7 @@ final class JdbcUtil {
       return connections.run(
           conn -> {
             try (PreparedStatement preparedStatement = conn.prepareStatement(sql)) {
+              preparedStatement.setMaxRows(1);
               for (int pos = 0; pos < args.length; pos += 1) {
                 preparedStatement.setString(pos + 1, args[pos]);
               }
