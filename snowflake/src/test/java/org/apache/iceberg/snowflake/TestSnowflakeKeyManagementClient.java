@@ -295,6 +295,16 @@ class TestSnowflakeKeyManagementClient {
   }
 
   @Test
+  void rejectsANullWrappingKeyIdBeforeUnwrapping() {
+    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
+
+    assertThatThrownBy(() -> client.unwrapKey(bytes("w"), null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid wrapping key id: null");
+    assertThat(requestedPaths).isEmpty();
+  }
+
+  @Test
   void rejectsKeyOperationsWhenInitializeFailed() {
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     assertThatThrownBy(() -> client.initialize(Map.of("uri", baseUri)))
@@ -368,6 +378,33 @@ class TestSnowflakeKeyManagementClient {
     assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid wrapped key bytes: null");
+  }
+
+  @Test
+  void failsWhenTheUnwrapResponseIsMissingTheKeyField() {
+    responseJson = "{\"unexpected\":\"shape\"}";
+    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
+
+    assertThatThrownBy(() -> client.unwrapKey(bytes("w"), KEY_ID))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid plaintext key bytes: null");
+  }
+
+  @Test
+  void usesTheStandardBase64Alphabet() {
+    byte[] keyBytes = {(byte) 0xfb, (byte) 0xff, (byte) 0xfe};
+    responseJson = "{\"wrapped-key-bytes\":\"+//+\"}";
+    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
+
+    ByteBuffer result = client.wrapKey(ByteBuffer.wrap(keyBytes), KEY_ID);
+
+    assertThat(requestBodies)
+        .containsExactly(
+            MAPPER
+                .createObjectNode()
+                .put("wrapping-key-id", KEY_ID)
+                .put("plaintext-key-bytes", "+//+"));
+    assertThat(result).isEqualTo(ByteBuffer.wrap(keyBytes));
   }
 
   private void forceExchange(SnowflakeKeyManagementClient client) {
