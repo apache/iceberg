@@ -169,4 +169,40 @@ public class TestAvroSchemaProjection {
     assertThat(variantSchema.getLogicalType()).isEqualTo(VariantLogicalType.get());
     assertThat(AvroSchemaUtil.isVariantSchema(variantSchema)).isTrue();
   }
+
+  @Test
+  void projectWithFileType() {
+    Schema icebergSchema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.optional(2, "photo", Types.FileType.of(2)));
+    Schema expectedSchema = icebergSchema.select("photo.uri", "photo.size");
+
+    org.apache.avro.Schema projectedSchema =
+        AvroSchemaUtil.buildAvroProjection(
+            AvroSchemaUtil.convert(icebergSchema.asStruct()),
+            expectedSchema,
+            Collections.emptyMap());
+
+    org.apache.avro.Schema photoSchema =
+        AvroSchemaUtil.fromOption(projectedSchema.getField("photo").schema());
+    assertThat(photoSchema.getFields())
+        .extracting(field -> field.name())
+        .containsExactly("uri", "size");
+    assertThat(photoSchema.getFields()).extracting(AvroSchemaUtil::fieldId).containsExactly(3, 5);
+
+    projectedSchema =
+        AvroSchemaUtil.buildAvroProjection(
+            AvroSchemaUtil.convert(icebergSchema.asStruct()),
+            icebergSchema.select("photo"),
+            Collections.emptyMap());
+
+    photoSchema = AvroSchemaUtil.fromOption(projectedSchema.getField("photo").schema());
+    assertThat(photoSchema.getFields())
+        .extracting(field -> field.name())
+        .containsExactly("uri", "offset", "size", "content_type", "checksum", "inline");
+    assertThat(photoSchema.getFields())
+        .extracting(AvroSchemaUtil::fieldId)
+        .containsExactly(3, 4, 5, 6, 7, 8);
+  }
 }
