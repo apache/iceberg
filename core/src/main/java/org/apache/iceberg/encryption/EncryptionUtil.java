@@ -65,6 +65,8 @@ public class EncryptionUtil {
                 CatalogProperties.ENCRYPTION_KMS_IMPL_GCP;
             case CatalogProperties.ENCRYPTION_KMS_TYPE_ALIYUN ->
                 CatalogProperties.ENCRYPTION_KMS_IMPL_ALIYUN;
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_SNOWFLAKE ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_SNOWFLAKE;
             default -> throw new IllegalArgumentException("Unsupported KMS type: " + kmsType);
           };
     }
