@@ -655,6 +655,45 @@ public class TestTableUpdater extends TestFlinkIcebergSinkBase {
         .hasMessageContaining("Cannot find field 'extra'");
   }
 
+  @Test
+  void droppingPartitionSourceColumnIsRecordException() {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    TableIdentifier tableIdentifier = TableIdentifier.parse("myTable");
+    catalog.createTable(
+        tableIdentifier, SCHEMA, PartitionSpec.builderFor(SCHEMA).identity("data").build());
+    TableUpdater tableUpdater = tableUpdater(catalog, DROP_COLUMNS);
+
+    assertThatThrownBy(
+            () ->
+                tableUpdater.update(
+                    tableIdentifier,
+                    SnapshotRef.MAIN_BRANCH,
+                    new Schema(Types.NestedField.optional(1, "id", Types.IntegerType.get())),
+                    PartitionSpec.unpartitioned(),
+                    TableCreator.DEFAULT))
+        .isInstanceOf(DynamicRecordException.class)
+        .hasMessageContaining("Cannot find source column for partition field");
+  }
+
+  @Test
+  void droppingSortSourceColumnIsRecordException() {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    TableIdentifier tableIdentifier = TableIdentifier.parse("myTable");
+    catalog.createTable(tableIdentifier, SCHEMA).replaceSortOrder().asc("data").commit();
+    TableUpdater tableUpdater = tableUpdater(catalog, DROP_COLUMNS);
+
+    assertThatThrownBy(
+            () ->
+                tableUpdater.update(
+                    tableIdentifier,
+                    SnapshotRef.MAIN_BRANCH,
+                    new Schema(Types.NestedField.optional(1, "id", Types.IntegerType.get())),
+                    PartitionSpec.unpartitioned(),
+                    TableCreator.DEFAULT))
+        .isInstanceOf(DynamicRecordException.class)
+        .hasMessageContaining("Cannot find source column for sort field");
+  }
+
   @ParameterizedTest
   @MethodSource("commitFailures")
   void commitFailureIsNotRecordException(RuntimeException commitFailure) {

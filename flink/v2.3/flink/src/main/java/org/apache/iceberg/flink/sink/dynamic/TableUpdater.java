@@ -161,7 +161,7 @@ class TableUpdater {
                 identifier, updateApi, tableSchema, schema, caseSensitive, dropUnusedColumns);
             // Validates what commit() would reject: commit() failures cannot be told apart from
             // catalog failures, so commit() itself is not classified.
-            checkCompatibility(updateApi.apply(), formatVersion);
+            checkCompatibility(table, updateApi.apply(), formatVersion);
           } catch (IllegalArgumentException e) {
             throw new DynamicRecordException(e.getMessage(), e);
           }
@@ -192,10 +192,14 @@ class TableUpdater {
     }
   }
 
-  private static void checkCompatibility(Schema schema, int formatVersion) {
+  private static void checkCompatibility(Table table, Schema schema, int formatVersion) {
     try {
       Schema.checkCompatibility(schema, formatVersion);
-    } catch (IllegalStateException e) {
+      // The current spec and sort order must still be valid for the new schema, for example when
+      // the column they use is dropped.
+      table.spec().toUnbound().bind(schema);
+      table.sortOrder().toUnbound().bind(schema);
+    } catch (IllegalStateException | ValidationException e) {
       throw new DynamicRecordException(e.getMessage(), e);
     }
   }
