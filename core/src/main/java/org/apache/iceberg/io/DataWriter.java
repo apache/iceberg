@@ -39,6 +39,7 @@ public class DataWriter<T> implements FileWriter<T, DataWriteResult> {
   private final ByteBuffer keyMetadata;
   private final SortOrder sortOrder;
   private DataFile dataFile = null;
+  private Throwable writeFailure;
 
   public DataWriter(
       FileAppender<T> appender,
@@ -69,7 +70,17 @@ public class DataWriter<T> implements FileWriter<T, DataWriteResult> {
 
   @Override
   public void write(T row) {
-    appender.add(row);
+    Preconditions.checkState(writeFailure == null, "Cannot write to a failed writer");
+    try {
+      appender.add(row);
+    } catch (RuntimeException | Error e) {
+      this.writeFailure = e;
+      throw e;
+    }
+  }
+
+  Throwable writeFailure() {
+    return writeFailure;
   }
 
   @Override
@@ -81,6 +92,10 @@ public class DataWriter<T> implements FileWriter<T, DataWriteResult> {
   public void close() throws IOException {
     if (dataFile == null) {
       appender.close();
+      if (writeFailure != null) {
+        return;
+      }
+
       this.dataFile =
           DataFiles.builder(spec)
               .withFormat(format)
@@ -97,6 +112,8 @@ public class DataWriter<T> implements FileWriter<T, DataWriteResult> {
   }
 
   public DataFile toDataFile() {
+    Preconditions.checkState(
+        writeFailure == null, "Cannot create data file from failed writer", writeFailure);
     Preconditions.checkState(dataFile != null, "Cannot create data file from unclosed writer");
     return dataFile;
   }

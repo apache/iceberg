@@ -19,6 +19,8 @@
 package org.apache.iceberg.io;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.File;
 import java.io.IOException;
@@ -84,6 +86,24 @@ public class TestBaseTaskWriter extends TestBase {
 
   private Record createRecord(Integer id, String data) {
     return gRecord.copy("id", id, "data", data);
+  }
+
+  /** A failed row must prevent completion even when prior rows were buffered successfully. */
+  @Test
+  void failedWriteCannotBeCommitted() throws IOException {
+    FileWriterFactory<Record> factory =
+        new GenericFileWriterFactory.Builder(table).dataFileFormat(format).build();
+    try (TaskWriter<Record> writer =
+        new UnpartitionedWriter<>(
+            table.spec(), format, factory, fileFactory, table.io(), Long.MAX_VALUE)) {
+      writer.write(createRecord(1, "valid"));
+      Throwable failure = catchThrowable(() -> writer.write(null));
+      assertThat(failure).isInstanceOf(RuntimeException.class);
+      writer.close();
+      assertThatThrownBy(writer::complete)
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("Cannot return results from failed writer");
+    }
   }
 
   @Test
