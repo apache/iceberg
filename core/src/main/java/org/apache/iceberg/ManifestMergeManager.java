@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -47,7 +48,7 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
   // track manifests replaced during bin-packing
   private final AtomicInteger replacedManifestsCount = new AtomicInteger(0);
   // cache merge results to reuse when retrying
-  private final Map<List<ManifestFile>, ManifestFile> mergedManifests = Maps.newConcurrentMap();
+  private final Map<List<ManifestCacheKey>, ManifestFile> mergedManifests = Maps.newConcurrentMap();
 
   private final Supplier<ExecutorService> workerPoolSupplier;
 
@@ -77,6 +78,8 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
   }
 
   Iterable<ManifestFile> mergeManifests(Iterable<ManifestFile> manifests) {
+    // count only the manifests that this attempt replaces, including merges reused from a retry
+    replacedManifestsCount.set(0);
     Iterator<ManifestFile> manifestIter = manifests.iterator();
     if (!mergeEnabled || !manifestIter.hasNext()) {
       return manifests;
@@ -107,21 +110,15 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
 
   void cleanUncommitted(Set<String> committed) {
     // iterate over a copy of entries to avoid concurrent modification
-    List<Map.Entry<List<ManifestFile>, ManifestFile>> entries =
+    List<Map.Entry<List<ManifestCacheKey>, ManifestFile>> entries =
         Lists.newArrayList(mergedManifests.entrySet());
 
-    for (Map.Entry<List<ManifestFile>, ManifestFile> entry : entries) {
+    for (Map.Entry<List<ManifestCacheKey>, ManifestFile> entry : entries) {
       // delete any new merged manifests that aren't in the committed list
       ManifestFile merged = entry.getValue();
       if (!committed.contains(merged.path())) {
         deleteFile(merged.path());
-        List<ManifestFile> bin = entry.getKey();
-        mergedManifests.remove(bin);
-        for (ManifestFile m : bin) {
-          if (snapshotId() != m.snapshotId()) {
-            replacedManifestsCount.decrementAndGet();
-          }
-        }
+        mergedManifests.remove(entry.getKey());
       }
     }
   }
@@ -185,11 +182,22 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
   }
 
   private ManifestFile createManifest(int specId, List<ManifestFile> bin) {
+    // count replaced manifests whether or not the merge is reused from an earlier attempt
+    for (ManifestFile m : bin) {
+      // only count manifests from previous snapshots; in-memory manifests are not replaced
+      if (snapshotId() != m.snapshotId()) {
+        replacedManifestsCount.incrementAndGet();
+      }
+    }
+
     // if this merge was already rewritten, use the existing file.
     // if the new files are in this merge, then the ManifestFile for the new files has changed and
     // will be a cache miss.
-    if (mergedManifests.containsKey(bin)) {
-      return mergedManifests.get(bin);
+    List<ManifestCacheKey> binKey =
+        bin.stream().map(ManifestCacheKey::of).collect(Collectors.toList());
+    ManifestFile cached = mergedManifests.get(binKey);
+    if (cached != null) {
+      return cached;
     }
 
     ManifestWriter<F> writer = newManifestWriter(spec(specId));
@@ -226,14 +234,8 @@ abstract class ManifestMergeManager<F extends ContentFile<F>> {
 
     ManifestFile manifest = writer.toManifestFile();
 
-    // cache the merged manifest to reuse when retrying and track replaced manifests
-    mergedManifests.put(bin, manifest);
-    for (ManifestFile m : bin) {
-      // only count manifests from previous snapshots; in-memory manifests are not replaced
-      if (snapshotId() != m.snapshotId()) {
-        replacedManifestsCount.incrementAndGet();
-      }
-    }
+    // cache the merged manifest to reuse when retrying
+    mergedManifests.put(binKey, manifest);
 
     return manifest;
   }
