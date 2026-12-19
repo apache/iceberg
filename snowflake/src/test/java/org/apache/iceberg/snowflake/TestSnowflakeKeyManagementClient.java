@@ -32,6 +32,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.encryption.EncryptionUtil;
+import org.apache.iceberg.encryption.KeyManagementClient;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -315,6 +319,36 @@ class TestSnowflakeKeyManagementClient {
     assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("before initialize()");
+  }
+
+  @Test
+  void createsTheClientFromTheSnowflakeKmsType() {
+    try (KeyManagementClient client =
+        EncryptionUtil.createKmsClient(
+            Map.of(
+                CatalogProperties.ENCRYPTION_KMS_TYPE,
+                CatalogProperties.ENCRYPTION_KMS_TYPE_SNOWFLAKE,
+                CatalogProperties.URI,
+                baseUri,
+                "token",
+                "t"))) {
+      assertThat(client).isInstanceOf(SnowflakeKeyManagementClient.class);
+    }
+  }
+
+  @Test
+  void rebuildsItsConnectionAfterJavaSerialization() throws Exception {
+    SnowflakeKeyManagementClient original = clientWith(Map.of("credential", "pat"));
+    forceExchange(original);
+    requestedPaths.clear();
+
+    SnowflakeKeyManagementClient copy = TestHelpers.roundTripSerialize(original);
+    createdClients.add(copy);
+
+    assertThat(str(copy.wrapKey(bytes("p"), KEY_ID))).isEqualTo("w");
+    assertThat(requestedPaths)
+        .containsExactly(
+            "/api/catalog/v1/oauth/tokens", "/api/catalog/v1/mycat/encryption/wrapKey");
   }
 
   @Test
