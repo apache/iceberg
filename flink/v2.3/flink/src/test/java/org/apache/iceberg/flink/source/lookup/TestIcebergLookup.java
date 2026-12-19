@@ -41,6 +41,7 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericAppenderHelper;
@@ -321,12 +322,12 @@ class TestIcebergLookup {
 
   @Test
   void lookupFunctionRejectsMissingBranch() throws Exception {
-    createTableWithRecords();
+    Table table = createTableWithRecords();
 
     lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null, "missing-branch");
     assertThatThrownBy(() -> lookupFunction.open(new FunctionContext(null)))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Branch does not exist: missing-branch");
+        .hasMessage("Branch does not exist in table %s: %s", table.name(), "missing-branch");
   }
 
   @Test
@@ -352,6 +353,10 @@ class TestIcebergLookup {
     assertThat(lookupFunction.lookup(keyRow(7L)))
         .as("A reload must not read rows committed to main when the lookup reads a branch")
         .isEmpty();
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("A reload must keep serving the rows of the branch")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
   }
 
   @Test
@@ -409,6 +414,16 @@ class TestIcebergLookup {
     CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
 
     lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null);
+    lookupFunction.open(new FunctionContext(null));
+
+    assertThat(lookupFunction.lookup(keyRow(1L))).isEmpty();
+  }
+
+  @Test
+  void lookupFunctionReadsEmptyMainBranch() throws Exception {
+    CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null, SnapshotRef.MAIN_BRANCH);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L))).isEmpty();
@@ -749,7 +764,7 @@ class TestIcebergLookup {
   private static IcebergLookupReader lookupReader(
       Table table, List<Expression> filters, boolean caseSensitive) {
     return new IcebergLookupReader(
-        table, SCHEMA.select(PROJECTED_COLUMNS), filters, caseSensitive, null);
+        table, SCHEMA.select(PROJECTED_COLUMNS), filters, caseSensitive, null, null);
   }
 
   private static List<Long> readIds(IcebergLookupReader reader, long snapshotId)

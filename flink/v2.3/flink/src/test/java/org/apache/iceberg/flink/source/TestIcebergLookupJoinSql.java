@@ -136,6 +136,32 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
   }
 
   @Test
+  void lookupJoinReadsBranchAfterColumnRename() throws Exception {
+    Table dimTable =
+        CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, DIM_SCHEMA);
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(dimTable, FileFormat.PARQUET, temporaryFolder);
+    helper.appendToTable(helper.writeFile(Lists.newArrayList(dimRecord(1L, "alice", "beijing"))));
+    dimTable.manageSnapshots().createBranch("b1", dimTable.currentSnapshot().snapshotId()).commit();
+    // Move main ahead of the branch so the branch head is read as a snapshot, not as main's
+    // current snapshot, and then rename a column that the pushed filter references.
+    helper.appendToTable(helper.writeFile(Lists.newArrayList(dimRecord(2L, "bob", "shanghai"))));
+    dimTable.updateSchema().renameColumn("city", "town").commit();
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    createOrdersTable(streamEnv, "orders_branch_renamed_column", 1);
+
+    String joinSql =
+        lookupJoinSql(
+            "o.order_id, u.name, u.town",
+            "orders_branch_renamed_column",
+            "OPTIONS('branch'='b1')",
+            "u.town = 'beijing'");
+
+    assertThat(SqlHelpers.sql(streamEnv, joinSql)).containsExactly(Row.of(1L, "alice", "beijing"));
+  }
+
+  @Test
   void lookupJoinRejectsMissingBranch() throws Exception {
     createDefaultDimTable();
 
@@ -150,7 +176,7 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
         .as("A lookup join on a missing branch must fail instead of reading main")
         .rootCause()
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Branch does not exist: missing");
+        .hasMessage("Branch does not exist in table iceberg_catalog.default.t: missing");
   }
 
   @Test

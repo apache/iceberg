@@ -56,13 +56,13 @@ import org.slf4j.LoggerFactory;
  * A lookup function that serves every lookup from an in-memory cache of the rows of an Iceberg
  * table, after projection and pushed-down filters are applied.
  *
- * <p>The cache is loaded from the current snapshot either when the function is opened or on the
- * first lookup, depending on {@link IcebergLookupOptions#FULL_CACHE_EAGER_LOAD}. When a {@link
- * CacheReloadTrigger} is configured, the cache is reloaded on the trigger's schedule: a reload that
- * finds no new snapshot keeps the loaded cache, a reload that only appends rows or compacts the
- * data files updates the loaded cache incrementally, and a reload that fails fails the next lookup
- * instead of serving the previously loaded cache. An incremental update that fails is discarded and
- * retried as a full load.
+ * <p>The cache is loaded from the current snapshot of the configured branch (main by default)
+ * either when the function is opened or on the first lookup, depending on {@link
+ * IcebergLookupOptions#FULL_CACHE_EAGER_LOAD}. When a {@link CacheReloadTrigger} is configured, the
+ * cache is reloaded on the trigger's schedule: a reload that finds no new snapshot keeps the loaded
+ * cache, a reload that only appends rows or compacts the data files updates the loaded cache
+ * incrementally, and a reload that fails fails the next lookup instead of serving the previously
+ * loaded cache. An incremental update that fails is discarded and retried as a full load.
  */
 @Internal
 public class IcebergFullCachingLookupFunction extends LookupFunction {
@@ -155,7 +155,7 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     String nameMapping = table.properties().get(TableProperties.DEFAULT_NAME_MAPPING);
     this.reader =
         new IcebergLookupReader(
-            table, icebergProjection, pushedFilters, caseSensitive, nameMapping);
+            table, icebergProjection, pushedFilters, caseSensitive, nameMapping, branch);
 
     if (eagerLoad) {
       loadCache();
@@ -269,7 +269,8 @@ public class IcebergFullCachingLookupFunction extends LookupFunction {
     Snapshot snapshot = SnapshotUtil.latestSnapshot(table, branch);
     Preconditions.checkArgument(
         branch == null || SnapshotRef.MAIN_BRANCH.equals(branch) || snapshot != null,
-        "Branch does not exist: %s",
+        "Branch does not exist in table %s: %s",
+        table.name(),
         branch);
     return snapshot;
   }
