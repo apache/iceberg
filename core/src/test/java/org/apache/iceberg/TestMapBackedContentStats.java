@@ -436,7 +436,7 @@ class TestMapBackedContentStats {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("truncatedColumnBounds")
-  void fillsBoundsFromIdentityPartitionWhenColumnBoundsAreTruncated(
+  void prefersIdentityValueOverTruncatedColumnBounds(
       String column, Object value, Object truncatedLower, Object truncatedUpper) {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity(column).build();
@@ -451,7 +451,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsColumnBounds() {
+  void prefersColumnBoundsOverWiderPartitionBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
     DataFile file = dataFile(spec, Row.of(10), metrics(recordCount, "id", 12, 15));
@@ -464,7 +464,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsNarrowerPartitionBoundsForLooseColumnBounds() {
+  void prefersPartitionBoundsOverWiderColumnBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
     // bounds don't have to be tight, so they can be wider than the partition's [10, 19]
@@ -478,7 +478,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void fillsMissingColumnBoundsFromPartition() {
+  void prefersPartitionBoundsOverMissingColumnBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     DataFile file =
@@ -495,7 +495,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsNarrowerColumnBoundsForTruncatedString() {
+  void prefersColumnStringBoundsOverWiderPartitionBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("name", 1).build();
     DataFile file = dataFile(spec, Row.of("a"), metrics(recordCount, "name", "apple", "avocado"));
@@ -508,7 +508,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsNarrowerPartitionBoundsForTruncatedString() {
+  void prefersPartitionStringBoundsOverWiderColumnBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("name", 20).build();
     String value = "books-and-magazines-and-comics";
@@ -531,7 +531,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void narrowestBoundsFromMultipleTruncates() {
+  void prefersNarrowerTruncateBoundsOverWiderTruncate() {
     long recordCount = 100L;
     PartitionSpec spec =
         PartitionSpec.builderFor(SCHEMA).truncate("id", 10).truncate("id", 4, "id_trunc_4").build();
@@ -546,7 +546,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void identityBoundsTakePrecedenceOverDay() {
+  void prefersIdentityValueOverDayPartitionBounds() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("ts").day("ts").build();
     long ts = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:15:30.000000+00:00");
@@ -562,7 +562,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void usesPartitionUpperBoundWhenColumnUpperBoundIsInEarlierDay() {
+  void prefersPartitionUpperBoundOverColumnUpperBoundInEarlierDay() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
@@ -575,7 +575,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void usesPartitionUpperBoundWhenColumnUpperBoundIsInLaterDay() {
+  void prefersPartitionUpperBoundOverColumnUpperBoundInLaterDay() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     long lower = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:00:00.000000+00:00");
     // bounds don't have to be tight, so the upper bound can be in the next day
@@ -592,7 +592,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsColumnUpperBoundBefore1970() {
+  void prefersColumnUpperBoundOverPartitionUpperBoundBefore1970() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
@@ -603,7 +603,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void usesPartitionUpperBoundWhenIdentityValueIsInEarlierDay() {
+  void prefersPartitionUpperBoundOverIdentityValueInEarlierDay() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("ts").day("ts").build();
     long ts = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     // 0.10.0 and earlier transformed this value to day 0 instead of -1
@@ -615,7 +615,7 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void narrowestBoundsSkipsMissingUpperBound() {
+  void prefersTruncateUpperBoundOverMissingUpperBound() {
     long recordCount = 100L;
     PartitionSpec spec =
         PartitionSpec.builderFor(SCHEMA)
@@ -645,14 +645,14 @@ class TestMapBackedContentStats {
   }
 
   @Test
-  void keepsStatsForNonPartitionSourceColumns() {
+  void usesColumnStatsForNonPartitionSourceColumns() {
     long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("id").build();
     Metrics scoreStats =
         new Metrics(
             recordCount,
             null, // columnSizes
-            ImmutableMap.of(2, recordCount),
+            ImmutableMap.of(2, 95L),
             ImmutableMap.of(2, 5L),
             ImmutableMap.of(2, 3L),
             ImmutableMap.of(2, Conversions.toByteBuffer(Types.FloatType.get(), 1.0f)),
@@ -661,7 +661,7 @@ class TestMapBackedContentStats {
 
     FieldStats<?> adaptedScoreStats =
         new MapBackedContentStats(SCHEMA, specsById(spec)).wrap(file).statsFor(2);
-    assertThat(adaptedScoreStats.valueCount()).isEqualTo(recordCount);
+    assertThat(adaptedScoreStats.valueCount()).isEqualTo(95L);
     assertThat(adaptedScoreStats.nullValueCount()).isEqualTo(5L);
     assertThat(adaptedScoreStats.nanValueCount()).isEqualTo(3L);
     assertBounds(adaptedScoreStats, 1.0f, 100.0f);
