@@ -106,6 +106,21 @@ public class TestUpdateRequirements {
   }
 
   @Test
+  void assertMissingV1TableUUID() {
+    when(metadata.formatVersion()).thenReturn(1);
+    when(metadata.uuid()).thenReturn(null);
+    List<UpdateRequirement> requirements = UpdateRequirements.forReplaceTable(metadata, List.of());
+
+    requirements.forEach(req -> req.validate(metadata));
+
+    when(updated.formatVersion()).thenReturn(1);
+    assertThatThrownBy(() -> requirements.forEach(req -> req.validate(updated)))
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessage(
+            "Requirement failed: UUID does not match: expected %s != %s", updated.uuid(), "");
+  }
+
+  @Test
   public void emptyUpdatesForReplaceView() {
     assertThat(UpdateRequirements.forReplaceView(viewMetadata, ImmutableList.of()))
         .hasSize(1)

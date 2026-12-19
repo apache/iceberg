@@ -1861,6 +1861,7 @@ public class TestTableMetadata {
             TEST_LOCATION,
             ImmutableMap.of(
                 TableProperties.FORMAT_VERSION, String.valueOf(baseFormatVersion), "key", "val"));
+    String uuid = meta.uuid();
 
     meta =
         meta.replaceProperties(
@@ -1870,9 +1871,32 @@ public class TestTableMetadata {
     assertThat(meta.formatVersion())
         .as("format version should be configured based on the format-version key")
         .isEqualTo(newFormatVersion);
+    assertThat(meta.uuid()).isEqualTo(uuid);
     assertThat(meta.properties())
         .as("should not contain format-version but should contain new properties")
         .containsExactly(entry("key2", "val2"));
+  }
+
+  @Test
+  void upgradeV1MetadataWithoutUUIDThroughTableProperty() {
+    TableMetadata v1 =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA,
+            PartitionSpec.unpartitioned(),
+            TEST_LOCATION,
+            Map.of(TableProperties.FORMAT_VERSION, "1"));
+    ObjectNode json = JsonUtil.parse(TableMetadataParser.toJson(v1), node -> (ObjectNode) node);
+    json.remove(TableMetadataParser.TABLE_UUID);
+    TableMetadata legacy = TableMetadataParser.fromJson(json);
+
+    TableMetadata upgraded = legacy.replaceProperties(Map.of(TableProperties.FORMAT_VERSION, "2"));
+
+    assertThat(upgraded.formatVersion()).isEqualTo(2);
+    assertThat(upgraded.uuid()).isNotEmpty();
+    assertThat(upgraded.changes())
+        .filteredOn(MetadataUpdate.AssignUUID.class::isInstance)
+        .map(update -> ((MetadataUpdate.AssignUUID) update).uuid())
+        .containsExactly(upgraded.uuid());
   }
 
   @Test
