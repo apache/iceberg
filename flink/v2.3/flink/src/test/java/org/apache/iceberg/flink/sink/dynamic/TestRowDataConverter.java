@@ -121,7 +121,7 @@ class TestRowDataConverter {
             required(2, "data", Types.StringType.get()));
 
     assertThatThrownBy(() -> convert(GenericRowData.of(42), currentSchema, targetSchema))
-        .isInstanceOf(IllegalArgumentException.class)
+        .isInstanceOf(DynamicRecordException.class)
         .hasMessageContaining("is non-nullable but does not exist in source schema");
   }
 
@@ -276,7 +276,7 @@ class TestRowDataConverter {
                     required(102, "name", Types.StringType.get()))));
 
     assertThatThrownBy(() -> convert(oldData, oldSchema, newSchema))
-        .isInstanceOf(IllegalArgumentException.class)
+        .isInstanceOf(DynamicRecordException.class)
         .hasMessageContaining("is non-nullable but does not exist in source schema");
   }
 

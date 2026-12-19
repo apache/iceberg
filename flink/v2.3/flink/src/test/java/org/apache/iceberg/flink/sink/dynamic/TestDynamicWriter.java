@@ -288,21 +288,6 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
   }
 
   @Test
-  void testDynamicWriterUpsertNoEqualityFields() {
-    Catalog catalog = CATALOG_EXTENSION.catalog();
-    DynamicWriter dyamicWriter = createDynamicWriter(catalog);
-    Table table1 = CATALOG_EXTENSION.catalog().createTable(TABLE1, SimpleDataUtil.SCHEMA);
-
-    DynamicRecordInternal record = getDynamicRecordInternal(table1);
-    record.setUpsertMode(true);
-
-    assertThatThrownBy(() -> dyamicWriter.write(record, null))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage(
-            "Equality field columns shouldn't be empty when configuring to use UPSERT data.");
-  }
-
-  @Test
   void testUniqueFileSuffixOnFactoryRecreation() throws Exception {
     Catalog catalog = CATALOG_EXTENSION.catalog();
     Table table1 = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
