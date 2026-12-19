@@ -223,16 +223,18 @@ public class ResidualEvaluator implements Serializable {
 
     @Override
     public <T> Expression startsWith(BoundReference<T> ref, Literal<T> lit) {
-      return ((String) ref.eval(struct)).startsWith((String) lit.value())
+      Object value = ref.eval(struct);
+      return value != null && ((String) value).startsWith((String) lit.value())
           ? alwaysTrue()
           : alwaysFalse();
     }
 
     @Override
     public <T> Expression notStartsWith(BoundReference<T> ref, Literal<T> lit) {
-      return ((String) ref.eval(struct)).startsWith((String) lit.value())
-          ? alwaysFalse()
-          : alwaysTrue();
+      Object value = ref.eval(struct);
+      return value == null || !((String) value).startsWith((String) lit.value())
+          ? alwaysTrue()
+          : alwaysFalse();
     }
 
     @Override
