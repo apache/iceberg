@@ -378,6 +378,12 @@ class ParquetMetrics {
     }
 
     @Override
+    public Iterable<FieldMetrics<?>> vector(Types.VectorType iVector, GroupType vector) {
+      // vectors have no lower or upper bounds and their elements have no field ids
+      return ImmutableList.of();
+    }
+
+    @Override
     @SuppressWarnings("CyclomaticComplexity")
     public Iterable<FieldMetrics<?>> variant(
         Types.VariantType iVariant, GroupType variant, Iterable<FieldMetrics<?>> ignored) {

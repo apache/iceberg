@@ -194,6 +194,11 @@ public class ParquetSchemaUtil {
     public Void variant(Types.VariantType expected, GroupType variantGroup, Void result) {
       return null;
     }
+
+    @Override
+    public Void vector(Types.VectorType expected, GroupType vector) {
+      return null;
+    }
   }
 
   /**
@@ -368,6 +373,15 @@ public class ParquetSchemaUtil {
     public Boolean vector(GroupType vector) {
       return vector.getId() != null;
     }
+  }
+
+  /**
+   * Returns the Iceberg vector element type for the element column of a FINITE_VECTOR group.
+   *
+   * @throws UnsupportedOperationException if the Parquet element type has no Iceberg equivalent
+   */
+  public static Types.VectorType.ElementType vectorElementType(PrimitiveType element) {
+    return MessageTypeToType.vectorElementType(element);
   }
 
   public static Type determineListElementType(GroupType array) {

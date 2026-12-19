@@ -26,6 +26,7 @@ import org.apache.iceberg.parquet.ParquetValueWriters;
 import org.apache.iceberg.parquet.ParquetVariantVisitor;
 import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
 import org.apache.iceberg.parquet.VariantWriterBuilder;
+import org.apache.iceberg.parquet.VectorWriters;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
@@ -102,6 +103,19 @@ abstract class BaseParquetWriter<T> {
 
       return ParquetValueWriters.collections(
           repeatedD, repeatedR, ParquetValueWriters.option(elementType, elementD, elementWriter));
+    }
+
+    @Override
+    public ParquetValueWriter<?> vector(Types.VectorType iceberg, GroupType vector) {
+      String[] repeatedPath = path("list");
+      String[] elementPath = Arrays.copyOf(repeatedPath, repeatedPath.length + 1);
+      elementPath[repeatedPath.length] = "element";
+
+      return VectorWriters.vector(
+          iceberg,
+          type.getColumnDescription(elementPath),
+          type.getMaxDefinitionLevel(repeatedPath),
+          type.getMaxRepetitionLevel(repeatedPath));
     }
 
     @Override

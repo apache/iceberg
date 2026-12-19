@@ -170,6 +170,12 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
   }
 
   @Override
+  public Type vector(org.apache.iceberg.types.Types.VectorType expected, GroupType vector) {
+    // a vector is a leaf value: the parent keeps or drops the whole group by its field id
+    return null;
+  }
+
+  @Override
   public Type primitive(
       org.apache.iceberg.types.Type.PrimitiveType expected, PrimitiveType primitive) {
     validatePrimitive(expected, primitive, String.join(".", currentPath()));
@@ -256,7 +262,9 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
   }
 
   private boolean isStruct(Type field, NestedField expected) {
-    if (field.isPrimitive() || expected.type().isVariantType()) {
+    if (field.isPrimitive()
+        || expected.type().isVariantType()
+        || expected.type().typeId() == TypeID.VECTOR) {
       return false;
     } else {
       GroupType groupType = field.asGroupType();

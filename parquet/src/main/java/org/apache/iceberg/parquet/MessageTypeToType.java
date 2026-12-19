@@ -199,7 +199,7 @@ class MessageTypeToType extends ParquetTypeVisitor<Type> {
     return Types.VectorType.of(vectorElementType(element), annotation.getNumElements());
   }
 
-  private static Types.VectorType.ElementType vectorElementType(PrimitiveType element) {
+  static Types.VectorType.ElementType vectorElementType(PrimitiveType element) {
     LogicalTypeAnnotation logical = element.getLogicalTypeAnnotation();
     switch (element.getPrimitiveTypeName()) {
       case INT32:
