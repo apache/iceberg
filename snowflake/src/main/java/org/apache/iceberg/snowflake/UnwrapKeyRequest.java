@@ -26,8 +26,6 @@ class UnwrapKeyRequest implements RESTRequest {
   private String wrappingKeyId;
   private String wrappedKeyBytes;
 
-  UnwrapKeyRequest() {}
-
   UnwrapKeyRequest(String wrappingKeyId, String wrappedKeyBytes) {
     this.wrappingKeyId = wrappingKeyId;
     this.wrappedKeyBytes = wrappedKeyBytes;

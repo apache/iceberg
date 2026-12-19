@@ -26,8 +26,6 @@ class WrapKeyRequest implements RESTRequest {
   private String wrappingKeyId;
   private String plaintextKeyBytes;
 
-  WrapKeyRequest() {}
-
   WrapKeyRequest(String wrappingKeyId, String plaintextKeyBytes) {
     this.wrappingKeyId = wrappingKeyId;
     this.plaintextKeyBytes = plaintextKeyBytes;

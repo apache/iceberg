@@ -166,13 +166,12 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
     return local;
   }
 
-  private static AuthConfig requireCredentials(AuthConfig config) {
+  private static void requireCredentials(AuthConfig config) {
     Preconditions.checkState(
         config.token() != null || !Strings.isNullOrEmpty(config.credential()),
         "No credentials for the encryption endpoints: set '%s' or '%s' as a catalog property",
         OAuth2Properties.TOKEN,
         OAuth2Properties.CREDENTIAL);
-    return config;
   }
 
   private void checkInitialized() {
