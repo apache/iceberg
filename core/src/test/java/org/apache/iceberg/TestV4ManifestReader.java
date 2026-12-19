@@ -52,6 +52,8 @@ import java.util.function.Consumer;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.geospatial.GeoBound;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.OutputFile;
@@ -113,6 +115,13 @@ class TestV4ManifestReader {
       Types.StructType.of(STATS_TYPE.field("id"));
   private static final Types.StructType DATA_ONLY_STATS_TYPE =
       Types.StructType.of(STATS_TYPE.field("data"));
+
+  private static final Schema GEOMETRY_SCHEMA =
+      new Schema(optional(1, "geom", Types.GeometryType.crs84()));
+  private static final MetricsConfig GEOMETRY_METRICS_CONFIG =
+      MetricsTestUtil.from(ImmutableMap.of(), GEOMETRY_SCHEMA);
+  private static final Types.StructType GEOMETRY_STATS_TYPE =
+      StatsUtil.statsWriteSchema(GEOMETRY_SCHEMA, GEOMETRY_METRICS_CONFIG);
 
   private static final FieldStatsStruct<Integer> ID_STATS =
       new FieldStatsStruct<>(
@@ -713,7 +722,7 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   void inheritanceMissingSnapshotTimestampFailure(FileFormat format) throws IOException {
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, UNPARTITIONED_FILE);
-    when(manifest.snapshotTimestampMicros()).thenReturn(null);
+    when(manifest.timestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.builder(manifest, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
@@ -916,7 +925,7 @@ class TestV4ManifestReader {
         writeManifest(
             format, UNPARTITIONED_TYPE, ImmutableList.of(withoutFirstRowId, withFirstRowId));
     when(manifest.firstRowId()).thenReturn(10_000L);
-    when(manifest.snapshotTimestampMicros()).thenReturn(null);
+    when(manifest.timestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.uncommitted(manifest, IO, TABLE_SCHEMA, ID_PARTITIONING_SPECS)
@@ -1214,6 +1223,35 @@ class TestV4ManifestReader {
     assertThat(readSchema.field(TrackedFile.TIGHT_STATS.fieldId()))
         .as("Tight stats are projected with content stats")
         .isEqualTo(TrackedFile.TIGHT_STATS);
+  }
+
+  @Test
+  void projectionGeoBoundSubfields() {
+    Types.StructType readSchema =
+        V4ManifestReader.builder(UNREAD_MANIFEST_FILE, IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
+            .metricsConfig(GEOMETRY_METRICS_CONFIG)
+            .select("content_stats.geom.lower_bound.m", "content_stats.geom.upper_bound.m")
+            .build()
+            .readSchema()
+            .asStruct();
+
+    Types.StructType geomStatsType = GEOMETRY_STATS_TYPE.fieldType("geom").asStructType();
+    Types.StructType projectedGeomStats =
+        readSchema
+            .field(TrackedFile.CONTENT_STATS_ID)
+            .type()
+            .asStructType()
+            .fieldType("geom")
+            .asStructType();
+
+    assertThat(projectedGeomStats.fieldType("lower_bound"))
+        .as("Lower bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("lower_bound").asStructType().field("m")));
+    assertThat(projectedGeomStats.fieldType("upper_bound"))
+        .as("Upper bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("upper_bound").asStructType().field("m")));
   }
 
   @Test
@@ -2176,6 +2214,61 @@ class TestV4ManifestReader {
     assertThat(locations).containsExactly(dataManifest.location(), deleteManifest.location());
   }
 
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void readGeoBounds(FileFormat format) throws IOException {
+    GeospatialBound lowerA = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
+    GeospatialBound upperA = GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0);
+    GeospatialBound lowerB = GeospatialBound.createXY(-10.0, -20.0);
+    GeospatialBound upperB = GeospatialBound.createXY(30.0, 40.0);
+
+    OutputFile out =
+        writeTrackedFiles(
+            IO,
+            format,
+            UNPARTITIONED_TYPE,
+            GEOMETRY_STATS_TYPE,
+            ImmutableList.of(
+                geometryFile("s3://bucket/table/geo-a.parquet", lowerA, upperA),
+                geometryFile("s3://bucket/table/geo-b.parquet", lowerB, upperB)));
+
+    List<TrackedFile> files =
+        read(
+            V4ManifestReader.builder(
+                    v4Manifest(out.location()), IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
+                .metricsConfig(GEOMETRY_METRICS_CONFIG));
+
+    assertThat(files).hasSize(2);
+    assertGeoBounds(files.get(0), lowerA, upperA);
+    assertGeoBounds(files.get(1), lowerB, upperB);
+  }
+
+  private static TrackedFile geometryFile(
+      String location, GeospatialBound lower, GeospatialBound upper) {
+    Types.StructType geomStatsType = GEOMETRY_STATS_TYPE.fieldType("geom").asStructType();
+    ContentStatsStruct stats = new ContentStatsStruct(GEOMETRY_STATS_TYPE);
+    stats.setStats(
+        1, new FieldStatsStruct<>(geomStatsType, lower, upper, RECORD_COUNT, 0L, 0L, 0L));
+    return dataFileWithStats(location, stats);
+  }
+
+  private static void assertGeoBounds(
+      TrackedFile file, GeospatialBound lower, GeospatialBound upper) {
+    FieldStats<GeoBound> stats = file.contentStats().statsFor(1);
+    assertGeoBound(stats.lowerBound(), lower);
+    assertGeoBound(stats.upperBound(), upper);
+  }
+
+  private static void assertGeoBound(GeoBound actual, GeospatialBound expected) {
+    GeospatialBound actualBound =
+        GeospatialBound.createXYZM(
+            actual.x(),
+            actual.y(),
+            actual.hasZ() ? actual.z() : Double.NaN,
+            actual.hasM() ? actual.m() : Double.NaN);
+    assertThat(actualBound).isEqualTo(expected);
+  }
+
   private static TrackedFile unpartitionedFileWithoutStats(String location) {
     Tracking tracking =
         new TrackingStruct(
@@ -2227,7 +2320,7 @@ class TestV4ManifestReader {
     when(manifest.content()).thenReturn(ManifestContent.DATA);
     when(manifest.snapshotId()).thenReturn(SNAPSHOT_ID);
     when(manifest.sequenceNumber()).thenReturn(MANIFEST_SEQ);
-    when(manifest.snapshotTimestampMicros()).thenReturn(MANIFEST_SNAPSHOT_TS);
+    when(manifest.timestampMicros()).thenReturn(MANIFEST_SNAPSHOT_TS);
     return manifest;
   }
 

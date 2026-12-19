@@ -39,13 +39,7 @@ public class SnapshotUtil {
 
   /** Returns whether ancestorSnapshotId is an ancestor of snapshotId. */
   public static boolean isAncestorOf(Table table, long snapshotId, long ancestorSnapshotId) {
-    for (Snapshot snapshot : ancestorsOf(snapshotId, table::snapshot)) {
-      if (snapshot.snapshotId() == ancestorSnapshotId) {
-        return true;
-      }
-    }
-
-    return false;
+    return isAncestorOf(snapshotId, ancestorSnapshotId, table::snapshot);
   }
 
   /**
@@ -443,7 +437,10 @@ public class SnapshotUtil {
    * @param metadata a {@link TableMetadata}
    * @param ref ref name of the table (nullable)
    * @return schema of the specific snapshot at the given branch
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #schemaFor(Table, String)}
+   *     instead.
    */
+  @Deprecated
   public static Schema schemaFor(TableMetadata metadata, String ref) {
     if (ref == null || ref.equals(SnapshotRef.MAIN_BRANCH)) {
       return metadata.schema();

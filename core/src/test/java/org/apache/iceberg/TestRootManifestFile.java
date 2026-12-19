@@ -53,7 +53,7 @@ class TestRootManifestFile {
     assertThat(root.length()).isEqualTo(LENGTH);
     assertThat(root.snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(root.sequenceNumber()).isEqualTo(SEQUENCE_NUMBER);
-    assertThat(root.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(root.timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(root.firstRowId()).isEqualTo(FIRST_ROW_ID);
     assertThat(root.keyMetadata()).isEqualTo(keyMetadata);
   }
@@ -92,7 +92,7 @@ class TestRootManifestFile {
     assertThat(copy.length()).isEqualTo(LENGTH);
     assertThat(copy.snapshotId()).isEqualTo(SNAPSHOT_ID);
     assertThat(copy.sequenceNumber()).isEqualTo(SEQUENCE_NUMBER);
-    assertThat(copy.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(copy.timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
     assertThat(copy.firstRowId()).isEqualTo(FIRST_ROW_ID);
     assertThat(copy.keyMetadata()).isEqualTo(keyMetadata);
     assertThat(copy.keyMetadata().array())
@@ -117,7 +117,7 @@ class TestRootManifestFile {
         .contains("length=" + LENGTH)
         .contains("snapshot_id=" + SNAPSHOT_ID)
         .contains("sequence_number=" + SEQUENCE_NUMBER)
-        .contains("snapshot_timestamp_micros=" + SNAPSHOT_TIMESTAMP_MICROS)
+        .contains("timestamp_micros=" + SNAPSHOT_TIMESTAMP_MICROS)
         .contains("first_row_id=" + FIRST_ROW_ID)
         .contains("key_metadata=(redacted)");
   }
@@ -200,7 +200,7 @@ class TestRootManifestFile {
 
     RootManifestFile root = RootManifestFile.from(snapshot, "s3://bucket/db/table", io);
 
-    assertThat(root.snapshotTimestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
+    assertThat(root.timestampMicros()).isEqualTo(SNAPSHOT_TIMESTAMP_MICROS);
   }
 
   @Test

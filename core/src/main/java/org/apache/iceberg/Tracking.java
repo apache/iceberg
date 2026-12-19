@@ -117,7 +117,7 @@ interface Tracking {
    * Returns the timestamp in microseconds of the snapshot that added or last modified the file's
    * data.
    */
-  Long snapshotTimestampMicros();
+  Long timestampMicros();
 
   /** Returns the manifest location this entry was read from, or null. */
   String manifestLocation();

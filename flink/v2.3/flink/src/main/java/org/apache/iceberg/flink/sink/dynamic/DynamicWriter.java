@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.flink.sink.dynamic;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
@@ -156,8 +157,25 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
 
   @Override
   public void close() throws Exception {
-    for (TaskWriter<RowData> writer : writers.values()) {
-      writer.close();
+    // Every successful prepareCommit clears the writers, so the writers that are still here belong
+    // to a task that failed or was cancelled: their files are never committed. An exception thrown
+    // while Flink cleans up a failed task is fatal for the whole TaskManager.
+    try (Closeable ignored = DynamicSinkUtil.closeable(catalog)) {
+      for (Map.Entry<WriteTarget, TaskWriter<RowData>> entry : writers.entrySet()) {
+        try {
+          entry.getValue().abort();
+        } catch (Exception e) {
+          LOG.warn(
+              "Failed to abort the writer for table {} subtask {} attempt {}, "
+                  + "uncommitted files may be left behind",
+              entry.getKey().tableName(),
+              subTaskId,
+              attemptId,
+              e);
+        }
+      }
+
+      writers.clear();
     }
   }
 

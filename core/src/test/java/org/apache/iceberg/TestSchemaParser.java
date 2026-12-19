@@ -65,6 +65,11 @@ public class TestSchemaParser extends DataTestBase {
   }
 
   @Override
+  protected boolean supportsFile() {
+    return true;
+  }
+
+  @Override
   protected void writeAndValidate(Schema schema) throws IOException {
     Schema serialized = SchemaParser.fromJson(SchemaParser.toJson(schema));
     assertThat(serialized.asStruct()).isEqualTo(schema.asStruct());
@@ -207,5 +212,32 @@ public class TestSchemaParser extends DataTestBase {
     assertThatThrownBy(() -> SchemaParser.fromJson(json))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageEndingWith("{\"2\":0} (must be an empty object)");
+  }
+
+  @Test
+  void roundTripsAMapWithAFileKey() throws IOException {
+    writeAndValidate(
+        new Schema(
+            optional(
+                1,
+                "byFile",
+                Types.MapType.ofOptional(2, 20, Types.FileType.of(2), Types.StringType.get()))));
+  }
+
+  @Test
+  void parsesTheFileTypeNameInAnyCase() {
+    String json =
+        "{\"type\":\"struct\",\"schema-id\":0,\"fields\":["
+            + "{\"id\":5,\"name\":\"photo\",\"required\":false,\"type\":\"FILE\"}]}";
+
+    assertThat(SchemaParser.fromJson(json).asStruct())
+        .isEqualTo(new Schema(optional(5, "photo", Types.FileType.of(5))).asStruct());
+  }
+
+  @Test
+  void rejectsAFileTypeWithoutAnEnclosingId() {
+    assertThatThrownBy(() -> SchemaParser.fromJson("\"file\""))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot parse file type without an enclosing field ID");
   }
 }
