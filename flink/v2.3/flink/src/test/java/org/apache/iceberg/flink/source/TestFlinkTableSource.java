@@ -555,6 +555,20 @@ public class TestFlinkTableSource extends TableSourceTestBase {
   }
 
   @Test
+  public void testFilterPushDownKeepsStringOrder() {
+    // U+1F600 sorts after U+FF5E by code point but before it in UTF-16 order
+    String emoji = "😀";
+    String fullwidthTilde = "～";
+    sql("INSERT INTO %s VALUES (4, '%s', 40), (5, '%s', 50)", TABLE_NAME, emoji, fullwidthTilde);
+
+    assertThat(sql("SELECT MAX(data) FROM %s WHERE data <> 'b'", TABLE_NAME))
+        .containsExactly(Row.of(emoji));
+    assertThat(
+            sql("SELECT id FROM %s WHERE data <> 'b' AND data > '%s'", TABLE_NAME, fullwidthTilde))
+        .containsExactly(Row.of(4));
+  }
+
+  @Test
   public void testSqlParseNaN() {
     // todo add some test case to test NaN
   }

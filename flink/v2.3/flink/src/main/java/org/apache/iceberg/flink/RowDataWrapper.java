@@ -20,6 +20,7 @@ package org.apache.iceberg.flink;
 
 import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.AbstractList;
 import java.util.AbstractMap;
@@ -33,7 +34,9 @@ import org.apache.flink.table.data.ArrayData;
 import org.apache.flink.table.data.DecimalData;
 import org.apache.flink.table.data.MapData;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
+import org.apache.flink.table.data.binary.BinaryStringData;
 import org.apache.flink.table.types.logical.ArrayType;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.MapType;
@@ -135,7 +138,15 @@ public class RowDataWrapper implements StructLike {
         return value -> ((Short) value).intValue();
       case CHAR:
       case VARCHAR:
-        return Object::toString;
+        // Reuse a cached String but never create one: Flink compares values that hold a cached
+        // String in UTF-16 order instead of UTF-8 byte order (FLINK-40265)
+        return value -> {
+          if (value instanceof BinaryStringData string && string.getJavaObject() != null) {
+            return string.getJavaObject();
+          }
+
+          return new String(((StringData) value).toBytes(), StandardCharsets.UTF_8);
+        };
 
       case BINARY:
       case VARBINARY:
