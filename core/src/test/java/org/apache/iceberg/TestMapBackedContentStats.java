@@ -58,8 +58,6 @@ class TestMapBackedContentStats {
           Types.NestedField.optional(6, "amount", Types.DoubleType.get()),
           Types.NestedField.optional(7, "payload", Types.BinaryType.get()));
 
-  private static final long RECORD_COUNT = 100L;
-
   private static final PartitionData EMPTY_PARTITION =
       new PartitionData(PartitionSpec.unpartitioned().partitionType());
 
@@ -346,11 +344,12 @@ class TestMapBackedContentStats {
 
   @Test
   void fillsStatsFromIdentityPartition() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("id").build();
-    DataFile file = dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(17), new Metrics(recordCount));
 
     FieldStats<?> idStats = partitionSourceStats(spec, file, "id");
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.valueCount()).isEqualTo(recordCount);
     assertThat(idStats.nullValueCount()).isZero();
     assertThat(idStats.hasNanValueCount()).isFalse();
     assertBounds(idStats, 17, 17);
@@ -358,23 +357,26 @@ class TestMapBackedContentStats {
 
   @Test
   void fillsStatsFromNullPartition() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("name").build();
-    DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(recordCount));
 
     FieldStats<?> nameStats = partitionSourceStats(spec, file, "name");
-    assertThat(nameStats.valueCount()).isEqualTo(RECORD_COUNT);
-    assertThat(nameStats.nullValueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(nameStats.valueCount()).isEqualTo(recordCount);
+    assertThat(nameStats.nullValueCount()).isEqualTo(recordCount);
     assertThat(nameStats.hasNanValueCount()).isFalse();
     assertBounds(nameStats, null, null);
   }
 
   @Test
   void doesNotInferCountsForNullPartitionWithColumnBounds() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("score").build();
-    DataFile file = dataFile(spec, Row.of((Object) null), boundsMetrics("score", 1.0f, 2.0f));
+    DataFile file =
+        dataFile(spec, Row.of((Object) null), metrics(recordCount, "score", 1.0f, 2.0f));
 
     FieldStats<?> scoreStats = partitionSourceStats(spec, file, "score");
-    assertThat(scoreStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(scoreStats.valueCount()).isEqualTo(recordCount);
     assertThat(scoreStats.hasNullValueCount()).isFalse();
     assertThat(scoreStats.hasNanValueCount()).isFalse();
     assertBounds(scoreStats, null, null);
@@ -382,33 +384,35 @@ class TestMapBackedContentStats {
 
   private static Stream<Arguments> floatingPointPartitionValues() {
     return Stream.of(
-        Arguments.of("score", Float.NaN, RECORD_COUNT, null),
-        Arguments.of("score", 17.0f, 0L, 17.0f),
-        Arguments.of("amount", Double.NaN, RECORD_COUNT, null),
-        Arguments.of("amount", 17.0d, 0L, 17.0d));
+        Arguments.of("score", Float.NaN, true, null),
+        Arguments.of("score", 17.0f, false, 17.0f),
+        Arguments.of("amount", Double.NaN, true, null),
+        Arguments.of("amount", 17.0d, false, 17.0d));
   }
 
   @ParameterizedTest(name = "{0} partition value {1}")
   @MethodSource("floatingPointPartitionValues")
   void fillsStatsFromFloatingPointPartition(
-      String column, Object value, long nanValueCount, Object bound) {
+      String column, Object value, boolean isNaN, Object bound) {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity(column).build();
-    DataFile file = dataFile(spec, Row.of(value), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(value), new Metrics(recordCount));
 
     FieldStats<?> valueStats = partitionSourceStats(spec, file, column);
-    assertThat(valueStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(valueStats.valueCount()).isEqualTo(recordCount);
     assertThat(valueStats.nullValueCount()).isZero();
-    assertThat(valueStats.nanValueCount()).isEqualTo(nanValueCount);
+    assertThat(valueStats.nanValueCount()).isEqualTo(isNaN ? recordCount : 0L);
     assertBounds(valueStats, bound, bound);
   }
 
   @Test
   void doesNotInferCountsForNaNPartitionWithColumnBounds() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("score").build();
-    DataFile file = dataFile(spec, Row.of(Float.NaN), boundsMetrics("score", 1.0f, 2.0f));
+    DataFile file = dataFile(spec, Row.of(Float.NaN), metrics(recordCount, "score", 1.0f, 2.0f));
 
     FieldStats<?> scoreStats = partitionSourceStats(spec, file, "score");
-    assertThat(scoreStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(scoreStats.valueCount()).isEqualTo(recordCount);
     assertThat(scoreStats.hasNullValueCount()).isFalse();
     assertThat(scoreStats.hasNanValueCount()).isFalse();
     assertBounds(scoreStats, null, null);
@@ -434,12 +438,13 @@ class TestMapBackedContentStats {
   @MethodSource("truncatedColumnBounds")
   void fillsBoundsFromIdentityPartitionWhenColumnBoundsAreTruncated(
       String column, Object value, Object truncatedLower, Object truncatedUpper) {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity(column).build();
     DataFile file =
-        dataFile(spec, Row.of(value), boundsMetrics(column, truncatedLower, truncatedUpper));
+        dataFile(spec, Row.of(value), metrics(recordCount, column, truncatedLower, truncatedUpper));
 
     FieldStats<?> valueStats = partitionSourceStats(spec, file, column);
-    assertThat(valueStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(valueStats.valueCount()).isEqualTo(recordCount);
     assertThat(valueStats.nullValueCount()).isZero();
     assertThat(valueStats.hasNanValueCount()).isFalse();
     assertBounds(valueStats, value, value);
@@ -447,11 +452,12 @@ class TestMapBackedContentStats {
 
   @Test
   void keepsColumnBounds() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
-    DataFile file = dataFile(spec, Row.of(10), boundsMetrics("id", 12, 15));
+    DataFile file = dataFile(spec, Row.of(10), metrics(recordCount, "id", 12, 15));
 
     FieldStats<?> idStats = partitionSourceStats(spec, file, "id");
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.valueCount()).isEqualTo(recordCount);
     assertThat(idStats.nullValueCount()).isZero();
     assertThat(idStats.hasNanValueCount()).isFalse();
     assertBounds(idStats, 12, 15);
@@ -459,12 +465,13 @@ class TestMapBackedContentStats {
 
   @Test
   void keepsNarrowerPartitionBoundsForLooseColumnBounds() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("id", 10).build();
     // bounds don't have to be tight, so they can be wider than the partition's [10, 19]
-    DataFile file = dataFile(spec, Row.of(10), boundsMetrics("id", 5, 25));
+    DataFile file = dataFile(spec, Row.of(10), metrics(recordCount, "id", 5, 25));
 
     FieldStats<?> idStats = partitionSourceStats(spec, file, "id");
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.valueCount()).isEqualTo(recordCount);
     assertThat(idStats.nullValueCount()).isZero();
     assertThat(idStats.hasNanValueCount()).isFalse();
     assertBounds(idStats, 10, 19);
@@ -472,12 +479,13 @@ class TestMapBackedContentStats {
 
   @Test
   void fillsMissingColumnBoundsFromPartition() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     DataFile file =
-        dataFile(spec, Row.of(DateTimeUtil.isoDateToDays("2024-03-05")), new Metrics(RECORD_COUNT));
+        dataFile(spec, Row.of(DateTimeUtil.isoDateToDays("2024-03-05")), new Metrics(recordCount));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
-    assertThat(tsStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(tsStats.valueCount()).isEqualTo(recordCount);
     assertThat(tsStats.nullValueCount()).isZero();
     assertThat(tsStats.hasNanValueCount()).isFalse();
     assertBounds(
@@ -488,11 +496,12 @@ class TestMapBackedContentStats {
 
   @Test
   void keepsNarrowerColumnBoundsForTruncatedString() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("name", 1).build();
-    DataFile file = dataFile(spec, Row.of("a"), boundsMetrics("name", "apple", "avocado"));
+    DataFile file = dataFile(spec, Row.of("a"), metrics(recordCount, "name", "apple", "avocado"));
 
     FieldStats<?> nameStats = partitionSourceStats(spec, file, "name");
-    assertThat(nameStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(nameStats.valueCount()).isEqualTo(recordCount);
     assertThat(nameStats.nullValueCount()).isZero();
     assertThat(nameStats.hasNanValueCount()).isFalse();
     assertBounds(nameStats, "apple", "avocado");
@@ -500,6 +509,7 @@ class TestMapBackedContentStats {
 
   @Test
   void keepsNarrowerPartitionBoundsForTruncatedString() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).truncate("name", 20).build();
     String value = "books-and-magazines-and-comics";
     String partitionValue = UnicodeUtil.truncateStringMin(value, 20).toString();
@@ -507,13 +517,14 @@ class TestMapBackedContentStats {
         dataFile(
             spec,
             Row.of(partitionValue),
-            boundsMetrics(
+            metrics(
+                recordCount,
                 "name",
                 UnicodeUtil.truncateStringMin(value, 16),
                 UnicodeUtil.truncateStringMax(value, 16)));
 
     FieldStats<?> nameStats = partitionSourceStats(spec, file, "name");
-    assertThat(nameStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(nameStats.valueCount()).isEqualTo(recordCount);
     assertThat(nameStats.nullValueCount()).isZero();
     assertThat(nameStats.hasNanValueCount()).isFalse();
     assertBounds(nameStats, partitionValue, UnicodeUtil.truncateStringMax(value, 20));
@@ -521,13 +532,14 @@ class TestMapBackedContentStats {
 
   @Test
   void narrowestBoundsFromMultipleTruncates() {
+    long recordCount = 100L;
     PartitionSpec spec =
         PartitionSpec.builderFor(SCHEMA).truncate("id", 10).truncate("id", 4, "id_trunc_4").build();
     // partition values for id = 11
-    DataFile file = dataFile(spec, Row.of(10, 8), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(10, 8), new Metrics(recordCount));
 
     FieldStats<?> idStats = partitionSourceStats(spec, file, "id");
-    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.valueCount()).isEqualTo(recordCount);
     assertThat(idStats.nullValueCount()).isZero();
     assertThat(idStats.hasNanValueCount()).isFalse();
     assertBounds(idStats, 10, 11);
@@ -535,14 +547,15 @@ class TestMapBackedContentStats {
 
   @Test
   void identityBoundsTakePrecedenceOverDay() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("ts").day("ts").build();
     long ts = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:15:30.000000+00:00");
     DataFile file =
         dataFile(
-            spec, Row.of(ts, DateTimeUtil.isoDateToDays("2024-03-05")), new Metrics(RECORD_COUNT));
+            spec, Row.of(ts, DateTimeUtil.isoDateToDays("2024-03-05")), new Metrics(recordCount));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
-    assertThat(tsStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(tsStats.valueCount()).isEqualTo(recordCount);
     assertThat(tsStats.nullValueCount()).isZero();
     assertThat(tsStats.hasNanValueCount()).isFalse();
     assertBounds(tsStats, ts, ts);
@@ -554,7 +567,7 @@ class TestMapBackedContentStats {
     long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
     // 0.10.0 and earlier transformed these values to day 0 instead of -1
-    DataFile file = dataFile(spec, Row.of(0), boundsMetrics("ts", lower, upper));
+    DataFile file = dataFile(spec, Row.of(0), metrics(100L, "ts", lower, upper));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
     assertBounds(
@@ -571,7 +584,7 @@ class TestMapBackedContentStats {
         dataFile(
             spec,
             Row.of(DateTimeUtil.isoDateToDays("2024-03-05")),
-            boundsMetrics("ts", lower, upper));
+            metrics(100L, "ts", lower, upper));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
     assertBounds(
@@ -583,7 +596,7 @@ class TestMapBackedContentStats {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).day("ts").build();
     long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     long upper = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T20:00:00.000000+00:00");
-    DataFile file = dataFile(spec, Row.of(-1), boundsMetrics("ts", lower, upper));
+    DataFile file = dataFile(spec, Row.of(-1), metrics(100L, "ts", lower, upper));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
     assertBounds(tsStats, lower, upper);
@@ -594,7 +607,7 @@ class TestMapBackedContentStats {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("ts").day("ts").build();
     long ts = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");
     // 0.10.0 and earlier transformed this value to day 0 instead of -1
-    DataFile file = dataFile(spec, Row.of(ts, 0), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(ts, 0), new Metrics(100L));
 
     FieldStats<?> tsStats = partitionSourceStats(spec, file, "ts");
     assertBounds(
@@ -603,6 +616,7 @@ class TestMapBackedContentStats {
 
   @Test
   void narrowestBoundsSkipsMissingUpperBound() {
+    long recordCount = 100L;
     PartitionSpec spec =
         PartitionSpec.builderFor(SCHEMA)
             .truncate("name", 2, "name_trunc_2")
@@ -611,10 +625,10 @@ class TestMapBackedContentStats {
     // truncate(2) bounds are the value itself, and truncate(1) of the max code point has no
     // upper bound because there is no higher prefix
     String maxCodePoint = new String(Character.toChars(Character.MAX_CODE_POINT));
-    DataFile file = dataFile(spec, Row.of(maxCodePoint, maxCodePoint), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(maxCodePoint, maxCodePoint), new Metrics(recordCount));
 
     FieldStats<?> nameStats = partitionSourceStats(spec, file, "name");
-    assertThat(nameStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(nameStats.valueCount()).isEqualTo(recordCount);
     assertThat(nameStats.nullValueCount()).isZero();
     assertThat(nameStats.hasNanValueCount()).isFalse();
     assertBounds(nameStats, maxCodePoint, maxCodePoint);
@@ -623,7 +637,7 @@ class TestMapBackedContentStats {
   @Test
   void typeIncludesPartitionSourceColumns() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("id").build();
-    DataFile file = dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of(17), new Metrics(100L));
 
     MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, specsById(spec)).wrap(file);
 
@@ -632,12 +646,13 @@ class TestMapBackedContentStats {
 
   @Test
   void keepsStatsForNonPartitionSourceColumns() {
+    long recordCount = 100L;
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("id").build();
     Metrics scoreStats =
         new Metrics(
-            RECORD_COUNT,
+            recordCount,
             null, // columnSizes
-            ImmutableMap.of(2, RECORD_COUNT),
+            ImmutableMap.of(2, recordCount),
             ImmutableMap.of(2, 5L),
             ImmutableMap.of(2, 3L),
             ImmutableMap.of(2, Conversions.toByteBuffer(Types.FloatType.get(), 1.0f)),
@@ -646,7 +661,7 @@ class TestMapBackedContentStats {
 
     FieldStats<?> adaptedScoreStats =
         new MapBackedContentStats(SCHEMA, specsById(spec)).wrap(file).statsFor(2);
-    assertThat(adaptedScoreStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(adaptedScoreStats.valueCount()).isEqualTo(recordCount);
     assertThat(adaptedScoreStats.nullValueCount()).isEqualTo(5L);
     assertThat(adaptedScoreStats.nanValueCount()).isEqualTo(3L);
     assertBounds(adaptedScoreStats, 1.0f, 100.0f);
@@ -658,20 +673,20 @@ class TestMapBackedContentStats {
     MapBackedContentStats stats =
         new MapBackedContentStats(SCHEMA, specsById(PartitionSpec.unpartitioned(), spec));
 
-    stats.wrap(dataFile(spec, Row.of(17), new Metrics(RECORD_COUNT)));
+    stats.wrap(dataFile(spec, Row.of(17), new Metrics(100L)));
     assertBounds(stats.statsFor(1), 17, 17);
 
-    stats.wrap(dataFile(spec, Row.of(18), new Metrics(RECORD_COUNT)));
+    stats.wrap(dataFile(spec, Row.of(18), new Metrics(100L)));
     assertBounds(stats.statsFor(1), 18, 18);
 
-    stats.wrap(dataFile(PartitionSpec.unpartitioned(), Row.of(), boundsMetrics("id", 5, 25)));
+    stats.wrap(dataFile(PartitionSpec.unpartitioned(), Row.of(), metrics(100L, "id", 5, 25)));
     assertBounds(stats.statsFor(1), 5, 25);
   }
 
   @Test
   void ignoresVoidPartition() {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).alwaysNull("id").build();
-    DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(RECORD_COUNT));
+    DataFile file = dataFile(spec, Row.of((Object) null), new Metrics(100L));
 
     MapBackedContentStats stats = new MapBackedContentStats(SCHEMA, specsById(spec)).wrap(file);
 
@@ -704,12 +719,12 @@ class TestMapBackedContentStats {
     assertThat((Object) stats.upperBound()).usingComparator(comparator).isEqualTo(upperBound);
   }
 
-  private static Metrics boundsMetrics(String column, Object lower, Object upper) {
+  private static Metrics metrics(long recordCount, String column, Object lower, Object upper) {
     Types.NestedField field = SCHEMA.findField(column);
     int fieldId = field.fieldId();
     Type type = field.type();
     return new Metrics(
-        RECORD_COUNT,
+        recordCount,
         null, // columnSizes
         null, // valueCounts
         null, // nullValueCounts
