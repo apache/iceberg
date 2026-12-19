@@ -18,20 +18,20 @@
  */
 package org.apache.iceberg.flink.source.lookup;
 
+import java.time.Duration;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
 import org.apache.flink.table.connector.source.lookup.LookupOptions;
 import org.apache.flink.table.connector.source.lookup.LookupOptions.LookupCacheType;
+import org.apache.flink.table.connector.source.lookup.LookupOptions.ReloadStrategy;
+import org.apache.flink.table.connector.source.lookup.cache.trigger.PeriodicCacheReloadTrigger.ScheduleMode;
 
 /** Lookup join options for the Iceberg table source. */
 @Internal
 public class IcebergLookupOptions {
 
-  public static final ConfigOption<LookupCacheType> CACHE_TYPE =
-      ConfigOptions.key(LookupOptions.CACHE_TYPE.key())
-          .enumType(LookupCacheType.class)
-          .noDefaultValue();
+  private static final String FLINK_CONFIG_PREFIX = "connector.iceberg.";
 
   public static final ConfigOption<Boolean> FULL_CACHE_EAGER_LOAD =
       ConfigOptions.key("lookup.full-cache.eager-load")
@@ -43,6 +43,44 @@ public class IcebergLookupOptions {
                   + "of the join can end up on different snapshots of the dimension table, and "
                   + "fails the job at startup if the table cannot be read, at the cost of a longer "
                   + "deployment.");
+
+  public static final ConfigOption<LookupCacheType> CACHE_TYPE_OPTION =
+      ConfigOptions.key(FLINK_CONFIG_PREFIX + LookupOptions.CACHE_TYPE.key())
+          .enumType(LookupCacheType.class)
+          .noDefaultValue();
+
+  public static final ConfigOption<Boolean> FULL_CACHE_EAGER_LOAD_OPTION =
+      ConfigOptions.key(FLINK_CONFIG_PREFIX + FULL_CACHE_EAGER_LOAD.key())
+          .booleanType()
+          .noDefaultValue();
+
+  public static final ConfigOption<ReloadStrategy> FULL_CACHE_RELOAD_STRATEGY_OPTION =
+      ConfigOptions.key(FLINK_CONFIG_PREFIX + LookupOptions.FULL_CACHE_RELOAD_STRATEGY.key())
+          .enumType(ReloadStrategy.class)
+          .noDefaultValue();
+
+  public static final ConfigOption<Duration> FULL_CACHE_PERIODIC_RELOAD_INTERVAL_OPTION =
+      ConfigOptions.key(
+              FLINK_CONFIG_PREFIX + LookupOptions.FULL_CACHE_PERIODIC_RELOAD_INTERVAL.key())
+          .durationType()
+          .noDefaultValue();
+
+  public static final ConfigOption<ScheduleMode> FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE_OPTION =
+      ConfigOptions.key(
+              FLINK_CONFIG_PREFIX + LookupOptions.FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE.key())
+          .enumType(ScheduleMode.class)
+          .noDefaultValue();
+
+  public static final ConfigOption<String> FULL_CACHE_TIMED_RELOAD_ISO_TIME_OPTION =
+      ConfigOptions.key(FLINK_CONFIG_PREFIX + LookupOptions.FULL_CACHE_TIMED_RELOAD_ISO_TIME.key())
+          .stringType()
+          .noDefaultValue();
+
+  public static final ConfigOption<Integer> FULL_CACHE_TIMED_RELOAD_INTERVAL_IN_DAYS_OPTION =
+      ConfigOptions.key(
+              FLINK_CONFIG_PREFIX + LookupOptions.FULL_CACHE_TIMED_RELOAD_INTERVAL_IN_DAYS.key())
+          .intType()
+          .noDefaultValue();
 
   private IcebergLookupOptions() {}
 }

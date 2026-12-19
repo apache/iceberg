@@ -240,13 +240,19 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
                 dimRecord(3L, "carol", "guangzhou"))));
 
     TableEnvironment streamEnv = getStreamingTableEnv();
-    streamEnv.getConfig().set(LookupOptions.FULL_CACHE_RELOAD_STRATEGY, ReloadStrategy.PERIODIC);
     streamEnv
         .getConfig()
-        .set(LookupOptions.FULL_CACHE_PERIODIC_RELOAD_INTERVAL, Duration.ofMillis(500));
+        .set(IcebergLookupOptions.FULL_CACHE_RELOAD_STRATEGY_OPTION, ReloadStrategy.PERIODIC);
     streamEnv
         .getConfig()
-        .set(LookupOptions.FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE, ScheduleMode.FIXED_RATE);
+        .set(
+            IcebergLookupOptions.FULL_CACHE_PERIODIC_RELOAD_INTERVAL_OPTION,
+            Duration.ofMillis(500));
+    streamEnv
+        .getConfig()
+        .set(
+            IcebergLookupOptions.FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE_OPTION,
+            ScheduleMode.FIXED_RATE);
     createRepeatingOrdersTable(streamEnv, "orders_reload_flink_config", 10);
 
     String joinSql = lookupJoinSql("o.user_id, u.name", "orders_reload_flink_config");
@@ -352,7 +358,7 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
     createDimTable(dimRecord(1L, "alice", "beijing"));
 
     TableEnvironment streamEnv = getStreamingTableEnv();
-    streamEnv.getConfig().set(LookupOptions.CACHE_TYPE, LookupCacheType.PARTIAL);
+    streamEnv.getConfig().set(IcebergLookupOptions.CACHE_TYPE_OPTION, LookupCacheType.PARTIAL);
     createOrdersTable(streamEnv, "orders_unsupported_cache_flink_config", 1);
 
     String joinSql = lookupJoinSql("o.order_id, u.name", "orders_unsupported_cache_flink_config");
@@ -361,12 +367,24 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
         .as("The lookup.cache setting from the Flink configuration must be validated")
         .rootCause()
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("only supports lookup.cache=FULL");
+        .hasMessage(
+            "Iceberg lookup join only supports lookup.cache=FULL, but it is set to 'PARTIAL'. "
+                + "NONE and PARTIAL are not supported, "
+                + "because an Iceberg table cannot be point-looked-up.");
+  }
+
+  @Test
+  void lookupJoinCacheTypeHintOverridesFlinkConfig() throws Exception {
+    createDimTable(dimRecord(1L, "alice", "beijing"));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv.getConfig().set(IcebergLookupOptions.CACHE_TYPE_OPTION, LookupCacheType.PARTIAL);
+    createOrdersTable(streamEnv, "orders_cache_type_hint_precedence", 1);
 
     String hintJoinSql =
         lookupJoinSql(
             "o.order_id, u.name",
-            "orders_unsupported_cache_flink_config",
+            "orders_cache_type_hint_precedence",
             "OPTIONS('lookup.cache'='FULL')",
             null);
 
@@ -380,7 +398,9 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
     createDimTable(dimRecord(1L, "alice", "beijing"));
 
     TableEnvironment streamEnv = getStreamingTableEnv();
-    streamEnv.getConfig().set(LookupOptions.FULL_CACHE_RELOAD_STRATEGY, ReloadStrategy.TIMED);
+    streamEnv
+        .getConfig()
+        .set(IcebergLookupOptions.FULL_CACHE_RELOAD_STRATEGY_OPTION, ReloadStrategy.TIMED);
     createOrdersTable(streamEnv, "orders_reload_hint_precedence", 1);
 
     assertThatThrownBy(
@@ -457,23 +477,11 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
   }
 
   @Test
-  void lookupJoinLoadsCacheLazilyWhenEagerLoadDisabledInFlinkConfig() throws Exception {
-    createEmptyProbeAndUnreadableDimTable();
-
-    TableEnvironment streamEnv = getStreamingTableEnv();
-    streamEnv.getConfig().set(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD, false);
-
-    assertThat(SqlHelpers.sql(streamEnv, lookupJoinSql("o.user_id, u.name", "probe_empty")))
-        .as("The eager-load setting from the Flink configuration must defer the cache load")
-        .isEmpty();
-  }
-
-  @Test
-  void lookupJoinHintOverridesFlinkConfig() throws Exception {
+  void lookupJoinEagerLoadHintOverridesFlinkConfig() throws Exception {
     String dataFileLocation = createEmptyProbeAndUnreadableDimTable();
 
     TableEnvironment streamEnv = getStreamingTableEnv();
-    streamEnv.getConfig().set(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD, false);
+    streamEnv.getConfig().set(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD_OPTION, false);
 
     assertThat(SqlHelpers.sql(streamEnv, lookupJoinSql("o.user_id, u.name", "probe_empty")))
         .as("The Flink configuration must disable eager loading")
