@@ -24,27 +24,45 @@ import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.newDataF
 import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.planDataFileRewrite;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.flink.api.common.serialization.SerializerConfigImpl;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeutils.TypeSerializer;
+import org.apache.flink.core.memory.DataInputDeserializer;
+import org.apache.flink.core.memory.DataOutputSerializer;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.flink.CatalogLoader;
+import org.apache.iceberg.flink.SimpleDataUtil;
+import org.apache.iceberg.flink.TableLoader;
+import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
+import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.util.SerializableSupplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class TestDataFileRewritePlanner extends OperatorTestBase {
+
+  @TempDir private Path lambdaWarehouse;
 
   @Test
   void testUnpartitioned() throws Exception {
@@ -286,6 +304,73 @@ class TestDataFileRewritePlanner extends OperatorTestBase {
     }
   }
 
+  /** The planned groups are sent to the runner, serialized by Flink with Kryo. */
+  @Test
+  void testPlannedGroupSerialization() throws Exception {
+    Set<DataFile> expected = Sets.newHashSetWithExpectedSize(2);
+    Table table = createTable();
+    insert(table, 1, "a");
+    expected.addAll(newDataFiles(table));
+    insert(table, 2, "b");
+    expected.addAll(newDataFiles(table));
+
+    DataFileRewritePlanner.PlannedGroup received =
+        serializeAndDeserialize(planDataFileRewrite(tableLoader()).get(0));
+
+    assertRewriteFileGroup(received, table, expected);
+    assertThat(received.branch()).isEqualTo(SnapshotRef.MAIN_BRANCH);
+  }
+
+  /**
+   * S3FileIO holds a lambda, which Kryo cannot serialize: "KryoException: can't get field offset on
+   * a hidden class: ... S3FileIO$$Lambda ... arg$1", logged as "Failed to plan data file rewrite
+   * groups".
+   */
+  @Test
+  void testPlannedGroupSerializationWhenTheFileIOHoldsALambda() throws Exception {
+    CatalogLoader catalogLoader =
+        CatalogLoader.hadoop(
+            "lambda-io",
+            new Configuration(),
+            ImmutableMap.of(
+                CatalogProperties.WAREHOUSE_LOCATION,
+                lambdaWarehouse.toString(),
+                CatalogProperties.FILE_IO_IMPL,
+                LambdaHoldingFileIO.class.getName()));
+    Table table =
+        catalogLoader
+            .loadCatalog()
+            .createTable(
+                TestFixtures.TABLE_IDENTIFIER,
+                SimpleDataUtil.SCHEMA,
+                PartitionSpec.unpartitioned());
+    assertThat(table.io()).isInstanceOf(LambdaHoldingFileIO.class);
+    Set<DataFile> expected = Sets.newHashSetWithExpectedSize(2);
+    insert(table, 1, "a");
+    expected.addAll(newDataFiles(table));
+    insert(table, 2, "b");
+    expected.addAll(newDataFiles(table));
+
+    DataFileRewritePlanner.PlannedGroup received =
+        serializeAndDeserialize(
+            planDataFileRewrite(
+                    TableLoader.fromCatalog(catalogLoader, TestFixtures.TABLE_IDENTIFIER))
+                .get(0));
+
+    assertRewriteFileGroup(received, table, expected);
+    assertThat(received.table().io()).isInstanceOf(LambdaHoldingFileIO.class);
+  }
+
+  private static DataFileRewritePlanner.PlannedGroup serializeAndDeserialize(
+      DataFileRewritePlanner.PlannedGroup group) throws Exception {
+    TypeSerializer<DataFileRewritePlanner.PlannedGroup> serializer =
+        TypeInformation.of(DataFileRewritePlanner.PlannedGroup.class)
+            .createSerializer(new SerializerConfigImpl());
+    DataOutputSerializer out = new DataOutputSerializer(1024);
+    serializer.serialize(group, out);
+    return serializer.deserialize(new DataInputDeserializer(out.getCopyOfBuffer()));
+  }
+
   void assertRewriteFileGroup(
       DataFileRewritePlanner.PlannedGroup plannedGroup, Table table, Set<DataFile> files) {
     assertThat(plannedGroup.table().currentSnapshot().snapshotId())
@@ -297,5 +382,15 @@ class TestDataFileRewritePlanner extends OperatorTestBase {
                 .collect(Collectors.toSet()))
         .containsExactlyInAnyOrderElementsOf(
             files.stream().map(ContentFile::location).collect(Collectors.toList()));
+  }
+
+  /**
+   * A FileIO that holds a lambda in a field, as {@code S3FileIO} does. A lambda is a hidden class
+   * on Java 17, which Kryo cannot serialize. Public, with the default constructor, as the catalog
+   * loads it by reflection.
+   */
+  public static class LambdaHoldingFileIO extends HadoopFileIO {
+    private final String captured = "client";
+    private final SerializableSupplier<String> supplier = () -> captured;
   }
 }
