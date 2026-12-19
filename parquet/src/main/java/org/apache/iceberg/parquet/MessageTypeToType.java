@@ -190,6 +190,47 @@ class MessageTypeToType extends ParquetTypeVisitor<Type> {
     return Types.VariantType.get();
   }
 
+  @Override
+  public Type vector(GroupType vector) {
+    LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation annotation =
+        (LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation) vector.getLogicalTypeAnnotation();
+    // Parquet validates the canonical structure: vector > repeated list > required element
+    PrimitiveType element = vector.getType(0).asGroupType().getType(0).asPrimitiveType();
+    return Types.VectorType.of(vectorElementType(element), annotation.getNumElements());
+  }
+
+  private static Types.VectorType.ElementType vectorElementType(PrimitiveType element) {
+    LogicalTypeAnnotation logical = element.getLogicalTypeAnnotation();
+    switch (element.getPrimitiveTypeName()) {
+      case INT32:
+        if (logical == null || LogicalTypeAnnotation.intType(32, true).equals(logical)) {
+          return Types.VectorType.ElementType.INT32;
+        } else if (LogicalTypeAnnotation.intType(16, true).equals(logical)) {
+          return Types.VectorType.ElementType.INT16;
+        } else if (LogicalTypeAnnotation.intType(8, true).equals(logical)) {
+          return Types.VectorType.ElementType.INT8;
+        }
+        break;
+      case INT64:
+        if (logical == null || LogicalTypeAnnotation.intType(64, true).equals(logical)) {
+          return Types.VectorType.ElementType.INT64;
+        }
+        break;
+      case FLOAT:
+        return Types.VectorType.ElementType.FLOAT32;
+      case DOUBLE:
+        return Types.VectorType.ElementType.FLOAT64;
+      case FIXED_LEN_BYTE_ARRAY:
+        if (LogicalTypeAnnotation.float16Type().equals(logical)) {
+          return Types.VectorType.ElementType.FLOAT16;
+        }
+        break;
+      default:
+    }
+
+    throw new UnsupportedOperationException("Unsupported Parquet vector element type: " + element);
+  }
+
   private static class ParquetLogicalTypeVisitor
       implements LogicalTypeAnnotation.LogicalTypeAnnotationVisitor<Type> {
     private static final ParquetLogicalTypeVisitor INSTANCE = new ParquetLogicalTypeVisitor();
