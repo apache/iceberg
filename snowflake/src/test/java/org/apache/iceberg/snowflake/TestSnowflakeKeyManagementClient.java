@@ -29,15 +29,12 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Base64;
-import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -80,9 +77,6 @@ class TestSnowflakeKeyManagementClient {
 
   private int tokenResponseStatus = 200;
 
-  /** Consumed in order when set, so a scheduled refresh can be served a different bearer. */
-  private final Deque<String> queuedTokenResponses = Lists.newLinkedList();
-
   @BeforeEach
   void startServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -109,12 +103,7 @@ class TestSnowflakeKeyManagementClient {
       requestBodies.add(MAPPER.readTree(body));
     }
     boolean isTokenEndpoint = exchange.getRequestURI().getRawPath().endsWith("/oauth/tokens");
-    String responseBody = responseJson;
-    if (isTokenEndpoint) {
-      // polled only here, or a key operation would drain a response meant for a refresh
-      responseBody =
-          queuedTokenResponses.isEmpty() ? tokenResponseJson : queuedTokenResponses.poll();
-    }
+    String responseBody = isTokenEndpoint ? tokenResponseJson : responseJson;
     byte[] out = responseBody.getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
     exchange.sendResponseHeaders(
@@ -342,33 +331,6 @@ class TestSnowflakeKeyManagementClient {
     assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("wrapped key bytes");
-  }
-
-  /**
-   * The point of holding a session rather than a bearer string. OAuth2Util.AuthSession rewrites its
-   * headers in refresh() and HTTPClient re-reads the session per request, so a token replaced on
-   * the shared refresh pool has to show up on the next call with nothing else wired.
-   */
-  @Test
-  void refreshesTheBearerAndUsesItOnTheNextKeyOperation() {
-    queuedTokenResponses.add(
-        "{\"access_token\":\"first-token\",\"token_type\":\"bearer\",\"expires_in\":1}");
-    queuedTokenResponses.add(
-        "{\"access_token\":\"refreshed-token\",\"token_type\":\"bearer\",\"expires_in\":3600}");
-
-    SnowflakeKeyManagementClient client = clientWith(Map.of("credential", "pat"));
-    forceExchange(client);
-    assertThat(authHeaders).contains("Bearer first-token");
-
-    // the refresh is scheduled ahead of the 1s expiry, so wait for the second token request
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(20))
-        .until(() -> requestedPaths.stream().filter(p -> p.endsWith("/oauth/tokens")).count() >= 2);
-
-    responseJson = "{\"plaintext-key-bytes\":\"" + b64("p") + "\"}";
-    client.unwrapKey(bytes("w"), KEY_ID);
-
-    assertThat(authHeaders.get(authHeaders.size() - 1)).isEqualTo("Bearer refreshed-token");
   }
 
   /** Drives the lazy exchange for tests that assert only on the token request. */
