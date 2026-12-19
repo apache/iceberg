@@ -148,17 +148,17 @@ public class TestDateTimeUtil {
       names = {"YEARS", "MONTHS", "DAYS", "HOURS"})
   public void preEpochMicrosAtStartOfUnit(ChronoUnit granularity) {
     long unitStart = microsAt(preEpochUnitStart(granularity));
-    int expected = fromMicros(unitStart, granularity);
+    assertThat(fromMicros(unitStart, granularity)).isEqualTo(-1);
 
     assertThat(fromMicros(unitStart + 999_998, granularity))
         .as("Microsecond before the end of the first second of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
     assertThat(fromMicros(unitStart + 999_999, granularity))
         .as("Last microsecond of the first second of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
     assertThat(fromMicros(unitStart + 1_000_000, granularity))
         .as("First second after the start of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
   }
 
   @ParameterizedTest
@@ -167,17 +167,17 @@ public class TestDateTimeUtil {
       names = {"YEARS", "MONTHS", "DAYS", "HOURS"})
   public void preEpochNanosAtStartOfUnit(ChronoUnit granularity) {
     long unitStart = nanosAt(preEpochUnitStart(granularity));
-    int expected = fromNanos(unitStart, granularity);
+    assertThat(fromNanos(unitStart, granularity)).isEqualTo(-1);
 
     assertThat(fromNanos(unitStart + 999_999_998, granularity))
         .as("Nanosecond before the end of the first second of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
     assertThat(fromNanos(unitStart + 999_999_999, granularity))
         .as("Last nanosecond of the first second of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
     assertThat(fromNanos(unitStart + 1_000_000_000, granularity))
         .as("First second after the start of the %s", granularity)
-        .isEqualTo(expected);
+        .isEqualTo(-1);
   }
 
   private static OffsetDateTime preEpochUnitStart(ChronoUnit granularity) {
