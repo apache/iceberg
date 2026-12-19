@@ -116,13 +116,14 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   private final long targetManifestSizeBytes;
   private final FileFormat manifestFormat;
   private final Map<String, String> manifestWriterProps;
-  private CommitListener commitListener =
-      CommitListener.reporting(LoggingMetricsReporter.instance());
+  private MetricsReporter reporter = LoggingMetricsReporter.instance();
   private volatile Long snapshotId = null;
   private TableMetadata base;
   // Encryption keys required by the manifest list written in the current commit attempt.
   private FileEncryptionKeys manifestListEncryptionKeys;
   private boolean stageOnly = false;
+  private boolean deferNotifications = false;
+  private Object deferredEvent = null;
   private Consumer<String> deleteFunc = defaultDelete;
   private SnapshotAncestryValidator snapshotAncestryValidator =
       SnapshotAncestryValidator.NON_VALIDATING;
@@ -213,12 +214,16 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   }
 
   protected ThisT reportWith(MetricsReporter newReporter) {
-    this.commitListener = CommitListener.reporting(newReporter);
+    this.reporter = newReporter;
     return self();
   }
 
-  void notifyWith(CommitListener listener) {
-    this.commitListener = listener;
+  /**
+   * Stops {@link #commit()} from notifying listeners and reporting commit metrics; the caller must
+   * call {@link #sendDeferredNotifications()} once the last commit is visible in the table.
+   */
+  void deferNotifications() {
+    this.deferNotifications = true;
   }
 
   /**
@@ -629,7 +634,11 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
 
     try {
       Object event = updateEvent();
-      notifyListeners(event);
+      if (deferNotifications) {
+        this.deferredEvent = event;
+      } else {
+        notifyListeners(event);
+      }
     } catch (Throwable e) {
       LOG.warn("Failed to notify event listeners", e);
     }
@@ -641,29 +650,38 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         : snapshot.rootManifestLocation();
   }
 
-  private void notifyListeners(Object event) {
-    if (event instanceof CreateSnapshotEvent snapshotEvent) {
-      try {
-        commitListener.snapshotCreated(snapshotEvent);
-      } catch (RuntimeException e) {
-        LOG.warn("Failed to notify snapshot listeners", e);
-      }
+  void sendDeferredNotifications() {
+    Object event = deferredEvent;
+    this.deferredEvent = null;
+    try {
+      notifyListeners(event);
+    } catch (Throwable e) {
+      LOG.warn("Failed to notify event listeners", e);
+    }
+  }
 
-      try {
-        commitListener.committed(
-            ImmutableCommitReport.builder()
-                .tableName(snapshotEvent.tableName())
-                .snapshotId(snapshotEvent.snapshotId())
-                .operation(snapshotEvent.operation())
-                .sequenceNumber(snapshotEvent.sequenceNumber())
-                .metadata(EnvironmentContext.get())
-                .commitMetrics(CommitMetricsResult.from(commitMetrics(), snapshotEvent.summary()))
-                .build());
-      } catch (RuntimeException e) {
-        LOG.warn("Failed to report commit metrics", e);
+  private void notifyListeners(Object event) {
+    try {
+      if (event != null) {
+        Listeners.notifyAll(event);
+
+        if (event instanceof CreateSnapshotEvent) {
+          CreateSnapshotEvent createSnapshotEvent = (CreateSnapshotEvent) event;
+
+          reporter.report(
+              ImmutableCommitReport.builder()
+                  .tableName(createSnapshotEvent.tableName())
+                  .snapshotId(createSnapshotEvent.snapshotId())
+                  .operation(createSnapshotEvent.operation())
+                  .sequenceNumber(createSnapshotEvent.sequenceNumber())
+                  .metadata(EnvironmentContext.get())
+                  .commitMetrics(
+                      CommitMetricsResult.from(commitMetrics(), createSnapshotEvent.summary()))
+                  .build());
+        }
       }
-    } else if (event != null) {
-      Listeners.notifyAll(event);
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to notify listeners", e);
     }
   }
 

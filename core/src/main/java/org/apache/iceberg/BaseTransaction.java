@@ -35,14 +35,12 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.iceberg.encryption.EncryptionManager;
-import org.apache.iceberg.events.CreateSnapshotEvent;
 import org.apache.iceberg.exceptions.CleanableFailure;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
-import org.apache.iceberg.metrics.CommitReport;
 import org.apache.iceberg.metrics.LoggingMetricsReporter;
 import org.apache.iceberg.metrics.MetricsReporter;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
@@ -69,7 +67,6 @@ public class BaseTransaction implements Transaction {
   private final TransactionTable transactionTable;
   private final TableOperations transactionOps;
   private final List<PendingUpdate> updates;
-  private final List<DeferredNotifications> notifications = Lists.newArrayList();
   private final Set<String> deletedFiles =
       Sets.newHashSet(); // keep track of files deleted in the most recent commit
   private final Consumer<String> enqueueDelete = deletedFiles::add;
@@ -130,10 +127,9 @@ public class BaseTransaction implements Transaction {
       ((SnapshotUpdate) update).deleteWith(enqueueDelete);
     }
 
-    if (update instanceof SnapshotProducer<?> producer) {
-      DeferredNotifications deferred = new DeferredNotifications();
-      producer.notifyWith(deferred);
-      notifications.add(deferred);
+    if (update instanceof SnapshotProducer) {
+      ((SnapshotProducer) update).reportWith(reporter);
+      ((SnapshotProducer) update).deferNotifications();
     }
 
     this.updates.add(update);
@@ -440,46 +436,10 @@ public class BaseTransaction implements Transaction {
   }
 
   private void sendDeferredNotifications() {
-    CommitListener listener = CommitListener.reporting(reporter);
-    for (DeferredNotifications deferred : notifications) {
-      CreateSnapshotEvent event = deferred.event;
-      CommitReport report = deferred.report;
-      deferred.clear();
-      if (event != null) {
-        try {
-          listener.snapshotCreated(event);
-        } catch (RuntimeException e) {
-          LOG.warn("Failed to notify snapshot listeners", e);
-        }
+    for (PendingUpdate update : updates) {
+      if (update instanceof SnapshotProducer<?> producer) {
+        producer.sendDeferredNotifications();
       }
-      if (report != null) {
-        try {
-          listener.committed(report);
-        } catch (RuntimeException e) {
-          LOG.warn("Failed to report commit metrics", e);
-        }
-      }
-    }
-  }
-
-  private static class DeferredNotifications implements CommitListener {
-    private CreateSnapshotEvent event;
-    private CommitReport report;
-
-    @Override
-    public void snapshotCreated(CreateSnapshotEvent newEvent) {
-      this.event = newEvent;
-      this.report = null;
-    }
-
-    @Override
-    public void committed(CommitReport newReport) {
-      this.report = newReport;
-    }
-
-    private void clear() {
-      this.event = null;
-      this.report = null;
     }
   }
 
@@ -492,7 +452,6 @@ public class BaseTransaction implements Transaction {
       // use refreshed the metadata
       this.base = underlyingOps.current();
       this.current = underlyingOps.current();
-      notifications.forEach(DeferredNotifications::clear);
       for (PendingUpdate update : updates) {
         // re-commit each update in the chain to apply it and update current
         try {
