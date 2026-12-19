@@ -46,6 +46,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
+import org.apache.iceberg.util.DeleteFileSet;
+import org.apache.iceberg.util.ManifestFileUtil;
 import org.apache.iceberg.util.PartitionSet;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.Tasks;
@@ -146,6 +148,47 @@ class CommitValidator {
 
   private void requireParentSet() {
     Preconditions.checkState(base != null, "Invalid table metadata to validate: null");
+  }
+
+  void assertNoConflictingDVs(Set<String> referencedDataFiles, DeleteFileSet replacedDeleteFiles) {
+    requireParentSet();
+    if (parent == null || referencedDataFiles.isEmpty()) {
+      return;
+    }
+
+    Iterable<ManifestFile> manifests =
+        Iterables.filter(
+            parent.deleteManifests(io),
+            manifest ->
+                (manifest.hasAddedFiles() || manifest.hasExistingFiles())
+                    && ManifestFileUtil.canContainAny(
+                        manifest, conflictDetectionPartitions, base.specsById()));
+
+    Tasks.foreach(manifests)
+        .stopOnFailure()
+        .throwFailureWhenFinished()
+        .executeWith(workerPool)
+        .run(
+            manifest -> {
+              try (CloseableIterable<ManifestEntry<DeleteFile>> entries =
+                  ManifestFiles.readDeleteManifest(manifest, io, base.specsById())
+                      .filterPartitions(conflictDetectionPartitions)
+                      .liveEntries()) {
+                for (ManifestEntry<DeleteFile> entry : entries) {
+                  DeleteFile file = entry.file();
+                  if (ContentFileUtil.isDV(file)
+                      && referencedDataFiles.contains(file.referencedDataFile())) {
+                    ValidationException.check(
+                        replacedDeleteFiles.contains(file),
+                        "Found conflicting DV for %s: %s",
+                        file.referencedDataFile(),
+                        ContentFileUtil.dvDesc(file));
+                  }
+                }
+              } catch (IOException e) {
+                throw new UncheckedIOException(e);
+              }
+            });
   }
 
   private void requireNoV4ConcurrentCommit() {

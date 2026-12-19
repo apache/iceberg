@@ -24,9 +24,11 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.DataFileSet;
+import org.apache.iceberg.util.DeleteFileSet;
 
 class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements RewriteFiles {
   private final DataFileSet replacedDataFiles = DataFileSet.create();
+  private final DeleteFileSet replacedDeleteFiles = DeleteFileSet.create();
   private final List<DataFile> pendingDataFiles = Lists.newArrayList();
   private Long dataFileSequenceNumber = null;
   private Long startingSnapshotId = null;
@@ -57,6 +59,7 @@ class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements 
 
   @Override
   public RewriteFiles deleteFile(DeleteFile deleteFile) {
+    replacedDeleteFiles.add(deleteFile);
     delete(deleteFile);
     return self();
   }
@@ -164,6 +167,8 @@ class BaseRewriteFiles extends MergingSnapshotProducer<RewriteFiles> implements 
       validateNoNewDeletesForDataFiles(
           base, startingSnapshotId, replacedDataFiles, dataFileSequenceNumber, parent);
     }
+
+    validateNoConflictingDVs(base, parent, replacedDeleteFiles);
   }
 
   private void validateReplacedAndAddedFiles() {
