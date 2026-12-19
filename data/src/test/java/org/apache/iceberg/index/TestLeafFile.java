@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import org.apache.iceberg.Files;
@@ -29,6 +30,9 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.CompressionCodecName;
+import org.apache.parquet.io.LocalInputFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -434,5 +438,53 @@ public class TestLeafFile {
     LeafFileEntry entry = entryWithoutPosition("abc", 1L);
 
     assertThat(entry.position()).isNull();
+  }
+
+  private static CompressionCodecName codecOf(File file) throws IOException {
+    try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(file.toPath()))) {
+      return reader.getFooter().getBlocks().get(0).getColumns().get(0).getCodec();
+    }
+  }
+
+  private static LeafFileEntry entryWithPosition(String key, long position) {
+    return LeafFileEntry.builder()
+        .keyValue(key)
+        .transformValue(1L)
+        .filePath("s3://warehouse/orders/data-0.parquet")
+        .position(position)
+        .build();
+  }
+
+  @Test
+  void leafFilesAreGzipCompressedByDefault() throws IOException {
+    File file = newFile("leaf-default-codec.parquet");
+
+    try (LeafFileWriter writer = new LeafFileWriter(Files.localOutput(file), STRING_KEY_FIELD)) {
+      writer.add(entryWithPosition("abc", 0L));
+    }
+
+    assertThat(codecOf(file)).isEqualTo(CompressionCodecName.GZIP);
+  }
+
+  @Test
+  void leafFileCanBeCompressedWithAnotherCodec() throws IOException {
+    File file = newFile("leaf-zstd.parquet");
+
+    try (LeafFileWriter writer =
+        new LeafFileWriter(
+            Files.localOutput(file),
+            ImmutableList.of(STRING_KEY_FIELD),
+            LeafFileWriter.DEFAULT_ROW_GROUP_SIZE_BYTES,
+            true,
+            "zstd")) {
+      writer.add(entryWithPosition("abc", 3L));
+      writer.add(entryWithPosition("def", 4L));
+    }
+
+    assertThat(codecOf(file)).isEqualTo(CompressionCodecName.ZSTD);
+    List<LeafFileEntry> entries = LeafFileReader.readAll(Files.localInput(file), STRING_KEY_FIELD);
+    assertThat(entries).hasSize(2);
+    assertThat(entries.get(0).keyValue()).isEqualTo("abc");
+    assertThat(entries.get(1).position()).isEqualTo(4L);
   }
 }

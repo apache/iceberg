@@ -53,6 +53,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.IndexSnapshotUtil;
 import org.apache.iceberg.spark.Spark3Util;
@@ -104,6 +105,10 @@ import org.slf4j.LoggerFactory;
  * {@code false}. Nothing needs the position to find the data files that may hold a key, so leaving
  * it out makes the index smaller and the build faster. Pass the option on incremental builds too.
  *
+ * <p>Leaf files are compressed with gzip unless {@code leaf.compression-codec} names another codec
+ * ({@code zstd}, {@code snappy} or {@code uncompressed}). Readers need the codec's library: gzip is
+ * always available, zstd needs the zstd library on the reader's classpath.
+ *
  * <p>The number of leaf files is derived from the table's record count, aiming for about 64 MiB
  * each (option {@code target-leaf-file-size-bytes}). Option {@code target-leaf-files} sets the
  * count directly.
@@ -126,6 +131,9 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   static final String TARGET_LEAF_FILES_OPTION = "target-leaf-files";
   static final String TARGET_LEAF_FILE_SIZE_OPTION = "target-leaf-file-size-bytes";
   static final String INCLUDE_POSITION_OPTION = "include-position";
+  static final String LEAF_COMPRESSION_CODEC_OPTION = "leaf.compression-codec";
+  static final Set<String> SUPPORTED_LEAF_COMPRESSION_CODECS =
+      ImmutableSet.of("gzip", "zstd", "snappy", "uncompressed");
   static final int DEFAULT_TARGET_LEAF_FILES = 4;
   static final long DEFAULT_TARGET_LEAF_FILE_SIZE_BYTES = 64L * 1024 * 1024;
   // Deliberately above the measured 19-23 bytes per entry, so leaf files come out smaller than the
@@ -311,8 +319,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            leafRowGroupSizeBytes(options),
-            positionIncluded(options));
+            LeafWriteOptions.from(options));
     List<LeafFileMetadata> leafFiles = toLeafFileMetadata(writeResults);
 
     Preconditions.checkArgument(
@@ -424,8 +431,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            leafRowGroupSizeBytes(options),
-            positionIncluded(options));
+            LeafWriteOptions.from(options));
     List<LeafFileMetadata> newLeafFiles = toLeafFileMetadata(newWriteResults);
     Preconditions.checkArgument(
         !newLeafFiles.isEmpty(),
@@ -464,6 +470,47 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   }
 
   /**
+   * The compression codec for leaf files, lower case, or null to use the Parquet writer's default
+   * (gzip).
+   */
+  static String leafCompressionCodec(Map<String, String> options) {
+    String codec = options.get(LEAF_COMPRESSION_CODEC_OPTION);
+    if (codec == null) {
+      return null;
+    }
+
+    String normalized = codec.toLowerCase(Locale.ROOT);
+    Preconditions.checkArgument(
+        SUPPORTED_LEAF_COMPRESSION_CODECS.contains(normalized),
+        "Unsupported %s: %s (supported: %s)",
+        LEAF_COMPRESSION_CODEC_OPTION,
+        codec,
+        SUPPORTED_LEAF_COMPRESSION_CODECS);
+    return normalized;
+  }
+
+  /** How leaf files are written. Serializable because the Spark write closure captures it. */
+  static final class LeafWriteOptions implements Serializable {
+    private final long rowGroupSizeBytes;
+    private final boolean includePosition;
+    private final String compressionCodec;
+
+    private LeafWriteOptions(
+        long rowGroupSizeBytes, boolean includePosition, String compressionCodec) {
+      this.rowGroupSizeBytes = rowGroupSizeBytes;
+      this.includePosition = includePosition;
+      this.compressionCodec = compressionCodec;
+    }
+
+    static LeafWriteOptions from(Map<String, String> options) {
+      return new LeafWriteOptions(
+          leafRowGroupSizeBytes(options),
+          PropertyUtil.propertyAsBoolean(options, INCLUDE_POSITION_OPTION, true),
+          leafCompressionCodec(options));
+    }
+  }
+
+  /**
    * Computes position/transform-value/leaf-file assignment and writes leaf files for {@code
    * sourceDf}'s rows, shared between {@link #buildFull} (the whole source table) and {@link
    * #buildIncremental} (only newly added rows).
@@ -476,8 +523,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       FileIO io,
       String leafDataLocation,
       int targetLeafFiles,
-      long rowGroupSizeBytes,
-      boolean includePosition) {
+      LeafWriteOptions writeOptions) {
     int dimensions = keyColumnNames.size();
     // Select each key column as __key_0..__key_{n-1}, plus the source file path.
     Column[] selected = new Column[dimensions + 1];
@@ -487,7 +533,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     selected[dimensions] = input_file_name().as("__source_file_path");
 
     Dataset<Row> projected = sourceDf.select(selected);
-    Dataset<Row> withPosition = includePosition ? addPosition(projected) : projected;
+    Dataset<Row> withPosition = writeOptions.includePosition ? addPosition(projected) : projected;
 
     Dataset<Row> withTransform = withPosition.withColumn("__transform_value", transformValueCol);
 
@@ -505,9 +551,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     return sorted
         .mapPartitions(
             (MapPartitionsFunction<Row, LeafFileWriteResult>)
-                rows ->
-                    writeLeafFilePartition(
-                        rows, io, keyFields, leafDataLocation, rowGroupSizeBytes, includePosition),
+                rows -> writeLeafFilePartition(rows, io, keyFields, leafDataLocation, writeOptions),
             Encoders.javaSerialization(LeafFileWriteResult.class))
         .collectAsList();
   }
@@ -525,10 +569,6 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             .over(Window.partitionBy("__source_file_path").orderBy(monotonically_increasing_id()))
             .minus(1)
             .cast(DataTypes.LongType));
-  }
-
-  private static boolean positionIncluded(Map<String, String> options) {
-    return PropertyUtil.propertyAsBoolean(options, INCLUDE_POSITION_OPTION, true);
   }
 
   private static List<LeafFileMetadata> toLeafFileMetadata(List<LeafFileWriteResult> writeResults) {
@@ -688,8 +728,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       FileIO io,
       List<Types.NestedField> keyFields,
       String leafDataLocation,
-      long rowGroupSizeBytes,
-      boolean includePosition) {
+      LeafWriteOptions writeOptions) {
     if (!rows.hasNext()) {
       return Collections.emptyIterator();
     }
@@ -701,7 +740,12 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     long tvMax = Long.MIN_VALUE;
 
     try (LeafFileWriter writer =
-        new LeafFileWriter(io.newOutputFile(path), keyFields, rowGroupSizeBytes, includePosition)) {
+        new LeafFileWriter(
+            io.newOutputFile(path),
+            keyFields,
+            writeOptions.rowGroupSizeBytes,
+            writeOptions.includePosition,
+            writeOptions.compressionCodec)) {
       while (rows.hasNext()) {
         Row row = rows.next();
         List<Object> keyValues = Lists.newArrayListWithExpectedSize(dimensions);
@@ -715,7 +759,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
                 .keyValues(keyValues)
                 .transformValue(transformValue)
                 .filePath(sourceFilePath);
-        if (includePosition) {
+        if (writeOptions.includePosition) {
           long position = row.getAs("__position");
           entry.position(position);
         }
