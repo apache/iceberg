@@ -34,8 +34,6 @@ import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.exceptions.ForbiddenException;
-import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -365,45 +363,6 @@ class TestSnowflakeKeyManagementClient {
   }
 
   /**
-   * An expiry is only readable when the bearer is a JWT, so this uses one with a past {@code exp}.
-   * That is the state a job outliving its TTL lands in when the refresh could not replace the
-   * token.
-   */
-  @Test
-  void restatesAnExpiredBearerWhenTheServiceRejectsAKeyOperation() {
-    tokenResponseJson =
-        "{\"access_token\":\"" + expiredJwt() + "\",\"token_type\":\"bearer\",\"expires_in\":3600}";
-    SnowflakeKeyManagementClient client =
-        clientWith(Map.of("credential", "pat", "token-refresh-enabled", "false"));
-
-    responseStatus = 401;
-    responseJson = "{\"error\":\"token expired\"}";
-
-    assertThatThrownBy(() -> client.unwrapKey(bytes("w"), KEY_ID))
-        .isInstanceOf(NotAuthorizedException.class)
-        .hasMessageContaining("unwrapKey")
-        .hasMessageContaining("expired at")
-        .hasMessageContaining("was not replaced")
-        .hasMessageContaining("token-refresh-enabled")
-        .cause()
-        .isInstanceOf(NotAuthorizedException.class);
-  }
-
-  /** An opaque static {@code token} carries no expiry the client can read, so say that instead. */
-  @Test
-  void saysTheExpiryIsNotVisibleForAStaticToken() {
-    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
-
-    responseStatus = 403;
-    responseJson = "{\"error\":\"forbidden\"}";
-
-    assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
-        .isInstanceOf(ForbiddenException.class)
-        .hasMessageContaining("wrapKey")
-        .hasMessageContaining("records no expiry the client can read");
-  }
-
-  /**
    * The point of holding a session rather than a bearer string. OAuth2Util.AuthSession rewrites its
    * headers in refresh() and HTTPClient re-reads the session per request, so a token replaced on
    * the shared refresh pool has to show up on the next call with nothing else wired.
@@ -434,16 +393,6 @@ class TestSnowflakeKeyManagementClient {
   private void forceExchange(SnowflakeKeyManagementClient client) {
     responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
     client.wrapKey(bytes("p"), KEY_ID);
-  }
-
-  /** A JWT whose only claim is an {@code exp} an hour in the past; only the payload is parsed. */
-  private static String expiredJwt() {
-    long expSeconds = (System.currentTimeMillis() / 1000L) - 3600L;
-    String payload =
-        Base64.getUrlEncoder()
-            .withoutPadding()
-            .encodeToString(("{\"exp\":" + expSeconds + "}").getBytes(StandardCharsets.UTF_8));
-    return "header." + payload + ".signature";
   }
 
   private static ByteBuffer bytes(String value) {

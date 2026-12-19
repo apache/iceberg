@@ -21,13 +21,10 @@ package org.apache.iceberg.snowflake;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
-import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.encryption.KeyManagementClient;
-import org.apache.iceberg.exceptions.ForbiddenException;
-import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
@@ -45,8 +42,6 @@ import org.apache.iceberg.rest.auth.OAuth2Util;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.ThreadPools;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Uses Snowflake as the KMS for Iceberg client-side encryption, via the {@code /encryption/wrapKey}
@@ -70,13 +65,9 @@ import org.slf4j.LoggerFactory;
  * <p>{@link KeyManagementClient} is {@code Serializable} so engines can ship it to executors. The
  * HTTP client and its auth session are {@code transient} and rebuilt per JVM, so each executor
  * exchanges its own bearer and refreshes it on its own schedule rather than inheriting one resolved
- * on the driver. A rejected key operation still reports what is known about the bearer's expiry,
- * since an opaque token records its lifetime only in {@code expires_in} and the session does not
- * retain it.
+ * on the driver.
  */
 public class SnowflakeKeyManagementClient implements KeyManagementClient {
-
-  private static final Logger LOG = LoggerFactory.getLogger(SnowflakeKeyManagementClient.class);
 
   /** Duplicated literal: {@code ResourcePaths.PREFIX} is private in core. */
   private static final String PREFIX_PROP = "prefix";
@@ -92,12 +83,6 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
 
   /** A child of {@link #closeables}' root client, so it allocates no pool of its own. */
   private transient volatile RESTClient client;
-
-  /**
-   * Refreshes itself, so it is rebuilt per JVM alongside {@link #client} rather than carried across
-   * serialization. Reading it is how {@link #tokenExpiryDescription()} reports a live expiry.
-   */
-  private transient volatile OAuth2Util.AuthSession authSession;
 
   /** The root HTTP client and the auth manager, both rebuilt per JVM. */
   private transient volatile CloseableGroup closeables;
@@ -135,70 +120,15 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
     return decodeBase64(response.plaintextKeyBytes());
   }
 
-  /**
-   * Restates the bearer's expiry on failure. The token is resolved per JVM and refreshed on a
-   * schedule, so a rejection here is either a refresh that could not keep up or a grant the token
-   * endpoint does not support; without this the caller sees only a bare 401.
-   */
   private <T extends RESTResponse> T post(
       String operation, RESTRequest request, Class<T> responseType) {
-    try {
-      return client()
-          .post(
-              encryptionPath(operation),
-              request,
-              responseType,
-              Map.of(),
-              ErrorHandlers.defaultErrorHandler());
-    } catch (NotAuthorizedException e) {
-      throw new NotAuthorizedException(
-          e, "%s was rejected: %s", operation, tokenExpiryDescription());
-    } catch (ForbiddenException e) {
-      // rethrown as ForbiddenException, not NotAuthorizedException: "no longer authenticated" and
-      // "authenticated but not permitted" are what tell an expired bearer apart from a missing
-      // grant
-      throw new ForbiddenException(e, "%s was rejected: %s", operation, tokenExpiryDescription());
-    }
-  }
-
-  /**
-   * Read off the live session, so it follows refreshes rather than describing the first token.
-   *
-   * <p>An expiry is only visible when the bearer is a JWT: {@code AuthConfig.expiresAtMillis} comes
-   * from the token's {@code exp} claim, while {@code expires_in} is used to schedule the refresh
-   * without being recorded. An opaque token, the form a programmatic access token takes, therefore
-   * reports no deadline even though it is still refreshed on schedule.
-   */
-  private String tokenExpiryDescription() {
-    OAuth2Util.AuthSession local = authSession;
-    if (local == null) {
-      return "no session had been established for the encryption endpoints";
-    }
-
-    String refresh =
-        local.config().keepRefreshed()
-            ? "automatic refresh is enabled, so the token endpoint may not support the "
-                + "token-exchange grant a refresh uses"
-            : "automatic refresh is disabled by '"
-                + OAuth2Properties.TOKEN_REFRESH_ENABLED
-                + "', so the session must be restarted";
-
-    Long expiresAtMillis = local.expiresAtMillis();
-    if (expiresAtMillis == null) {
-      return "the bearer for the encryption endpoints records no expiry the client can read, so it "
-          + "cannot be confirmed as the cause; "
-          + refresh;
-    }
-
-    if (System.currentTimeMillis() >= expiresAtMillis) {
-      return String.format(
-          "the bearer for the encryption endpoints expired at %s and was not replaced; %s",
-          Instant.ofEpochMilli(expiresAtMillis), refresh);
-    }
-
-    return String.format(
-        "the bearer for the encryption endpoints is valid until %s, so expiry is not the cause",
-        Instant.ofEpochMilli(expiresAtMillis));
+    return client()
+        .post(
+            encryptionPath(operation),
+            request,
+            responseType,
+            Map.of(),
+            ErrorHandlers.defaultErrorHandler());
   }
 
   /**
@@ -215,9 +145,7 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   public void close() {
     // The refresh is scheduled with a lambda that captures the session directly and no Future is
     // kept, so nothing here can cancel it; closing the manager and the pool makes its next attempt
-    // fail and the chain stop re-arming. Clearing the session only keeps a later failure message
-    // from quoting a stale expiry.
-    this.authSession = null;
+    // fail and the chain stop re-arming.
     this.client = null;
     CloseableGroup group = closeables;
     this.closeables = null;
@@ -246,9 +174,9 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
               HTTPClient.builder(properties).uri(baseUri).withHeaders(configHeaders).build();
           group.addCloseable(rootClient);
 
-          this.authSession = session(rootClient, group);
+          OAuth2Util.AuthSession session = session(rootClient, group);
           this.closeables = group;
-          local = rootClient.withAuthSession(authSession);
+          local = rootClient.withAuthSession(session);
           client = local;
         }
       }
@@ -273,16 +201,7 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   private OAuth2Util.AuthSession session(RESTClient rootClient, CloseableGroup group) {
     OAuth2Manager manager = new OAuth2Manager(getClass().getSimpleName());
     group.addCloseable(manager);
-    OAuth2Util.AuthSession session = manager.catalogSession(rootClient, properties);
-
-    Long expiresAtMillis = session.expiresAtMillis();
-    LOG.info(
-        "Authenticated the encryption endpoints; refresh enabled={}, bearer expiry {}",
-        session.config().keepRefreshed(),
-        expiresAtMillis == null
-            ? "not readable from the token (opaque, not a JWT)"
-            : Instant.ofEpochMilli(expiresAtMillis));
-    return session;
+    return manager.catalogSession(rootClient, properties);
   }
 
   /**
