@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.flink.api.java.tuple.Tuple2;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
@@ -51,6 +52,7 @@ import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestTableUpdater extends TestFlinkIcebergSinkBase {
@@ -653,14 +655,15 @@ public class TestTableUpdater extends TestFlinkIcebergSinkBase {
         .hasMessageContaining("Cannot find field 'extra'");
   }
 
-  @Test
-  void commitFailureIsNotRecordException() {
+  @ParameterizedTest
+  @MethodSource("commitFailures")
+  void commitFailureIsNotRecordException(RuntimeException commitFailure) {
     CommitFailingCatalog catalog = new CommitFailingCatalog();
     catalog.initialize("catalog", Map.of());
     TableIdentifier tableIdentifier = TableIdentifier.of(Namespace.of("db"), "myTable");
     catalog.createNamespace(tableIdentifier.namespace());
     catalog.createTable(tableIdentifier, SCHEMA);
-    catalog.commitFailure = new IllegalStateException("Connection pool shut down");
+    catalog.commitFailure = commitFailure;
     TableUpdater tableUpdater = tableUpdater(catalog, PRESERVE_COLUMNS);
 
     assertThatThrownBy(
@@ -672,6 +675,13 @@ public class TestTableUpdater extends TestFlinkIcebergSinkBase {
                     PartitionSpec.unpartitioned(),
                     TableCreator.DEFAULT))
         .isSameAs(catalog.commitFailure);
+  }
+
+  // an HTTP 400 of the REST client and a closed client pool of the Glue catalog
+  private static Stream<RuntimeException> commitFailures() {
+    return Stream.of(
+        new IllegalArgumentException("Malformed request"),
+        new IllegalStateException("Connection pool shut down"));
   }
 
   private static TableUpdater tableUpdater(Catalog catalog, boolean dropUnusedColumns) {
