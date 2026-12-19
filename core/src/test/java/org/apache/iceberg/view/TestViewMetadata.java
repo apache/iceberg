@@ -537,6 +537,36 @@ public class TestViewMetadata {
   }
 
   @Test
+  public void schemasWithoutAVersionAreKeptWhenVersionsExpire() {
+    Schema s0 = new Schema(0, Types.NestedField.required(1, "a", Types.LongType.get()));
+    Schema unused = new Schema(1, Types.NestedField.required(1, "d", Types.LongType.get()));
+    Schema s1 = new Schema(2, Types.NestedField.required(1, "b", Types.LongType.get()));
+    Schema s2 = new Schema(3, Types.NestedField.required(1, "c", Types.LongType.get()));
+
+    ViewMetadata metadata =
+        ViewMetadata.builder()
+            .setLocation("location")
+            .setProperties(ImmutableMap.of(ViewProperties.VERSION_HISTORY_SIZE, "1"))
+            .setCurrentVersion(newViewVersion(1, 0, "select 1"), s0)
+            .build();
+
+    // added in an earlier commit, and no version uses it
+    metadata = ViewMetadata.buildFrom(metadata).addSchema(unused).build();
+
+    metadata =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersion(newViewVersion(2, 2, "select 2"), s1)
+            .build();
+    metadata =
+        ViewMetadata.buildFrom(metadata)
+            .setCurrentVersion(newViewVersion(3, 3, "select 3"), s2)
+            .build();
+
+    assertThat(metadata.versions()).extracting(ViewVersion::versionId).containsExactly(3);
+    assertThat(metadata.schemasById().keySet()).containsExactlyInAnyOrder(1, 3);
+  }
+
+  @Test
   public void viewMetadataAndMetadataChanges() {
     Map<String, String> properties = ImmutableMap.of("key1", "prop1", "key2", "prop2");
     Schema schemaOne = new Schema(0, Types.NestedField.required(1, "x", Types.LongType.get()));
