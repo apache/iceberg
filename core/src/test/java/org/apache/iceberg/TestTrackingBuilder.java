@@ -67,8 +67,7 @@ class TestTrackingBuilder {
     assertThat(existing.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
     assertThat(existing.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(existing.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
-    assertThat(existing.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(existing.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test
@@ -81,8 +80,7 @@ class TestTrackingBuilder {
     assertThat(deleted.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
     assertThat(deleted.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(deleted.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
-    assertThat(deleted.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(deleted.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test
@@ -95,8 +93,7 @@ class TestTrackingBuilder {
     assertThat(replaced.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
     assertThat(replaced.modifiedSnapshotId()).isEqualTo(SOURCE_TRACKING_ADDED.modifiedSnapshotId());
     assertThat(replaced.firstRowId()).isEqualTo(SOURCE_TRACKING_ADDED.firstRowId());
-    assertThat(replaced.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(replaced.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test
@@ -111,7 +108,7 @@ class TestTrackingBuilder {
             1000L, // firstRowId
             MumblingBitmaps.newMutableBitmap(1, 3), // deletedPositions
             MumblingBitmaps.newMutableBitmap(2, 4), // replacedPositions
-            1_700_000_000_123_456L); // snapshotTimestampMicros
+            1_700_000_000_123_456L); // timestampMicros
 
     Tracking existing = TrackingBuilder.from(source, 1L).build();
     assertThat(existing.deletedPositions()).isNull();
@@ -137,8 +134,7 @@ class TestTrackingBuilder {
         .isNotEqualTo(999L);
     // only the modified snapshot id advances to the commit snapshot
     assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
-    assertThat(modified.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(modified.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test
@@ -152,7 +148,7 @@ class TestTrackingBuilder {
     assertThat(modified.dataSequenceNumber()).isNull();
     assertThat(modified.fileSequenceNumber()).isEqualTo(SOURCE_TRACKING_ADDED.fileSequenceNumber());
     // snapshot timestamp is reset to inherit the new snapshot's timestamp
-    assertThat(modified.snapshotTimestampMicros()).isNull();
+    assertThat(modified.timestampMicros()).isNull();
   }
 
   @Test
@@ -298,8 +294,7 @@ class TestTrackingBuilder {
     assertThat(carried.fileSequenceNumber())
         .isEqualTo(SOURCE_TRACKING_MODIFIED.fileSequenceNumber());
     assertThat(carried.firstRowId()).isEqualTo(SOURCE_TRACKING_MODIFIED.firstRowId());
-    assertThat(carried.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_MODIFIED.snapshotTimestampMicros());
+    assertThat(carried.timestampMicros()).isEqualTo(SOURCE_TRACKING_MODIFIED.timestampMicros());
   }
 
   @Test
@@ -316,8 +311,7 @@ class TestTrackingBuilder {
         .isNotEqualTo(999L);
     assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
     assertThat(modified.deletedPositions().buffer()).isEqualTo(deletedBitmap.buffer());
-    assertThat(modified.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(modified.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test
@@ -330,8 +324,7 @@ class TestTrackingBuilder {
     assertThat(modified.status()).isEqualTo(EntryStatus.MODIFIED);
     assertThat(modified.modifiedSnapshotId()).isEqualTo(999L);
     assertThat(modified.replacedPositions().buffer()).isEqualTo(replacedBitmap.buffer());
-    assertThat(modified.snapshotTimestampMicros())
-        .isEqualTo(SOURCE_TRACKING_ADDED.snapshotTimestampMicros());
+    assertThat(modified.timestampMicros()).isEqualTo(SOURCE_TRACKING_ADDED.timestampMicros());
   }
 
   @Test

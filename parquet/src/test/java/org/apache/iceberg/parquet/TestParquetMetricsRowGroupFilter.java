@@ -18,7 +18,10 @@
  */
 package org.apache.iceberg.parquet;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.iceberg.expressions.Expressions.equal;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
@@ -40,6 +43,7 @@ import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestParquetMetricsRowGroupFilter {
   @TempDir private File temp;
@@ -85,6 +89,29 @@ class TestParquetMetricsRowGroupFilter {
       assertThat(
               new ParquetMetricsRowGroupFilter(schema, equal("s", "\"zzz\""))
                   .shouldRead(schemaWithIds, rowGroup))
+          .isFalse();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void timeMillisBoundsInMicros(boolean adjustedToUTC) throws IOException {
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(writeTimeMillis(temp, adjustedToUTC)))) {
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      Schema schema = ParquetSchemaUtil.convert(fileSchema);
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      long minMicros = MILLISECONDS.toMicros(MIN_MILLIS);
+
+      assertThat(
+              new ParquetMetricsRowGroupFilter(schema, equal("t", minMicros))
+                  .shouldRead(fileSchema, rowGroup))
+          .as("Should read: time equals lower bound")
+          .isTrue();
+      assertThat(
+              new ParquetMetricsRowGroupFilter(schema, equal("t", minMicros - 1))
+                  .shouldRead(fileSchema, rowGroup))
+          .as("Should skip: time below lower bound")
           .isFalse();
     }
   }

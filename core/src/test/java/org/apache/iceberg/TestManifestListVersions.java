@@ -87,7 +87,8 @@ public class TestManifestListVersions {
           EXISTING_ROWS,
           DELETED_FILES,
           DELETED_ROWS,
-          FIRST_ROW_ID);
+          FIRST_ROW_ID,
+          null);
 
   private static final ManifestFile TEST_DELETE_MANIFEST =
       new GenericManifestFile(
@@ -106,6 +107,7 @@ public class TestManifestListVersions {
           EXISTING_ROWS,
           DELETED_FILES,
           DELETED_ROWS,
+          null,
           null);
 
   @TempDir private Path temp;
@@ -122,7 +124,7 @@ public class TestManifestListVersions {
     ManifestFile manifest = writeAndReadManifestList(1);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
 
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
@@ -150,7 +152,7 @@ public class TestManifestListVersions {
     ManifestFile manifest = writeAndReadManifestList(2);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
 
     // v3 fields are not written and are defaulted
     assertThat(manifest.firstRowId()).isNull();
@@ -192,7 +194,7 @@ public class TestManifestListVersions {
     assertThat(manifest.firstRowId()).isEqualTo(FIRST_ROW_ID);
 
     // v4 fields are not written and are defaulted
-    assertThat(manifest.snapshotTimestampMicros()).isNull();
+    assertThat(manifest.timestampMicros()).isNull();
   }
 
   @Test
@@ -214,6 +216,7 @@ public class TestManifestListVersions {
             EXISTING_ROWS,
             DELETED_FILES,
             DELETED_ROWS,
+            null,
             null);
 
     // write uses firstRowId=SNAPSHOT_FIRST_ROW_ID and ADDED_ROWS are assigned
@@ -261,6 +264,7 @@ public class TestManifestListVersions {
             EXISTING_ROWS,
             DELETED_FILES,
             DELETED_ROWS,
+            null,
             null);
 
     // write uses firstRowId=SNAPSHOT_FIRST_ROW_ID and ADDED_ROWS are assigned twice
@@ -429,6 +433,7 @@ public class TestManifestListVersions {
             EXISTING_ROWS,
             DELETED_FILES,
             DELETED_ROWS,
+            null,
             null);
 
     InputFile manifestList =

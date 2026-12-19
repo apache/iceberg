@@ -134,6 +134,8 @@ class SchemaUpdate implements UpdateSchema {
         }
       }
       Preconditions.checkArgument(
+          !parentField.type().isFileType(), "Cannot add fields to file column: %s", parent);
+      Preconditions.checkArgument(
           parentField.type().isNestedType() && parentField.type().asNestedType().isStructType(),
           "Cannot add to non-struct column: %s: %s",
           parent,

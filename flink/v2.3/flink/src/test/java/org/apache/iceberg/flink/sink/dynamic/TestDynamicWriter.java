@@ -19,12 +19,18 @@
 package org.apache.iceberg.flink.sink.dynamic;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.annotation.Nonnull;
@@ -338,7 +344,7 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
   }
 
   @Test
-  void closesCatalogWhenClosingTaskWriterFails() {
+  void closesCatalogWhenAbortingTaskWriterFails() {
     CloseCountingCatalog catalog = new CloseCountingCatalog();
     DynamicWriter dynamicWriter = createDynamicWriter(catalog);
     DynFields.BoundField<Map<WriteTarget, TaskWriter<RowData>>> writers =
@@ -347,12 +353,53 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
         .get()
         .put(
             new WriteTarget(TABLE1.name(), null, 0, 0, false, Set.of()),
-            new FailingCloseTaskWriter());
+            new FailingAbortTaskWriter());
 
-    assertThatThrownBy(dynamicWriter::close)
-        .isInstanceOf(IOException.class)
-        .hasMessage("Failed to close task writer");
+    assertThatCode(dynamicWriter::close).doesNotThrowAnyException();
     assertThat(catalog.closeCount()).isEqualTo(1);
+  }
+
+  @Test
+  void testCloseAbortsUncommittedWriters() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Table table1 = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
+    Table table2 = catalog.createTable(TABLE2, SimpleDataUtil.SCHEMA);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+    dynamicWriter.write(getDynamicRecordInternal(table1), null);
+    dynamicWriter.write(getDynamicRecordInternal(table2), null);
+
+    dynamicWriter.close();
+
+    assertThat(getNumDataFiles(table1)).isEqualTo(0);
+    assertThat(getNumDataFiles(table2)).isEqualTo(0);
+  }
+
+  @Test
+  void testCloseDoesNotFailWhenWriterCloseFails() throws Exception {
+    DynamicWriter dynamicWriter = createDynamicWriter(CATALOG_EXTENSION.catalog());
+    DynFields.BoundField<Map<WriteTarget, TaskWriter<RowData>>> writers =
+        DynFields.builder().hiddenImpl(DynamicWriter.class, "writers").build(dynamicWriter);
+    TaskWriter<RowData> writer1 = mock(TaskWriter.class);
+    TaskWriter<RowData> writer2 = mock(TaskWriter.class);
+    for (TaskWriter<RowData> writer : List.of(writer1, writer2)) {
+      doThrow(new RuntimeException("Storage is not reachable")).when(writer).close();
+      // As BaseTaskWriter: abort closes the writer before it deletes the completed files.
+      doAnswer(
+              invocation -> {
+                writer.close();
+                return null;
+              })
+          .when(writer)
+          .abort();
+    }
+
+    writers.get().put(new WriteTarget("table1", "main", 0, 0, false, Sets.newHashSet()), writer1);
+    writers.get().put(new WriteTarget("table2", "main", 0, 0, false, Sets.newHashSet()), writer2);
+
+    assertThatCode(dynamicWriter::close).doesNotThrowAnyException();
+
+    verify(writer1).abort();
+    verify(writer2).abort();
   }
 
   private static @Nonnull DynamicWriter createDynamicWriter(
@@ -406,10 +453,10 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
   }
 
   @Test
-  void closesTaskWritersWhenClosingCatalogFails() {
+  void abortsTaskWritersWhenClosingCatalogFails() {
     CloseCountingCatalog catalog = new CloseCountingCatalog().failOnClose();
     DynamicWriter dynamicWriter = createDynamicWriter(catalog);
-    CloseTrackingTaskWriter taskWriter = new CloseTrackingTaskWriter();
+    AbortTrackingTaskWriter taskWriter = new AbortTrackingTaskWriter();
     DynFields.BoundField<Map<WriteTarget, TaskWriter<RowData>>> writers =
         DynFields.builder().hiddenImpl(DynamicWriter.class, "writers").build(dynamicWriter);
     writers.get().put(new WriteTarget(TABLE1.name(), null, 0, 0, false, Set.of()), taskWriter);
@@ -417,15 +464,17 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     assertThatThrownBy(dynamicWriter::close)
         .isInstanceOf(IOException.class)
         .hasMessage("Failed to close catalog");
-    assertThat(taskWriter.closed()).isTrue();
+    assertThat(taskWriter.aborted()).isTrue();
   }
 
-  private static class FailingCloseTaskWriter implements TaskWriter<RowData> {
+  private static class FailingAbortTaskWriter implements TaskWriter<RowData> {
     @Override
     public void write(RowData row) {}
 
     @Override
-    public void abort() {}
+    public void abort() throws IOException {
+      throw new IOException("Failed to abort task writer");
+    }
 
     @Override
     public WriteResult complete() {
@@ -433,23 +482,23 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     }
 
     @Override
-    public void close() throws IOException {
-      throw new IOException("Failed to close task writer");
-    }
+    public void close() {}
   }
 
-  private static class CloseTrackingTaskWriter implements TaskWriter<RowData> {
-    private boolean closed = false;
+  private static class AbortTrackingTaskWriter implements TaskWriter<RowData> {
+    private boolean aborted = false;
 
-    boolean closed() {
-      return closed;
+    boolean aborted() {
+      return aborted;
     }
 
     @Override
     public void write(RowData row) {}
 
     @Override
-    public void abort() {}
+    public void abort() {
+      aborted = true;
+    }
 
     @Override
     public WriteResult complete() {
@@ -457,8 +506,6 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     }
 
     @Override
-    public void close() {
-      closed = true;
-    }
+    public void close() {}
   }
 }

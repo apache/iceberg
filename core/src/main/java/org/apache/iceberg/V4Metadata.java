@@ -476,13 +476,13 @@ class V4Metadata {
       switch (status) {
         case ADDED ->
             Preconditions.checkArgument(
-                tracking.snapshotTimestampMicros() == null,
+                tracking.timestampMicros() == null,
                 "Invalid snapshot timestamp for ADDED file: %s",
-                tracking.snapshotTimestampMicros());
+                tracking.timestampMicros());
         case MODIFIED -> {} // null if live rows were updated, otherwise the original value
         default ->
             Preconditions.checkArgument(
-                tracking.snapshotTimestampMicros() != null,
+                tracking.timestampMicros() != null,
                 "Invalid snapshot timestamp (null) for %s file",
                 status);
       }
@@ -544,7 +544,7 @@ class V4Metadata {
         case 3 -> sequenceNumber(wrapped().fileSequenceNumber());
         case 4 -> wrapped().modifiedSnapshotId();
         case 5 -> firstRowId();
-        case 6 -> wrapped().snapshotTimestampMicros();
+        case 6 -> wrapped().timestampMicros();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
     }
@@ -574,7 +574,7 @@ class V4Metadata {
         case 5 -> firstRowId();
         case 6 -> bitmapBuffer(wrapped().deletedPositions());
         case 7 -> bitmapBuffer(wrapped().replacedPositions());
-        case 8 -> wrapped().snapshotTimestampMicros();
+        case 8 -> wrapped().timestampMicros();
         default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
       };
     }

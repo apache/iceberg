@@ -84,7 +84,7 @@ class TrackingBuilder {
   private Long modifiedSnapshotId;
   private ManifestBitmap deletedPositions;
   private ManifestBitmap replacedPositions;
-  private Long snapshotTimestampMicros;
+  private Long timestampMicros;
 
   private TrackingBuilder(Long newSnapshotId) {
     this.status = EntryStatus.ADDED;
@@ -96,7 +96,7 @@ class TrackingBuilder {
     this.modifiedSnapshotId = null;
     this.deletedPositions = null;
     this.replacedPositions = null;
-    this.snapshotTimestampMicros = null;
+    this.timestampMicros = null;
   }
 
   private TrackingBuilder(long newSnapshotId, long dataSequenceNumber) {
@@ -116,7 +116,7 @@ class TrackingBuilder {
     this.modifiedSnapshotId = source.modifiedSnapshotId();
     this.deletedPositions = null;
     this.replacedPositions = null;
-    this.snapshotTimestampMicros = source.snapshotTimestampMicros();
+    this.timestampMicros = source.timestampMicros();
   }
 
   /** Indicates that the DV has been updated for the new Tracking. */
@@ -147,7 +147,7 @@ class TrackingBuilder {
     // when applying column update.
     this.dataSequenceNumber = null;
     // Reset to null to inherit from the new snapshot timestamp because the file's data changed.
-    this.snapshotTimestampMicros = null;
+    this.timestampMicros = null;
     return this;
   }
 
@@ -181,7 +181,7 @@ class TrackingBuilder {
         firstRowId,
         deletedPositions,
         replacedPositions,
-        snapshotTimestampMicros);
+        timestampMicros);
   }
 
   private static Tracking terminal(EntryStatus to, Tracking source, long newSnapshotId) {
@@ -196,7 +196,7 @@ class TrackingBuilder {
         source.firstRowId(),
         null,
         null,
-        source.snapshotTimestampMicros());
+        source.timestampMicros());
   }
 
   private static void validateSource(Tracking source) {

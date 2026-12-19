@@ -61,7 +61,9 @@ public class TestSerializableTypes {
           Types.GeometryType.of("srid:3857"),
           Types.GeographyType.crs84(),
           Types.GeographyType.of("srid:4269"),
-          Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
+          Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
+          Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768),
+          Types.VectorType.of(Types.VectorType.ElementType.INT32, 4));
 
   private static final List<Type> MAPS =
       List.of(

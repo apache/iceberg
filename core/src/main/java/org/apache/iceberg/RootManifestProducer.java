@@ -237,11 +237,19 @@ class RootManifestProducer implements ProducerActions {
         List<TrackedFile> dataManifests =
             Lists.transform(
                 snapshot.dataManifests(io),
-                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
+                manifest ->
+                    TrackedFileAdapters.asTrackedFile(
+                        GenericManifestFile.copyOf(manifest)
+                            .withTimestampMicros(snapshotTimestampMicros)
+                            .build()));
         List<TrackedFile> deleteManifests =
             Lists.transform(
                 snapshot.deleteManifests(io),
-                manifest -> TrackedFileAdapters.asTrackedFile(manifest, snapshotTimestampMicros));
+                manifest ->
+                    TrackedFileAdapters.asTrackedFile(
+                        GenericManifestFile.copyOf(manifest)
+                            .withTimestampMicros(snapshotTimestampMicros)
+                            .build()));
         return new RootMetadata(ImmutableList.of(), dataManifests, deleteManifests);
       }
 

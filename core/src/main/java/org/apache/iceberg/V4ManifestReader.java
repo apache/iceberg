@@ -194,7 +194,7 @@ class V4ManifestReader extends CloseableGroup implements CloseableIterable<Track
       };
     }
 
-    Long snapshotTimestampMicros = manifest.snapshotTimestampMicros();
+    Long snapshotTimestampMicros = manifest.timestampMicros();
     Preconditions.checkArgument(
         snapshotTimestampMicros != null,
         "Invalid snapshot timestamp for committed manifest %s: null",

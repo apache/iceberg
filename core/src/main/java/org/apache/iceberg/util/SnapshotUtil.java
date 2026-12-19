@@ -39,13 +39,7 @@ public class SnapshotUtil {
 
   /** Returns whether ancestorSnapshotId is an ancestor of snapshotId. */
   public static boolean isAncestorOf(Table table, long snapshotId, long ancestorSnapshotId) {
-    for (Snapshot snapshot : ancestorsOf(snapshotId, table::snapshot)) {
-      if (snapshot.snapshotId() == ancestorSnapshotId) {
-        return true;
-      }
-    }
-
-    return false;
+    return isAncestorOf(snapshotId, ancestorSnapshotId, table::snapshot);
   }
 
   /**

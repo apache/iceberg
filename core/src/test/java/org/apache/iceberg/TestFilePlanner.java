@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import org.apache.iceberg.data.IdentityPartitionConverters;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -56,6 +57,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
+import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.Mockito;
@@ -165,7 +168,7 @@ class TestFilePlanner {
         .containsExactlyInAnyOrder(FILE_A, FILE_C, FILE_D);
     assertThat(tasks)
         .extracting(task -> task.file().lastUpdatedTimestampMicros())
-        .containsOnly(root.snapshotTimestampMicros());
+        .containsOnly(root.timestampMicros());
   }
 
   @ParameterizedTest
@@ -442,6 +445,31 @@ class TestFilePlanner {
                   .isEqualTo(UNPARTITIONED_WITH_SCHEMA);
               assertThat(task.schema().asStruct()).isEqualTo(TABLE_SCHEMA.asStruct());
             });
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void taskExposesRowLineageConstants(FileFormat format) throws IOException {
+    Types.StructType partitionType = BY_ID_SPEC.partitionType();
+    ManifestFile root =
+        writeManifest(
+            format,
+            partitionType,
+            ImmutableList.of(
+                dataFile(PARTITIONED_FILE, BY_ID_SPEC.specId(), idPartition(partitionType, 1))));
+
+    FileScanTask task =
+        Iterables.getOnlyElement(plan(root, ImmutableMap.of(BY_ID_SPEC.specId(), BY_ID_SPEC)));
+
+    Map<Integer, Object> constants =
+        Maps.newHashMap(
+            PartitionUtil.constantsMap(task, IdentityPartitionConverters::convertConstant));
+    assertThat(constants)
+        .containsEntry(MetadataColumns.ROW_ID.fieldId(), FIRST_ROW_ID)
+        .containsEntry(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId(), SEQUENCE_NUMBER)
+        .containsEntry(
+            MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(),
+            DateTimeUtil.timestamptzFromMicros(SNAPSHOT_TIMESTAMP_MICROS));
   }
 
   @ParameterizedTest
