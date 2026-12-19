@@ -95,7 +95,7 @@ public abstract class EncryptedTableReadTestBase {
                 format.name(),
                 TableProperties.DELETE_DEFAULT_FILE_FORMAT,
                 format.name()),
-            EncryptionTestHelpers.createEncryptionManager());
+            EncryptionTestHelpers.createEncryptionManager(formatVersion));
   }
 
   @AfterEach
@@ -115,6 +115,13 @@ public abstract class EncryptedTableReadTestBase {
 
     assertThat(firstFile.keyMetadata()).isNotNull();
     assertThat(secondFile.keyMetadata()).isNotNull();
+    assertThat(table.currentSnapshot().allManifests(table.io()))
+        .allSatisfy(manifest -> assertThat(manifest.keyMetadata()).isNotNull());
+    if (formatVersion >= 3) {
+      assertThat(table.currentSnapshot().keyId()).isNotNull();
+    } else {
+      assertThat(table.currentSnapshot().keyId()).isNull();
+    }
 
     assertThat(read(table)).isEqualTo(rowSet(first, second, third));
   }

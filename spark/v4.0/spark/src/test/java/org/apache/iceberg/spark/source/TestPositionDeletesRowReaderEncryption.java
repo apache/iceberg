@@ -87,7 +87,7 @@ class TestPositionDeletesRowReaderEncryption {
             PartitionSpec.unpartitioned(),
             formatVersion,
             ImmutableMap.of(),
-            EncryptionTestHelpers.createEncryptionManager());
+            EncryptionTestHelpers.createEncryptionManager(formatVersion));
   }
 
   @AfterEach

@@ -20,6 +20,7 @@ package org.apache.iceberg;
 
 import static org.apache.iceberg.Files.localInput;
 import static org.apache.iceberg.TableMetadataParser.CURRENT_SNAPSHOT_ID;
+import static org.apache.iceberg.TableMetadataParser.ENCRYPTION_KEYS;
 import static org.apache.iceberg.TableMetadataParser.FORMAT_VERSION;
 import static org.apache.iceberg.TableMetadataParser.LAST_COLUMN_ID;
 import static org.apache.iceberg.TableMetadataParser.LAST_UPDATED_MILLIS;
@@ -41,6 +42,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
@@ -57,6 +59,8 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.apache.iceberg.TableMetadata.MetadataLogEntry;
 import org.apache.iceberg.TableMetadata.SnapshotLogEntry;
+import org.apache.iceberg.encryption.BaseEncryptedKey;
+import org.apache.iceberg.encryption.EncryptedKey;
 import org.apache.iceberg.encryption.PlaintextEncryptionManager;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
@@ -1141,6 +1145,61 @@ public class TestTableMetadata {
         .hasMessage(
             "Invalid properties for v%s: [encryption.key-id, encryption.data-key-length]",
             formatVersion);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void addEncryptionKeyRejectedBeforeV3(int formatVersion) {
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA,
+            PartitionSpec.unpartitioned(),
+            TEST_LOCATION,
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)));
+    EncryptedKey key = new BaseEncryptedKey("kek", ByteBuffer.wrap(new byte[] {1}), null, Map.of());
+
+    assertThatThrownBy(() -> TableMetadata.buildFrom(base).addEncryptionKey(key))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot add encryption key kek to v%s table: encryption is supported for v3 and above",
+            formatVersion);
+  }
+
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.TestHelpers#V3_AND_ABOVE")
+  void addEncryptionKeyAllowedFromV3(int formatVersion) {
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA,
+            PartitionSpec.unpartitioned(),
+            TEST_LOCATION,
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)));
+    EncryptedKey key = new BaseEncryptedKey("kek", ByteBuffer.wrap(new byte[] {1}), null, Map.of());
+
+    TableMetadata metadata = TableMetadata.buildFrom(base).addEncryptionKey(key).build();
+
+    assertThat(metadata.encryptionKeys()).containsExactly(key);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void removeEncryptionKeyAllowedBeforeV3(int formatVersion) throws IOException {
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA,
+            PartitionSpec.unpartitioned(),
+            TEST_LOCATION,
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)));
+    EncryptedKey key = new BaseEncryptedKey("kek", ByteBuffer.wrap(new byte[] {1}), null, Map.of());
+    // the builder rejects keys below v3, so the key is added through the metadata JSON
+    ObjectNode node = (ObjectNode) JsonUtil.mapper().readTree(TableMetadataParser.toJson(base));
+    node.putArray(ENCRYPTION_KEYS).add(JsonUtil.mapper().readTree(EncryptedKeyParser.toJson(key)));
+    TableMetadata withKey = TableMetadataParser.fromJson(node);
+    assertThat(withKey.encryptionKeys()).extracting(EncryptedKey::keyId).containsExactly("kek");
+
+    TableMetadata metadata = TableMetadata.buildFrom(withKey).removeEncryptionKey("kek").build();
+
+    assertThat(metadata.encryptionKeys()).isEmpty();
   }
 
   @Test
