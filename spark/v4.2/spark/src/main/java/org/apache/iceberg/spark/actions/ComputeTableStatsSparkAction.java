@@ -19,7 +19,9 @@
 package org.apache.iceberg.spark.actions;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.GenericBlobMetadata;
@@ -36,13 +38,18 @@ import org.apache.iceberg.actions.ImmutableComputeTableStats;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.puffin.Blob;
+import org.apache.iceberg.puffin.BlobMetadata;
 import org.apache.iceberg.puffin.Puffin;
+import org.apache.iceberg.puffin.PuffinCompressionCodec;
+import org.apache.iceberg.puffin.PuffinReader;
 import org.apache.iceberg.puffin.PuffinWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.spark.JobGroupInfo;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.SparkSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,6 +120,7 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
     OutputFile outputFile = table.io().newOutputFile(outputPath());
     try (PuffinWriter writer = Puffin.write(outputFile).createdBy(appIdentifier()).build()) {
       blobs.forEach(writer::add);
+      copyExistingBlobs(blobs, writer);
       writer.finish();
       return new GenericStatisticsFile(
           snapshotId(),
@@ -122,6 +130,47 @@ public class ComputeTableStatsSparkAction extends BaseSparkAction<ComputeTableSt
           GenericBlobMetadata.from(writer.writtenBlobsMetadata()));
     } catch (IOException e) {
       throw new RuntimeIOException(e);
+    }
+  }
+
+  /**
+   * Copies blobs that are not being recomputed from the current statistics file of the snapshot.
+   *
+   * <p>A snapshot has at most one statistics file, so blobs that are not copied are lost.
+   */
+  private void copyExistingBlobs(List<Blob> newBlobs, PuffinWriter writer) throws IOException {
+    StatisticsFile existingFile =
+        Iterables.find(table.statisticsFiles(), file -> file.snapshotId() == snapshotId(), null);
+    if (existingFile == null) {
+      return;
+    }
+
+    Set<Pair<String, List<Integer>>> newBlobKeys =
+        newBlobs.stream()
+            .map(blob -> Pair.of(blob.type(), blob.inputFields()))
+            .collect(Collectors.toSet());
+
+    try (PuffinReader reader =
+        Puffin.read(table.io().newInputFile(existingFile.path()))
+            .withFileSize(existingFile.fileSizeInBytes())
+            .withFooterSize(existingFile.fileFooterSizeInBytes())
+            .build()) {
+      List<BlobMetadata> retainedBlobs =
+          reader.fileMetadata().blobs().stream()
+              .filter(blob -> !newBlobKeys.contains(Pair.of(blob.type(), blob.inputFields())))
+              .collect(Collectors.toList());
+      for (Pair<BlobMetadata, ByteBuffer> retained : reader.readAll(retainedBlobs)) {
+        BlobMetadata metadata = retained.first();
+        writer.add(
+            new Blob(
+                metadata.type(),
+                metadata.inputFields(),
+                metadata.snapshotId(),
+                metadata.sequenceNumber(),
+                retained.second(),
+                PuffinCompressionCodec.forName(metadata.compressionCodec()),
+                metadata.properties()));
+      }
     }
   }
 
