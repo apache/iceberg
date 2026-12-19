@@ -215,7 +215,16 @@ class SyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner {
       // if everything was OK and we consumed complete snapshot then move to next snapshot
       if (shouldContinueReading) {
         Snapshot nextValid = nextValidSnapshot(curSnapshot);
-        if (nextValid == null) {
+        Snapshot latestSnapshot = table().snapshot(latestSnapshotId);
+        if (onlySkippedSnapshotsUpTo(nextValid, latestSnapshot)) {
+          // curSnapshot is fully consumed and the snapshots up to latestSnapshot are skipped, so
+          // move the offset to the end of latestSnapshot. Otherwise the checkpoint keeps pointing
+          // at curSnapshot until it is expired.
+          curSnapshot = latestSnapshot;
+          curPos = (int) MicroBatchUtils.addedFilesCount(table(), latestSnapshot);
+          scanAllFiles = false;
+          break;
+        } else if (nextValid == null) {
           // nextValid implies all the remaining snapshots should be skipped.
           break;
         }
@@ -236,6 +245,19 @@ class SyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner {
 
   @Override
   public void stop() {}
+
+  // nextValid is null when all remaining snapshots are skipped. With Trigger.AvailableNow,
+  // latestSnapshot is the cap and nextValid can be a snapshot committed after it.
+  private boolean onlySkippedSnapshotsUpTo(Snapshot nextValid, Snapshot latestSnapshot) {
+    if (latestSnapshot == null) {
+      return false;
+    }
+
+    return nextValid == null
+        || (nextValid.snapshotId() != latestSnapshot.snapshotId()
+            && SnapshotUtil.isAncestorOf(
+                table(), nextValid.snapshotId(), latestSnapshot.snapshotId()));
+  }
 
   private void validateCurrentSnapshotExists(Snapshot snapshot, StreamingOffset currentOffset) {
     if (snapshot == null) {
