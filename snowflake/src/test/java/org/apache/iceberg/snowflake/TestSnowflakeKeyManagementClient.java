@@ -39,6 +39,7 @@ import org.apache.iceberg.encryption.KeyManagementClient;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.rest.RESTUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,9 @@ class TestSnowflakeKeyManagementClient {
 
   /** Literal, not built from a helper, so drift from what the service issues fails this test. */
   private static final String KEY_ID = "snow:v1:41007";
+
+  private static final String NO_CREDENTIALS =
+      "No credentials for the encryption endpoints: set 'token' or 'credential' as a catalog property";
 
   private static final String TOKEN_RESPONSE =
       "{\"access_token\":\"exchanged-token\",\"token_type\":\"bearer\",\"expires_in\":3600}";
@@ -127,9 +131,12 @@ class TestSnowflakeKeyManagementClient {
     assertThat(authHeaders).containsExactly("Bearer tok123");
     assertThat(str(result)).isEqualTo("wrapped");
 
-    JsonNode sent = requestBodies.get(0);
-    assertThat(sent.get("wrapping-key-id").asText()).isEqualTo(KEY_ID);
-    assertThat(sent.get("plaintext-key-bytes").asText()).isEqualTo(b64("plaintext"));
+    assertThat(requestBodies)
+        .containsExactly(
+            MAPPER
+                .createObjectNode()
+                .put("wrapping-key-id", KEY_ID)
+                .put("plaintext-key-bytes", b64("plaintext")));
   }
 
   @Test
@@ -141,7 +148,12 @@ class TestSnowflakeKeyManagementClient {
 
     assertThat(requestedPaths).containsExactly("/api/catalog/v1/mycat/encryption/unwrapKey");
     assertThat(str(result)).isEqualTo("secret");
-    assertThat(requestBodies.get(0).get("wrapped-key-bytes").asText()).isEqualTo(b64("wrapped"));
+    assertThat(requestBodies)
+        .containsExactly(
+            MAPPER
+                .createObjectNode()
+                .put("wrapping-key-id", KEY_ID)
+                .put("wrapped-key-bytes", b64("wrapped")));
   }
 
   @Test
@@ -151,8 +163,12 @@ class TestSnowflakeKeyManagementClient {
 
     client.wrapKey(bytes("p"), "snow:v99:whatever:the:server:decides");
 
-    assertThat(requestBodies.get(0).get("wrapping-key-id").asText())
-        .isEqualTo("snow:v99:whatever:the:server:decides");
+    assertThat(requestBodies)
+        .containsExactly(
+            MAPPER
+                .createObjectNode()
+                .put("wrapping-key-id", "snow:v99:whatever:the:server:decides")
+                .put("plaintext-key-bytes", b64("p")));
   }
 
   @Test
@@ -163,6 +179,7 @@ class TestSnowflakeKeyManagementClient {
     props.put("token", "t");
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     client.initialize(props);
+    createdClients.add(client);
 
     client.wrapKey(bytes("p"), KEY_ID);
 
@@ -199,8 +216,10 @@ class TestSnowflakeKeyManagementClient {
     responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
     client.wrapKey(bytes("p"), KEY_ID);
 
-    assertThat(requestedPaths.get(0)).isEqualTo("/api/catalog/v1/oauth/tokens");
-    assertThat(authHeaders.get(1)).isEqualTo("Bearer exchanged-token");
+    assertThat(requestedPaths)
+        .containsExactly(
+            "/api/catalog/v1/oauth/tokens", "/api/catalog/v1/mycat/encryption/wrapKey");
+    assertThat(authHeaders).last().isEqualTo("Bearer exchanged-token");
   }
 
   /**
@@ -214,19 +233,25 @@ class TestSnowflakeKeyManagementClient {
     responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
     client.wrapKey(bytes("p"), KEY_ID);
 
-    assertThat(requestedPaths.get(0)).isEqualTo("/api/catalog/v1/oauth/tokens");
-    assertThat(rawBodies.get(0))
-        .contains("grant_type=client_credentials")
-        .contains("client_secret=a-programmatic-token")
-        .doesNotContain("client_id");
-    assertThat(authHeaders.get(1)).isEqualTo("Bearer exchanged-token");
+    assertThat(requestedPaths)
+        .containsExactly(
+            "/api/catalog/v1/oauth/tokens", "/api/catalog/v1/mycat/encryption/wrapKey");
+    assertThat(RESTUtil.decodeFormData(rawBodies.get(0)))
+        .containsEntry("grant_type", "client_credentials")
+        .containsEntry("client_secret", "a-programmatic-token")
+        .doesNotContainKey("client_id");
   }
 
   @Test
   void exchangesAnIdAndSecretCredentialWithAClientId() {
     forceExchange(clientWith(Map.of("credential", "the-id:the-secret")));
 
-    assertThat(rawBodies.get(0)).contains("client_id=the-id").contains("client_secret=the-secret");
+    assertThat(requestedPaths)
+        .containsExactly(
+            "/api/catalog/v1/oauth/tokens", "/api/catalog/v1/mycat/encryption/wrapKey");
+    assertThat(RESTUtil.decodeFormData(rawBodies.get(0)))
+        .containsEntry("client_id", "the-id")
+        .containsEntry("client_secret", "the-secret");
   }
 
   @Test
@@ -256,7 +281,7 @@ class TestSnowflakeKeyManagementClient {
   void failsFastWhenNoCredentialsAreConfigured() {
     assertThatThrownBy(() -> clientWith(Map.of()))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("No credentials");
+        .hasMessage(NO_CREDENTIALS);
   }
 
   @Test
@@ -273,11 +298,12 @@ class TestSnowflakeKeyManagementClient {
   void rejectsKeyOperationsWhenInitializeFailed() {
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     assertThatThrownBy(() -> client.initialize(Map.of("uri", baseUri)))
-        .hasMessageContaining("No credentials");
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(NO_CREDENTIALS);
 
     assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("before initialize()");
+        .hasMessage("Cannot use SnowflakeKeyManagementClient before initialize()");
   }
 
   @Test
@@ -315,7 +341,7 @@ class TestSnowflakeKeyManagementClient {
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     assertThatThrownBy(() -> client.initialize(Map.of("token", "t")))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("'uri' is required");
+        .hasMessage("Catalog property 'uri' is required");
   }
 
   /**
@@ -341,7 +367,7 @@ class TestSnowflakeKeyManagementClient {
 
     assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("wrapped key bytes");
+        .hasMessage("Invalid wrapped key bytes: null");
   }
 
   private void forceExchange(SnowflakeKeyManagementClient client) {
