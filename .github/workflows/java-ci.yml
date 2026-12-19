@@ -70,6 +70,7 @@ concurrency:
 jobs:
   core-tests:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       max-parallel: 15
       matrix:
@@ -104,6 +105,7 @@ jobs:
 
   build-checks:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       max-parallel: 15
       matrix:
@@ -129,6 +131,7 @@ jobs:
 
   build-javadoc:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       max-parallel: 15
       matrix:
@@ -154,6 +157,7 @@ jobs:
 
   check-runtime-deps:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
