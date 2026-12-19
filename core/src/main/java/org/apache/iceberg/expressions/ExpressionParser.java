@@ -35,6 +35,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
 
@@ -323,7 +324,7 @@ public class ExpressionParser {
     Function<JsonNode, T> convertValue;
     if (schema != null) {
       BoundTerm<?> bound = term.bind(schema.asStruct(), false);
-      convertValue = valueNode -> (T) SingleValueParser.fromJson(bound.type(), valueNode);
+      convertValue = valueNode -> (T) literalFromJson(bound.type(), valueNode);
     } else {
       convertValue = valueNode -> (T) ExpressionParser.asObject(valueNode);
     }
@@ -384,6 +385,18 @@ public class ExpressionParser {
 
     // the node is a directly embedded literal value
     return toValue.apply(valueNode);
+  }
+
+  private static Object literalFromJson(Type type, JsonNode valueNode) {
+    // a quoted non-finite value does not record whether the literal was a float or a double,
+    // and a double infinity compares differently from a float infinity in a float column
+    Preconditions.checkArgument(
+        !valueNode.isTextual()
+            || (type.typeId() != Type.TypeID.FLOAT && type.typeId() != Type.TypeID.DOUBLE),
+        "Cannot parse default as a %s value: %s",
+        type,
+        valueNode);
+    return SingleValueParser.fromJson(type, valueNode);
   }
 
   private static Object asObject(JsonNode node) {
