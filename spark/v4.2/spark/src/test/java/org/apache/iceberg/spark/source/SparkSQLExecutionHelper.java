@@ -21,6 +21,7 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.execution.ui.SQLAppStatusStore;
 import org.apache.spark.sql.execution.ui.SQLExecutionUIData;
@@ -50,19 +51,20 @@ public class SparkSQLExecutionHelper {
         .isTrue();
     long metricId = sqlPlanMetric.get().accumulatorId();
 
-    // Refresh metricValues, they will remain null until the execution is complete and metrics are
-    // aggregated
+    // metricValues remain null until the execution is complete and metrics are aggregated, so the
+    // wait must cover them
+    AtomicReference<String> metricValue = new AtomicReference<>();
     Awaitility.await()
-        .atMost(Duration.ofSeconds(3))
+        .atMost(Duration.ofSeconds(10))
         .pollInterval(Duration.ofMillis(100))
         .untilAsserted(
-            () -> assertThat(statusStore.execution(lastExecution.executionId()).get()).isNotNull());
-
-    SQLExecutionUIData exec = statusStore.execution(lastExecution.executionId()).get();
-
-    assertThat(exec.metricValues()).as("Metric values were not finalized").isNotNull();
-    String metricValue = exec.metricValues().get(metricId).getOrElse(null);
-    assertThat(metricValue).as("Metric '%s' was not finalized", metricName).isNotNull();
-    return metricValue;
+            () -> {
+              SQLExecutionUIData exec = statusStore.execution(lastExecution.executionId()).get();
+              assertThat(exec.metricValues()).as("Metric values were not finalized").isNotNull();
+              String value = exec.metricValues().get(metricId).getOrElse(null);
+              assertThat(value).as("Metric '%s' was not finalized", metricName).isNotNull();
+              metricValue.set(value);
+            });
+    return metricValue.get();
   }
 }
