@@ -1436,45 +1436,21 @@ public class TestBloomRowGroupFilter {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"int_col", "long_col"})
-  void decimalFilterKeepsRowGroupForUnannotatedIntegers(String column) throws IOException {
-    MessageType fileType =
-        MessageTypeParser.parseMessageType(
-            "message table { optional int32 int_col = 1; optional int64 long_col = 2; }");
-    InMemoryOutputFile outputFile = new InMemoryOutputFile();
-    try (ParquetWriter<Group> writer =
-        ExampleParquetWriter.builder(ParquetIO.file(outputFile))
-            .withType(fileType)
-            .withStatisticsEnabled(false)
-            .withDictionaryEncoding(false)
-            .withBloomFilterEnabled(column, true)
-            .build()) {
-      writer.write(
-          new SimpleGroupFactory(fileType)
-              .newGroup()
-              .append("int_col", 1250)
-              .append("long_col", 1250L));
-    }
+  @ValueSource(strings = {"_id", "_long"})
+  void decimalFilterKeepsRowGroupForUnannotatedIntegers(String column) {
+    ColumnChunkMetaData chunk =
+        rowGroupMetadata.getColumns().stream()
+            .filter(meta -> meta.getPath().toDotString().equals(column))
+            .findFirst()
+            .orElseThrow();
+    assertThat(bloomStore.readBloomFilter(chunk)).as("Bloom filter for %s", column).isNotNull();
 
-    InputFile inputFile = outputFile.toInputFile();
-    try (ParquetFileReader reader = ParquetFileReader.open(ParquetIO.file(inputFile))) {
-      BlockMetaData group = reader.getRowGroups().get(0);
-      ColumnChunkMetaData chunk = group.getColumns().get(fileType.getFieldIndex(column));
-      assertThat(reader.getBloomFilterDataReader(group).readBloomFilter(chunk))
-          .as("Bloom filter for %s", column)
-          .isNotNull();
-    }
-
-    int id = fileType.getType(column).getId().intValue();
+    int id = FILE_SCHEMA.findField(column).fieldId();
     Schema readSchema = new Schema(optional(id, column, Types.DecimalType.of(18, 2)));
-    try (CloseableIterable<StructLike> rows =
-        Parquet.read(inputFile)
-            .project(readSchema)
-            .createReaderFunc(GenericParquetReaders::buildReader)
-            .filter(equal(column, new BigDecimal("12.5")))
-            .build()) {
-      assertThat(rows.iterator()).hasNext();
-    }
+    assertThat(
+            new ParquetBloomRowGroupFilter(readSchema, equal(column, new BigDecimal("12.5")))
+                .shouldRead(parquetSchema, rowGroupMetadata, bloomStore))
+        .isTrue();
   }
 
   private static InputFile writeIcebergDecimalFile(Schema schema, BigDecimal... values)
