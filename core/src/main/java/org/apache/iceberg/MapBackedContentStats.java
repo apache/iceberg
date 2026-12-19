@@ -87,6 +87,8 @@ class MapBackedContentStats implements ContentStats {
     SpecPositions specPositions =
         specPositionsById.computeIfAbsent(
             spec.specId(), id -> new SpecPositions(spec, partitionPositionsBySourceId(file, spec)));
+    this.wrappedSpec = specPositions.spec();
+    this.partitionPositionsBySourceId = specPositions.partitionPositionsBySourceId();
 
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
@@ -95,8 +97,6 @@ class MapBackedContentStats implements ContentStats {
     this.upperBounds = file.upperBounds();
     this.type = null;
     this.wrappedFile = file;
-    this.wrappedSpec = specPositions.spec();
-    this.partitionPositionsBySourceId = specPositions.partitionPositionsBySourceId();
     return this;
   }
 
