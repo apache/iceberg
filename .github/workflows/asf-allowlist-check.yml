@@ -25,6 +25,8 @@ name: "ASF Allowlist Check"
 
 on:
   pull_request:
+    paths:
+      - '.github/**'
   push:
     branches:
       - main
