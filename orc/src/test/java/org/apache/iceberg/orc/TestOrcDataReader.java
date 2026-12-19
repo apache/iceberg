@@ -221,6 +221,49 @@ public class TestOrcDataReader implements WithAssertions {
     assertThat(rows).extracting(row -> row.getField("id")).containsExactly(2L);
   }
 
+  @Test
+  void filtersStringsOrderedDifferentlyInUtf16() throws IOException {
+    // U+1F600 sorts after U+FF5E by code point but before it in UTF-16 order
+    String emoji = "😀";
+    String fullwidthTilde = "～";
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.optional(2, "data", Types.StringType.get()));
+
+    GenericRecord recordTemplate = GenericRecord.create(schema);
+    OutputFile stringFile = Files.localOutput(File.createTempFile("string-", ".orc", temp));
+
+    try (FileAppender<Record> writer =
+        ORC.write(stringFile)
+            .schema(schema)
+            .createWriterFunc(GenericOrcWriter::buildWriter)
+            .overwrite()
+            .build()) {
+      writer.add(recordTemplate.copy("id", 1L, "data", "a"));
+      writer.add(recordTemplate.copy("id", 2L, "data", emoji));
+      writer.add(recordTemplate.copy("id", 3L, "data", fullwidthTilde));
+    }
+
+    assertThat(readIds(stringFile, schema, Expressions.equal("data", fullwidthTilde))).contains(3L);
+    assertThat(readIds(stringFile, schema, Expressions.in("data", fullwidthTilde, "｀")))
+        .contains(3L);
+    assertThat(readIds(stringFile, schema, Expressions.greaterThan("data", fullwidthTilde)))
+        .contains(2L);
+  }
+
+  private static List<Object> readIds(OutputFile file, Schema schema, Expression filter)
+      throws IOException {
+    try (CloseableIterable<Record> reader =
+        ORC.read(file.toInputFile())
+            .project(schema)
+            .createReaderFunc(fileSchema -> GenericOrcReader.buildReader(schema, fileSchema))
+            .filter(filter)
+            .build()) {
+      return Lists.newArrayList(CloseableIterable.transform(reader, row -> row.getField("id")));
+    }
+  }
+
   private static Stream<Types.TimestampNanoType> timestampNanoTypes() {
     return Stream.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone());
   }

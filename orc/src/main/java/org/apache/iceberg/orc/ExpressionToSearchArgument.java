@@ -283,9 +283,43 @@ class ExpressionToSearchArgument
       // return
       // TruthValue.YES_NO_NULL which signifies that this predicate cannot help with filtering
       return () -> this.builder.literal(TruthValue.YES_NO_NULL);
+    } else if (mayOrderDifferentlyInUtf16(pred)) {
+      // ORC compares string literals with min/max in UTF-16 order, but the min/max are in UTF-8
+      // byte order. The two orders can only disagree for strings with a char at or above U+D800.
+      return () -> this.builder.literal(TruthValue.YES_NO_NULL);
     } else {
       return super.predicate(pred);
     }
+  }
+
+  private static boolean mayOrderDifferentlyInUtf16(BoundPredicate<?> pred) {
+    if (pred.ref().type().typeId() != TypeID.STRING) {
+      return false;
+    }
+
+    if (pred.isLiteralPredicate()) {
+      return hasCharAtOrAboveSurrogates((CharSequence) pred.asLiteralPredicate().literal().value());
+    }
+
+    if (pred.isSetPredicate()) {
+      for (Object value : pred.asSetPredicate().literalSet()) {
+        if (hasCharAtOrAboveSurrogates((CharSequence) value)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  private static boolean hasCharAtOrAboveSurrogates(CharSequence value) {
+    for (int i = 0; i < value.length(); i += 1) {
+      if (value.charAt(i) >= Character.MIN_SURROGATE) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   @FunctionalInterface
