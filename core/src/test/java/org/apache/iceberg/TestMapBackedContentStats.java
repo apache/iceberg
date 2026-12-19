@@ -475,6 +475,20 @@ class TestMapBackedContentStats {
   }
 
   @Test
+  void keepsNarrowerPartitionBoundsForLooseColumnBounds() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).truncate("id", 10).build();
+    // bounds don't have to be tight, so they can be wider than the partition's [10, 19]
+    DataFile file =
+        dataFile(spec, Row.of(10), boundsMetrics(ID_FIELD_ID, Types.IntegerType.get(), 5, 25));
+
+    FieldStats<?> idStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, ID_FIELD_ID);
+    assertThat(idStats.valueCount()).isEqualTo(RECORD_COUNT);
+    assertThat(idStats.nullValueCount()).isZero();
+    assertThat(idStats.hasNanValueCount()).isFalse();
+    assertBounds(idStats, 10, 19);
+  }
+
+  @Test
   void fillsMissingColumnBoundsFromPartition() {
     PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).day("ts").build();
     DataFile file =

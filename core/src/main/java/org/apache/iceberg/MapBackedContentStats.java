@@ -48,11 +48,10 @@ import org.apache.iceberg.util.NaNUtil;
  *   <li>Value count is the record count. Null and NaN counts come from the partition value, except
  *       when the partition is null or NaN and the column has bounds.
  *   <li>Identity partition values are used as both bounds.
- *   <li>Otherwise the column's bounds are kept, and missing bounds come from the partition. For
- *       string and binary, the narrowest of the two is used, since column bounds may be truncated.
+ *   <li>Otherwise the narrowest of the column and partition bounds is used, since column bounds can
+ *       be truncated or not tight.
  *   <li>For date and timestamp transforms, the upper bound is replaced with the partition's when it
- *       is in another period: 1 period early in files from 0.10.0 and earlier, or later when the
- *       bound isn't tight.
+ *       is 1 period early, which happens in files from 0.10.0 and earlier.
  * </ul>
  */
 class MapBackedContentStats implements ContentStats {
@@ -281,16 +280,10 @@ class MapBackedContentStats implements ContentStats {
 
     T columnLower = Conversions.fromByteBuffer(sourceType, bound(lowerBounds, sourceId));
     T columnUpper = Conversions.fromByteBuffer(sourceType, bound(upperBounds, sourceId));
-    // string and binary column bounds may be truncated, so the truncate partition may be narrower
-    if (sourceType.typeId() == Type.TypeID.STRING || sourceType.typeId() == Type.TypeID.BINARY) {
-      return new StatsUtil.PartitionSourceBounds<>(
-          nonNullOrMax(comparator, columnLower, partitionBounds.lower()),
-          nonNullOrMin(comparator, columnUpper, partitionBounds.upper()));
-    }
-
+    // column bounds can be truncated or not tight, so the partition's can be narrower
     return new StatsUtil.PartitionSourceBounds<>(
-        columnLower != null ? columnLower : partitionBounds.lower(),
-        columnUpper != null ? columnUpper : partitionBounds.upper());
+        nonNullOrMax(comparator, columnLower, partitionBounds.lower()),
+        nonNullOrMin(comparator, columnUpper, partitionBounds.upper()));
   }
 
   private boolean hasTimeTransform(List<Integer> partitionPositions) {
@@ -311,7 +304,7 @@ class MapBackedContentStats implements ContentStats {
     for (int position : partitionPositions) {
       PartitionField field = wrappedSpec.fields().get(position);
       Object partitionValue = partitionValue(position);
-      // upper is 1 period early in files from 0.10.0 and earlier, or later if it isn't tight
+      // 0.10.0 and earlier transformed negative values to 1 larger, so upper can be 1 period early
       if (isTimeTransform(field)
           && !partitionValue.equals(applyTransform(field, sourceType, upper))) {
         upper = this.<T>partitionFieldBounds(position).upper();
