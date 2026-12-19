@@ -35,6 +35,7 @@ import org.apache.iceberg.rest.RESTRequest;
 import org.apache.iceberg.rest.RESTResponse;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.auth.AuthConfig;
+import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.auth.OAuth2Manager;
 import org.apache.iceberg.rest.auth.OAuth2Properties;
 import org.apache.iceberg.util.ByteBuffers;
@@ -119,7 +120,7 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   }
 
   @Override
-  public void close() {
+  public synchronized void close() {
     this.client = null;
     CloseableGroup group = closeables;
     this.closeables = null;
@@ -140,17 +141,25 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
         if (local == null) {
           CloseableGroup group = new CloseableGroup();
           group.setSuppressCloseFailure(true);
-
-          RESTClient rootClient =
-              HTTPClient.builder(properties).uri(baseUri).withHeaders(configHeaders).build();
-          group.addCloseable(rootClient);
-
-          OAuth2Manager manager = new OAuth2Manager(getClass().getSimpleName());
-          group.addCloseable(manager);
-
           this.closeables = group;
-          local = rootClient.withAuthSession(manager.catalogSession(rootClient, properties));
-          client = local;
+
+          try {
+            RESTClient rootClient =
+                HTTPClient.builder(properties).uri(baseUri).withHeaders(configHeaders).build();
+            group.addCloseable(rootClient);
+
+            OAuth2Manager manager = new OAuth2Manager(getClass().getSimpleName());
+            group.addCloseable(manager);
+
+            AuthSession session = manager.catalogSession(rootClient, properties);
+            group.addCloseable(session);
+            local = rootClient.withAuthSession(session);
+          } catch (RuntimeException e) {
+            close();
+            throw e;
+          }
+
+          this.client = local;
         }
       }
     }
