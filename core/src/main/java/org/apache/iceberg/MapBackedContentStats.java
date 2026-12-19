@@ -59,7 +59,8 @@ class MapBackedContentStats implements ContentStats {
       new StatsUtil.PartitionSourceBounds<>(null, null);
 
   private final Schema tableSchema;
-  private final Map<Integer, SpecPositions> specPositionsById;
+  private final Map<Integer, PartitionSpec> specsById;
+  private final Map<Integer, SpecPositions> specPositionsById = Maps.newHashMap();
   private final Map<Integer, FieldStats<?>> statsById = Maps.newHashMap();
 
   private ContentFile<?> wrappedFile;
@@ -76,17 +77,16 @@ class MapBackedContentStats implements ContentStats {
     Preconditions.checkArgument(tableSchema != null, "Invalid table schema: null");
     Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
     this.tableSchema = tableSchema;
-    this.specPositionsById = Maps.newHashMap();
-    for (PartitionSpec spec : specsById.values()) {
-      specPositionsById.put(
-          spec.specId(), new SpecPositions(spec, partitionPositionsBySourceId(spec)));
-    }
+    this.specsById = specsById;
   }
 
   MapBackedContentStats wrap(ContentFile<?> file) {
-    SpecPositions specPositions = specPositionsById.get(file.specId());
+    PartitionSpec spec = specsById.get(file.specId());
     Preconditions.checkArgument(
-        specPositions != null, "Cannot find partition spec for spec ID: %s", file.specId());
+        spec != null, "Cannot find partition spec for spec ID: %s", file.specId());
+    SpecPositions specPositions =
+        specPositionsById.computeIfAbsent(
+            spec.specId(), id -> new SpecPositions(spec, partitionPositionsBySourceId(file, spec)));
 
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
@@ -194,7 +194,8 @@ class MapBackedContentStats implements ContentStats {
     return ids;
   }
 
-  private static Map<Integer, List<Integer>> partitionPositionsBySourceId(PartitionSpec spec) {
+  private Map<Integer, List<Integer>> partitionPositionsBySourceId(
+      ContentFile<?> file, PartitionSpec spec) {
     Map<Integer, List<Integer>> positionsBySourceId = Maps.newHashMap();
     List<PartitionField> fields = spec.fields();
     for (int position = 0; position < fields.size(); position += 1) {
@@ -202,6 +203,17 @@ class MapBackedContentStats implements ContentStats {
       if (field.transform().isVoid()) {
         continue;
       }
+
+      Preconditions.checkArgument(
+          field.transform().preservesOrder(),
+          "Cannot derive stats from partition of file %s: partition field does not preserve order: %s",
+          file.location(),
+          field);
+      Preconditions.checkArgument(
+          tableSchema.findField(field.sourceId()) != null,
+          "Cannot derive stats from partition of file %s: partition source column was dropped: %s",
+          file.location(),
+          field);
 
       positionsBySourceId
           .computeIfAbsent(field.sourceId(), id -> Lists.newArrayList())

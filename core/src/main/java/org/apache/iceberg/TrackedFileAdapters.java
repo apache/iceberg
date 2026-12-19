@@ -559,8 +559,6 @@ class TrackedFileAdapters {
 
   /** Adapts a {@link DataFile} to {@link TrackedFile}. */
   static class DataTrackedFile implements TrackedFile {
-    private final Schema tableSchema;
-    private final Map<Integer, PartitionSpec> specsById;
     private final MapBackedContentStats statsWrapper;
     private final WrappedEntryTracking trackingWrapper = new WrappedEntryTracking();
 
@@ -569,9 +567,6 @@ class TrackedFileAdapters {
     private ContentStats stats;
 
     DataTrackedFile(Schema tableSchema, Map<Integer, PartitionSpec> specsById) {
-      Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
-      this.tableSchema = tableSchema;
-      this.specsById = specsById;
       this.statsWrapper = new MapBackedContentStats(tableSchema, specsById);
     }
 
@@ -614,33 +609,9 @@ class TrackedFileAdapters {
           "Invalid content for data file: %s",
           newFile.content());
 
-      PartitionSpec spec = specsById.get(newFile.specId());
-      Preconditions.checkArgument(
-          spec != null, "Cannot find partition spec for spec ID: %s", newFile.specId());
-      validatePartitionSources(newFile, spec);
-
-      this.file = newFile;
       MapBackedContentStats wrappedStats = statsWrapper.wrap(newFile);
+      this.file = newFile;
       this.stats = wrappedStats.isEmpty() ? null : wrappedStats;
-    }
-
-    private void validatePartitionSources(DataFile newFile, PartitionSpec spec) {
-      for (PartitionField field : spec.fields()) {
-        if (field.transform().isVoid()) {
-          continue;
-        }
-
-        Preconditions.checkArgument(
-            field.transform().preservesOrder(),
-            "Cannot convert data file %s: partition field does not preserve order: %s",
-            newFile.location(),
-            field);
-        Preconditions.checkArgument(
-            tableSchema.findField(field.sourceId()) != null,
-            "Cannot convert data file %s: partition source column was dropped: %s",
-            newFile.location(),
-            field);
-      }
     }
 
     @Override

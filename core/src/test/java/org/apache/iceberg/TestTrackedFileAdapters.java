@@ -942,7 +942,7 @@ class TestTrackedFileAdapters {
     assertThatThrownBy(() -> adapter.wrap(file))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Cannot convert data file %s: partition source column was dropped: 1000: ts: identity(4)",
+            "Cannot derive stats from partition of file %s: partition source column was dropped: 1000: ts: identity(4)",
             DATA_FILE_LOCATION);
   }
 
@@ -965,7 +965,7 @@ class TestTrackedFileAdapters {
     assertThatThrownBy(() -> adapter.wrap(file))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Cannot convert data file %s: partition field does not preserve order: "
+            "Cannot derive stats from partition of file %s: partition field does not preserve order: "
                 + "1000: id_part: %s(1)",
             DATA_FILE_LOCATION, transformName);
   }
