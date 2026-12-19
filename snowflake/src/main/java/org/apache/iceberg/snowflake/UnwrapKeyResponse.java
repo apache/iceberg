@@ -21,10 +21,7 @@ package org.apache.iceberg.snowflake;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.RESTResponse;
 
-/**
- * Body of a successful {@code unwrapKey}. Carries key material in the clear: never log it, never
- * put it in an exception message.
- */
+/** Carries key material in the clear: never log it or put it in an exception message. */
 class UnwrapKeyResponse implements RESTResponse {
 
   private String plaintextKeyBytes;

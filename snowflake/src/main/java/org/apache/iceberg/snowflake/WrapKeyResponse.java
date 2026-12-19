@@ -21,7 +21,6 @@ package org.apache.iceberg.snowflake;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.RESTResponse;
 
-/** Body of a successful {@code wrapKey}, carrying base64 {@code wrapped-key-bytes}. */
 class WrapKeyResponse implements RESTResponse {
 
   private String wrappedKeyBytes;

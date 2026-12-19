@@ -21,11 +21,6 @@ package org.apache.iceberg.snowflake;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.RESTRequest;
 
-/**
- * Body of {@code POST /v1/{prefix}/encryption/wrapKey}. Fields are unannotated because {@code
- * RESTObjectMapper} kebab-cases them; a separate type per operation because it does not suppress
- * nulls.
- */
 class WrapKeyRequest implements RESTRequest {
 
   private String wrappingKeyId;

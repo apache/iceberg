@@ -21,7 +21,6 @@ package org.apache.iceberg.snowflake;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.RESTRequest;
 
-/** Body of {@code POST /v1/{prefix}/encryption/unwrapKey}. See {@link WrapKeyRequest}. */
 class UnwrapKeyRequest implements RESTRequest {
 
   private String wrappingKeyId;

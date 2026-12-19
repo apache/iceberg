@@ -54,7 +54,6 @@ class TestSnowflakeKeyManagementClient {
   /** Literal, not built from a helper, so drift from what the service issues fails this test. */
   private static final String KEY_ID = "snow:v1:41007";
 
-  /** {@code token_type} is required by {@code fetchToken}'s response validation. */
   private static final String TOKEN_RESPONSE =
       "{\"access_token\":\"exchanged-token\",\"token_type\":\"bearer\",\"expires_in\":3600}";
 
@@ -64,19 +63,12 @@ class TestSnowflakeKeyManagementClient {
   private final List<String> authHeaders = Lists.newArrayList();
   private final List<JsonNode> requestBodies = Lists.newArrayList();
 
-  /** Every request body verbatim, so the token exchange's form encoding can be asserted. */
   private final List<String> rawBodies = Lists.newArrayList();
-
-  /** One {@code header.*}-supplied value per request, to prove it is forwarded on both paths. */
   private final List<String> accountHeaders = Lists.newArrayList();
 
   private String responseJson = "{}";
   private int responseStatus = 200;
 
-  /**
-   * Served for the token endpoint only. The exchange and the key operation are now separate
-   * requests made inside the same call, so one canned body can no longer satisfy both.
-   */
   private String tokenResponseJson = TOKEN_RESPONSE;
 
   private int tokenResponseStatus = 200;
@@ -116,10 +108,6 @@ class TestSnowflakeKeyManagementClient {
     exchange.close();
   }
 
-  /**
-   * Closed in {@link #stopServer()}: a session left open keeps re-arming its refresh on the shared
-   * daemon pool, which would then fire against a stopped server for the rest of the JVM's life.
-   */
   private final List<SnowflakeKeyManagementClient> createdClients = Lists.newArrayList();
 
   private SnowflakeKeyManagementClient clientWith(Map<String, String> extra) {
@@ -210,9 +198,8 @@ class TestSnowflakeKeyManagementClient {
   }
 
   /**
-   * A Snowflake programmatic access token is the whole secret with no client id to pair it with, so
-   * a bare {@code credential} has to work and {@code client_id} must be left out of the form rather
-   * than sent empty — the same two forms {@code OAuth2Util.parseCredential} accepts.
+   * A programmatic access token has no client id, so a bare {@code credential} must work and {@code
+   * client_id} must be left out of the form rather than sent empty.
    */
   @Test
   void exchangesABareSecretCredentialWithoutAClientId() {
@@ -250,7 +237,6 @@ class TestSnowflakeKeyManagementClient {
     assertThat(rawBodies.get(0)).contains("scope=catalog");
   }
 
-  /** Delegating the exchange must not lose {@code fetchToken}'s own response validation. */
   @Test
   void refusesATokenResponseMissingItsTokenType() {
     tokenResponseJson = "{\"access_token\":\"exchanged-token\"}";
@@ -361,9 +347,7 @@ class TestSnowflakeKeyManagementClient {
 
   /**
    * The service answers with a bare {@code {"error":"..."}} rather than Iceberg's {@code
-   * ErrorResponse} envelope, so {@code defaultErrorHandler} cannot map it to a typed exception and
-   * falls back to {@code RESTException}. Asserted as-is so that if the service ever adopts the
-   * envelope — and the handler starts producing {@code NotFoundException} — this test says so.
+   * ErrorResponse} envelope, so the default error handler falls back to {@code RESTException}.
    */
   @Test
   void surfacesTheStatusCodeWhenTheServiceRejectsTheCall() {
@@ -377,7 +361,6 @@ class TestSnowflakeKeyManagementClient {
         .hasMessageContaining("key unavailable");
   }
 
-  /** {@code RESTClient} does not validate responses, so the client must — see wrapKey. */
   @Test
   void failsWhenTheResponseIsMissingTheKeyField() {
     responseJson = "{\"unexpected\":\"shape\"}";
@@ -388,7 +371,6 @@ class TestSnowflakeKeyManagementClient {
         .hasMessageContaining("wrapped key bytes");
   }
 
-  /** Drives the lazy exchange for tests that assert only on the token request. */
   private void forceExchange(SnowflakeKeyManagementClient client) {
     responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
     client.wrapKey(bytes("p"), KEY_ID);
