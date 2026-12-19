@@ -98,8 +98,9 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   @Override
   public ByteBuffer wrapKey(ByteBuffer key, String wrappingKeyId) {
     checkInitialized();
-    WrapKeyResponse response =
-        post("wrapKey", new WrapKeyRequest(wrappingKeyId, base64(key)), WrapKeyResponse.class);
+    WrapKeyRequest request = new WrapKeyRequest(wrappingKeyId, base64(key));
+    request.validate();
+    WrapKeyResponse response = post("wrapKey", request, WrapKeyResponse.class);
     // RESTClient does not validate responses; without this a missing field decodes as null.
     response.validate();
     return decodeBase64(response.wrappedKeyBytes());
@@ -108,11 +109,9 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   @Override
   public ByteBuffer unwrapKey(ByteBuffer wrappedKey, String wrappingKeyId) {
     checkInitialized();
-    UnwrapKeyResponse response =
-        post(
-            "unwrapKey",
-            new UnwrapKeyRequest(wrappingKeyId, base64(wrappedKey)),
-            UnwrapKeyResponse.class);
+    UnwrapKeyRequest request = new UnwrapKeyRequest(wrappingKeyId, base64(wrappedKey));
+    request.validate();
+    UnwrapKeyResponse response = post("unwrapKey", request, UnwrapKeyResponse.class);
     response.validate();
     return decodeBase64(response.plaintextKeyBytes());
   }

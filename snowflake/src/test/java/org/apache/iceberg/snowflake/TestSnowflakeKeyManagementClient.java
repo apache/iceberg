@@ -297,6 +297,16 @@ class TestSnowflakeKeyManagementClient {
   }
 
   @Test
+  void rejectsANullWrappingKeyIdBeforeCallingTheService() {
+    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
+
+    assertThatThrownBy(() -> client.wrapKey(bytes("p"), null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid wrapping key id: null");
+    assertThat(requestedPaths).isEmpty();
+  }
+
+  @Test
   void rejectsKeyOperationsWhenInitializeFailed() {
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     assertThatThrownBy(() -> client.initialize(Map.of("uri", baseUri)))
