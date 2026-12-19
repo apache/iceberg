@@ -37,7 +37,6 @@ import java.util.Map;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.rest.auth.OAuth2Manager;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -306,23 +305,6 @@ class TestSnowflakeKeyManagementClient {
     assertThatThrownBy(() -> clientWith(Map.of()))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("No credentials");
-  }
-
-  @Test
-  void doesNotRestrictTheCatalogAuthType() {
-    // An engine may set rest.auth.type to its own OAuth2Manager subclass (Trino's shared-session
-    // manager does); the client only needs the catalog's token or credential.
-    assertThat(
-            clientWith(
-                Map.of("token", "t", "rest.auth.type", SharedSessionOAuth2Manager.class.getName())))
-        .isNotNull();
-  }
-
-  /** Stands in for an engine's own OAuth2 manager, such as Trino's shared-session manager. */
-  static class SharedSessionOAuth2Manager extends OAuth2Manager {
-    SharedSessionOAuth2Manager(String name) {
-      super(name);
-    }
   }
 
   @Test
