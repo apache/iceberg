@@ -359,7 +359,8 @@ public class TestContentFileParser {
           + "\"lower-bounds\":{\"keys\":[3,4],\"values\":[\"01000000\",\"02000000\"]},"
           + "\"upper-bounds\":{\"keys\":[3,4],\"values\":[\"05000000\",\"0A000000\"]},"
           + "\"key-metadata\":\"00000000000000000000000000000000\","
-          + "\"split-offsets\":[128,256],\"sort-order-id\":1}";
+          + "\"split-offsets\":[128,256],\"sort-order-id\":1,"
+          + "\"last-updated-timestamp-micros\":1700000000000000}";
     } else {
       return "{\"spec-id\":0,\"content\":\"data\",\"file-path\":\"/path/to/data-with-stats.parquet\","
           + "\"file-format\":\"parquet\",\"partition\":[1],\"file-size-in-bytes\":350,\"record-count\":10,"
@@ -370,7 +371,8 @@ public class TestContentFileParser {
           + "\"lower-bounds\":{\"keys\":[3,4],\"values\":[\"01000000\",\"02000000\"]},"
           + "\"upper-bounds\":{\"keys\":[3,4],\"values\":[\"05000000\",\"0A000000\"]},"
           + "\"key-metadata\":\"00000000000000000000000000000000\","
-          + "\"split-offsets\":[128,256],\"sort-order-id\":1}";
+          + "\"split-offsets\":[128,256],\"sort-order-id\":1,"
+          + "\"last-updated-timestamp-micros\":1700000000000000}";
     }
   }
 
@@ -409,7 +411,9 @@ public class TestContentFileParser {
       builder.withPartitionPath("data_bucket=1");
     }
 
-    return builder.build();
+    DataFile file = builder.build();
+    ((BaseFile<?>) file).setLastUpdatedTimestampMicros(1_700_000_000_000_000L);
+    return file;
   }
 
   private static Stream<Arguments> provideSpecAndDeleteFile() {
@@ -610,5 +614,7 @@ public class TestContentFileParser {
     assertThat(actual.splitOffsets()).isEqualTo(expected.splitOffsets());
     assertThat(actual.equalityFieldIds()).isEqualTo(expected.equalityFieldIds());
     assertThat(actual.sortOrderId()).isEqualTo(expected.sortOrderId());
+    assertThat(actual.lastUpdatedTimestampMicros())
+        .isEqualTo(expected.lastUpdatedTimestampMicros());
   }
 }
