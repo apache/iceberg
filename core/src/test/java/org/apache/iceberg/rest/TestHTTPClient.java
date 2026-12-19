@@ -508,6 +508,41 @@ public class TestHTTPClient {
   }
 
   @Test
+  public void testWithTLSConfigurerInstance(@TempDir Path temp) throws IOException {
+    // An explicit TLSConfigurer instance is honored without setting
+    // rest.client.tls.configurer-impl.
+    Configuration tlsConfig = Configuration.configuration();
+    tlsConfig.proactivelyInitialiseTLS(true);
+    tlsConfig.preventCertificateDynamicUpdate(true);
+    tlsConfig.sslCertificateDomainName("example.com");
+    tlsConfig.sslSubjectAlternativeNameIps(Sets.newHashSet("1.2.3.4"));
+    tlsConfig.sslSubjectAlternativeNameDomains(Sets.newHashSet("example.com"));
+    tlsConfig.directoryToSaveDynamicSSLCertificate(temp.toFile().getAbsolutePath());
+
+    int tlsPort = PORT + 2;
+    try (ClientAndServer server = startClientAndServer(tlsConfig, tlsPort)) {
+      String path = "tls/configurer-instance/path";
+      HttpRequest mockRequest =
+          request()
+              .withPath("/" + path)
+              .withMethod(HttpMethod.HEAD.name().toUpperCase(Locale.ROOT));
+      server.when(mockRequest).respond(response().withStatusCode(200).withBody("TLS response"));
+
+      // The injected configurer supplies both the SSLContext and a custom hostname verifier, so
+      // the request to 127.0.0.1 succeeds even though no SAN matches and no property is set.
+      try (HTTPClient client =
+          HTTPClient.builder(Map.of())
+              .uri(String.format("https://127.0.0.1:%d", tlsPort))
+              .withTLSConfigurer(new CustomHostnameVerifierTLSConfigurer())
+              .withAuthSession(AuthSession.EMPTY)
+              .build()) {
+        assertThatCode(() -> client.head(path, Map.of(), (unused) -> {}))
+            .doesNotThrowAnyException();
+      }
+    }
+  }
+
+  @Test
   public void testSocketTimeout() throws IOException {
     long socketTimeoutMs = 2000L;
     Map<String, String> properties =
