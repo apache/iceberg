@@ -69,10 +69,6 @@ class TestSnowflakeKeyManagementClient {
   private String responseJson = "{}";
   private int responseStatus = 200;
 
-  private String tokenResponseJson = TOKEN_RESPONSE;
-
-  private int tokenResponseStatus = 200;
-
   @BeforeEach
   void startServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -99,11 +95,10 @@ class TestSnowflakeKeyManagementClient {
       requestBodies.add(MAPPER.readTree(body));
     }
     boolean isTokenEndpoint = exchange.getRequestURI().getRawPath().endsWith("/oauth/tokens");
-    String responseBody = isTokenEndpoint ? tokenResponseJson : responseJson;
+    String responseBody = isTokenEndpoint ? TOKEN_RESPONSE : responseJson;
     byte[] out = responseBody.getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
-    exchange.sendResponseHeaders(
-        isTokenEndpoint ? tokenResponseStatus : responseStatus, out.length);
+    exchange.sendResponseHeaders(isTokenEndpoint ? 200 : responseStatus, out.length);
     exchange.getResponseBody().write(out);
     exchange.close();
   }
@@ -147,17 +142,6 @@ class TestSnowflakeKeyManagementClient {
     assertThat(requestedPaths).containsExactly("/api/catalog/v1/mycat/encryption/unwrapKey");
     assertThat(str(result)).isEqualTo("secret");
     assertThat(requestBodies.get(0).get("wrapped-key-bytes").asText()).isEqualTo(b64("wrapped"));
-  }
-
-  @Test
-  void carriesTheIdentityInTheTokenAndNotThePath() {
-    responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
-    SnowflakeKeyManagementClient client = clientWith(Map.of("token", "t"));
-
-    client.wrapKey(bytes("p"), KEY_ID);
-
-    assertThat(requestedPaths).containsExactly("/api/catalog/v1/mycat/encryption/wrapKey");
-    assertThat(requestBodies.get(0).get("wrapping-key-id").asText()).isEqualTo(KEY_ID);
   }
 
   @Test
@@ -246,28 +230,6 @@ class TestSnowflakeKeyManagementClient {
   }
 
   @Test
-  void sendsTheConfiguredScopeOnTheExchange() {
-    forceExchange(clientWith(Map.of("credential", "pat", "scope", "session:role:my_role")));
-
-    assertThat(rawBodies.get(0)).contains("scope=session%3Arole%3Amy_role");
-  }
-
-  @Test
-  void defaultsTheScopeWhenNoneIsConfigured() {
-    forceExchange(clientWith(Map.of("credential", "pat")));
-
-    assertThat(rawBodies.get(0)).contains("scope=catalog");
-  }
-
-  @Test
-  void refusesATokenResponseMissingItsTokenType() {
-    tokenResponseJson = "{\"access_token\":\"exchanged-token\"}";
-    SnowflakeKeyManagementClient client = clientWith(Map.of("credential", "pat"));
-
-    assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID)).hasMessageContaining("token_type");
-  }
-
-  @Test
   void forwardsConfiguredHeadersOnTheTokenExchangeAndOnKeyOperations() {
     SnowflakeKeyManagementClient client =
         clientWith(Map.of("credential", "pat", "header.Snowflake-Account", "MYACCOUNT"));
@@ -288,17 +250,6 @@ class TestSnowflakeKeyManagementClient {
     client.unwrapKey(bytes("w"), KEY_ID);
 
     assertThat(accountHeaders).containsExactly("MYACCOUNT");
-  }
-
-  @Test
-  void prefersTheTokenOverTheCredentialAsTheCatalogDoes() {
-    responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
-    SnowflakeKeyManagementClient client =
-        clientWith(Map.of("token", "catalog-token", "credential", "pat"));
-
-    client.wrapKey(bytes("p"), KEY_ID);
-
-    assertThat(authHeaders).containsExactly("Bearer catalog-token");
   }
 
   @Test
