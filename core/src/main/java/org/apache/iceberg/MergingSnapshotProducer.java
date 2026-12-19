@@ -65,7 +65,8 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     this.tableName = tableName;
     if (ops.current().formatVersion() < 4) {
       this.manifestListProducer =
-          new ManifestListProducer(tableName, ops, snapshotId(), formatVersion());
+          new ManifestListProducer(
+              tableName, ops, snapshotId(), formatVersion(), appendedManifestsSummary);
       this.rootManifestProducer = null;
       this.producer = manifestListProducer;
     } else {
@@ -241,7 +242,6 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     Preconditions.checkArgument(
         manifest.content() == ManifestContent.DATA, "Cannot append delete manifest: %s", manifest);
     producer.appendManifest(manifest);
-    appendedManifestsSummary.addedManifest(manifest);
   }
 
   /**
@@ -465,6 +465,11 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .conflictDetectionFilter(conflictDetectionFilter)
         .setParent(base, parent)
         .assertNoNewDVsFor(referencedDataFiles);
+  }
+
+  @Override
+  protected boolean fileSizeSummaryKnown() {
+    return summaryBuilder.fileSizeCountsTrusted();
   }
 
   @Override

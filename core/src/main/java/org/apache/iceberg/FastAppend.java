@@ -73,6 +73,11 @@ class FastAppend extends SnapshotProducer<AppendFiles> implements AppendFiles {
   }
 
   @Override
+  protected boolean fileSizeSummaryKnown() {
+    return summaryBuilder.fileSizeCountsTrusted();
+  }
+
+  @Override
   protected Map<String, String> summary() {
     summaryBuilder.setPartitionSummaryLimit(
         ops()
