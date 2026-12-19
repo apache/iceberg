@@ -37,7 +37,6 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.NaNUtil;
-import org.apache.iceberg.util.Pair;
 
 /**
  * Reusable {@link ContentStats} view over a {@link ContentFile}'s stat maps.
@@ -61,7 +60,7 @@ class MapBackedContentStats implements ContentStats {
       new StatsUtil.PartitionSourceBounds<>(null, null);
 
   private final Schema tableSchema;
-  private final Map<Integer, Pair<PartitionSpec, Map<Integer, List<Integer>>>> specAndPositionsById;
+  private final Map<Integer, SpecPositions> specPositionsById;
   private final Map<Integer, FieldStats<?>> statsById = Maps.newHashMap();
 
   private ContentFile<?> wrappedFile;
@@ -78,17 +77,17 @@ class MapBackedContentStats implements ContentStats {
     Preconditions.checkArgument(tableSchema != null, "Invalid table schema: null");
     Preconditions.checkArgument(specsById != null, "Invalid partition specs: null");
     this.tableSchema = tableSchema;
-    this.specAndPositionsById = Maps.newHashMap();
+    this.specPositionsById = Maps.newHashMap();
     for (PartitionSpec spec : specsById.values()) {
-      specAndPositionsById.put(spec.specId(), Pair.of(spec, partitionPositionsBySourceId(spec)));
+      specPositionsById.put(
+          spec.specId(), new SpecPositions(spec, partitionPositionsBySourceId(spec)));
     }
   }
 
   MapBackedContentStats wrap(ContentFile<?> file) {
-    Pair<PartitionSpec, Map<Integer, List<Integer>>> specAndPositions =
-        specAndPositionsById.get(file.specId());
+    SpecPositions specPositions = specPositionsById.get(file.specId());
     Preconditions.checkArgument(
-        specAndPositions != null, "Cannot find partition spec for spec ID: %s", file.specId());
+        specPositions != null, "Cannot find partition spec for spec ID: %s", file.specId());
 
     this.valueCounts = file.valueCounts();
     this.nullValueCounts = file.nullValueCounts();
@@ -97,8 +96,8 @@ class MapBackedContentStats implements ContentStats {
     this.upperBounds = file.upperBounds();
     this.type = null;
     this.wrappedFile = file;
-    this.wrappedSpec = specAndPositions.first();
-    this.partitionPositionsBySourceId = specAndPositions.second();
+    this.wrappedSpec = specPositions.spec();
+    this.partitionPositionsBySourceId = specPositions.partitionPositionsBySourceId();
     return this;
   }
 
@@ -396,6 +395,10 @@ class MapBackedContentStats implements ContentStats {
   private static Long zeroIfFloatingPoint(Type type) {
     return TypeUtil.isFloatingPoint(type) ? 0L : null;
   }
+
+  /** A partition spec and the positions of its fields by source column ID. */
+  private record SpecPositions(
+      PartitionSpec spec, Map<Integer, List<Integer>> partitionPositionsBySourceId) {}
 
   /** Reusable {@link FieldStats} view over one field's entries in a {@link ContentFile}'s maps. */
   private class MapBackedFieldStats<T> implements FieldStats<T> {
