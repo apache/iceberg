@@ -20,9 +20,11 @@ package org.apache.iceberg;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.junit.jupiter.api.Test;
 
@@ -149,6 +151,85 @@ public class TestSnapshotManager extends TestBase {
         .as("Failed cherry-pick should not change the table state")
         .isEqualTo(lastSnapshotId);
     validateTableFiles(table, FILE_B);
+  }
+
+  @Test
+  public void testCherryPickDynamicOverwritePositionDeleteConflict() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    assertCherryPickDeleteConflict(fileADeletes());
+  }
+
+  @Test
+  public void testCherryPickDynamicOverwriteEqualityDeleteConflict() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    assertCherryPickDeleteConflict(FILE_A_EQUALITY_DELETES);
+  }
+
+  private void assertCherryPickDeleteConflict(DeleteFile deleteFile) {
+    table.newAppend().appendFile(FILE_A).commit();
+
+    table.newReplacePartitions().addFile(REPLACEMENT_FILE_A).stageOnly().commit();
+    Snapshot staged = Iterables.getLast(table.snapshots());
+
+    table.newRowDelta().addDeletes(deleteFile).commit();
+    long lastSnapshotId = table.currentSnapshot().snapshotId();
+
+    assertThatThrownBy(() -> table.manageSnapshots().cherrypick(staged.snapshotId()).commit())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot cherry-pick replace partitions with changed partition");
+
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(lastSnapshotId);
+    validateTableFiles(table, FILE_A);
+    validateBranchDeleteFiles(table, "main", deleteFile);
+  }
+
+  @Test
+  public void testCherryPickDynamicOverwriteNonConflictingPositionDelete() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+
+    table.newReplacePartitions().addFile(REPLACEMENT_FILE_A).stageOnly().commit();
+    Snapshot staged = Iterables.getLast(table.snapshots());
+
+    DeleteFile deleteFile = fileBDeletes();
+    table.newRowDelta().addDeletes(deleteFile).commit();
+
+    table.manageSnapshots().cherrypick(staged.snapshotId()).commit();
+
+    validateTableFiles(table, REPLACEMENT_FILE_A, FILE_B);
+    validateBranchDeleteFiles(table, "main", deleteFile);
+  }
+
+  @Test
+  public void testCherryPickDynamicOverwriteGlobalEqualityDeleteConflict() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newReplacePartitions().addFile(REPLACEMENT_FILE_A).stageOnly().commit();
+    Snapshot staged = Iterables.getLast(table.snapshots());
+
+    table.updateSpec().removeField(Expressions.bucket("data", 16)).commit();
+    assertThat(table.spec().isUnpartitioned()).isTrue();
+
+    DeleteFile globalDelete =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .ofEqualityDeletes(1)
+            .withPath("/path/to/global-equality-delete.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+
+    table.newRowDelta().addDeletes(globalDelete).commit();
+    long lastSnapshotId = table.currentSnapshot().snapshotId();
+
+    assertThatThrownBy(() -> table.manageSnapshots().cherrypick(staged.snapshotId()).commit())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot cherry-pick replace partitions with changed partition");
+
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(lastSnapshotId);
+    validateTableFiles(table, FILE_A);
+    validateBranchDeleteFiles(table, "main", globalDelete);
   }
 
   @Test
