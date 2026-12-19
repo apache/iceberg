@@ -38,6 +38,7 @@ import org.apache.iceberg.rest.auth.AuthConfig;
 import org.apache.iceberg.rest.auth.OAuth2Manager;
 import org.apache.iceberg.rest.auth.OAuth2Properties;
 import org.apache.iceberg.util.ByteBuffers;
+import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 
 /**
@@ -53,10 +54,14 @@ import org.apache.iceberg.util.SerializableMap;
  *
  * <p>Authenticates with the catalog's own {@code token} or {@code credential}. The wrapping key ID
  * is forwarded to the service as given.
+ *
+ * <p>The endpoints are served under the catalog's {@code prefix} unless {@code
+ * kms.client.snowflake.prefix} is set, which replaces it (an empty value means no prefix).
  */
 public class SnowflakeKeyManagementClient implements KeyManagementClient {
 
   private static final String PREFIX_PROP = "prefix";
+  static final String KMS_PREFIX_PROP = "kms.client.snowflake.prefix";
 
   private Map<String, String> properties;
   private String baseUri;
@@ -107,7 +112,8 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
   }
 
   private String encryptionPath(String operation) {
-    String prefix = properties.get(PREFIX_PROP);
+    String prefix =
+        PropertyUtil.propertyAsString(properties, KMS_PREFIX_PROP, properties.get(PREFIX_PROP));
     String base = Strings.isNullOrEmpty(prefix) ? "v1" : "v1/" + prefix;
     return base + "/encryption/" + operation;
   }

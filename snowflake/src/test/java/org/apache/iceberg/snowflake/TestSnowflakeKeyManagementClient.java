@@ -186,6 +186,28 @@ class TestSnowflakeKeyManagementClient {
   }
 
   @Test
+  void usesTheKmsPrefixInPlaceOfTheCatalogPrefix() {
+    responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
+    SnowflakeKeyManagementClient client =
+        clientWith(Map.of("token", "t", SnowflakeKeyManagementClient.KMS_PREFIX_PROP, "kmscat"));
+
+    client.wrapKey(bytes("p"), KEY_ID);
+
+    assertThat(requestedPaths).containsExactly("/api/catalog/v1/kmscat/encryption/wrapKey");
+  }
+
+  @Test
+  void omitsThePrefixSegmentWhenTheKmsPrefixIsEmpty() {
+    responseJson = "{\"wrapped-key-bytes\":\"" + b64("w") + "\"}";
+    SnowflakeKeyManagementClient client =
+        clientWith(Map.of("token", "t", SnowflakeKeyManagementClient.KMS_PREFIX_PROP, ""));
+
+    client.wrapKey(bytes("p"), KEY_ID);
+
+    assertThat(requestedPaths).containsExactly("/api/catalog/v1/encryption/wrapKey");
+  }
+
+  @Test
   void exchangesACredentialWhenNoStaticTokenIsConfigured() {
     SnowflakeKeyManagementClient client = clientWith(Map.of("credential", "id:secret"));
 
