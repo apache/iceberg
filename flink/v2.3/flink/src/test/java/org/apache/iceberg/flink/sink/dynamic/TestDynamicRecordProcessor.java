@@ -204,7 +204,7 @@ class TestDynamicRecordProcessor {
     DynamicRecord record = record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, null));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -221,7 +221,7 @@ class TestDynamicRecordProcessor {
     DynamicRecord record = record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, null));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -235,7 +235,7 @@ class TestDynamicRecordProcessor {
     DynamicRecord record = record(SCHEMA, null, GenericRowData.of(1, null));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(FORWARD_STREAM)).isNull();
@@ -249,7 +249,7 @@ class TestDynamicRecordProcessor {
     DynamicRecord record = record(SCHEMA, null, GenericRowData.of(1, StringData.fromString("a")));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(FORWARD_STREAM)).hasSize(1);
@@ -266,7 +266,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("missing"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM).poll().getValue().f1)
@@ -292,7 +292,7 @@ class TestDynamicRecordProcessor {
             GenericRowData.of(GenericRowData.of(1), StringData.fromString("a")));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM).poll().getValue().f1)
@@ -310,7 +310,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("id"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
@@ -327,7 +327,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("id"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -349,7 +349,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("id"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -377,7 +377,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("id"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
@@ -409,7 +409,7 @@ class TestDynamicRecordProcessor {
     record.setEqualityFields(Collections.singleton("id"));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(true))) {
       harness.processElement(record, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -420,15 +420,23 @@ class TestDynamicRecordProcessor {
   }
 
   @Test
-  void propagatesFailureRejectedByFilter() throws Exception {
-    CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA);
-    DynamicRecord record = record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, null));
+  void propagatesFailureThatIsNotCausedByTheRecord() throws Exception {
+    // the table does not exist and the catalog fails while creating it
+    DynamicRecordProcessor<DynamicRecord> processor =
+        processor(
+            (input, out) -> out.collect(input),
+            (catalog, identifier, schema, spec) -> {
+              throw new IllegalStateException("catalog unavailable");
+            },
+            true);
+    DynamicRecord record =
+        record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, StringData.fromString("a")));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> false))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor)) {
       assertThatThrownBy(() -> harness.processElement(record, 0L))
-          .isInstanceOf(DynamicRecordException.class)
-          .hasMessage("Null value for non-nullable field: data");
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("catalog unavailable");
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
     }
   }
@@ -439,7 +447,7 @@ class TestDynamicRecordProcessor {
     DynamicRecord record = record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, null));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
-        ProcessFunctionTestHarnesses.forProcessFunction(processor(null))) {
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(false))) {
       assertThatThrownBy(() -> harness.processElement(record, 0L))
           .isInstanceOf(DynamicRecordException.class)
           .hasMessage("Null value for non-nullable field: data");
@@ -454,7 +462,7 @@ class TestDynamicRecordProcessor {
             (input, out) -> {
               throw new IllegalStateException("generator failed");
             },
-            error -> true);
+            true);
     DynamicRecord record =
         record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, StringData.fromString("a")));
 
@@ -470,7 +478,7 @@ class TestDynamicRecordProcessor {
   @Test
   void doesNotDivertFailureOfOperatorChainedToForwardOutput() throws Exception {
     CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA);
-    DynamicRecordProcessor<DynamicRecord> processor = processor(error -> true);
+    DynamicRecordProcessor<DynamicRecord> processor = processor(true);
     DynamicRecord record = record(SCHEMA, null, GenericRowData.of(1, StringData.fromString("a")));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
@@ -507,7 +515,7 @@ class TestDynamicRecordProcessor {
   @Test
   void doesNotDivertFailureOfOperatorChainedToMainOutput() throws Exception {
     CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA);
-    DynamicRecordProcessor<DynamicRecord> processor = processor(error -> true);
+    DynamicRecordProcessor<DynamicRecord> processor = processor(true);
     DynamicRecord record =
         record(SCHEMA, DistributionMode.NONE, GenericRowData.of(1, StringData.fromString("a")));
     Collector<DynamicRecordInternal> failingCollector =
@@ -554,23 +562,29 @@ class TestDynamicRecordProcessor {
             TABLE_IDENTIFIER, BRANCH, schema, row, PartitionSpec.unpartitioned(), mode, 1);
   }
 
-  private static DynamicRecordProcessor<DynamicRecord> processor(
-      DynamicRecordExceptionFilter errorFilter) {
-    return processor((input, out) -> out.collect(input), errorFilter);
+  private static DynamicRecordProcessor<DynamicRecord> processor(boolean divertRecordFailures) {
+    return processor((input, out) -> out.collect(input), divertRecordFailures);
   }
 
   private static DynamicRecordProcessor<DynamicRecord> processor(
-      DynamicRecordGenerator<DynamicRecord> generator, DynamicRecordExceptionFilter errorFilter) {
+      DynamicRecordGenerator<DynamicRecord> generator, boolean divertRecordFailures) {
+    return processor(generator, TableCreator.DEFAULT, divertRecordFailures);
+  }
+
+  private static DynamicRecordProcessor<DynamicRecord> processor(
+      DynamicRecordGenerator<DynamicRecord> generator,
+      TableCreator tableCreator,
+      boolean divertRecordFailures) {
     return new DynamicRecordProcessor<>(
         generator,
         CATALOG_EXTENSION.catalogLoader(),
-        TableCreator.DEFAULT,
+        tableCreator,
         new FlinkDynamicSinkConf(
             ImmutableMap.of(FlinkDynamicSinkOptions.IMMEDIATE_TABLE_UPDATE.key(), "true"),
             new Configuration()),
         Collections.emptyMap(),
         new Configuration(),
-        errorFilter);
+        divertRecordFailures);
   }
 
   private static DynamicRecordProcessor<DynamicRecord> processorWithoutImmediateUpdate() {
@@ -592,7 +606,7 @@ class TestDynamicRecordProcessor {
             new Configuration()),
         Collections.emptyMap(),
         new Configuration(),
-        null);
+        false);
   }
 
   private static OutputTag<DynamicRecordInternal> updateStream() {

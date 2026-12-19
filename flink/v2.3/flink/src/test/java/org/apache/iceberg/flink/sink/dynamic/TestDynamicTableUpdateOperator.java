@@ -96,7 +96,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     DynamicRecordInternal input =
@@ -125,7 +125,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     catalog.createTable(table, SCHEMA1);
@@ -160,7 +160,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     catalog.createTable(table, SCHEMA1);
@@ -203,7 +203,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(caseSensitive, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     catalog.createTable(table, initialSchema);
@@ -245,7 +245,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     catalog.createTable(table, SCHEMA2);
@@ -280,7 +280,7 @@ class TestDynamicTableUpdateOperator {
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_INSENSITIVE, DROP_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     catalog.createTable(table, SCHEMA2);
@@ -312,7 +312,7 @@ class TestDynamicTableUpdateOperator {
             catalog.loader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            null);
+            false);
     operator.open(null);
 
     operator.close();
@@ -329,7 +329,7 @@ class TestDynamicTableUpdateOperator {
     DynamicRecordInternal input = record(incompatibleSchema, GenericRowData.of(true));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -344,17 +344,20 @@ class TestDynamicTableUpdateOperator {
   }
 
   @Test
-  void failureTheFilterRejectsPropagates() throws Exception {
-    CATALOG_EXTENSION.catalog().createTable(TableIdentifier.of(TABLE), SCHEMA1);
-    Schema incompatibleSchema =
-        new Schema(Types.NestedField.required(1, "id", Types.BooleanType.get()));
-
+  void failureThatIsNotCausedByTheRecordPropagates() throws Exception {
+    // the table does not exist and the catalog fails while creating it
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> false)) {
-      assertThatThrownBy(
-              () -> harness.processElement(record(incompatibleSchema, GenericRowData.of(true)), 0L))
-          .isInstanceOf(DynamicRecordException.class)
-          .hasMessageContaining("Cannot change column type: id: int -> boolean");
+        ProcessFunctionTestHarnesses.forProcessFunction(
+            new DynamicTableUpdateOperator(
+                CATALOG_EXTENSION.catalogLoader(),
+                (catalog, identifier, schema, spec) -> {
+                  throw new IllegalStateException("catalog unavailable");
+                },
+                flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
+                true))) {
+      assertThatThrownBy(() -> harness.processElement(record(SCHEMA1, GenericRowData.of(1)), 0L))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("catalog unavailable");
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
     }
   }
@@ -366,7 +369,7 @@ class TestDynamicTableUpdateOperator {
     DynamicRecordInternal input = record(REQUIRED_INT_ID, GenericRowData.of(1, null));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       DynamicRecordInternal diverted = harness.getSideOutput(ERROR_STREAM).poll().getValue().f0;
@@ -383,7 +386,7 @@ class TestDynamicTableUpdateOperator {
         upsertRecord(SCHEMA2, GenericRowData.of(1, StringData.fromString("a")), Set.of());
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -416,7 +419,7 @@ class TestDynamicTableUpdateOperator {
         upsertRecord(SCHEMA2, GenericRowData.of(1, StringData.fromString("a")), Set.of());
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
@@ -442,7 +445,7 @@ class TestDynamicTableUpdateOperator {
             Set.of(1));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
@@ -474,7 +477,7 @@ class TestDynamicTableUpdateOperator {
             Set.of(1));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -489,7 +492,7 @@ class TestDynamicTableUpdateOperator {
     CATALOG_EXTENSION.catalog().createTable(TableIdentifier.of(TABLE), REQUIRED_INT_ID);
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(record(REQUIRED_INT_ID, GenericRowData.of(1, null)), 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -506,7 +509,7 @@ class TestDynamicTableUpdateOperator {
         upsertRecord(REQUIRED_INT_ID, GenericRowData.ofKind(RowKind.DELETE, 1, null), Set.of(1));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.getSideOutput(ERROR_STREAM)).isNull();
@@ -529,7 +532,7 @@ class TestDynamicTableUpdateOperator {
             Set.of(1));
 
     try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
-        harness(error -> true)) {
+        harness(true)) {
       harness.processElement(input, 0L);
 
       assertThat(harness.extractOutputValues()).isEmpty();
@@ -540,13 +543,13 @@ class TestDynamicTableUpdateOperator {
   }
 
   private static OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal>
-      harness(DynamicRecordExceptionFilter filter) throws Exception {
+      harness(boolean divertRecordFailures) throws Exception {
     return ProcessFunctionTestHarnesses.forProcessFunction(
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
             TableCreator.DEFAULT,
             flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS),
-            filter));
+            divertRecordFailures));
   }
 
   private static DynamicRecordInternal record(Schema schema, RowData row) {

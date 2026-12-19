@@ -2303,7 +2303,6 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
                 throw new RuntimeException(e);
               }
             })
-        .errorStreamFilter(error -> true)
         .immediateTableUpdate(immediateUpdate)
         .append();
 

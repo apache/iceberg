@@ -246,7 +246,6 @@ public class DynamicIcebergSink
     private ReadableConfig readableConfig = new Configuration();
     private TableCreator tableCreator = TableCreator.DEFAULT;
     private Consumer<DataStream<Tuple2<DynamicRecord, Exception>>> errorStreamConsumer = null;
-    private DynamicRecordExceptionFilter errorStreamFilter = null;
 
     Builder() {}
 
@@ -311,16 +310,14 @@ public class DynamicIcebergSink
     }
 
     /**
-     * Set a consumer for the error stream of records that cannot be processed. When set, a record
-     * that fails while it is converted to the table schema, validated, or while the table is
-     * updated for it is routed to this stream (as {@code (DynamicRecord, Exception)}) instead of
-     * failing the job, where the user can sink it to a dead-letter destination. A failure thrown by
-     * {@link DynamicRecordGenerator#generate} itself is not diverted. When unset (default) such a
-     * failure fails the job.
-     *
-     * <p>Must be paired with {@link #errorStreamFilter(DynamicRecordExceptionFilter)}, which
-     * whitelists the failures to divert; failures the filter rejects propagate and fail the job so
-     * Flink can retry transient/systemic failures.
+     * Set a consumer for the error stream of records that cannot be written because of their
+     * schema, partition spec, equality or distribution fields, or data. When set, such a record is
+     * routed to this stream (as {@code (DynamicRecord, Exception)}) instead of failing the job,
+     * where the user can sink it to a dead-letter destination. The exception is a {@link
+     * DynamicRecordException}. Failures that are not caused by the record, such as catalog or
+     * commit failures, fail the job so that Flink can retry them. A failure thrown by {@link
+     * DynamicRecordGenerator#generate} itself is not diverted. When unset (default) a failing
+     * record fails the job.
      *
      * <p>A record with a null value for a required column is rejected before it is written, so it
      * can be diverted as well.
@@ -331,17 +328,6 @@ public class DynamicIcebergSink
     public Builder<T> errorStreamConsumer(
         Consumer<DataStream<Tuple2<DynamicRecord, Exception>>> streamConsumer) {
       this.errorStreamConsumer = streamConsumer;
-      return this;
-    }
-
-    /**
-     * Set the filter that classifies which convert/update-stage failures are diverted to the {@link
-     * #errorStreamConsumer(Consumer) error stream}. Keeps diversion fail-safe: only failures the
-     * filter whitelists are diverted; everything else propagates and fails the job. Must be set
-     * together with {@link #errorStreamConsumer(Consumer)}.
-     */
-    public Builder<T> errorStreamFilter(DynamicRecordExceptionFilter filter) {
-      this.errorStreamFilter = filter;
       return this;
     }
 
@@ -563,12 +549,6 @@ public class DynamicIcebergSink
       SinkUtil.validateCheckpointing(input.getExecutionEnvironment().getCheckpointConfig());
       uidPrefix = Optional.ofNullable(uidPrefix).orElse("");
 
-      Preconditions.checkArgument(
-          (errorStreamConsumer == null) == (errorStreamFilter == null),
-          "errorStreamConsumer and errorStreamFilter must be set together: a consumer without a "
-              + "filter would divert nothing, and a filter without a consumer would silently drop "
-              + "records.");
-
       FlinkDynamicSinkConf flinkDynamicSinkConf =
           new FlinkDynamicSinkConf(writeOptions, readableConfig);
       Configuration flinkConfig = fromReadableConfig();
@@ -596,7 +576,7 @@ public class DynamicIcebergSink
                       flinkDynamicSinkConf,
                       writeOptions,
                       flinkConfig,
-                      errorStreamFilter))
+                      errorStreamConsumer != null))
               .setParallelism(input.getParallelism())
               .uid(prefixIfNotNull(uidPrefix, "-generator"))
               .name(operatorName("generator"))
@@ -617,7 +597,10 @@ public class DynamicIcebergSink
               .keyBy((KeySelector<DynamicRecordInternal, String>) DynamicRecordInternal::tableName)
               .process(
                   new DynamicTableUpdateOperator(
-                      catalogLoader, tableCreator, flinkDynamicSinkConf, errorStreamFilter))
+                      catalogLoader,
+                      tableCreator,
+                      flinkDynamicSinkConf,
+                      errorStreamConsumer != null))
               .uid(prefixIfNotNull(uidPrefix, "-updater"))
               .name(operatorName("Updater"))
               .returns(type);

@@ -44,10 +44,9 @@ import org.apache.iceberg.types.Types;
  * updates. The operator itself forwards the record after updating schema / spec of the table. The
  * update is also reflected in the record.
  *
- * <p>When an error stream is configured on the sink, a record whose update fails is routed to the
- * {@link DynamicRecordProcessor#ERROR_STREAM} side output if the configured {@link
- * DynamicRecordExceptionFilter} whitelists the failure; otherwise the failure propagates and fails
- * the job.
+ * <p>When an error stream is configured on the sink, a record whose update fails with a {@link
+ * DynamicRecordException} is routed to the {@link DynamicRecordProcessor#ERROR_STREAM} side output;
+ * other failures propagate and fail the job.
  */
 @Internal
 class DynamicTableUpdateOperator
@@ -59,7 +58,7 @@ class DynamicTableUpdateOperator
   private final int inputSchemasPerTableCacheMaximumSize;
   private final TableCreator tableCreator;
   private final boolean caseSensitive;
-  private final DynamicRecordExceptionFilter errorFilter;
+  private final boolean divertRecordFailures;
 
   private transient Catalog catalog;
   private transient TableUpdater updater;
@@ -69,7 +68,7 @@ class DynamicTableUpdateOperator
       CatalogLoader catalogLoader,
       TableCreator tableCreator,
       FlinkDynamicSinkConf configuration,
-      DynamicRecordExceptionFilter errorFilter) {
+      boolean divertRecordFailures) {
     this.catalogLoader = catalogLoader;
     this.tableCreator = tableCreator;
     this.cacheMaximumSize = configuration.cacheMaxSize();
@@ -77,7 +76,7 @@ class DynamicTableUpdateOperator
     this.inputSchemasPerTableCacheMaximumSize = configuration.inputSchemasPerTableCacheMaxSize();
     this.caseSensitive = configuration.caseSensitive();
     this.dropUnusedColumns = configuration.dropUnusedColumns();
-    this.errorFilter = errorFilter;
+    this.divertRecordFailures = divertRecordFailures;
   }
 
   @Override
@@ -97,7 +96,7 @@ class DynamicTableUpdateOperator
             caseSensitive,
             dropUnusedColumns);
 
-    if (errorFilter != null) {
+    if (divertRecordFailures) {
       errorStream =
           new OutputTag<>(
               DynamicRecordProcessor.ERROR_STREAM,
@@ -121,9 +120,9 @@ class DynamicTableUpdateOperator
       throws Exception {
     try {
       out.collect(processRecord(record));
-    } catch (RuntimeException e) {
-      // Divert only failures the filter whitelists; otherwise propagate so Flink can retry.
-      if (errorFilter != null && errorFilter.shouldDivert(e)) {
+    } catch (DynamicRecordException e) {
+      // Divert only failures caused by the record; others propagate so Flink can retry.
+      if (divertRecordFailures) {
         ctx.output(errorStream, Tuple2.of(record, e));
       } else {
         throw e;

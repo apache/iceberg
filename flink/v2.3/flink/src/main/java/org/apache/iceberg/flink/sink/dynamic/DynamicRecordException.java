@@ -25,8 +25,9 @@ import org.apache.flink.annotation.Experimental;
  * equality or distribution fields, or data, for example a null value for a required column, an
  * invalid upsert configuration, an equality field that is not part of the schema, or a schema
  * change that the table cannot take. It is never thrown for failures of the catalog or of a commit,
- * which can be transient, so it is safe to divert to the error stream configured with {@link
- * DynamicIcebergSink.Builder#errorStreamConsumer}.
+ * which can be transient. When an error stream is configured with {@link
+ * DynamicIcebergSink.Builder#errorStreamConsumer}, a record that fails with this exception is
+ * diverted to it instead of failing the job.
  */
 @Experimental
 public class DynamicRecordException extends RuntimeException {

@@ -60,7 +60,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
   private final int inputSchemasPerTableCacheMaximumSize;
   private final TableCreator tableCreator;
   private final boolean caseSensitive;
-  private final DynamicRecordExceptionFilter errorFilter;
+  private final boolean divertRecordFailures;
 
   private transient Catalog catalog;
   private transient TableMetadataCache tableCache;
@@ -82,7 +82,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
       FlinkDynamicSinkConf sinkConfig,
       Map<String, String> writeProperties,
       Configuration flinkConfig,
-      DynamicRecordExceptionFilter errorFilter) {
+      boolean divertRecordFailures) {
     this.generator = generator;
     this.catalogLoader = catalogLoader;
     this.flinkConfig = flinkConfig;
@@ -94,7 +94,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
     this.tableCreator = tableCreator;
     this.caseSensitive = sinkConfig.caseSensitive();
     this.dropUnusedColumns = sinkConfig.dropUnusedColumns();
-    this.errorFilter = errorFilter;
+    this.divertRecordFailures = divertRecordFailures;
   }
 
   @Override
@@ -128,7 +128,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
                   catalogLoader, true, cacheMaximumSize, inputSchemasPerTableCacheMaximumSize)) {};
     }
 
-    if (errorFilter != null) {
+    if (divertRecordFailures) {
       errorStream =
           new OutputTag<>(
               ERROR_STREAM,
@@ -156,9 +156,9 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
     DynamicRecordWithConfig data = dynamicRecordWithConfig.wrap(inputData);
     try {
       prepare(data);
-    } catch (RuntimeException e) {
-      // Divert only failures the filter whitelists; otherwise propagate so Flink can retry.
-      if (errorFilter != null && errorFilter.shouldDivert(e)) {
+    } catch (DynamicRecordException e) {
+      // Divert only failures caused by the record; others propagate so Flink can retry.
+      if (divertRecordFailures) {
         context.output(
             errorStream,
             Tuple2.of(
