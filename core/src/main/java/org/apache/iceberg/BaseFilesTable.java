@@ -53,7 +53,7 @@ abstract class BaseFilesTable extends BaseMetadataTable {
       schema = TypeUtil.selectNot(schema, Sets.newHashSet(DataFile.PARTITION_ID));
     }
 
-    return TypeUtil.join(schema, MetricsUtil.readableMetricsSchema(table().schema(), schema));
+    return withReadableMetrics(table(), schema);
   }
 
   private static CloseableIterable<FileScanTask> planFiles(
