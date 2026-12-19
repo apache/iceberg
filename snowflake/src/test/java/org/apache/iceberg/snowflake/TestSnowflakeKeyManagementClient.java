@@ -297,6 +297,17 @@ class TestSnowflakeKeyManagementClient {
   }
 
   @Test
+  void rejectsKeyOperationsWhenInitializeFailed() {
+    SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
+    assertThatThrownBy(() -> client.initialize(Map.of("uri", baseUri)))
+        .hasMessageContaining("No credentials");
+
+    assertThatThrownBy(() -> client.wrapKey(bytes("p"), KEY_ID))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("before initialize()");
+  }
+
+  @Test
   void failsFastWhenTheUriIsMissing() {
     SnowflakeKeyManagementClient client = new SnowflakeKeyManagementClient();
     assertThatThrownBy(() -> client.initialize(Map.of("token", "t")))

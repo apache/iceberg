@@ -89,13 +89,10 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
 
   @Override
   public void initialize(Map<String, String> catalogProperties) {
+    requireCredentials(AuthConfig.fromProperties(catalogProperties));
     this.properties = SerializableMap.copyOf(catalogProperties);
     this.baseUri = RESTUtil.stripTrailingSlash(require(CatalogProperties.URI));
     this.configHeaders = RESTUtil.configHeaders(this.properties);
-    // Validated here, but not exchanged here: the exchange happens per JVM in client(), so each
-    // executor owns a session that refreshes on its own schedule rather than inheriting a bearer
-    // frozen on the driver. Failing on absent credentials still belongs at setup.
-    requireCredentials(AuthConfig.fromProperties(this.properties));
   }
 
   @Override
@@ -218,9 +215,6 @@ public class SnowflakeKeyManagementClient implements KeyManagementClient {
     return config;
   }
 
-  /**
-   * {@code initialize} sets {@link #configHeaders} last, so it alone proves the whole method ran.
-   */
   private void checkInitialized() {
     Preconditions.checkState(
         configHeaders != null, "Cannot use %s before initialize()", getClass().getSimpleName());
