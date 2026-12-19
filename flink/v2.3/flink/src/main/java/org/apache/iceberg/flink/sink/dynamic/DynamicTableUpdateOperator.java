@@ -148,7 +148,9 @@ class DynamicTableUpdateOperator
     Set<Integer> effectiveEqualityFieldIds =
         equalityFieldIds.isEmpty() ? tableSchema.identifierFieldIds() : equalityFieldIds;
     DynamicSinkUtil.validateUpsert(data.upsertMode(), newData.f1, effectiveEqualityFieldIds);
-    RowData newRowData = (RowData) newData.f0.recordConverter().convert(data.rowData());
+    RowData newRowData = (RowData) compareInfo.recordConverter().convert(data.rowData());
+    DynamicSinkUtil.validateRequiredColumns(
+        newRowData, compareInfo, data.upsertMode(), effectiveEqualityFieldIds);
 
     // Mutate only after nothing can fail anymore, so that a diverted record is the unmodified
     // input.

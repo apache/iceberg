@@ -20,8 +20,12 @@ package org.apache.iceberg.flink.sink.dynamic;
 
 import java.io.Closeable;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 import javax.annotation.Nullable;
+import org.apache.flink.table.data.RowData;
+import org.apache.flink.types.RowKind;
 import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
@@ -56,6 +60,48 @@ class DynamicSinkUtil {
               String.format(
                   "In UPSERT mode, partition field '%s' should be included in equality fields: '%s'",
                   partitionField, equalityFieldIds));
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns the positions of the required top-level columns of the schema. It is resolved once per
+   * table schema, as {@link #validateRequiredColumns} is on the hot path.
+   */
+  static int[] requiredColumnPositions(Schema schema) {
+    List<Types.NestedField> columns = schema.columns();
+    return IntStream.range(0, columns.size()).filter(i -> columns.get(i).isRequired()).toArray();
+  }
+
+  /**
+   * Validates that a converted row has a value for the required columns that its writer reads. The
+   * writers read every column of a row they write, which is every row but the ones that upsert
+   * ignores: an upsert {@code UPDATE_BEFORE}, and for an upsert {@code DELETE}, which is written by
+   * key, the columns other than the equality fields. Only top-level columns are checked.
+   *
+   * @throws DynamicRecordException if the row has no value for a required column
+   */
+  static void validateRequiredColumns(
+      RowData row,
+      TableMetadataCache.ResolvedSchemaInfo schemaInfo,
+      boolean upsertMode,
+      Set<Integer> equalityFieldIds) {
+    boolean byKey = false;
+    if (upsertMode) {
+      RowKind kind = row.getRowKind();
+      if (kind == RowKind.UPDATE_BEFORE) {
+        return;
+      }
+
+      byKey = kind == RowKind.DELETE;
+    }
+
+    for (int position : schemaInfo.requiredColumnPositions()) {
+      if (row.isNullAt(position)) {
+        Types.NestedField column = schemaInfo.resolvedTableSchema().columns().get(position);
+        if (!byKey || equalityFieldIds.contains(column.fieldId())) {
+          throw new DynamicRecordException("Null value for non-nullable field: " + column.name());
         }
       }
     }

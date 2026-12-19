@@ -218,12 +218,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
         Tuple2<TableMetadataCache.ResolvedSchemaInfo, PartitionSpec> newData =
             updater.update(
                 data.tableIdentifier(), data.branch(), data.schema(), data.spec(), tableCreator);
-        prepareEmit(
-            data,
-            newData.f0.resolvedTableSchema(),
-            newData.f0.recordConverter(),
-            newData.f1,
-            isForward);
+        prepareEmit(data, newData.f0, newData.f1, isForward);
       } else {
         // Shuffled records with immediateUpdate=false go to the update side output.
         // Key them with the record's own schema, spec and row: the raw row is laid out by the
@@ -242,27 +237,24 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
         this.preparedTag = updateStream;
       }
     } else {
-      prepareEmit(
-          data,
-          foundSchema.resolvedTableSchema(),
-          foundSchema.recordConverter(),
-          foundSpec,
-          isForward);
+      prepareEmit(data, foundSchema, foundSpec, isForward);
     }
   }
 
   private void prepareEmit(
       DynamicRecord data,
-      Schema schema,
-      DataConverter recordConverter,
+      TableMetadataCache.ResolvedSchemaInfo schemaInfo,
       PartitionSpec spec,
       boolean forward) {
+    Schema schema = schemaInfo.resolvedTableSchema();
     Set<Integer> equalityFieldIds =
         DynamicSinkUtil.getEqualityFieldIds(data.equalityFields(), schema);
     // Validate before writing: an invalid upsert config or a record that cannot be converted to the
     // target schema throws here and is diverted/failed at this stage, never reaching the writer.
     DynamicSinkUtil.validateUpsert(data.upsertMode(), spec, equalityFieldIds);
-    RowData rowData = (RowData) recordConverter.convert(data.rowData());
+    RowData rowData = (RowData) schemaInfo.recordConverter().convert(data.rowData());
+    DynamicSinkUtil.validateRequiredColumns(
+        rowData, schemaInfo, data.upsertMode(), equalityFieldIds);
     // writerKey is unused in the forward path.
     int writerKey = forward ? -1 : hashKeyGenerator.generateKey(data, schema, spec, rowData);
     this.prepared =

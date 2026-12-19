@@ -514,6 +514,31 @@ class TestDynamicTableUpdateOperator {
     }
   }
 
+  @Test
+  void rowThatDeletesWithNullInRequiredColumnWithoutUpsertIsDiverted() throws Exception {
+    CATALOG_EXTENSION.catalog().createTable(TableIdentifier.of(TABLE), REQUIRED_LONG_ID);
+    DynamicRecordInternal input =
+        new DynamicRecordInternal(
+            TABLE,
+            "branch",
+            REQUIRED_INT_ID,
+            GenericRowData.ofKind(RowKind.DELETE, 1, null),
+            PartitionSpec.unpartitioned(),
+            42,
+            false,
+            Set.of(1));
+
+    try (OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal> harness =
+        harness(error -> true)) {
+      harness.processElement(input, 0L);
+
+      assertThat(harness.extractOutputValues()).isEmpty();
+      assertThat(harness.getSideOutput(ERROR_STREAM).poll().getValue().f1)
+          .isInstanceOf(DynamicRecordException.class)
+          .hasMessage("Null value for non-nullable field: data");
+    }
+  }
+
   private static OneInputStreamOperatorTestHarness<DynamicRecordInternal, DynamicRecordInternal>
       harness(DynamicRecordExceptionFilter filter) throws Exception {
     return ProcessFunctionTestHarnesses.forProcessFunction(

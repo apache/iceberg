@@ -319,6 +319,47 @@ class TestDynamicRecordProcessor {
   }
 
   @Test
+  void divertsRowThatDeletesWithNullInRequiredColumnWithoutUpsert() throws Exception {
+    // the equality delete file or the data file gets the whole row
+    CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA_LONG_ID);
+    DynamicRecord record =
+        record(SCHEMA, DistributionMode.NONE, GenericRowData.ofKind(RowKind.DELETE, 1, null));
+    record.setEqualityFields(Collections.singleton("id"));
+
+    try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+      harness.processElement(record, 0L);
+
+      assertThat(harness.extractOutputValues()).isEmpty();
+      assertThat(harness.getSideOutput(ERROR_STREAM).poll().getValue().f1)
+          .isInstanceOf(DynamicRecordException.class)
+          .hasMessage("Null value for non-nullable field: data");
+    }
+  }
+
+  @Test
+  void divertsRowThatDeletesByKeyWithNullInEqualityField() throws Exception {
+    CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA_LONG_ID);
+    DynamicRecord record =
+        record(
+            SCHEMA,
+            DistributionMode.NONE,
+            GenericRowData.ofKind(RowKind.DELETE, null, StringData.fromString("a")));
+    record.setUpsertMode(true);
+    record.setEqualityFields(Collections.singleton("id"));
+
+    try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
+        ProcessFunctionTestHarnesses.forProcessFunction(processor(error -> true))) {
+      harness.processElement(record, 0L);
+
+      assertThat(harness.extractOutputValues()).isEmpty();
+      assertThat(harness.getSideOutput(ERROR_STREAM).poll().getValue().f1)
+          .isInstanceOf(DynamicRecordException.class)
+          .hasMessage("Null value for non-nullable field: id");
+    }
+  }
+
+  @Test
   void upsertOnOlderUnpartitionedSpecOfPartitionedTable() throws Exception {
     Table table = CATALOG_EXTENSION.catalog().createTable(TABLE_IDENTIFIER, SCHEMA);
     PartitionSpec olderSpec = table.spec();

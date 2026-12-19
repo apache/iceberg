@@ -141,7 +141,7 @@ class TableUpdater {
         case SAME:
           cache.update(identifier, table);
           return new TableMetadataCache.ResolvedSchemaInfo(
-              tableSchema, result, DataConverter.identity(tableSchema));
+              tableSchema, result, DataConverter.identity());
         case DATA_CONVERSION_NEEDED:
           cache.update(identifier, table);
           return new TableMetadataCache.ResolvedSchemaInfo(

@@ -193,7 +193,7 @@ class TableMetadataCache {
             CompareSchemasVisitor.visit(input, tableSchema, caseSensitive, dropUnusedColumns);
         if (result == CompareSchemasVisitor.Result.SAME) {
           return new ResolvedSchemaInfo(
-              tableSchema, CompareSchemasVisitor.Result.SAME, DataConverter.identity(tableSchema));
+              tableSchema, CompareSchemasVisitor.Result.SAME, DataConverter.identity());
         } else if (compatible == null
             && result == CompareSchemasVisitor.Result.DATA_CONVERSION_NEEDED) {
           compatible = tableSchema;
@@ -375,6 +375,7 @@ class TableMetadataCache {
     private final Schema resolvedTableSchema;
     private final CompareSchemasVisitor.Result compareResult;
     private final DataConverter recordConverter;
+    private final int[] requiredColumnPositions;
 
     ResolvedSchemaInfo(
         Schema tableSchema,
@@ -383,6 +384,8 @@ class TableMetadataCache {
       this.resolvedTableSchema = tableSchema;
       this.compareResult = compareResult;
       this.recordConverter = recordConverter;
+      this.requiredColumnPositions =
+          tableSchema != null ? DynamicSinkUtil.requiredColumnPositions(tableSchema) : null;
     }
 
     Schema resolvedTableSchema() {
@@ -395,6 +398,10 @@ class TableMetadataCache {
 
     DataConverter recordConverter() {
       return recordConverter;
+    }
+
+    int[] requiredColumnPositions() {
+      return requiredColumnPositions;
     }
   }
 
