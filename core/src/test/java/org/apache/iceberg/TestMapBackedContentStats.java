@@ -578,6 +578,23 @@ class TestMapBackedContentStats {
   }
 
   @Test
+  void usesPartitionUpperBoundWhenColumnUpperBoundIsInLaterDay() {
+    PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).day("ts").build();
+    long lower = DateTimeUtil.isoTimestamptzToMicros("2024-03-05T10:00:00.000000+00:00");
+    // bounds don't have to be tight, so the upper bound can be in the next day
+    long upper = DateTimeUtil.isoTimestamptzToMicros("2024-03-06T10:00:00.000000+00:00");
+    DataFile file =
+        dataFile(
+            spec,
+            Row.of(DateTimeUtil.isoDateToDays("2024-03-05")),
+            boundsMetrics(TS_FIELD_ID, Types.TimestampType.withZone(), lower, upper));
+
+    FieldStats<?> tsStats = partitionSourceStats(PARTITIONED_SCHEMA, spec, file, TS_FIELD_ID);
+    assertBounds(
+        tsStats, lower, DateTimeUtil.isoTimestamptzToMicros("2024-03-05T23:59:59.999999+00:00"));
+  }
+
+  @Test
   void keepsColumnUpperBoundBefore1970() {
     PartitionSpec spec = PartitionSpec.builderFor(PARTITIONED_SCHEMA).day("ts").build();
     long lower = DateTimeUtil.isoTimestamptzToMicros("1969-12-31T10:00:00.000000+00:00");

@@ -52,7 +52,8 @@ import org.apache.iceberg.util.Pair;
  *   <li>Otherwise the column's bounds are kept, and missing bounds come from the partition. For
  *       string and binary, the narrowest of the two is used, since column bounds may be truncated.
  *   <li>For date and timestamp transforms, the upper bound is replaced with the partition's when it
- *       doesn't transform to the partition value, which happens in files from 0.10.0 and earlier.
+ *       is in another period: 1 period early in files from 0.10.0 and earlier, or later when the
+ *       bound isn't tight.
  * </ul>
  */
 class MapBackedContentStats implements ContentStats {
@@ -311,7 +312,7 @@ class MapBackedContentStats implements ContentStats {
     for (int position : partitionPositions) {
       PartitionField field = wrappedSpec.fields().get(position);
       Object partitionValue = partitionValue(position);
-      // 0.10.0 and earlier transformed negative values to 1 larger, so upper can be 1 period early
+      // upper is 1 period early in files from 0.10.0 and earlier, or later if it isn't tight
       if (isTimeTransform(field)
           && !partitionValue.equals(applyTransform(field, sourceType, upper))) {
         upper = this.<T>partitionFieldBounds(position).upper();
