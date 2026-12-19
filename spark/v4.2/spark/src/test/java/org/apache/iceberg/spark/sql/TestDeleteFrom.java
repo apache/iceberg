@@ -24,7 +24,9 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.List;
 import java.util.Map;
+import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.RowLevelOperationMode;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -154,6 +156,25 @@ public class TestDeleteFrom extends CatalogTestBase {
     assertEquals(
         "Should have two rows in the second partition",
         ImmutableList.of(row(2L, "b")),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testMetadataDeleteWithNullIdentityPartition() {
+    sql(
+        "CREATE TABLE %s (id INT, dep STRING) USING iceberg PARTITIONED BY (dep) %s",
+        tableName,
+        tableProperties(ImmutableMap.of(TableProperties.DEFAULT_WRITE_METRICS_MODE, "none")));
+
+    sql("INSERT INTO %s VALUES (1, 'd1'), (2, 'd2'), (3, null)", tableName);
+    sql("DELETE FROM %s WHERE dep <> 'd1'", tableName);
+
+    Snapshot snapshot = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    assertThat(snapshot.operation()).isEqualTo(DataOperations.DELETE);
+    assertThat(snapshot.summary()).containsEntry(SnapshotSummary.DELETED_FILES_PROP, "1");
+    assertEquals(
+        "The NULL partition must survive the metadata delete",
+        ImmutableList.of(row(1, "d1"), row(3, null)),
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 

@@ -30,10 +30,13 @@ import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Scan;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.expressions.And;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ExpressionUtil;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.expressions.NamedReference;
+import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.metrics.InMemoryMetricsReporter;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -172,7 +175,8 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
       }
 
       try {
-        Expression expr = SparkV2Filters.convert(predicate);
+        Expression exact = SparkV2Filters.convertExact(predicate);
+        Expression expr = exact != null ? exact : SparkV2Filters.convertForPruning(predicate);
 
         if (expr != null) {
           // try binding the expression to ensure it can be pushed down
@@ -181,7 +185,7 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
           pushablePredicates.add(predicate);
         }
 
-        if (expr == null || !ExpressionUtil.selectsPartitions(expr, table, caseSensitive)) {
+        if (exact == null || !ExpressionUtil.selectsPartitions(exact, table, caseSensitive)) {
           postScanPredicates.add(predicate);
         } else {
           LOG.info("Evaluating completely on Iceberg side: {}", predicate);
@@ -193,10 +197,41 @@ abstract class BaseSparkScanBuilder implements ScanBuilder {
       }
     }
 
-    this.filters.addAll(expressions);
+    addScanFilters(expressions);
     this.pushedPredicates.addAll(pushablePredicates);
 
     return postScanPredicates.toArray(new Predicate[0]);
+  }
+
+  private void addScanFilters(List<Expression> expressions) {
+    // A separate IS NOT NULL conjunct can make the scan guard redundant.
+    // Keep the exact expression above when deciding whether Spark must re-evaluate a filter.
+    Set<String> nonNullColumns = Sets.newHashSet();
+    for (Expression expression : expressions) {
+      String column = notNullReference(expression);
+      if (column != null) {
+        nonNullColumns.add(column);
+      }
+    }
+
+    for (Expression expression : expressions) {
+      if (expression instanceof And conjunction
+          && nonNullColumns.contains(notNullReference(conjunction.left()))) {
+        this.filters.add(conjunction.right());
+      } else {
+        this.filters.add(expression);
+      }
+    }
+  }
+
+  private static String notNullReference(Expression expression) {
+    if (expression instanceof UnboundPredicate<?> predicate
+        && predicate.op() == Expression.Operation.NOT_NULL
+        && predicate.term() instanceof NamedReference<?> reference) {
+      return reference.name();
+    }
+
+    return null;
   }
 
   // logic necessary for SupportsPushDownV2Filters

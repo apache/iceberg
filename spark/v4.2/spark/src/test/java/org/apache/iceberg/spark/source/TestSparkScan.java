@@ -1154,7 +1154,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
           assertThat(description).contains("schemaId=" + table.schema().schemaId());
           assertThat(description).contains("snapshotId=" + table.currentSnapshot().snapshotId());
           assertThat(description).contains("branch=null");
-          assertThat(description).contains("filters=id = 1, id > 0");
+          assertThat(description).contains("filters=id = 1, (id IS NOT NULL AND id > 0)");
           assertThat(description).contains("groupedBy=data");
         });
   }
@@ -1180,7 +1180,7 @@ public class TestSparkScan extends TestBaseWithCatalog {
           assertThat(description).contains("schemaId=" + table.schema().schemaId());
           assertThat(description).contains("snapshotId=" + table.currentSnapshot().snapshotId());
           assertThat(description).contains("branch=null");
-          assertThat(description).contains("filters=id = 2, id < 10");
+          assertThat(description).contains("filters=id = 2, (id IS NOT NULL AND id < 10)");
           assertThat(description).contains("groupedBy=data");
         });
   }
