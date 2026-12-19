@@ -142,7 +142,9 @@ public interface OverwriteFiles extends SnapshotUpdate<OverwriteFiles> {
    * <p>Validation uses the conflict detection filter passed to {@link
    * #conflictDetectionFilter(Expression)} and applies to operations that happened after the
    * snapshot passed to {@link #validateFromSnapshot(long)}. If the conflict detection filter is not
-   * set, any new data added concurrently will fail this overwrite operation.
+   * set and this operation removes data only with {@link #overwriteByRowFilter(Expression)},
+   * validation uses that row filter. For other operations without a conflict detection filter, any
+   * new data added concurrently will fail this overwrite operation.
    *
    * @return this for method chaining
    */
