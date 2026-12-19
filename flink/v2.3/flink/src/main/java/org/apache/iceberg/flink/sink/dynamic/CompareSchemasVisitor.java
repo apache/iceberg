@@ -57,15 +57,11 @@ public class CompareSchemasVisitor
 
   public static Result visit(
       Schema dataSchema, Schema tableSchema, boolean caseSensitive, boolean dropUnusedColumns) {
-    try {
-      return visit(
-          dataSchema,
-          -1,
-          new CompareSchemasVisitor(tableSchema, caseSensitive, dropUnusedColumns),
-          new PartnerIdByNameAccessors(tableSchema, caseSensitive));
-    } catch (IllegalArgumentException e) {
-      throw new DynamicRecordException(e.getMessage(), e);
-    }
+    return visit(
+        dataSchema,
+        -1,
+        new CompareSchemasVisitor(tableSchema, caseSensitive, dropUnusedColumns),
+        new PartnerIdByNameAccessors(tableSchema, caseSensitive));
   }
 
   @VisibleForTesting
@@ -103,7 +99,7 @@ public class CompareSchemasVisitor
     }
 
     for (Types.NestedField tableField : tableSchemaType.asStructType().fields()) {
-      if (getFieldFromStruct(tableField.name(), struct, caseSensitive) == null
+      if (getFieldFromRecordStruct(tableField.name(), struct) == null
           && (tableField.isRequired() || dropUnusedColumns)) {
         // If a field from the table schema does not exist in the input schema, then we won't visit
         // it. The only choice is to make the table field optional or drop it.
@@ -131,6 +127,15 @@ public class CompareSchemasVisitor
   static Types.NestedField getFieldFromStruct(
       String fieldName, Types.StructType struct, boolean caseSensitive) {
     return caseSensitive ? struct.field(fieldName) : struct.caseInsensitiveField(fieldName);
+  }
+
+  /** Fails for a record that has fields whose names are the same when compared case-insensitive. */
+  private Types.NestedField getFieldFromRecordStruct(String fieldName, Types.StructType struct) {
+    try {
+      return getFieldFromStruct(fieldName, struct, caseSensitive);
+    } catch (IllegalArgumentException e) {
+      throw new DynamicRecordException(e.getMessage(), e);
+    }
   }
 
   @Override
@@ -247,7 +252,12 @@ public class CompareSchemasVisitor
       if (tableSchemaFieldId == -1) {
         struct = tableSchema.asStruct();
       } else {
-        struct = tableSchema.findField(tableSchemaFieldId).type().asStructType();
+        Type tableType = tableSchema.findField(tableSchemaFieldId).type();
+        if (!tableType.isStructType()) {
+          throw notA("struct", tableType);
+        }
+
+        struct = tableType.asStructType();
       }
 
       Types.NestedField field = getFieldFromStruct(name, struct, caseSensitive);
@@ -262,6 +272,10 @@ public class CompareSchemasVisitor
     public Integer mapKeyPartner(Integer tableSchemaMapId) {
       Types.NestedField mapField = tableSchema.findField(tableSchemaMapId);
       if (mapField != null) {
+        if (!mapField.type().isMapType()) {
+          throw notA("map", mapField.type());
+        }
+
         return mapField.type().asMapType().fields().get(0).fieldId();
       }
 
@@ -272,6 +286,10 @@ public class CompareSchemasVisitor
     public Integer mapValuePartner(Integer tableSchemaMapId) {
       Types.NestedField mapField = tableSchema.findField(tableSchemaMapId);
       if (mapField != null) {
+        if (!mapField.type().isMapType()) {
+          throw notA("map", mapField.type());
+        }
+
         return mapField.type().asMapType().fields().get(1).fieldId();
       }
 
@@ -282,10 +300,19 @@ public class CompareSchemasVisitor
     public Integer listElementPartner(Integer tableSchemaListId) {
       Types.NestedField listField = tableSchema.findField(tableSchemaListId);
       if (listField != null) {
+        if (!listField.type().isListType()) {
+          throw notA("list", listField.type());
+        }
+
         return listField.type().asListType().fields().get(0).fieldId();
       }
 
       return null;
+    }
+
+    /** The record nests a type in a column that has a different type in the table. */
+    private static DynamicRecordException notA(String kind, Type tableType) {
+      return new DynamicRecordException(String.format("Not a %s type: %s", kind, tableType));
     }
   }
 
