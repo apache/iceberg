@@ -35,6 +35,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -156,13 +157,22 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     // load insert and deletes from the changelog table
     Identifier changelogTableIdent = changelogTableIdent(tableIdent);
-    Map<String, String> options = options(input);
-    Dataset<Row> df = loadRows(changelogTableIdent, options);
+    CaseInsensitiveStringMap options = new CaseInsensitiveStringMap(options(input));
+    Dataset<Row> rawChanges = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
-    String[] identifierColumns = identifierColumns(input, tableIdent);
+    boolean checkAppends =
+        !netChanges
+            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+                || options.containsKey("endSnapshotId"));
+    boolean hasIdentifiers = input.isProvided(IDENTIFIER_COLUMNS_PARAM);
+    Table table = checkAppends || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
+    String[] identifierColumns =
+        hasIdentifiers
+            ? input.asStringArray(IDENTIFIER_COLUMNS_PARAM)
+            : table.schema().identifierFieldNames().toArray(new String[0]);
     Set<String> unorderableColumnNames =
-        Arrays.stream(df.schema().fields())
+        Arrays.stream(rawChanges.schema().fields())
             .filter(field -> !OrderUtils.isOrderable(field.dataType()))
             .map(StructField::name)
             .collect(Collectors.toSet());
@@ -172,8 +182,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
         "Identifier field is required as table contains unorderable columns: %s",
         unorderableColumnNames);
 
-    Dataset<Row> rawChanges = df;
-
+    Dataset<Row> df;
     if (shouldComputeUpdateImages(input)) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
       df = computeUpdateImages(identifierColumns, rawChanges);
@@ -181,7 +190,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
       df = removeCarryoverRows(rawChanges, netChanges);
     }
 
-    if (!netChanges && hasOnlyAppends(tableIdent, options)) {
+    if (checkAppends && hasOnlyAppends(table, options)) {
       df = rawChanges;
     }
 
@@ -235,15 +244,6 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .toArray(Column[]::new);
 
     return applyCarryoverRemoveIterator(df, repartitionSpec, netChanges);
-  }
-
-  private String[] identifierColumns(ProcedureInput input, Identifier tableIdent) {
-    if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
-      return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
-    } else {
-      Table table = loadSparkTable(tableIdent).table();
-      return table.schema().identifierFieldNames().stream().toArray(String[]::new);
-    }
   }
 
   private Identifier changelogTableIdent(Identifier tableIdent) {
@@ -339,10 +339,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return "CreateChangelogViewProcedure";
   }
 
-  private boolean hasOnlyAppends(Identifier tableIdent, Map<String, String> options) {
-    Table table = loadSparkTable(tableIdent).table();
-    SparkReadConf readConf =
-        new SparkReadConf(spark(), table, new CaseInsensitiveStringMap(options));
+  private boolean hasOnlyAppends(Table table, CaseInsensitiveStringMap options) {
+    SparkReadConf readConf = new SparkReadConf(spark(), table, options);
     Long endSnapshotId = readConf.endSnapshotId();
 
     // Unbounded and timestamp-based views may include snapshots committed after this call.
@@ -353,9 +351,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     }
 
     Long startSnapshotId = readConf.startSnapshotId();
-    if (table.snapshot(endSnapshotId) == null
-        || (startSnapshotId != null
-            && !SnapshotUtil.isParentAncestorOf(table, endSnapshotId, startSnapshotId))) {
+    if (table.snapshot(endSnapshotId) == null) {
       return false;
     }
 
@@ -364,8 +360,12 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
           && !DataOperations.REPLACE.equals(snapshot.operation())) {
         return false;
       }
+
+      if (startSnapshotId != null && startSnapshotId.equals(snapshot.parentId())) {
+        return true;
+      }
     }
 
-    return true;
+    return startSnapshotId == null;
   }
 }

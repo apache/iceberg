@@ -736,6 +736,30 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void insertOnlyProjectsChangelogMetadata() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    long firstSnapshotId = table.currentSnapshot().snapshotId();
+    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
+    table.refresh();
+    long secondSnapshotId = table.currentSnapshot().snapshotId();
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', options => map('%s', '%s'))",
+            catalogName, tableName, SparkReadOptions.END_SNAPSHOT_ID, secondSnapshotId);
+    String view = (String) result.get(0)[0];
+
+    assertThat(sql("SELECT id, _commit_snapshot_id FROM %s", view))
+        .containsExactlyInAnyOrder(row(1, firstSnapshotId), row(2, secondSnapshotId));
+    assertThat(sql("SELECT _change_ordinal FROM %s", view))
+        .containsExactlyInAnyOrder(row(0), row(1));
+    assertThat(sql("SELECT _change_type, _commit_snapshot_id FROM %s", view))
+        .containsExactlyInAnyOrder(row(INSERT, firstSnapshotId), row(INSERT, secondSnapshotId));
+    assertThat(sql("SELECT id FROM %s WHERE _change_ordinal = 1", view)).containsExactly(row(2));
+  }
+
+  @Test
   void unboundedEmptyInputIncludesLaterAppend() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<Object[]> result =
