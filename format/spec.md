@@ -1788,7 +1788,7 @@ Manifest deletion vectors identify entries of a leaf manifest that are no longer
 
 Manifest deletion vectors are encoded using the [Mumbling bitmap spec][mumbling-spec] and stored inline on the root manifest entry that references the leaf manifest. The snapshot in which the bitmaps last changed is recorded in `tracking.modified_snapshot_id`; the three bitmaps are:
 
-* `manifest_info.dv`: every position in the leaf manifest that is not live.
+* `manifest_info.dv`: every position in the leaf manifest that is no longer tracked.
 * `tracking.deleted_positions`: the positions deleted in the `modified_snapshot_id` snapshot.
 * `tracking.replaced_positions`: the positions replaced in the `modified_snapshot_id` snapshot.
 
