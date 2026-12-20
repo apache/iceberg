@@ -111,21 +111,14 @@ abstract class Channel {
           }
           producer.commitTransaction();
           return;
-        } catch (Exception e) {
-          if (e instanceof KafkaException kafkaException
-              && isTransactionAbortable(kafkaException)) {
-            abortTransaction(kafkaException);
-            if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
-              throw kafkaException;
-            }
-          } else {
-            try {
-              producer.abortTransaction();
-            } catch (Exception ex) {
-              LOG.warn("Error aborting producer transaction", ex);
-            }
+        } catch (KafkaException e) {
+          if (!abortAndRetry(e, attempt)) {
+            abortTransaction();
             throw e;
           }
+        } catch (Exception e) {
+          abortTransaction();
+          throw e;
         }
       }
     }
@@ -214,20 +207,17 @@ abstract class Channel {
             producer.sendOffsetsToTransaction(offsetsToCommit, consumer.groupMetadata());
             producer.commitTransaction();
             break;
-          } catch (Exception e) {
-            if (e instanceof KafkaException kafkaException
-                && isTransactionAbortable(kafkaException)) {
-              abortTransaction(kafkaException);
-              if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
-                throw kafkaException;
-              }
-            } else {
+          } catch (KafkaException e) {
+            if (!abortAndRetry(e, attempt)) {
               // fenced producers are fatal and can't abort, so only non-fenced producers abort
               if (!isProducerFenced(e)) {
                 abortTransaction();
               }
               throw e;
             }
+          } catch (Exception e) {
+            abortTransaction();
+            throw e;
           }
         }
       }
@@ -258,6 +248,19 @@ abstract class Channel {
     }
 
     return false;
+  }
+
+  private boolean abortAndRetry(KafkaException error, int attempt) {
+    if (!isTransactionAbortable(error)) {
+      return false;
+    }
+
+    abortTransaction(error);
+    if (attempt == MAX_TRANSACTION_ATTEMPTS - 1) {
+      throw error;
+    }
+
+    return true;
   }
 
   private void abortTransaction(KafkaException error) {

@@ -98,6 +98,7 @@ public class TestChannel extends ChannelTestBase {
 
     assertThatCode(() -> channel.send(event)).doesNotThrowAnyException();
 
+    assertThat(failingProducer.beginAttempts()).isEqualTo(2);
     assertThat(failingProducer.commitAttempts()).isEqualTo(2);
     assertThat(failingProducer.abortAttempts()).isEqualTo(1);
     assertThat(failingProducer.history()).hasSize(1);
@@ -137,6 +138,7 @@ public class TestChannel extends ChannelTestBase {
 
     channel.commitConsumerOffsets();
 
+    assertThat(failingProducer.beginAttempts()).isEqualTo(2);
     assertThat(failingProducer.commitAttempts()).isEqualTo(2);
     assertThat(failingProducer.abortAttempts()).isEqualTo(1);
     assertThat(committedGroupOffsets(consumer.groupMetadata().groupId()))
@@ -198,6 +200,59 @@ public class TestChannel extends ChannelTestBase {
     assertThat(failure).isSameAs(commitFailure);
     assertThat(failingProducer.commitAttempts()).isEqualTo(1);
     assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void doesNotRetryNonAbortableKafkaException() {
+    KafkaException commitFailure = new KafkaException("non-retryable");
+    FailingProducer failingProducer = new FailingProducer(commitFailure, 1, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    Event event = new Event(CONNECT_CONSUMER_GROUP_ID, new StartCommit(UUID.randomUUID()));
+
+    Throwable failure = catchThrowable(() -> channel.send(event));
+
+    assertThat(failure).isSameAs(commitFailure);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(1);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void doesNotRetryNonAbortableKafkaExceptionWhenCommittingConsumerOffsets() {
+    KafkaException commitFailure = new KafkaException("non-retryable");
+    FailingProducer failingProducer = new FailingProducer(commitFailure, 1, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    channel.controlTopicOffsets().put(0, 5L);
+
+    Throwable failure = catchThrowable(channel::commitConsumerOffsets);
+
+    assertThat(failure).isSameAs(commitFailure);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(1);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+    assertThat(failingProducer.consumerGroupOffsetsHistory()).isEmpty();
+  }
+
+  @Test
+  void doesNotRetryNonKafkaFailureWhenCommittingConsumerOffsets() {
+    IllegalStateException commitFailure = new IllegalStateException("non-retryable");
+    FailingProducer failingProducer = new FailingProducer(commitFailure, 1, false);
+    producer = failingProducer;
+    when(clientFactory.createProducer(any())).thenReturn(producer);
+    TestChannelImpl channel =
+        new TestChannelImpl(config, clientFactory, mock(SinkTaskContext.class));
+    channel.controlTopicOffsets().put(0, 5L);
+
+    Throwable failure = catchThrowable(channel::commitConsumerOffsets);
+
+    assertThat(failure).isSameAs(commitFailure);
+    assertThat(failingProducer.commitAttempts()).isEqualTo(1);
+    assertThat(failingProducer.abortAttempts()).isEqualTo(1);
+    assertThat(failingProducer.consumerGroupOffsetsHistory()).isEmpty();
   }
 
   @Test
