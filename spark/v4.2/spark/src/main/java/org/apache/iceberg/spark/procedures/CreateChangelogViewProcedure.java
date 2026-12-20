@@ -161,12 +161,12 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Dataset<Row> rawChanges = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
-    boolean checkAppends =
+    boolean checkSnapshots =
         !netChanges
             && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
                 || options.containsKey("endSnapshotId"));
     boolean hasIdentifiers = input.isProvided(IDENTIFIER_COLUMNS_PARAM);
-    Table table = checkAppends || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
+    Table table = checkSnapshots || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
     String[] identifierColumns =
         hasIdentifiers
             ? input.asStringArray(IDENTIFIER_COLUMNS_PARAM)
@@ -182,15 +182,16 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
         "Identifier field is required as table contains unorderable columns: %s",
         unorderableColumnNames);
 
+    boolean computeUpdates = shouldComputeUpdateImages(input);
     Dataset<Row> df;
-    if (shouldComputeUpdateImages(input)) {
+    if (computeUpdates) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
       df = computeUpdateImages(identifierColumns, rawChanges);
     } else {
       df = removeCarryoverRows(rawChanges, netChanges);
     }
 
-    if (checkAppends && hasOnlyAppends(table, options)) {
+    if (checkSnapshots && canSkipChangelogProcessing(table, options, computeUpdates)) {
       df = rawChanges;
     }
 
@@ -339,7 +340,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return "CreateChangelogViewProcedure";
   }
 
-  private boolean hasOnlyAppends(Table table, CaseInsensitiveStringMap options) {
+  private boolean canSkipChangelogProcessing(
+      Table table, CaseInsensitiveStringMap options, boolean computeUpdates) {
     SparkReadConf readConf = new SparkReadConf(spark(), table, options);
     Long endSnapshotId = readConf.endSnapshotId();
 
@@ -356,8 +358,13 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     }
 
     for (Snapshot snapshot : SnapshotUtil.ancestorsBetween(table, endSnapshotId, startSnapshotId)) {
-      if (!DataOperations.APPEND.equals(snapshot.operation())
-          && !DataOperations.REPLACE.equals(snapshot.operation())) {
+      // Computing updates must still detect duplicate deletes for the same identifier.
+      String operation = snapshot.operation();
+      boolean canSkip =
+          DataOperations.APPEND.equals(operation)
+              || DataOperations.REPLACE.equals(operation)
+              || (DataOperations.DELETE.equals(operation) && !computeUpdates);
+      if (!canSkip) {
         return false;
       }
 

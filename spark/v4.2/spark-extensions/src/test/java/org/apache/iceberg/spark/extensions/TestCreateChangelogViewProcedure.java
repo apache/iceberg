@@ -760,6 +760,48 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void deleteOnlyAvoidsShuffleAndSort() {
+    Snapshot delete = deleteDuplicateRows();
+    String view = deleteOnlyView(delete, "compute_updates => false");
+
+    assertChangelogPlan(
+        view,
+        ImmutableList.of(
+            row(1, "a", DELETE, 0, delete.snapshotId()),
+            row(1, "a", DELETE, 0, delete.snapshotId())),
+        0);
+  }
+
+  @Test
+  void separateAppendsAndDeletesAvoidShuffleAndSort() {
+    createTableWithTwoColumns();
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("DELETE FROM %s WHERE data = 'a'", tableName);
+    Snapshot delete = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', options => map('%s', '%s'))",
+            catalogName, tableName, SparkReadOptions.END_SNAPSHOT_ID, delete.snapshotId());
+
+    assertChangelogPlan(
+        (String) result.get(0)[0],
+        ImmutableList.of(
+            row(1, "a", INSERT, 0, delete.parentId()), row(1, "a", DELETE, 1, delete.snapshotId())),
+        0);
+  }
+
+  @Test
+  void deleteOnlyUpdatesRejectDuplicateIdentifiers() {
+    Snapshot delete = deleteDuplicateRows();
+    String view = deleteOnlyView(delete, "identifier_columns => array('id')");
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", view))
+        .rootCause()
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Cannot compute updates because there are multiple rows");
+  }
+
+  @Test
   void unboundedEmptyInputIncludesLaterAppend() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<Object[]> result =
@@ -818,7 +860,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
-  void mixedChangesRetainShuffleAndSort() {
+  void overwriteRetainsShuffleAndSort() {
     withSQLConf(
         Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false"),
         () -> {
@@ -945,6 +987,30 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
               ImmutableList.of(row(2, "b", INSERT, 0, endSnapshotId)),
               1);
         });
+  }
+
+  private Snapshot deleteDuplicateRows() {
+    createTableWithTwoColumns();
+    sql("INSERT INTO %s VALUES (1, 'a'), (1, 'a')", tableName);
+    sql("DELETE FROM %s WHERE data = 'a'", tableName);
+    Snapshot delete = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    assertThat(delete.operation()).isEqualTo(DataOperations.DELETE);
+    return delete;
+  }
+
+  private String deleteOnlyView(Snapshot delete, String options) {
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', %s, "
+                + "options => map('%s', '%s', '%s', '%s'))",
+            catalogName,
+            tableName,
+            options,
+            SparkReadOptions.START_SNAPSHOT_ID,
+            delete.parentId(),
+            SparkReadOptions.END_SNAPSHOT_ID,
+            delete.snapshotId());
+    return (String) result.get(0)[0];
   }
 
   private void assertInsertOnlyChanges(String partitioning, String options, String aqe) {
