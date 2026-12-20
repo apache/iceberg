@@ -106,6 +106,7 @@ public class ParquetMetricsRowGroupFilter {
       try {
         return ExpressionVisitors.visitEvaluator(expr, this);
       } catch (ArithmeticException ignored) {
+        // On overflow, keep the row group even if other predicates could rule it out.
         return ROWS_MIGHT_MATCH;
       }
     }
