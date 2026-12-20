@@ -36,7 +36,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.Types;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestManifestReader extends TestBase {
 
@@ -51,7 +51,7 @@ public class TestManifestReader extends TestBase {
               "partitionData.partitionType.fieldsById")
           .build();
 
-  @TestTemplate
+  @Test
   public void testManifestReaderWithEmptyInheritableMetadata() throws IOException {
     ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 1000L, FILE_A));
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
@@ -62,7 +62,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReaderWithFilterWithoutSelect() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     try (ManifestReader<DataFile> reader =
@@ -79,7 +79,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidUsage() throws IOException {
     ManifestFile manifest = writeManifest(FILE_A, FILE_B);
     assertThatThrownBy(() -> ManifestFiles.read(manifest, FILE_IO, table.specs()))
@@ -87,7 +87,7 @@ public class TestManifestReader extends TestBase {
         .hasMessage("Cannot read from ManifestFile with null (unassigned) snapshot ID");
   }
 
-  @TestTemplate
+  @Test
   public void testReadPathsFromDataManifest() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B);
     try (CloseableIterable<String> paths =
@@ -96,7 +96,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadPathsFromDeleteManifest() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files are only supported in V2 and later")
@@ -112,7 +112,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReaderWithPartitionMetadata() throws IOException {
     ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 123L, FILE_A));
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
@@ -128,7 +128,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReaderWithUpdatedPartitionMetadataForV1Table() throws IOException {
     PartitionSpec spec =
         PartitionSpec.builderFor(table.schema()).bucket("id", 8).bucket("data", 16).build();
@@ -152,7 +152,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilePositions() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
@@ -164,7 +164,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void manifestDVSkipsMaskedDataFiles() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     // FILE_B is at position 1
@@ -181,7 +181,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void manifestDVSkipsMaskedDeleteFiles() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files are only supported in V2 and later")
@@ -199,7 +199,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void manifestDVKeepsFirstRowIdsStable() throws IOException {
     long firstRowId = 5_000L;
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B);
@@ -214,7 +214,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFileManifestPaths() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
@@ -224,7 +224,17 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
+  void readEntriesWithoutSnapshotTimestamp() throws IOException {
+    ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
+      for (ManifestEntry<DataFile> entry : reader.entries()) {
+        assertThat(entry.file().lastUpdatedTimestampMicros()).isNull();
+      }
+    }
+  }
+
+  @Test
   public void testDeleteFilePositions() throws IOException {
     assumeThat(formatVersion).as("Delete files only work for format version 2").isEqualTo(2);
     ManifestFile manifest =
@@ -239,7 +249,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileManifestPaths() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2 or higher")
@@ -254,7 +264,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesWithReferences() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     DeleteFile deleteFile1 = newDeleteFileWithRef(FILE_A);
@@ -272,7 +282,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile dv1 = newDV(FILE_A);
@@ -296,7 +306,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadCommitedManifestNullifiesEntryRowId() throws IOException {
     long firstRowId = 42L;
     DataFile fileWithRowId =
@@ -311,7 +321,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadUncommittedManifestPreservesEntryRowId() throws IOException {
     assumeThat(formatVersion)
         .as("first_row_id is only written in v3+ manifests")
@@ -332,7 +342,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFileSplitOffsetsNullWhenInvalid() throws IOException {
     DataFile invalidOffset =
         DataFiles.builder(SPEC)
@@ -348,7 +358,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void readWithoutSpecsById() throws IOException {
     assumeThat(formatVersion)
         .as("Deprecated read without specsById requires Avro metadata; V4 uses Parquet")

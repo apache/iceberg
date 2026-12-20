@@ -36,7 +36,7 @@ import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 /** Tests for Spark SQL Default values integration with Iceberg default values. */
 public class TestSparkDefaultValues extends CatalogTestBase {
@@ -47,7 +47,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName("dest"));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDefaultWithSparkDefaultKeyword() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -83,7 +83,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDefaultWithDefaultKeywordAndReorderedSchema() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -115,7 +115,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testBulkInsertWithDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -141,7 +141,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -162,7 +162,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     assertThat(dataField.writeDefault()).isEqualTo("-");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithBoxedDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -182,7 +182,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     assertThat(shortField.writeDefault()).isEqualTo(-2);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithBinaryDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -200,7 +200,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     assertThat(binaryField.writeDefault()).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithTimestampDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -222,7 +222,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     assertThat(tsField.writeDefault()).isEqualTo(expectedMicros);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithNullDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -238,7 +238,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     assertThat(stringField.writeDefault()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithDefaultsExpressionsUnsupported() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -253,7 +253,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         .hasMessageContaining("Unsupported default value expression: CURRENT_USER");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableAddColumnWithDefaultUnsupported() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -270,7 +270,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         .hasMessageContaining("default values in Spark is currently unsupported");
   }
 
-  @TestTemplate
+  @Test
   public void testCtasExcludesDefault() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -296,7 +296,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", tableName("dest")));
   }
 
-  @TestTemplate
+  @Test
   public void testRtasExcludesDefault() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -326,7 +326,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", tableName("dest")));
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaEvolutionWithDefaultValueChanges() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")

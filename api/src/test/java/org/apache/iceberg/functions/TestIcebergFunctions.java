@@ -30,13 +30,27 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.List;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.SerializableFunction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestIcebergFunctions {
+  private static final List<IcebergFunction<?, ?>> FUNCTIONS =
+      List.of(
+          IcebergFunctions.maskAlphanum(),
+          IcebergFunctions.maskToFixedValue(),
+          IcebergFunctions.replaceWithNull(),
+          IcebergFunctions.showFirst4(),
+          IcebergFunctions.showLast4(),
+          IcebergFunctions.truncateToYear(),
+          IcebergFunctions.truncateToMonth(),
+          IcebergFunctions.sha256Global(),
+          IcebergFunctions.sha256QueryLocal());
 
   @Test
   public void maskAlphanumSpecExample() {
@@ -470,24 +484,10 @@ public class TestIcebergFunctions {
     assertThat(IcebergFunctions.sha256QueryLocal().toString()).isEqualTo("sha-256-query-local");
   }
 
-  @Test
-  public void fromStringRoundTripsEveryFunction() {
-    IcebergFunction<?, ?>[] functions =
-        new IcebergFunction<?, ?>[] {
-          IcebergFunctions.maskAlphanum(),
-          IcebergFunctions.maskToFixedValue(),
-          IcebergFunctions.replaceWithNull(),
-          IcebergFunctions.showFirst4(),
-          IcebergFunctions.showLast4(),
-          IcebergFunctions.truncateToYear(),
-          IcebergFunctions.truncateToMonth(),
-          IcebergFunctions.sha256Global(),
-          IcebergFunctions.sha256QueryLocal()
-        };
-
-    for (IcebergFunction<?, ?> expected : functions) {
-      assertThat(IcebergFunctions.fromString(expected.toString())).isSameAs(expected);
-    }
+  @ParameterizedTest
+  @FieldSource("FUNCTIONS")
+  public void fromStringRoundTripsEveryFunction(IcebergFunction<?, ?> expected) {
+    assertThat(IcebergFunctions.fromString(expected.toString())).isSameAs(expected);
   }
 
   @Test

@@ -35,6 +35,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -62,92 +63,90 @@ public class TestRESTUtil {
     assertThat(actual).isEqualTo(expected);
   }
 
-  @Test
-  public void testStripTrailingSlash() {
-    String[][] testCases =
-        new String[][] {
-          new String[] {"https://foo", "https://foo"},
-          new String[] {"https://foo/", "https://foo"},
-          new String[] {"https://foo////", "https://foo"},
-          new String[] {null, null}
-        };
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "https://foo, https://foo",
+        "https://foo/, https://foo",
+        "https://foo////, https://foo",
+        "null, null"
+      },
+      nullValues = "null")
+  public void stripTrailingSlash(String input, String expected) {
+    assertThat(RESTUtil.stripTrailingSlash(input)).isEqualTo(expected);
+  }
 
-    for (String[] testCase : testCases) {
-      String input = testCase[0];
-      String expected = testCase[1];
-      assertThat(RESTUtil.stripTrailingSlash(input)).isEqualTo(expected);
-    }
+  private static final List<String> NAMESPACE_SEPARATORS = List.of("%1F", "%2D", "%2E", "#", "_");
+
+  private static Stream<Arguments> separatorDependentNamespaceEncodings(String separator) {
+    return Stream.of(
+        Arguments.of(
+            separator,
+            new String[] {"dogs", "named", "hank"},
+            String.format("dogs%snamed%shank", separator, separator)),
+        Arguments.of(
+            separator,
+            new String[] {"dogs.and.cats", "named", "hank.or.james-westfall"},
+            String.format("dogs.and.cats%snamed%shank.or.james-westfall", separator, separator)));
+  }
+
+  // Namespace levels and their expected url encoded form
+  private static Stream<Arguments> namespaceUrlEncodings() {
+    return NAMESPACE_SEPARATORS.stream()
+        .flatMap(
+            separator ->
+                Stream.concat(
+                    Stream.of(
+                        Arguments.of(separator, new String[] {"dogs"}, "dogs"),
+                        Arguments.of(
+                            separator, new String[] {"dogs.named.hank"}, "dogs.named.hank"),
+                        Arguments.of(
+                            separator, new String[] {"dogs/named/hank"}, "dogs%2Fnamed%2Fhank")),
+                    separatorDependentNamespaceEncodings(separator)));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"%1F", "%2D", "%2E", "#", "_"})
-  public void testRoundTripUrlEncodeDecodeNamespace(String namespaceSeparator) {
-    // Namespace levels and their expected url encoded form
-    Object[][] testCases =
-        new Object[][] {
-          new Object[] {new String[] {"dogs"}, "dogs"},
-          new Object[] {new String[] {"dogs.named.hank"}, "dogs.named.hank"},
-          new Object[] {new String[] {"dogs/named/hank"}, "dogs%2Fnamed%2Fhank"},
-          new Object[] {
-            new String[] {"dogs", "named", "hank"},
-            String.format("dogs%snamed%shank", namespaceSeparator, namespaceSeparator)
-          },
-          new Object[] {
-            new String[] {"dogs.and.cats", "named", "hank.or.james-westfall"},
-            String.format(
-                "dogs.and.cats%snamed%shank.or.james-westfall",
-                namespaceSeparator, namespaceSeparator),
-          }
-        };
+  @MethodSource("namespaceUrlEncodings")
+  public void roundTripUrlEncodeDecodeNamespace(
+      String namespaceSeparator, String[] levels, String encodedNs) {
+    Namespace namespace = Namespace.of(levels);
 
-    for (Object[] namespaceWithEncoding : testCases) {
-      String[] levels = (String[]) namespaceWithEncoding[0];
-      String encodedNs = (String) namespaceWithEncoding[1];
+    // To be placed into a URL path as query parameter or path parameter
+    assertThat(RESTUtil.encodeNamespace(namespace, namespaceSeparator)).isEqualTo(encodedNs);
 
-      Namespace namespace = Namespace.of(levels);
+    // Decoded (after pulling as String) from URL
+    assertThat(RESTUtil.decodeNamespace(encodedNs, namespaceSeparator)).isEqualTo(namespace);
+  }
 
-      // To be placed into a URL path as query parameter or path parameter
-      assertThat(RESTUtil.encodeNamespace(namespace, namespaceSeparator)).isEqualTo(encodedNs);
-
-      // Decoded (after pulling as String) from URL
-      assertThat(RESTUtil.decodeNamespace(encodedNs, namespaceSeparator)).isEqualTo(namespace);
-    }
+  private static Stream<Arguments> namespacePathSegmentEncodings() {
+    return NAMESPACE_SEPARATORS.stream()
+        .flatMap(
+            separator ->
+                Stream.concat(
+                    Stream.of(
+                        Arguments.of(separator, new String[] {"dogs"}, "dogs"),
+                        Arguments.of(
+                            separator, new String[] {"dogs.named.hank"}, "dogs.named.hank"),
+                        Arguments.of(
+                            separator, new String[] {"dogs/named/hank"}, "dogs%2Fnamed%2Fhank"),
+                        Arguments.of(
+                            separator, new String[] {"dogs named hank"}, "dogs%20named%20hank"),
+                        Arguments.of(
+                            separator, new String[] {"dogs+named+hank"}, "dogs%2Bnamed%2Bhank")),
+                    separatorDependentNamespaceEncodings(separator)));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"%1F", "%2D", "%2E", "#", "_"})
-  public void testRoundTripEncodeDecodeNamespaceAsPathSegment(String namespaceSeparator) {
-    Object[][] testCases =
-        new Object[][] {
-          new Object[] {new String[] {"dogs"}, "dogs"},
-          new Object[] {new String[] {"dogs.named.hank"}, "dogs.named.hank"},
-          new Object[] {new String[] {"dogs/named/hank"}, "dogs%2Fnamed%2Fhank"},
-          new Object[] {new String[] {"dogs named hank"}, "dogs%20named%20hank"},
-          new Object[] {new String[] {"dogs+named+hank"}, "dogs%2Bnamed%2Bhank"},
-          new Object[] {
-            new String[] {"dogs", "named", "hank"},
-            String.format("dogs%snamed%shank", namespaceSeparator, namespaceSeparator)
-          },
-          new Object[] {
-            new String[] {"dogs.and.cats", "named", "hank.or.james-westfall"},
-            String.format(
-                "dogs.and.cats%snamed%shank.or.james-westfall",
-                namespaceSeparator, namespaceSeparator),
-          }
-        };
+  @MethodSource("namespacePathSegmentEncodings")
+  public void roundTripEncodeDecodeNamespaceAsPathSegment(
+      String namespaceSeparator, String[] levels, String encodedNs) {
+    Namespace namespace = Namespace.of(levels);
 
-    for (Object[] namespaceWithEncoding : testCases) {
-      String[] levels = (String[]) namespaceWithEncoding[0];
-      String encodedNs = (String) namespaceWithEncoding[1];
+    assertThat(RESTUtil.encodeNamespaceAsPathSegment(namespace, namespaceSeparator))
+        .isEqualTo(encodedNs);
 
-      Namespace namespace = Namespace.of(levels);
-
-      assertThat(RESTUtil.encodeNamespaceAsPathSegment(namespace, namespaceSeparator))
-          .isEqualTo(encodedNs);
-
-      assertThat(RESTUtil.decodeNamespaceAsPathSegment(encodedNs, namespaceSeparator))
-          .isEqualTo(namespace);
-    }
+    assertThat(RESTUtil.decodeNamespaceAsPathSegment(encodedNs, namespaceSeparator))
+        .isEqualTo(namespace);
   }
 
   @Test

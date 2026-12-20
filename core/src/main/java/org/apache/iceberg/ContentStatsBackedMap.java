@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.util.AbstractMap;
 import java.util.Map;
 import java.util.Set;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
@@ -37,8 +38,7 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
     NULL_VALUE_COUNT,
     NAN_VALUE_COUNT,
     LOWER_BOUND,
-    UPPER_BOUND,
-    TOTAL_BYTES
+    UPPER_BOUND
   }
 
   /** Per-column value counts, or null if no column tracks the value count. */
@@ -64,11 +64,6 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
   /** Per-column upper bounds, or null if no column tracks an upper bound. */
   static <V> Map<Integer, V> upperBounds(ContentStats stats) {
     return viewOrNull(stats, Kind.UPPER_BOUND);
-  }
-
-  /** Per-column total uncompressed size of non-null values, or null if no column tracks it. */
-  static <V> Map<Integer, V> totalBytes(ContentStats stats) {
-    return viewOrNull(stats, Kind.TOTAL_BYTES);
   }
 
   private final ContentStats stats;
@@ -151,7 +146,6 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
       case NAN_VALUE_COUNT -> fieldStats.hasNanValueCount();
       case LOWER_BOUND -> fieldStats.lowerBound() != null;
       case UPPER_BOUND -> fieldStats.upperBound() != null;
-      case TOTAL_BYTES -> fieldStats.hasTotalBytes();
     };
   }
 
@@ -168,8 +162,6 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
           (V) bound(fieldStats, fieldStats.lowerBound(), StatsUtil.LOWER_BOUND_NAME);
       case UPPER_BOUND ->
           (V) bound(fieldStats, fieldStats.upperBound(), StatsUtil.UPPER_BOUND_NAME);
-      case TOTAL_BYTES ->
-          fieldStats.hasTotalBytes() ? (V) Long.valueOf(fieldStats.totalBytes()) : null;
     };
   }
 
@@ -192,6 +184,13 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
   private static ByteBuffer geoBound(StructLike bound) {
     if (bound == null) {
       return null;
+    } else if (bound instanceof GeoBound geo) {
+      return GeospatialBound.createXYZM(
+              geo.x(),
+              geo.y(),
+              geo.hasZ() ? geo.z() : Double.NaN,
+              geo.hasM() ? geo.m() : Double.NaN)
+          .toByteBuffer();
     }
 
     // field order is fixed by the stats schema: x, y, z, m
@@ -200,14 +199,11 @@ class ContentStatsBackedMap<V> extends AbstractMap<Integer, V> {
     Double coordZ = bound.get(2, Double.class);
     Double coordM = bound.get(3, Double.class);
 
-    if (coordZ != null && coordM != null) {
-      return GeospatialBound.createXYZM(coordX, coordY, coordZ, coordM).toByteBuffer();
-    } else if (coordZ != null) {
-      return GeospatialBound.createXYZ(coordX, coordY, coordZ).toByteBuffer();
-    } else if (coordM != null) {
-      return GeospatialBound.createXYM(coordX, coordY, coordM).toByteBuffer();
-    } else {
-      return GeospatialBound.createXY(coordX, coordY).toByteBuffer();
-    }
+    return GeospatialBound.createXYZM(
+            coordX,
+            coordY,
+            coordZ != null ? coordZ : Double.NaN,
+            coordM != null ? coordM : Double.NaN)
+        .toByteBuffer();
   }
 }

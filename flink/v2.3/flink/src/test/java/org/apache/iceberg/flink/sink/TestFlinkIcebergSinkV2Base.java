@@ -33,8 +33,6 @@ import org.apache.flink.table.runtime.typeutils.ExternalTypeInfo;
 import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -48,7 +46,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.StructLikeSet;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
+@ParameterizedClass(
+    name =
+        "FileFormat={0}, Parallelism={1}, Partitioned={2}, WriteDistributionMode={3}, IsTableSchema={4}")
+@MethodSource("parameters")
 class TestFlinkIcebergSinkV2Base {
 
   static final int FORMAT_V2 = 2;
@@ -65,24 +70,21 @@ class TestFlinkIcebergSinkV2Base {
   Table table;
   StreamExecutionEnvironment env;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   int parallelism = 1;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   boolean partitioned;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   String writeDistributionMode;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   boolean isTableSchema;
 
-  @Parameters(
-      name =
-          "FileFormat={0}, Parallelism={1}, Partitioned={2}, WriteDistributionMode={3}, IsTableSchema={4}")
   public static Object[][] parameters() {
     return new Object[][] {
       // Remove after the deprecation of TableSchema - BEGIN

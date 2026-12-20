@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionStatisticsFile;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Namespace;
@@ -32,10 +31,8 @@ import org.apache.iceberg.spark.Spark3Util;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -43,7 +40,7 @@ public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void procedureOnEmptyTable() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -53,7 +50,7 @@ public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
     assertThat(result).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void procedureWithPositionalArgs() throws NoSuchTableException, ParseException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -70,7 +67,7 @@ public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
     assertThat(new File(statisticsFile.path().replace("file:", ""))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void procedureWithNamedArgs() throws NoSuchTableException, ParseException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -94,7 +91,7 @@ public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
     assertThat(new File(statisticsFile.path().replace("file:", ""))).exists();
   }
 
-  @TestTemplate
+  @Test
   public void procedureWithInvalidSnapshotId() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -108,7 +105,7 @@ public class TestComputePartitionStatsProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Snapshot not found: 42");
   }
 
-  @TestTemplate
+  @Test
   public void procedureWithInvalidTable() {
     assertThatThrownBy(
             () ->

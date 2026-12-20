@@ -21,8 +21,6 @@ package org.apache.iceberg.spark.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.UUID;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.DeleteOrphanFiles;
 import org.apache.iceberg.catalog.Namespace;
@@ -33,16 +31,13 @@ import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.actions.SparkActions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestUniqueTableLocation extends CatalogTestBase {
 
   private String renamedTableName;
   private TableIdentifier renamedIdent;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -74,7 +69,7 @@ public class TestUniqueTableLocation extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void noCollisionAfterRename() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("%s should not exist", tableIdent)
@@ -99,7 +94,7 @@ public class TestUniqueTableLocation extends CatalogTestBase {
         .isNotEqualTo(renamedTable.location());
   }
 
-  @TestTemplate
+  @Test
   public void orphanCleanupDoesntCorruptTable() {
     SparkActions actions = SparkActions.get();
 

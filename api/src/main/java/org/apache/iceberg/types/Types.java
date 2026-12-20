@@ -71,6 +71,8 @@ public class Types {
           "geography\\s*(?:\\(\\s*([^,]*?)\\s*(?:,\\s*(\\w*)\\s*)?\\))?", Pattern.CASE_INSENSITIVE);
   private static final Pattern DECIMAL =
       Pattern.compile("decimal\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)");
+  private static final Pattern VECTOR =
+      Pattern.compile("vector\\(\\s*(\\w+)\\s*,\\s*(\\d+)\\s*\\)", Pattern.CASE_INSENSITIVE);
 
   public static Type fromTypeName(String typeString) {
     String lowerTypeString = typeString.toLowerCase(Locale.ROOT);
@@ -101,6 +103,13 @@ public class Types {
     Matcher decimal = DECIMAL.matcher(lowerTypeString);
     if (decimal.matches()) {
       return DecimalType.of(Integer.parseInt(decimal.group(1)), Integer.parseInt(decimal.group(2)));
+    }
+
+    Matcher vector = VECTOR.matcher(typeString);
+    if (vector.matches()) {
+      VectorType.ElementType elementType = VectorType.ElementType.fromName(vector.group(1));
+      int dimension = Integer.parseInt(vector.group(2));
+      return VectorType.of(elementType, dimension);
     }
 
     throw new IllegalArgumentException("Cannot parse type string to primitive: " + typeString);
@@ -710,6 +719,98 @@ public class Types {
     }
   }
 
+  /**
+   * A fixed-length vector type, parameterized by the type of its elements and its dimension (the
+   * number of elements, at least 1). Serializes as {@code vector(<element-type>, <dimension>)},
+   * e.g. {@code vector(int32, 768)}.
+   */
+  public static class VectorType extends PrimitiveType {
+    private static final String NAME = "vector";
+
+    /** The element types a vector may hold. */
+    public enum ElementType {
+      /** 8-bit signed integer */
+      INT8,
+      /** 16-bit signed integer */
+      INT16,
+      /** 32-bit signed integer */
+      INT32,
+      /** 64-bit signed integer */
+      INT64,
+      /** 16-bit IEEE 754 floating point */
+      FLOAT16,
+      /** 32-bit IEEE 754 floating point */
+      FLOAT32,
+      /** 64-bit IEEE 754 floating point */
+      FLOAT64;
+
+      public static ElementType fromName(String name) {
+        Preconditions.checkNotNull(name, "Invalid vector element type: null");
+        try {
+          return ElementType.valueOf(name.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              String.format("Invalid vector element type: %s", name), e);
+        }
+      }
+
+      @Override
+      public String toString() {
+        return name().toLowerCase(Locale.ROOT);
+      }
+    }
+
+    public static VectorType of(ElementType elementType, int dimension) {
+      return new VectorType(elementType, dimension);
+    }
+
+    private final ElementType elementType;
+    private final int dimension;
+
+    private VectorType(ElementType elementType, int dimension) {
+      Preconditions.checkArgument(elementType != null, "Vector element type cannot be null");
+      Preconditions.checkArgument(
+          dimension >= 1, "Vector dimension must be at least 1: %s", dimension);
+      this.elementType = elementType;
+      this.dimension = dimension;
+    }
+
+    public ElementType elementType() {
+      return elementType;
+    }
+
+    public int dimension() {
+      return dimension;
+    }
+
+    @Override
+    public TypeID typeId() {
+      return TypeID.VECTOR;
+    }
+
+    @Override
+    public String toString() {
+      return String.format(Locale.ROOT, "%s(%s, %d)", NAME, elementType, dimension);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      } else if (!(o instanceof VectorType)) {
+        return false;
+      }
+
+      VectorType that = (VectorType) o;
+      return elementType == that.elementType && dimension == that.dimension;
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(VectorType.class, elementType, dimension);
+    }
+  }
+
   public static class NestedField implements Serializable {
     public static NestedField optional(int id, String name, Type type) {
       return new NestedField(true, id, name, type, null, null, null);
@@ -893,7 +994,7 @@ public class Types {
     }
 
     private static Literal<?> castDefault(Literal<?> defaultValue, Type type) {
-      if (type.isNestedType() && defaultValue != null) {
+      if (defaultValue != null && (type.isNestedType() || type.typeId() == Type.TypeID.VECTOR)) {
         throw new IllegalArgumentException(
             String.format("Invalid default value for %s: %s (must be null)", type, defaultValue));
       } else if (defaultValue != null) {
@@ -1158,6 +1259,12 @@ public class Types {
   public static final class FileType extends NestedType {
     public static final String NAME = "file";
     public static final int NUM_NESTED_FIELDS = 6;
+    private static final int URI_ID_OFFSET = 1;
+    private static final int OFFSET_ID_OFFSET = 2;
+    private static final int SIZE_ID_OFFSET = 3;
+    private static final int CONTENT_TYPE_ID_OFFSET = 4;
+    private static final int CHECKSUM_ID_OFFSET = 5;
+    private static final int INLINE_ID_OFFSET = 6;
 
     private static final String URI = "uri";
     private static final String OFFSET = "offset";
@@ -1284,12 +1391,13 @@ public class Types {
       if (fieldList == null) {
         this.fieldList =
             ImmutableList.of(
-                NestedField.optional(baseId + 1, URI, StringType.get()),
-                NestedField.optional(baseId + 2, OFFSET, LongType.get()),
-                NestedField.optional(baseId + 3, SIZE, LongType.get()),
-                NestedField.optional(baseId + 4, CONTENT_TYPE, StringType.get()),
-                NestedField.optional(baseId + 5, CHECKSUM, StringType.get()),
-                NestedField.optional(baseId + 6, INLINE, BinaryType.get()));
+                NestedField.optional(baseId + URI_ID_OFFSET, URI, StringType.get()),
+                NestedField.optional(baseId + OFFSET_ID_OFFSET, OFFSET, LongType.get()),
+                NestedField.optional(baseId + SIZE_ID_OFFSET, SIZE, LongType.get()),
+                NestedField.optional(
+                    baseId + CONTENT_TYPE_ID_OFFSET, CONTENT_TYPE, StringType.get()),
+                NestedField.optional(baseId + CHECKSUM_ID_OFFSET, CHECKSUM, StringType.get()),
+                NestedField.optional(baseId + INLINE_ID_OFFSET, INLINE, BinaryType.get()));
       }
 
       return fieldList;

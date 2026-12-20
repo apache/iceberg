@@ -21,29 +21,22 @@ package org.apache.iceberg;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.File;
 import java.util.Set;
 import org.apache.iceberg.exceptions.ValidationException;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-class TestRemoveSnapshotsV4 {
+class TestRemoveSnapshotsV4 extends AdaptiveMetadataTestBase {
   private static final String CLEANUP_UNSUPPORTED_MESSAGE =
       "File cleanup for V4 tables is not supported. "
-          + "Use CleanupLevel.NONE to cleanup snapshot metadata.";
-  private static final long ROOT_MANIFEST_SNAPSHOT_ID = 42L;
-  private static final long FAR_FUTURE_MS = System.currentTimeMillis() + 100_000;
-
-  @TempDir private File tableDir;
+          + "Use CleanupLevel.NONE to skip file cleanup.";
 
   @AfterEach
   void clearTables() {
-    TestTables.clearTables();
+    InMemoryTables.clearTables();
   }
 
   @ParameterizedTest
@@ -58,7 +51,7 @@ class TestRemoveSnapshotsV4 {
             () ->
                 table
                     .expireSnapshots()
-                    .expireOlderThan(FAR_FUTURE_MS)
+                    .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
                     .retainLast(1)
                     .cleanupLevel(cleanupLevel)
                     .commit())
@@ -70,13 +63,13 @@ class TestRemoveSnapshotsV4 {
   }
 
   @Test
-  void allowsMetadataOnlyRemovalWithRootManifestSnapshot() {
+  void allowsExpirationWithoutFileCleanupWithRootManifestSnapshot() {
     Table table = tableWithRootManifestSnapshot();
     Set<String> deletedFiles = Sets.newHashSet();
 
     table
         .expireSnapshots()
-        .expireOlderThan(FAR_FUTURE_MS)
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
         .retainLast(1)
         .cleanupLevel(ExpireSnapshots.CleanupLevel.NONE)
         .deleteWith(deletedFiles::add)
@@ -88,36 +81,9 @@ class TestRemoveSnapshotsV4 {
   }
 
   private Table tableWithRootManifestSnapshot() {
-    Table table =
-        TestTables.create(
-            tableDir, "test", TestBase.SCHEMA, TestBase.SPEC, SortOrder.unsorted(), 3);
-    table.newAppend().appendFile(TestBase.FILE_A).commit();
-
-    table.updateProperties().set("format-version", "4").commit();
-
-    TableOperations ops = ((HasTableOperations) table).operations();
-    TableMetadata base = ops.current();
-    Snapshot parent = base.currentSnapshot();
-    Snapshot rootManifestSnapshot =
-        new BaseSnapshot(
-            base.lastSequenceNumber() + 1,
-            ROOT_MANIFEST_SNAPSHOT_ID,
-            parent.snapshotId(),
-            parent.timestampMillis() + 1,
-            DataOperations.APPEND,
-            ImmutableMap.of(),
-            base.currentSchemaId(),
-            null,
-            "file:/nonexistent/root-manifest.parquet",
-            base.nextRowId(),
-            0L,
-            null);
-    ops.commit(
-        base,
-        TableMetadata.buildFrom(base)
-            .setBranchSnapshot(rootManifestSnapshot, SnapshotRef.MAIN_BRANCH)
-            .build());
-    table.refresh();
+    Table table = create("table", SCHEMA, SPEC, 4);
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newAppend().appendFile(FILE_B).commit();
     return table;
   }
 }

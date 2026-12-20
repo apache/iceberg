@@ -29,9 +29,9 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.apache.iceberg.TrackedFileAdapters.ManifestTrackedFile;
 import org.apache.iceberg.V4Metadata.RootTrackedFileWrapper;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -319,13 +319,15 @@ class TestFilePlannerUpgradedTables {
     TableMetadata base = ops.current();
     long snapshotId = base.currentSnapshot().snapshotId() + 1;
     long sequenceNumber = base.lastSequenceNumber() + 1;
+    long parentTimestampMicros =
+        TimeUnit.MILLISECONDS.toMicros(base.currentSnapshot().timestampMillis());
+    long timestampMicros = parentTimestampMicros + 1;
     Types.StructType partitionType = Partitioning.unionPartitionTypes(table.specs().values());
     Types.StructType statsType = statsType(table);
 
     RootTrackedFileWrapper wrapper =
         new RootTrackedFileWrapper(
             snapshotId, sequenceNumber, table.specs(), partitionType, statsType);
-    ManifestTrackedFile adapter = TrackedFileAdapters.forManifestFile();
     OutputFile out =
         table
             .io()
@@ -336,7 +338,12 @@ class TestFilePlannerUpgradedTables {
             .named("tracked_file")
             .build()) {
       for (ManifestFile manifest : preV4Manifests) {
-        TrackedFile file = adapter.wrap(manifest);
+        // v1-v3 manifests carried into a root inherit the parent snapshot's timestamp
+        TrackedFile file =
+            TrackedFileAdapters.asTrackedFile(
+                GenericManifestFile.copyOf(manifest)
+                    .withTimestampMicros(parentTimestampMicros)
+                    .build());
         appender.add(wrapper.wrap(file, file.tracking(), null /* assignedFirstRowId */));
       }
 
@@ -350,6 +357,7 @@ class TestFilePlannerUpgradedTables {
         out.toInputFile().getLength(),
         snapshotId,
         sequenceNumber,
+        timestampMicros,
         base.nextRowId(),
         null /* keyMetadata */);
   }

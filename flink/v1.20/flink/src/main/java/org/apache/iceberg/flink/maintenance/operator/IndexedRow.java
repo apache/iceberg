@@ -16,25 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.iceberg;
+package org.apache.iceberg.flink.maintenance.operator;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import java.io.Serializable;
+import org.apache.flink.annotation.Internal;
 
 /**
- * The annotation is used to replace Parameterized.Parameters(Junit4) for Junit 5 parameterized
- * tests.
- *
- * <p>This implementation has been taken from Flink repository
- *
- * @see <a
- *     href="https://github.com/apache/flink/blob/master/flink-test-utils-parent/flink-test-utils-junit/src/main/java/org/apache/flink/testutils/junit/extensions/parameterized/Parameters.java">
- *     Parameters</a>
+ * A data row in the keyed state of {@code EqualityConvertPKIndex}: the row's position, the index
+ * generation of the command that added it, and the timestamp of the planner phase that added it. An
+ * equality delete only applies to rows of its own generation and of earlier phases.
  */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-public @interface Parameters {
-  String name() default "{index}";
-}
+@Internal
+public record IndexedRow(DVPosition position, long indexGeneration, long phaseTimestamp)
+    implements Serializable {}

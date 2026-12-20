@@ -159,7 +159,8 @@ class ManifestFileParser {
         existingRowsCount,
         deletedFilesCount,
         deletedRowsCount,
-        firstRowId);
+        firstRowId,
+        null);
   }
 
   private static class PartitionFieldSummaryParser {

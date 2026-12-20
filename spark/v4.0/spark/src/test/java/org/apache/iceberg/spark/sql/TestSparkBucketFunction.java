@@ -24,7 +24,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.io.BaseEncoding;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
@@ -33,17 +32,15 @@ import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.AnalysisException;
 import org.apache.spark.sql.types.DataTypes;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkBucketFunction extends TestBaseWithCatalog {
   @BeforeEach
   public void useCatalog() {
     sql("USE %s", catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testSpecValues() {
     assertThat(new BucketFunction.BucketInt(DataTypes.IntegerType).hash(34))
         .as("Spec example: hash(34) = 2017239379")
@@ -91,7 +88,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
         .isEqualTo(-188683207);
   }
 
-  @TestTemplate
+  @Test
   public void testBucketIntegers() {
     assertThat(scalarSql("SELECT system.bucket(10, 8Y)"))
         .as("Byte type should bucket similarly to integer")
@@ -105,14 +102,14 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.bucket(1, CAST(null AS INT))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketDates() {
     assertThat(scalarSql("SELECT system.bucket(10, date('1970-01-09'))")).isEqualTo(3);
     assertThat(scalarSql("SELECT system.bucket(100, date('1970-02-04'))")).isEqualTo(79);
     assertThat(scalarSql("SELECT system.bucket(1, CAST(null AS DATE))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketLong() {
     assertThat(scalarSql("SELECT system.bucket(100, 34L)")).isEqualTo(79);
     assertThat(scalarSql("SELECT system.bucket(100, 0L)")).isEqualTo(76);
@@ -121,7 +118,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.bucket(2, CAST(null AS LONG))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketDecimal() {
     assertThat(scalarSql("SELECT system.bucket(64, CAST('12.34' as DECIMAL(9, 2)))")).isEqualTo(56);
     assertThat(scalarSql("SELECT system.bucket(18, CAST('12.30' as DECIMAL(9, 2)))")).isEqualTo(13);
@@ -135,7 +132,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketTimestamp() {
     assertThat(scalarSql("SELECT system.bucket(100, TIMESTAMP '1997-01-01 00:00:00 UTC+00:00')"))
         .isEqualTo(99);
@@ -146,7 +143,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
     assertThat(scalarSql("SELECT system.bucket(2, CAST(null AS timestamp))")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketString() {
     assertThat(scalarSql("SELECT system.bucket(5, 'abcdefg')")).isEqualTo(4);
     assertThat(scalarSql("SELECT system.bucket(128, 'abc')")).isEqualTo(122);
@@ -167,7 +164,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBucketBinary() {
     assertThat(scalarSql("SELECT system.bucket(10, X'0102030405060708090a0b0c0d0e0f')"))
         .isEqualTo(1);
@@ -181,7 +178,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testNumBucketsAcceptsShortAndByte() {
     assertThat(scalarSql("SELECT system.bucket(5S, 1L)"))
         .as("Short types should be usable for the number of buckets field")
@@ -192,7 +189,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
         .isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testWrongNumberOfArguments() {
     assertThatThrownBy(() -> scalarSql("SELECT system.bucket()"))
         .isInstanceOf(AnalysisException.class)
@@ -210,7 +207,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
             "Function 'bucket' cannot process input: (int, bigint, int): Wrong number of inputs (expected numBuckets and value)");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTypesCannotBeUsedForNumberOfBuckets() {
     assertThatThrownBy(() -> scalarSql("SELECT system.bucket(CAST('12.34' as DECIMAL(9, 2)), 10)"))
         .isInstanceOf(AnalysisException.class)
@@ -240,7 +237,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
             "Function 'bucket' cannot process input: (interval day to second, int): Expected number of buckets to be tinyint, shortint or int");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTypesForBucketColumn() {
     assertThatThrownBy(() -> scalarSql("SELECT system.bucket(10, cast(12.3456 as float))"))
         .isInstanceOf(AnalysisException.class)
@@ -277,7 +274,7 @@ public class TestSparkBucketFunction extends TestBaseWithCatalog {
             "Function 'bucket' cannot process input: (int, interval day to second)");
   }
 
-  @TestTemplate
+  @Test
   public void testThatMagicFunctionsAreInvoked() {
     // TinyInt
     assertThat(scalarSql("EXPLAIN EXTENDED SELECT system.bucket(5, 6Y)"))

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -72,8 +73,7 @@ class TestMapBackedContentStats {
               1, buf(Types.IntegerType.get(), 1000),
               2, buf(Types.FloatType.get(), 9.5f),
               3, buf(Types.LongType.get(), 999L),
-              4, buf(Types.StringType.get(), "zzz")),
-          ImmutableMap.of(4, 240L));
+              4, buf(Types.StringType.get(), "zzz")));
 
   @Test
   void typeMatchesIdsPresentInMaps() {
@@ -152,8 +152,17 @@ class TestMapBackedContentStats {
     MapBackedContentStats stats = new MapBackedContentStats(schema).wrap(file);
 
     FieldStats<?> geom = stats.statsFor(10);
-    assertThat(geom.lowerBound()).isInstanceOf(GeospatialBound.class).isEqualTo(lower);
-    assertThat(geom.upperBound()).isInstanceOf(GeospatialBound.class).isEqualTo(upper);
+    Types.StructType statsType = geom.type();
+    assertThat((StructLike) geom.lowerBound())
+        .isInstanceOf(GeoBound.class)
+        .usingComparator(
+            Comparators.forType(statsType.fieldType(StatsUtil.LOWER_BOUND_NAME).asStructType()))
+        .isEqualTo(lower);
+    assertThat((StructLike) geom.upperBound())
+        .isInstanceOf(GeoBound.class)
+        .usingComparator(
+            Comparators.forType(statsType.fieldType(StatsUtil.UPPER_BOUND_NAME).asStructType()))
+        .isEqualTo(upper);
   }
 
   @Test
@@ -189,7 +198,6 @@ class TestMapBackedContentStats {
     assertThatThrownBy(id::nanValueCount)
         .isInstanceOf(NullPointerException.class)
         .hasMessageContaining("Long.longValue()");
-    assertThat(id.hasTotalBytes()).isFalse();
 
     FieldStats<?> score = stats.statsFor(2);
     assertThat(score.hasNullValueCount()).isTrue();
@@ -214,8 +222,6 @@ class TestMapBackedContentStats {
     assertThatThrownBy(name::nanValueCount)
         .isInstanceOf(NullPointerException.class)
         .hasMessageContaining("Long.longValue()");
-    assertThat(name.hasTotalBytes()).isTrue();
-    assertThat(name.totalBytes()).isEqualTo(240L);
   }
 
   @Test
@@ -337,18 +343,6 @@ class TestMapBackedContentStats {
       Map<Integer, Long> nanValueCounts,
       Map<Integer, ByteBuffer> lowerBounds,
       Map<Integer, ByteBuffer> upperBounds) {
-    return dataFile(
-        recordCount, valueCounts, nullValueCounts, nanValueCounts, lowerBounds, upperBounds, null);
-  }
-
-  private static DataFile dataFile(
-      long recordCount,
-      Map<Integer, Long> valueCounts,
-      Map<Integer, Long> nullValueCounts,
-      Map<Integer, Long> nanValueCounts,
-      Map<Integer, ByteBuffer> lowerBounds,
-      Map<Integer, ByteBuffer> upperBounds,
-      Map<Integer, Long> totalBytes) {
     Metrics metrics =
         new Metrics(
             recordCount,
@@ -357,9 +351,7 @@ class TestMapBackedContentStats {
             nullValueCounts,
             nanValueCounts,
             lowerBounds,
-            upperBounds,
-            totalBytes,
-            null);
+            upperBounds);
     return new GenericDataFile(
         PartitionSpec.unpartitioned().specId(),
         "s3://bucket/data/file.parquet",

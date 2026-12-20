@@ -19,22 +19,19 @@
 package org.apache.iceberg.spark.source;
 
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}, dataType = {4}")
 public class TestDataFrameWriterV2Coercion extends TestBaseWithCatalog {
 
-  @Parameters(
-      name = "catalogName = {0}, implementation = {1}, config = {2}, format = {3}, dataType = {4}")
   public static Object[][] parameters() {
     return new Object[][] {
       parameter(FileFormat.AVRO, "byte"),
@@ -56,13 +53,13 @@ public class TestDataFrameWriterV2Coercion extends TestBaseWithCatalog {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private FileFormat format;
 
-  @Parameter(index = 4)
+  @Parameter(4)
   private String dataType;
 
-  @TestTemplate
+  @Test
   public void testByteAndShortCoercion() {
 
     Dataset<Row> df =

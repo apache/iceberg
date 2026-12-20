@@ -29,15 +29,13 @@ import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestManifestWriter extends TestBase {
   private static final int FILE_SIZE_CHECK_ROWS_DIVISOR = 250;
   private static final long SMALL_FILE_SIZE = 10L;
 
-  @TestTemplate
+  @Test
   public void testManifestStats() throws IOException {
     ManifestFile manifest =
         writeManifest(
@@ -63,7 +61,7 @@ public class TestManifestWriter extends TestBase {
     assertThat(manifest.deletedRowsCount()).isEqualTo(7);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestPartitionStats() throws IOException {
     ManifestFile manifest =
         writeManifest(
@@ -89,7 +87,7 @@ public class TestManifestWriter extends TestBase {
         .isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestWithSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
     File manifestFile =
@@ -109,7 +107,7 @@ public class TestManifestWriter extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitManifestWithExplicitDataSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -145,7 +143,7 @@ public class TestManifestWriter extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitManifestWithExistingEntriesWithoutFileSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -187,7 +185,7 @@ public class TestManifestWriter extends TestBase {
         statuses(Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testRollingManifestWriterNoRecords() throws IOException {
     RollingManifestWriter<DataFile> writer = newRollingWriteManifest(SMALL_FILE_SIZE);
 
@@ -198,7 +196,7 @@ public class TestManifestWriter extends TestBase {
     assertThat(writer.toManifestFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDeleteManifestWriterNoRecords() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
     RollingManifestWriter<DeleteFile> writer = newRollingWriteDeleteManifest(SMALL_FILE_SIZE);
@@ -210,7 +208,7 @@ public class TestManifestWriter extends TestBase {
     assertThat(writer.toManifestFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingManifestWriterSplitFiles() throws IOException {
     RollingManifestWriter<DataFile> writer = newRollingWriteManifest(SMALL_FILE_SIZE);
 
@@ -266,7 +264,7 @@ public class TestManifestWriter extends TestBase {
         deletedRowCounts);
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDeleteManifestWriterSplitFiles() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
     RollingManifestWriter<DeleteFile> writer = newRollingWriteDeleteManifest(SMALL_FILE_SIZE);

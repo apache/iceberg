@@ -26,11 +26,11 @@ import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.iceberg.flink.maintenance.operator.CollectingSink;
 import org.apache.iceberg.flink.maintenance.operator.ManualSource;
-import org.apache.iceberg.flink.maintenance.operator.OperatorTestBase;
+import org.apache.iceberg.flink.maintenance.operator.MiniClusterTestBase;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-class MaintenanceTaskTestBase extends OperatorTestBase {
+class MaintenanceTaskTestBase extends MiniClusterTestBase {
   private static final int TESTING_TASK_ID = 0;
   private static final Duration POLL_DURATION = Duration.ofSeconds(5);
 

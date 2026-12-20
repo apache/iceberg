@@ -51,9 +51,12 @@ import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.types.Types.UUIDType;
 import org.apache.iceberg.types.Types.UnknownType;
 import org.apache.iceberg.types.Types.VariantType;
+import org.apache.iceberg.types.Types.VectorType;
 import org.junit.jupiter.api.Test;
 
 public class TestSchemaUnionByFieldName {
+  private static final Schema FILE_SCHEMA =
+      new Schema(required(1, "id", LongType.get()), optional(2, "photo", Types.FileType.of(2)));
 
   private static List<? extends Type> primitiveTypes() {
     return Lists.newArrayList(
@@ -78,7 +81,8 @@ public class TestSchemaUnionByFieldName {
         GeometryType.crs84(),
         GeometryType.of("srid:3857"),
         GeographyType.crs84(),
-        GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
+        GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY),
+        VectorType.of(VectorType.ElementType.FLOAT32, 768));
   }
 
   private static NestedField[] primitiveFields(
@@ -662,5 +666,41 @@ public class TestSchemaUnionByFieldName {
                                         ListType.ofOptional(7, StringType.get())))))))));
 
     assertThat(union.asStruct()).isEqualTo(expected.asStruct());
+  }
+
+  @Test
+  void addNewFileColumn() {
+    Schema schema = new Schema(required(1, "id", LongType.get()));
+    Schema observed =
+        new Schema(required(1, "id", LongType.get()), optional(5, "photo", Types.FileType.of(5)));
+
+    Schema union = new SchemaUpdate(schema, 1).unionByNameWith(observed).apply();
+
+    assertThat(union.asStruct()).isEqualTo(FILE_SCHEMA.asStruct());
+  }
+
+  @Test
+  void unionIdenticalFileColumn() {
+    Schema union =
+        new SchemaUpdate(FILE_SCHEMA, FILE_SCHEMA.highestFieldId())
+            .unionByNameWith(FILE_SCHEMA)
+            .apply();
+
+    assertThat(union.asStruct()).isEqualTo(FILE_SCHEMA.asStruct());
+  }
+
+  @Test
+  void cannotAddToFileColumn() {
+    Schema observed =
+        new Schema(
+            required(1, "id", LongType.get()),
+            optional(2, "photo", StructType.of(optional(10, "extra", StringType.get()))));
+
+    assertThatThrownBy(
+            () ->
+                new SchemaUpdate(FILE_SCHEMA, FILE_SCHEMA.highestFieldId())
+                    .unionByNameWith(observed))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add fields to file column: photo");
   }
 }
