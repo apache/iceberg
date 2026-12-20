@@ -19,10 +19,12 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogUtil;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.connector.catalog.MetadataColumn;
 import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
 import org.apache.spark.sql.connector.catalog.SupportsRead;
@@ -40,23 +42,26 @@ public class SparkChangelogTable extends SparkChangelogBase
       ImmutableSet.of(TableCapability.BATCH_READ);
 
   private final Schema schema;
-  private final ChangelogGrouping grouping;
+  private final Set<Integer> groupingFieldIds;
 
   public SparkChangelogTable(Table table) {
-    this(table, ChangelogUtil.changelogSchema(table.schema()), ChangelogGrouping.NONE);
+    this(table, ChangelogUtil.changelogSchema(table.schema()), Set.of());
   }
 
-  private SparkChangelogTable(Table table, Schema schema, ChangelogGrouping grouping) {
+  private SparkChangelogTable(Table table, Schema schema, Set<Integer> groupingFieldIds) {
     super(table);
     this.schema = schema;
-    this.grouping = grouping;
+    this.groupingFieldIds = groupingFieldIds;
   }
 
-  /** Returns a copy that can group changes by commit unless the view compares across commits. */
-  public SparkChangelogTable copyForChangelogView(boolean netChanges) {
-    ChangelogGrouping viewGrouping =
-        netChanges ? ChangelogGrouping.PARTITION : ChangelogGrouping.PARTITION_AND_ORDINAL;
-    return grouping == viewGrouping ? this : new SparkChangelogTable(table(), schema, viewGrouping);
+  /** Returns a changelog table that can group scan tasks by the given comparison columns. */
+  public SparkChangelogTable copyForChangelogView(Set<String> columns) {
+    Set<Integer> fieldIds =
+        schema.columns().stream()
+            .filter(field -> field.type().isPrimitiveType() && columns.contains(field.name()))
+            .map(Types.NestedField::fieldId)
+            .collect(Collectors.toUnmodifiableSet());
+    return new SparkChangelogTable(table(), schema, fieldIds);
   }
 
   @Override
@@ -76,7 +81,7 @@ public class SparkChangelogTable extends SparkChangelogBase
 
   @Override
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
-    return new SparkChangelogScanBuilder(spark(), table(), schema, options, grouping);
+    return new SparkChangelogScanBuilder(spark(), table(), schema, options, groupingFieldIds);
   }
 
   @Override

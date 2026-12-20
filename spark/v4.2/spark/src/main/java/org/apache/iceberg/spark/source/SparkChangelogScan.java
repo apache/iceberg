@@ -21,33 +21,23 @@ package org.apache.iceberg.spark.source;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.stream.Collectors;
-import org.apache.iceberg.BaseScanTaskGroup;
-import org.apache.iceberg.ChangelogScanTask;
+import java.util.Set;
 import org.apache.iceberg.IncrementalChangelogScan;
-import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionScanTask;
-import org.apache.iceberg.ScanTaskGroup;
+import org.apache.iceberg.Partitioning;
+import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
-import org.apache.iceberg.util.ArrayUtil;
-import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.sql.SparkSession;
-import org.apache.spark.sql.connector.expressions.Expressions;
-import org.apache.spark.sql.connector.expressions.Transform;
 
 class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   private final Long startSnapshotId;
   private final Long endSnapshotId;
-  private final ChangelogGrouping grouping;
-
-  private List<ScanTaskGroup<PartitionScanTask>> ordinalTaskGroups = null;
+  private final Set<Integer> groupingFieldIds;
 
   SparkChangelogScan(
       SparkSession spark,
@@ -56,7 +46,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters,
-      ChangelogGrouping grouping) {
+      Set<Integer> groupingFieldIds) {
 
     super(
         spark,
@@ -70,74 +60,21 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         null);
     this.startSnapshotId = readConf.startSnapshotId();
     this.endSnapshotId = readConf.endSnapshotId();
-    this.grouping = grouping;
+    this.groupingFieldIds = groupingFieldIds;
   }
 
   @Override
-  protected Types.StructType groupingKeyType() {
-    if (grouping == ChangelogGrouping.NONE) {
+  protected Types.StructType computeGroupingKeyType() {
+    if (groupingFieldIds.isEmpty()) {
       return Types.StructType.of();
     }
 
-    Types.StructType partitionKeyType = super.groupingKeyType();
-    if (!groupByChangeOrdinal()) {
-      return partitionKeyType;
-    }
-
-    List<Types.NestedField> fields = Lists.newArrayList(partitionKeyType.fields());
-    fields.add(MetadataColumns.CHANGE_ORDINAL);
-    return Types.StructType.of(fields);
+    return Partitioning.groupingKeyType(TypeUtil.select(projection(), groupingFieldIds), specs());
   }
 
   @Override
-  protected Transform[] computeGroupingKeyTransforms() {
-    Transform[] transforms = partitionKeyTransforms(super.groupingKeyType());
-    if (groupByChangeOrdinal()) {
-      return ArrayUtil.add(transforms, Expressions.identity(MetadataColumns.CHANGE_ORDINAL.name()));
-    }
-
-    return transforms;
-  }
-
-  @Override
-  protected synchronized List<ScanTaskGroup<PartitionScanTask>> taskGroups() {
-    if (!groupByChangeOrdinal()) {
-      return super.taskGroups();
-    }
-
-    if (ordinalTaskGroups == null) {
-      long splitSize = adjustSplitSize(tasks(), scan().targetSplitSize());
-      Map<Integer, List<PartitionScanTask>> tasksByOrdinal =
-          tasks().stream()
-              .collect(Collectors.groupingBy(task -> ((ChangelogScanTask) task).changeOrdinal()));
-      PartitionData keyTemplate = new PartitionData(groupingKeyType());
-      List<ScanTaskGroup<PartitionScanTask>> plannedTaskGroups = Lists.newArrayList();
-
-      for (Map.Entry<Integer, List<PartitionScanTask>> entry : tasksByOrdinal.entrySet()) {
-        List<ScanTaskGroup<PartitionScanTask>> partitionGroups =
-            TableScanUtil.planTaskGroups(
-                entry.getValue(),
-                splitSize,
-                scan().splitLookback(),
-                scan().splitOpenFileCost(),
-                super.groupingKeyType());
-
-        for (ScanTaskGroup<PartitionScanTask> group : partitionGroups) {
-          PartitionData key = keyTemplate.copy();
-          for (int pos = 0; pos < group.groupingKey().size(); pos++) {
-            key.set(pos, group.groupingKey().get(pos, Object.class));
-          }
-
-          key.set(key.size() - 1, entry.getKey());
-          plannedTaskGroups.add(new BaseScanTaskGroup<>(key, group.tasks()));
-        }
-      }
-
-      this.ordinalTaskGroups = plannedTaskGroups;
-      setEffectiveSplitTargetSize(plannedTaskGroups, splitSize);
-    }
-
-    return ordinalTaskGroups;
+  protected long adjustSplitSize(List<? extends ScanTask> tasks, long splitSize) {
+    return splitSize;
   }
 
   @Override
@@ -165,13 +102,6 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         filtersDesc(),
         startSnapshotId,
         endSnapshotId,
-        grouping);
-  }
-
-  private boolean groupByChangeOrdinal() {
-    return grouping == ChangelogGrouping.PARTITION_AND_ORDINAL
-        && !super.groupingKeyType().fields().isEmpty()
-        && super.groupingKeyType().field(MetadataColumns.CHANGE_ORDINAL.name()) == null
-        && projection().findField(MetadataColumns.CHANGE_ORDINAL.name()) != null;
+        groupingFieldIds);
   }
 }

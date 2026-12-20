@@ -18,16 +18,14 @@
  */
 package org.apache.spark.sql.catalyst.plans.logical
 
-import org.apache.iceberg.spark.Spark3Util
 import org.apache.spark.sql.Column
 import org.apache.spark.sql.Dataset
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.catalyst.expressions.Attribute
 import org.apache.spark.sql.catalyst.expressions.Expression
-import org.apache.spark.sql.classic.{Dataset => ClassicDataset}
-import org.apache.spark.sql.classic.{SparkSession => ClassicSparkSession}
+import org.apache.spark.sql.catalyst.trees.TreeNodeTag
 
-case class ChangelogDistribution(keys: Seq[Expression], netChanges: Boolean, child: LogicalPlan)
+private[sql] case class ChangelogDistribution(keys: Seq[Expression], child: LogicalPlan)
     extends UnaryNode {
   override def output: Seq[Attribute] = child.output
 
@@ -35,16 +33,15 @@ case class ChangelogDistribution(keys: Seq[Expression], netChanges: Boolean, chi
     copy(child = newChild)
 }
 
-object ChangelogDistribution {
-  def prepare(df: Dataset[Row], columns: Array[Column], netChanges: Boolean): Dataset[Row] = {
-    val groupingColumns = columns.toIndexedSeq
-    if (Spark3Util.extensionsEnabled(df.sparkSession)) {
-      val keys = df.select(groupingColumns: _*).queryExecution.analyzed.output
-      ClassicDataset.ofRows(
-        df.sparkSession.asInstanceOf[ClassicSparkSession],
-        ChangelogDistribution(keys, netChanges, df.queryExecution.analyzed))
-    } else {
-      df.repartition(groupingColumns: _*)
-    }
+private[sql] object ChangelogDistribution {
+  private val ChangelogRepartition = TreeNodeTag[Unit]("iceberg.changelog.repartition")
+
+  def prepare(df: Dataset[Row], columns: Array[Column]): Dataset[Row] = {
+    val repartitioned = df.repartition(columns.toIndexedSeq: _*)
+    repartitioned.queryExecution.analyzed.setTagValue(ChangelogRepartition, ())
+    repartitioned
   }
+
+  def isChangelogRepartition(plan: RepartitionByExpression): Boolean =
+    plan.getTagValue(ChangelogRepartition).isDefined
 }

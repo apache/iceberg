@@ -256,7 +256,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Column[] sortSpec = sortSpec(df, repartitionSpec, false);
     StructType schema = df.schema();
 
-    return ChangelogDistribution.prepare(df, repartitionSpec, false /* netChanges */)
+    return ChangelogDistribution.prepare(df, repartitionSpec)
         .sortWithinPartitions(sortSpec)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)
@@ -270,7 +270,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Column[] sortSpec = sortSpec(df, repartitionSpec, netChanges);
     StructType schema = df.schema();
 
-    return ChangelogDistribution.prepare(df, repartitionSpec, netChanges)
+    return ChangelogDistribution.prepare(df, repartitionSpec)
         .sortWithinPartitions(sortSpec)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)

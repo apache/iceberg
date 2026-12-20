@@ -58,6 +58,16 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   }
 
   @Test
+  void directChangelogScanPacksSmallFiles() {
+    sql("CREATE TABLE %s (id INT) USING iceberg PARTITIONED BY (id)", tableName);
+    sql("INSERT INTO %s VALUES (1), (2), (3), (4), (5)", tableName);
+
+    withSQLConf(
+        Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "false"),
+        () -> assertThat(spark.table(tableName + ".changes").javaRDD().getNumPartitions()).isOne());
+  }
+
+  @Test
   void rejectsNativeChangelogScan() {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg "

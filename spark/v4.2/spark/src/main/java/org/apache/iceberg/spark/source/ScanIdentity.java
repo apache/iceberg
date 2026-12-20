@@ -97,6 +97,6 @@ sealed interface ScanIdentity {
       String filtersDesc,
       Long startSnapshotId,
       Long endSnapshotId,
-      ChangelogGrouping grouping)
+      Set<Integer> groupingFieldIds)
       implements ScanIdentity {}
 }

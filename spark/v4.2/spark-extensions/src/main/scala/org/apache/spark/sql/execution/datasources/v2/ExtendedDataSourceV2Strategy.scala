@@ -64,7 +64,7 @@ import scala.jdk.CollectionConverters._
 case class ExtendedDataSourceV2Strategy(spark: SparkSession) extends Strategy with PredicateHelper {
 
   override def apply(plan: LogicalPlan): Seq[SparkPlan] = plan match {
-    case ChangelogDistribution(keys, _, child) =>
+    case ChangelogDistribution(keys, child) =>
       ChangelogDistributionExec(keys, planLater(child)) :: Nil
 
     case AddPartitionField(IcebergCatalogAndIdentifier(catalog, ident), transform, name) =>

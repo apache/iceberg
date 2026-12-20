@@ -22,15 +22,12 @@ import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.expressions.Attribute
 import org.apache.spark.sql.catalyst.expressions.Expression
-import org.apache.spark.sql.catalyst.expressions.ExpressionSet
 import org.apache.spark.sql.catalyst.expressions.SortOrder
 import org.apache.spark.sql.catalyst.plans.physical.ClusteredDistribution
 import org.apache.spark.sql.catalyst.plans.physical.Distribution
-import org.apache.spark.sql.catalyst.plans.physical.KeyedPartitioning
 import org.apache.spark.sql.catalyst.plans.physical.Partitioning
-import org.apache.spark.sql.catalyst.plans.physical.PartitioningCollection
 
-case class ChangelogDistributionExec(keys: Seq[Expression], child: SparkPlan)
+private[sql] case class ChangelogDistributionExec(keys: Seq[Expression], child: SparkPlan)
     extends UnaryExecNode {
   override def output: Seq[Attribute] = child.output
 
@@ -38,24 +35,11 @@ case class ChangelogDistributionExec(keys: Seq[Expression], child: SparkPlan)
 
   override def outputPartitioning: Partitioning = child.outputPartitioning
 
-  override def requiredChildDistribution: Seq[Distribution] = {
-    if (safeGrouping(child.outputPartitioning)) {
-      Seq(ClusteredDistribution(keys))
-    } else {
-      Seq(ClusteredDistribution(keys, requireAllClusterKeys = true))
-    }
-  }
+  override def requiredChildDistribution: Seq[Distribution] =
+    Seq(ClusteredDistribution(keys))
 
   override protected def doExecute(): RDD[InternalRow] = child.execute()
 
   override protected def withNewChildInternal(newChild: SparkPlan): SparkPlan =
     copy(child = newChild)
-
-  private def safeGrouping(partitioning: Partitioning): Boolean = partitioning match {
-    case p: KeyedPartitioning =>
-      val partitionKeys = ExpressionSet(p.expressions.flatMap(_.collectLeaves()))
-      partitionKeys.subsetOf(ExpressionSet(keys))
-    case p: PartitioningCollection => p.partitionings.forall(safeGrouping)
-    case _ => true
-  }
 }

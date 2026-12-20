@@ -27,8 +27,10 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
+import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.RowFactory;
+import org.apache.spark.sql.classic.SparkSession;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
@@ -86,6 +88,28 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
               .as("Number of changelog shuffles in %s", plan)
               .isEqualTo(1);
         });
+  }
+
+  @Test
+  void configuredButUnavailableExtensionRetainsShuffle() {
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    SparkSession session = ((SparkSession) spark).cloneSession();
+    session
+        .sessionState()
+        .conf()
+        .setConfString(
+            "spark.sql.extensions",
+            "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions");
+    session.conf().set(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true");
+    session.conf().set(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false");
+    session.sql(
+        String.format(
+            "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'changelog')",
+            catalogName, tableName));
+
+    Dataset<Row> changes = session.table("changelog").select("id", "data", "_change_type");
+    assertThat(changes.collectAsList()).containsExactly(RowFactory.create(1, "a", "INSERT"));
+    assertThat(changes.queryExecution().executedPlan().toString()).contains("Exchange");
   }
 
   @Test

@@ -24,8 +24,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.iceberg.ChangelogOperation;
-import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -35,6 +33,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -53,8 +52,6 @@ class TestChangelogDistribution extends ExtensionsTestBase {
           SparkSQLProperties.PRESERVE_DATA_GROUPING,
           "true",
           SQLConf.V2_BUCKETING_ENABLED().key(),
-          "true",
-          SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
           "true",
           SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
           "false",
@@ -87,6 +84,7 @@ class TestChangelogDistribution extends ExtensionsTestBase {
 
   @AfterEach
   void removeTable() {
+    sql("DROP VIEW IF EXISTS table_changes");
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
@@ -99,42 +97,6 @@ class TestChangelogDistribution extends ExtensionsTestBase {
         UPDATE_OPTIONS,
         UPDATE_ROWS,
         0);
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void singleBucketProcessesCommitsSeparately(boolean aqeEnabled) {
-    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
-    conf.put(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled));
-    withSQLConf(
-        conf,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
-          overwriteChangelogRows();
-          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
-          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(2);
-        });
-  }
-
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void ordinalNameCollisionUsesPartitionGrouping(boolean aqeEnabled) {
-    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
-    conf.put(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled));
-    withSQLConf(
-        conf,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(1, id)");
-          Table table = validationCatalog.loadTable(tableIdent);
-          table
-              .updateSpec()
-              .renameField("id_bucket", MetadataColumns.CHANGE_ORDINAL.name())
-              .commit();
-          sql("REFRESH TABLE %s", tableName);
-          overwriteChangelogRows();
-          Dataset<Row> changes = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
-          assertThat(changes.javaRDD().getNumPartitions()).isEqualTo(1);
-        });
   }
 
   @Test
@@ -161,14 +123,39 @@ class TestChangelogDistribution extends ExtensionsTestBase {
         0);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"compute_updates => false", "net_changes => true"})
+  void nestedPartitionFieldPreservesBucketGrouping(String options) {
+    withSQLConf(
+        CHANGELOG_GROUPING_CONF,
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data STRUCT<item: INT>) USING iceberg "
+                  + "PARTITIONED BY (bucket(8, id), data.item) TBLPROPERTIES (%s)",
+              tableName, tablePropsAsString(SINGLE_SPLIT_TABLE_PROPERTIES));
+          sql(
+              "INSERT INTO %s VALUES (1, named_struct('item', 10)), (2, named_struct('item', 20))",
+              tableName);
+          long startSnapshotId =
+              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+          sql(
+              "INSERT OVERWRITE %s VALUES (1, named_struct('item', 11)), (2, named_struct('item', 20))",
+              tableName);
+
+          assertChangelog(
+              startSnapshotId,
+              options,
+              List.of(
+                  RowFactory.create(1, RowFactory.create(10), DELETE, 0),
+                  RowFactory.create(1, RowFactory.create(11), INSERT, 0)),
+              0);
+        });
+  }
+
   @Test
   void strictClusteringRetainsShuffle() {
     assertGroupedChangelog(
-        Map.of(
-            SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION().key(),
-            "true",
-            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
-            "false"),
+        Map.of(SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION().key(), "true"),
         "bucket(1, id)",
         UPDATE_OPTIONS,
         UPDATE_ROWS,
@@ -187,13 +174,60 @@ class TestChangelogDistribution extends ExtensionsTestBase {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void mutablePartitionColumnRetainsShuffle(boolean aqeEnabled) {
+  void updatesAcrossPartitionsUseCommonBucket(boolean aqeEnabled) {
     assertGroupedChangelog(
-        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), Boolean.toString(aqeEnabled)),
+        Map.of(
+            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
+            Boolean.toString(aqeEnabled),
+            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
+            "true"),
         "bucket(8, id), data",
         UPDATE_OPTIONS,
         UPDATE_ROWS,
+        0);
+  }
+
+  @Test
+  void disabledBucketingRetainsShuffle() {
+    assertGroupedChangelog(
+        Map.of(SQLConf.V2_BUCKETING_ENABLED().key(), "false"),
+        "bucket(8, id)",
+        UPDATE_OPTIONS,
+        UPDATE_ROWS,
         1);
+  }
+
+  @Test
+  void unrelatedPartitionFieldDoesNotSplitScan() {
+    withSQLConf(
+        CHANGELOG_GROUPING_CONF,
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (data)",
+              tableName);
+          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+          long startSnapshotId =
+              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+          overwriteChangelogRows();
+
+          SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
+          assertThat(SparkPlanUtil.collectBatchScans(plan))
+              .singleElement()
+              .isInstanceOfSatisfying(
+                  BatchScanExec.class, scan -> assertThat(scan.inputPartitions().size()).isOne());
+        });
+  }
+
+  @Test
+  void explicitRepartitionOfChangesRetainsShuffle() {
+    withSQLConf(
+        CHANGELOG_GROUPING_CONF,
+        () -> {
+          createInitialChangelogSnapshot("bucket(8, id)");
+          SparkPlan plan =
+              executeAndKeepPlan("SELECT /*+ REPARTITION(id) */ * FROM %s.changes", tableName);
+          assertThat(plan.toString()).contains("REPARTITION_BY_COL");
+        });
   }
 
   @Test
@@ -309,9 +343,8 @@ class TestChangelogDistribution extends ExtensionsTestBase {
     sql("INSERT OVERWRITE %s VALUES (1, 'd'), (2, 'b')", tableName);
   }
 
-  private Dataset<Row> assertChangelog(
+  private SparkPlan assertChangelog(
       long startSnapshotId, String options, List<Row> expectedRows, int expectedShuffles) {
-
     List<Object[]> result =
         sql(
             "CALL %s.system.create_changelog_view(table => '%s', "
@@ -328,7 +361,7 @@ class TestChangelogDistribution extends ExtensionsTestBase {
     assertThat(StringUtils.countMatches(plan.toString(), "Exchange"))
         .as("Number of changelog shuffles in %s", plan)
         .isEqualTo(expectedShuffles);
-    return changes;
+    return plan;
   }
 
   private List<Row> changelogRows(String viewName) {

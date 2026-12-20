@@ -148,21 +148,23 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     return groupingKeyType;
   }
 
-  private StructType computeGroupingKeyType() {
+  protected StructType computeGroupingKeyType() {
     return org.apache.iceberg.Partitioning.groupingKeyType(projection(), specs());
   }
 
-  protected Transform[] computeGroupingKeyTransforms() {
-    return partitionKeyTransforms(groupingKeyType());
-  }
+  private Transform[] groupingKeyTransforms() {
+    if (groupingKeyTransforms == null) {
+      Map<Integer, PartitionField> fieldsById = indexFieldsById(specs());
 
-  protected Transform[] partitionKeyTransforms(StructType partitionKeyType) {
-    Map<Integer, PartitionField> fieldsById = indexFieldsById(specs());
-    List<PartitionField> groupingKeyFields =
-        partitionKeyType.fields().stream()
-            .map(field -> fieldsById.get(field.fieldId()))
-            .collect(Collectors.toList());
-    return Spark3Util.toTransforms(schema(), groupingKeyFields);
+      List<PartitionField> groupingKeyFields =
+          groupingKeyType().fields().stream()
+              .map(field -> fieldsById.get(field.fieldId()))
+              .collect(Collectors.toList());
+
+      this.groupingKeyTransforms = Spark3Util.toTransforms(schema(), groupingKeyFields);
+    }
+
+    return groupingKeyTransforms;
   }
 
   private Map<Integer, PartitionField> indexFieldsById(Iterable<PartitionSpec> specIterable) {
@@ -299,14 +301,6 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
 
   protected List<PartitionPredicate> partitionPredicates() {
     return partitionPredicates;
-  }
-
-  private Transform[] groupingKeyTransforms() {
-    if (groupingKeyTransforms == null) {
-      this.groupingKeyTransforms = computeGroupingKeyTransforms();
-    }
-
-    return groupingKeyTransforms;
   }
 
   private boolean matchesPartitionPredicates(

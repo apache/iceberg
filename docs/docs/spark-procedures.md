@@ -873,6 +873,15 @@ CALL spark_catalog.system.ancestors_of(snapshot_id => 1, table => 'db.tbl');
 
 Creates a view that contains the changes from a given table.
 
+In Spark 4.2, the [Iceberg Spark extensions](spark-configuration.md#sql-extensions) can skip a shuffle
+when the scan already groups rows that the procedure compares. Enable
+[`spark.sql.iceberg.planning.preserve-data-grouping`](spark-configuration.md#spark-sql-options)
+and keep `spark.sql.sources.v2.bucketing.enabled` enabled. For example, updates identified by `id`
+can reuse bucketing by `id` even when the table is also partitioned by a column that changes during
+the update. When Spark groups only by the ID bucket, it processes each bucket in one task across
+commits. If there are few buckets or their sizes vary widely, the default of leaving grouping
+disabled may be faster.
+
 #### Usage
 
 | Argument Name        | Required? | Type                | Description                                                                                                                                                                                          |
