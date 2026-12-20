@@ -20,18 +20,22 @@ package org.apache.iceberg.spark.actions;
 
 import static org.apache.iceberg.MetadataTableType.POSITION_DELETES;
 import static org.apache.spark.sql.functions.col;
+import static org.apache.spark.sql.functions.element_at;
 import static org.apache.spark.sql.functions.lit;
+import static org.apache.spark.sql.functions.map;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import org.apache.iceberg.DataFilesTable;
+import java.util.stream.Stream;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
 import org.apache.iceberg.PositionDeletesScanTask;
+import org.apache.iceberg.PositionDeletesTable;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.RewritePositionDeleteFiles;
@@ -110,9 +114,22 @@ class SparkRewritePositionDeleteRunner
             .option(SparkReadOptions.FILE_OPEN_COST, "0")
             .load(groupId);
 
-    // keep only valid position deletes
+    // keep only valid position deletes targeting live data files with data_sequence_number <=
+    // delete_file_seq_num so that promoting rewritten deletes to maxRewrittenDataSequenceNumber
+    // cannot resurrect inapplicable deletes for re-added data files
+    Column[] deleteSeqMapEntries =
+        group.rewrittenDeleteFiles().stream()
+            .flatMap(f -> Stream.of(lit(f.location()), lit(f.dataSequenceNumber())))
+            .toArray(Column[]::new);
+    Column deleteSeqNum =
+        element_at(map(deleteSeqMapEntries), posDeletes.col(PositionDeletesTable.DELETE_FILE_PATH));
+
     Dataset<Row> dataFiles = dataFiles(partitionType, partition);
-    Column joinCond = posDeletes.col("file_path").equalTo(dataFiles.col("file_path"));
+    Column joinCond =
+        posDeletes
+            .col("file_path")
+            .equalTo(dataFiles.col("file_path"))
+            .and(deleteSeqNum.isNull().or(deleteSeqNum.geq(dataFiles.col("data_sequence_number"))));
     Dataset<Row> validDeletes = posDeletes.join(dataFiles, joinCond, "leftsemi");
 
     // write the packed deletes into new files where each split becomes a new file
@@ -126,25 +143,27 @@ class SparkRewritePositionDeleteRunner
         .save(groupId);
   }
 
-  /** Returns entries of {@link DataFilesTable} of specified partition */
+  /** Returns live data file paths and data sequence numbers of specified partition */
   private Dataset<Row> dataFiles(Types.StructType partitionType, StructLike partition) {
     List<Types.NestedField> fields = partitionType.fields();
-    Optional<Column> condition =
+    Optional<Column> partitionCond =
         IntStream.range(0, fields.size())
             .mapToObj(
                 i -> {
                   Type type = fields.get(i).type();
                   Object value = partition.get(i, type.typeId().javaClass());
                   Object convertedValue = SparkValueConverter.convertToSpark(type, value);
-                  Column col = col("partition.`" + fields.get(i).name() + "`");
+                  Column col = col("data_file.partition.`" + fields.get(i).name() + "`");
                   return col.eqNullSafe(lit(convertedValue));
                 })
             .reduce(Column::and);
-    if (condition.isPresent()) {
-      return SparkTableUtil.loadMetadataTable(spark(), table(), MetadataTableType.DATA_FILES)
-          .filter(condition.get());
-    } else {
-      return SparkTableUtil.loadMetadataTable(spark(), table(), MetadataTableType.DATA_FILES);
-    }
+    Column liveDataCondition =
+        col("status").notEqual(2).and(col("data_file.content").equalTo(FileContent.DATA.id()));
+    Column filter = partitionCond.map(liveDataCondition::and).orElse(liveDataCondition);
+    return SparkTableUtil.loadMetadataTable(spark(), table(), MetadataTableType.ENTRIES)
+        .filter(filter)
+        .select(
+            col("data_file.file_path").as("file_path"),
+            col("sequence_number").as("data_sequence_number"));
   }
 }

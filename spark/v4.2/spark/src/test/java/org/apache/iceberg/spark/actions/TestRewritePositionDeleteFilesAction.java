@@ -1352,6 +1352,47 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     }
   }
 
+  @Test
+  public void testRewriteDropsDeletesForReAddedDataFileWithHigherSeqNum() {
+    sql(
+        "CREATE TABLE %s (id INT, grp INT) USING iceberg TBLPROPERTIES ("
+            + "'format-version' = '2', 'write.delete.mode' = 'merge-on-read')",
+        tableName);
+    sql(
+        "INSERT INTO %s SELECT /*+ REPARTITION(1) */ * FROM VALUES (1, 0), (2, 0), (3, 0)",
+        tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    List<DataFile> initialFiles = TestHelpers.dataFiles(table);
+    assertThat(initialFiles).hasSize(1);
+    DataFile fileA = initialFiles.get(0);
+
+    sql("INSERT INTO %s SELECT /*+ REPARTITION(1) */ * FROM VALUES (4, 1), (5, 1)", tableName);
+    sql("DELETE FROM %s WHERE id IN (1, 4)", tableName);
+    sql("DELETE FROM %s WHERE grp = 0", tableName);
+
+    table.refresh();
+    table.newAppend().appendFile(fileA).commit();
+    assertEquals(
+        "Re-added fileA should not be affected by older delete",
+        ImmutableList.of(row(1), row(2), row(3), row(5)),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
+
+    sql("DELETE FROM %s WHERE id = 5", tableName);
+    assertEquals(
+        "Rows from re-added fileA should remain live before rewrite",
+        ImmutableList.of(row(1), row(2), row(3)),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
+
+    table.refresh();
+    SparkActions.get(spark).rewritePositionDeletes(table).option("rewrite-all", "true").execute();
+
+    assertEquals(
+        "Rows from re-added fileA must remain live after rewrite",
+        ImmutableList.of(row(1), row(2), row(3)),
+        sql("SELECT id FROM %s ORDER BY id", tableName));
+  }
+
   private StructLikeMap<List<DeleteFile>> groupPerPartition(
       Table table, List<DeleteFile> deleteFiles) {
     StructLikeMap<List<DeleteFile>> result =
