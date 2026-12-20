@@ -338,7 +338,7 @@ public class TestResiduals {
         .isEqualTo(alwaysFalse());
   }
 
-@Test
+  @Test
   public void startsWithWithNullPartition() {
     Schema schema = new Schema(Types.NestedField.optional(50, "category", Types.StringType.get()));
 
