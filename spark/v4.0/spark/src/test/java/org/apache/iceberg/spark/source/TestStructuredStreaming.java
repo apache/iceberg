@@ -56,6 +56,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import scala.Option;
 import scala.collection.JavaConverters;
 
@@ -87,15 +90,21 @@ public class TestStructuredStreaming {
     currentSpark.stop();
   }
 
-  @Test
-  public void testStreamingWriteAppendMode() throws Exception {
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "test")
+  public void testStreamingWriteAppendMode(String branch) throws Exception {
     File parent = temp.resolve("parquet").toFile();
-    File location = new File(parent, "test-table");
+    String path = new File(parent, "test-table").toString();
     File checkpoint = new File(parent, "checkpoint");
 
     HadoopTables tables = new HadoopTables(CONF);
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("data").build();
-    Table table = tables.create(SCHEMA, spec, location.toString());
+    Table table = tables.create(SCHEMA, spec, path);
+    if (branch != null) {
+      table.manageSnapshots().createBranch(branch).commit();
+      path += "#branch_" + branch;
+    }
 
     List<SimpleRecord> expected =
         Lists.newArrayList(
@@ -113,7 +122,7 @@ public class TestStructuredStreaming {
             .outputMode("append")
             .format("iceberg")
             .option("checkpointLocation", checkpoint.toString())
-            .option("path", location.toString());
+            .option("path", path);
 
     try {
       // start the original query with checkpointing
@@ -136,12 +145,13 @@ public class TestStructuredStreaming {
       restartedQuery.processAllAvailable();
 
       // ensure the write was idempotent
-      Dataset<Row> result = spark.read().format("iceberg").load(location.toString());
+      Dataset<Row> result = spark.read().format("iceberg").load(path);
       List<SimpleRecord> actual =
           result.orderBy("id").as(Encoders.bean(SimpleRecord.class)).collectAsList();
 
       assertThat(actual).hasSameSizeAs(expected).isEqualTo(expected);
-      assertThat(table.snapshots()).as("Number of snapshots should match").hasSize(2);
+      table.refresh();
+      assertThat(table.snapshots()).hasSize(branch == null ? 2 : 3);
     } finally {
       for (StreamingQuery query : spark.streams().active()) {
         query.stop();
