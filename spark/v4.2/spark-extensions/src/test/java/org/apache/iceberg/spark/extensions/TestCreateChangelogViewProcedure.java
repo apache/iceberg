@@ -909,6 +909,24 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void insertOnlyPreservesExactIdentifierLookup() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', identifier_columns => array('`id`'), "
+                + "options => map('%s', '%s'))",
+            catalogName,
+            tableName,
+            SparkReadOptions.END_SNAPSHOT_ID,
+            validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId());
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", result.get(0)[0]))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("FIELD_NOT_FOUND");
+  }
+
+  @Test
   void insertOnlyRejectsUnorderableIdentifier() {
     sql("CREATE TABLE %s (id INT, data MAP<STRING, STRING>) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, map('a', 'b'))", tableName);

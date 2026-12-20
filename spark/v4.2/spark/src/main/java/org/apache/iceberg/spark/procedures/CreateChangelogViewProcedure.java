@@ -191,7 +191,9 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
       df = removeCarryoverRows(rawChanges, netChanges);
     }
 
-    if (checkSnapshots && canSkipChangelogProcessing(table, options, computeUpdates)) {
+    if (checkSnapshots
+        && (!computeUpdates || hasExactIdentifiers(rawChanges.schema(), identifierColumns))
+        && canSkipChangelogProcessing(table, options, computeUpdates)) {
       df = rawChanges;
     }
 
@@ -338,6 +340,12 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   @Override
   public String description() {
     return "CreateChangelogViewProcedure";
+  }
+
+  private static boolean hasExactIdentifiers(StructType schema, String[] identifierColumns) {
+    // Spark may resolve a quoted or case-insensitive name that ComputeUpdateIterator rejects.
+    return Arrays.stream(identifierColumns)
+        .allMatch(name -> schema.getFieldIndex(name).isDefined());
   }
 
   private boolean canSkipChangelogProcessing(
