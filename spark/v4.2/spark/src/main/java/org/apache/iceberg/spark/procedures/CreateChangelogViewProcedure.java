@@ -35,6 +35,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -95,6 +96,10 @@ import org.apache.spark.unsafe.types.UTF8String;
 public class CreateChangelogViewProcedure extends BaseProcedure {
 
   static final String NAME = "create_changelog_view";
+
+  // In a case-insensitive option map the camel-case spelling differs only by the hyphens.
+  private static final String END_SNAPSHOT_ID_ALIAS =
+      SparkReadOptions.END_SNAPSHOT_ID.replace("-", "");
 
   private static final ProcedureParameter TABLE_PARAM =
       requiredInParameter("table", DataTypes.StringType);
@@ -160,7 +165,10 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Dataset<Row> rawChanges = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
-    boolean checkSnapshots = !netChanges && !options.isEmpty();
+    boolean checkSnapshots =
+        !netChanges
+            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+                || options.containsKey(END_SNAPSHOT_ID_ALIAS));
     boolean hasIdentifiers = input.isProvided(IDENTIFIER_COLUMNS_PARAM);
     Table table = checkSnapshots || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
     String[] identifierColumns =
