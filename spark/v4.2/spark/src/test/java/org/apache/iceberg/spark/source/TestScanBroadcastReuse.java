@@ -21,6 +21,8 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.spark.SparkExecutorCache;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.broadcast.Broadcast;
 import org.apache.spark.sql.connector.read.Scan;
@@ -50,6 +52,57 @@ class TestScanBroadcastReuse extends TestBaseWithCatalog {
 
     SparkTable sparkTable = new SparkTable(validationCatalog.loadTable(tableIdent));
     assertBroadcastReuse(sparkTable.newScanBuilder(CaseInsensitiveStringMap.empty()).build());
+  }
+
+  @Test
+  void ordinaryScansDoNotCacheDVs() {
+    createTable(tableName);
+    sql("ALTER TABLE %s SET TBLPROPERTIES ('format-version'='3')", tableName);
+    SparkTable sparkTable = new SparkTable(validationCatalog.loadTable(tableIdent));
+    Scan scan = sparkTable.newScanBuilder(CaseInsensitiveStringMap.empty()).build();
+    SparkInputPartition partition = (SparkInputPartition) scan.toBatch().planInputPartitions()[0];
+
+    assertThat(SerializableTableWithSize.dvCacheGroup(partition.table())).isNull();
+  }
+
+  @Test
+  void scanSpecificFileIOPreventsSharingDVsWithWriter() {
+    createTable(tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    SparkScanBroadcasts broadcasts =
+        new SparkScanBroadcasts(sparkContext, table, TestTables.LocalFileIO::new);
+    broadcasts.enableDVCache();
+
+    assertThat(SerializableTableWithSize.dvCacheGroup(broadcasts.table().value())).isNull();
+    assertThat(broadcasts.dvCacheGroup()).isNull();
+  }
+
+  @Test
+  void closingBroadcastInvalidatesOnlyItsOwnDVs() throws Exception {
+    sql(
+        "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    SparkScanBroadcasts first = new SparkScanBroadcasts(sparkContext, table, table::io);
+    SparkScanBroadcasts second = new SparkScanBroadcasts(sparkContext, table, table::io);
+    first.enableDVCache();
+    second.enableDVCache();
+
+    SparkExecutorCache cache = SparkExecutorCache.getOrCreate();
+    try (SerializableTableWithSize active = (SerializableTableWithSize) first.table().value()) {
+      String group = SerializableTableWithSize.dvCacheGroup(active);
+      assertThat(group).isNotNull().isEqualTo(first.dvCacheGroup());
+      cache.getOrLoad(group, "dv", () -> "first", 100L);
+
+      try (SerializableTableWithSize other = (SerializableTableWithSize) second.table().value()) {
+        String otherGroup = SerializableTableWithSize.dvCacheGroup(other);
+        assertThat(otherGroup).isNotNull().isEqualTo(second.dvCacheGroup()).isNotEqualTo(group);
+        cache.getOrLoad(otherGroup, "dv", () -> "second", 100L);
+      }
+
+      assertThat(cache.<String>getIfPresent(second.dvCacheGroup(), "dv")).isNull();
+      assertThat(cache.<String>getIfPresent(first.dvCacheGroup(), "dv")).isEqualTo("first");
+    }
   }
 
   @Test

@@ -18,9 +18,11 @@
  */
 package org.apache.iceberg.spark.source;
 
+import java.util.UUID;
 import java.util.function.Supplier;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.relocated.com.google.common.base.Suppliers;
 import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.broadcast.Broadcast;
 
@@ -32,16 +34,22 @@ class SparkScanBroadcasts {
 
   private Broadcast<Table> tableBroadcast = null;
   private Broadcast<FileIO> fileIOBroadcast = null;
+  private String dvCacheGroup;
 
   SparkScanBroadcasts(JavaSparkContext sparkContext, Table table, Supplier<FileIO> fileIO) {
     this.sparkContext = sparkContext;
     this.table = table;
-    this.fileIO = fileIO;
+    this.fileIO = Suppliers.memoize(fileIO::get);
+  }
+
+  synchronized void enableDVCache() {
+    this.dvCacheGroup = "dv_" + UUID.randomUUID();
   }
 
   synchronized Broadcast<Table> table() {
     if (tableBroadcast == null) {
-      this.tableBroadcast = sparkContext.broadcast(SerializableTableWithSize.copyOf(table));
+      this.tableBroadcast =
+          sparkContext.broadcast(SerializableTableWithSize.copyOf(table, dvCacheGroup()));
     }
 
     return tableBroadcast;
@@ -53,5 +61,10 @@ class SparkScanBroadcasts {
     }
 
     return fileIOBroadcast;
+  }
+
+  synchronized String dvCacheGroup() {
+    // A server-planned scan may use its own storage credentials.
+    return dvCacheGroup != null && fileIO.get() == table.io() ? dvCacheGroup : null;
   }
 }

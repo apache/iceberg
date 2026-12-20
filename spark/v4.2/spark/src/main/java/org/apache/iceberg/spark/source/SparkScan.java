@@ -147,6 +147,16 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
     return table;
   }
 
+  void enableDVCache() {
+    if (readConf.cacheDeleteFilesOnExecutors()) {
+      broadcasts.enableDVCache();
+    }
+  }
+
+  String dvCacheGroup() {
+    return broadcasts.dvCacheGroup();
+  }
+
   protected boolean caseSensitive() {
     return caseSensitive;
   }

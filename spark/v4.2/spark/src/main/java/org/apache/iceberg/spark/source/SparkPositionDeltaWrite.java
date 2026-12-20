@@ -45,7 +45,6 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.SnapshotUpdate;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.data.BaseDeleteLoader;
 import org.apache.iceberg.data.DeleteLoader;
 import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.deletes.PositionDelete;
@@ -205,10 +204,13 @@ class SparkPositionDeltaWrite extends BaseSparkWrite
 
     @Override
     public DeltaWriterFactory createBatchWriterFactory(PhysicalWriteInfo info) {
+      Broadcast<Map<String, DeleteFileSet>> deletes = broadcastRewritableDeletes();
+      String dvCacheGroup = deletes != null && context.useDVs() ? scan.dvCacheGroup() : null;
+
       // broadcast large objects since the writer factory will be sent to executors
       return new PositionDeltaWriteFactory(
-          sparkContext.broadcast(SerializableTableWithSize.copyOf(table)),
-          broadcastRewritableDeletes(),
+          sparkContext.broadcast(SerializableTableWithSize.copyOf(table, dvCacheGroup)),
+          deletes,
           command,
           context,
           writeProperties,
@@ -572,11 +574,8 @@ class SparkPositionDeltaWrite extends BaseSparkWrite
 
     private PreviousDeleteLoader(Table table, Map<String, DeleteFileSet> deleteFiles) {
       this.deleteFiles = deleteFiles;
-      this.deleteLoader =
-          new BaseDeleteLoader(
-              deleteFile ->
-                  EncryptingFileIO.combine(table.io(), table.encryption())
-                      .newInputFile(deleteFile));
+      EncryptingFileIO io = EncryptingFileIO.combine(table.io(), table.encryption());
+      this.deleteLoader = SparkDeleteLoader.forWriter(table, io::newInputFile);
     }
 
     @Override

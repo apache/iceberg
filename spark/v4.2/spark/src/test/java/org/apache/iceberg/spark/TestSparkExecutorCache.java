@@ -22,10 +22,8 @@ import static org.apache.iceberg.RowLevelOperationMode.COPY_ON_WRITE;
 import static org.apache.iceberg.RowLevelOperationMode.MERGE_ON_READ;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.github.benmanes.caffeine.cache.Cache;
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -35,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -66,7 +65,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkExecutorCache.CacheValue;
 import org.apache.iceberg.spark.SparkExecutorCache.Conf;
 import org.apache.iceberg.spark.actions.RewriteDataFilesSparkAction;
@@ -78,10 +76,12 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
-import org.apache.spark.storage.memory.MemoryStore;
+import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestSparkExecutorCache extends TestBaseWithCatalog {
 
@@ -249,68 +249,53 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
   }
 
   @Test
-  public void testConcurrentAccess() throws InterruptedException {
+  public void testConcurrentAccess() throws Exception {
     SparkExecutorCache cache = SparkExecutorCache.getOrCreate();
-
-    String table1 = "table1";
-    String table2 = "table2";
-
-    Set<String> loadedInternalKeys = Sets.newHashSet();
-
-    String key1 = "key1";
-    String key2 = "key2";
-
-    long valueSize = 100L;
-
+    String group = "concurrent";
+    AtomicInteger loads = new AtomicInteger();
     int threadCount = 10;
-    ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
+    ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+    try {
+      List<Future<Integer>> futures = Lists.newArrayList();
+      for (int i = 0; i < threadCount; i++) {
+        futures.add(
+            executor.submit(() -> cache.getOrLoad(group, "key", loads::incrementAndGet, 100L)));
+      }
 
-    for (int threadNumber = 0; threadNumber < threadCount; threadNumber++) {
-      String group = threadNumber % 2 == 0 ? table1 : table2;
-      executorService.submit(
-          () -> {
-            for (int batch = 0; batch < 3; batch++) {
-              cache.getOrLoad(
-                  group,
-                  key1,
-                  () -> {
-                    String internalKey = toInternalKey(group, key1);
-                    synchronized (loadedInternalKeys) {
-                      // verify only one load was done for this key
-                      assertThat(loadedInternalKeys.contains(internalKey)).isFalse();
-                      loadedInternalKeys.add(internalKey);
-                    }
-                    return "value1";
-                  },
-                  valueSize);
+      for (Future<Integer> future : futures) {
+        assertThat(future.get(1, TimeUnit.MINUTES)).isEqualTo(1);
+      }
 
-              cache.getOrLoad(
-                  group,
-                  key2,
-                  () -> {
-                    String internalKey = toInternalKey(group, key2);
-                    synchronized (loadedInternalKeys) {
-                      // verify only one load was done for this key
-                      assertThat(loadedInternalKeys.contains(internalKey)).isFalse();
-                      loadedInternalKeys.add(internalKey);
-                    }
-                    return "value2";
-                  },
-                  valueSize);
-            }
-          });
+      assertThat(loads).hasValue(1);
+    } finally {
+      executor.shutdownNow();
+      cache.invalidate(group);
     }
+  }
 
-    executorService.shutdown();
-    assertThat(executorService.awaitTermination(1, TimeUnit.MINUTES)).isTrue();
+  @Test
+  void invalidateOnlyMatchingGroups() {
+    SparkExecutorCache cache = SparkExecutorCache.getOrCreate();
+    String table = "db.orders";
+    String otherTable = "db.orders_deletes";
+    String dvGroup = "dv_orders";
+    try {
+      cache.getOrLoad(table, "deletes_key", () -> "first", 100L);
+      cache.getOrLoad(otherTable, "key", () -> "second", 100L);
+      cache.getOrLoad(dvGroup, "key", () -> "dv", 100L);
 
-    cache.invalidate(table1);
-    cache.invalidate(table2);
+      assertThat(cache.<String>getIfPresent(table, "deletes_key")).isEqualTo("first");
+      assertThat(cache.<String>getIfPresent(otherTable, "key")).isEqualTo("second");
+      assertThat(cache.<String>getIfPresent(dvGroup, "key")).isEqualTo("dv");
 
-    // all keys must be invalidated
-    Cache<String, ?> state = fetchInternalCacheState();
-    Set<String> liveKeys = state.asMap().keySet();
-    assertThat(liveKeys).noneMatch(key -> key.startsWith(table1) || key.startsWith(table2));
+      cache.invalidateGroups(Set.of(table, dvGroup));
+
+      assertThat(cache.<String>getIfPresent(table, "deletes_key")).isNull();
+      assertThat(cache.<String>getIfPresent(dvGroup, "key")).isNull();
+      assertThat(cache.<String>getIfPresent(otherTable, "key")).isEqualTo("second");
+    } finally {
+      cache.invalidateGroups(Set.of(table, otherTable, dvGroup));
+    }
   }
 
   @Test
@@ -321,6 +306,49 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
   @Test
   public void testMergeOnReadDelete() throws Exception {
     checkDelete(MERGE_ON_READ);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, 2", "false, 4"})
+  void reuseDeletionVectors(String cacheEnabled, int expectedReads) throws Exception {
+    sql(
+        "CREATE TABLE %s (id INT, dep STRING) USING iceberg "
+            + "TBLPROPERTIES ('%s' '3', '%s' '%s', '%s' '%s', '%s' '%s', '%s' '%s')",
+        targetTableName,
+        TableProperties.FORMAT_VERSION,
+        TableProperties.DELETE_MODE,
+        MERGE_ON_READ.modeName(),
+        TableProperties.MERGE_MODE,
+        MERGE_ON_READ.modeName(),
+        TableProperties.WRITE_METADATA_LOCATION,
+        temp,
+        TableProperties.WRITE_DATA_LOCATION,
+        temp);
+    append(targetTableName, new Employee(1, "hr"), new Employee(2, "hr"), new Employee(3, "hr"));
+    append(targetTableName, new Employee(4, "hr"), new Employee(5, "hr"), new Employee(6, "hr"));
+    withSQLConf(
+        Map.of(SQLConf.SHUFFLE_PARTITIONS().key(), "1"),
+        () -> sql("DELETE FROM %s WHERE id IN (1, 5)", targetTableName));
+
+    Table table = validationCatalog.loadTable(targetTableIdent);
+    List<DeleteFile> dvs =
+        ImmutableList.copyOf(table.currentSnapshot().addedDeleteFiles(table.io()));
+    assertThat(dvs).hasSize(2);
+    assertThat(dvs.get(1).location()).isEqualTo(dvs.get(0).location());
+    clearTableBroadcasts();
+
+    withSQLConf(
+        Map.of(SparkSQLProperties.EXECUTOR_CACHE_DELETE_FILES_ENABLED, cacheEnabled),
+        () -> {
+          sql(
+              "MERGE INTO %s t USING (SELECT 3 AS id UNION ALL SELECT 6 AS id) s "
+                  + "ON t.id = s.id WHEN MATCHED THEN DELETE",
+              targetTableName);
+
+          assertThat(streamCount(dvs.get(0))).isEqualTo(expectedReads);
+          assertThat(sql("SELECT id FROM %s ORDER BY id", targetTableName))
+              .containsExactly(row(2), row(4));
+        });
   }
 
   private void checkDelete(RowLevelOperationMode mode) throws Exception {
@@ -594,10 +622,7 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
 
     sql("REFRESH TABLE %s", targetTableName);
 
-    // invalidate the memory store to destroy all currently live table broadcasts
-    SparkEnv sparkEnv = SparkEnv.get();
-    MemoryStore memoryStore = sparkEnv.blockManager().memoryStore();
-    memoryStore.clear();
+    clearTableBroadcasts();
 
     return ImmutableList.of(posDeleteFile, eqDeleteFile);
   }
@@ -635,20 +660,8 @@ public class TestSparkExecutorCache extends TestBaseWithCatalog {
     }
   }
 
-  @SuppressWarnings("unchecked")
-  private static Cache<String, ?> fetchInternalCacheState() {
-    try {
-      Field stateField = SparkExecutorCache.class.getDeclaredField("state");
-      stateField.setAccessible(true);
-      SparkExecutorCache cache = SparkExecutorCache.get();
-      return (Cache<String, ?>) stateField.get(cache);
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
-  }
-
-  private static String toInternalKey(String group, String key) {
-    return group + "_" + key;
+  private static void clearTableBroadcasts() {
+    SparkEnv.get().blockManager().memoryStore().clear();
   }
 
   public static class CustomFileIO implements FileIO {

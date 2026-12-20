@@ -141,10 +141,7 @@ public class BaseDeleteLoader implements DeleteLoader {
    * Loads the content of a deletion vector or position delete files for a given data file path into
    * a position index.
    *
-   * <p>The deletion vector is currently loaded without caching as the existing Puffin reader
-   * requires at least 3 requests to fetch the entire file. Caching a single deletion vector may
-   * only be useful when multiple data file splits are processed on the same node, which is unlikely
-   * as task locality is not guaranteed.
+   * <p>Each call returns an independent index for a deletion vector.
    *
    * <p>For position delete files, however, there is no efficient way to read deletes for a
    * particular data file. Therefore, caching may be more effective as such delete files potentially
@@ -162,13 +159,18 @@ public class BaseDeleteLoader implements DeleteLoader {
     if (ContentFileUtil.containsSingleDV(deleteFiles)) {
       DeleteFile dv = Iterables.getOnlyElement(deleteFiles);
       validateDV(dv, filePath);
-      return readDV(dv);
+      return loadDV(dv, () -> readDVBytes(dv));
     } else {
       return getOrReadPosDeletes(deleteFiles, filePath);
     }
   }
 
-  private PositionDeleteIndex readDV(DeleteFile dv) {
+  /** Returns an independent index for the deletion vector, reading its bytes as needed. */
+  protected PositionDeleteIndex loadDV(DeleteFile dv, Supplier<byte[]> readBytes) {
+    return PositionDeleteIndex.deserialize(readBytes.get(), dv);
+  }
+
+  private byte[] readDVBytes(DeleteFile dv) {
     LOG.trace("Opening DV file {}", dv.location());
     InputFile inputFile = loadInputFile.apply(dv);
     long offset = dv.contentOffset();
@@ -176,7 +178,7 @@ public class BaseDeleteLoader implements DeleteLoader {
     byte[] bytes = new byte[length];
     try {
       IOUtil.readFully(inputFile, offset, bytes, 0, length);
-      return PositionDeleteIndex.deserialize(bytes, dv);
+      return bytes;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

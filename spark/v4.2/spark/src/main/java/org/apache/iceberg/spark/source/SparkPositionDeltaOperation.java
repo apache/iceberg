@@ -77,6 +77,11 @@ class SparkPositionDeltaOperation implements RowLevelOperation, SupportsDelta {
             @Override
             public Scan build() {
               Scan scan = super.build();
+              if (scan instanceof SparkBatchQueryScan batchScan
+                  && TableUtil.formatVersion(table) >= 3) {
+                batchScan.enableDVCache();
+              }
+
               SparkPositionDeltaOperation.this.configuredScan = scan;
               return scan;
             }

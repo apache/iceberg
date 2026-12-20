@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.spark.source;
 
+import java.util.Set;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
@@ -43,10 +44,20 @@ public class SerializableTableWithSize extends SerializableTable
   private static final long SIZE_ESTIMATE = 32_768L;
 
   private final transient Object serializationMarker;
+  private final String dvCacheGroup;
 
   protected SerializableTableWithSize(Table table) {
+    this(table, null);
+  }
+
+  private SerializableTableWithSize(Table table, String dvCacheGroup) {
     super(table);
     this.serializationMarker = new Object();
+    this.dvCacheGroup = dvCacheGroup;
+  }
+
+  static String dvCacheGroup(Table table) {
+    return table instanceof SerializableTableWithSize copy ? copy.dvCacheGroup : null;
   }
 
   @Override
@@ -55,10 +66,14 @@ public class SerializableTableWithSize extends SerializableTable
   }
 
   public static Table copyOf(Table table) {
+    return copyOf(table, null);
+  }
+
+  static Table copyOf(Table table, String dvCacheGroup) {
     if (table instanceof BaseMetadataTable) {
       return new SerializableMetadataTableWithSize((BaseMetadataTable) table);
     } else {
-      return new SerializableTableWithSize(table);
+      return new SerializableTableWithSize(table, dvCacheGroup);
     }
   }
 
@@ -68,7 +83,7 @@ public class SerializableTableWithSize extends SerializableTable
       LOG.info("Releasing resources");
       io().close();
     }
-    invalidateCache(name());
+    invalidateCache(name(), dvCacheGroup);
   }
 
   public static class SerializableMetadataTableWithSize extends SerializableMetadataTable
@@ -95,14 +110,14 @@ public class SerializableTableWithSize extends SerializableTable
         LOG.info("Releasing resources");
         io().close();
       }
-      invalidateCache(name());
+      invalidateCache(name(), null);
     }
   }
 
-  private static void invalidateCache(String name) {
+  private static void invalidateCache(String name, String dvCacheGroup) {
     SparkExecutorCache cache = SparkExecutorCache.get();
     if (cache != null) {
-      cache.invalidate(name);
+      cache.invalidateGroups(dvCacheGroup == null ? Set.of(name) : Set.of(name, dvCacheGroup));
     }
   }
 }

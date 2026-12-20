@@ -21,10 +21,9 @@ package org.apache.iceberg.spark;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Duration;
-import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.slf4j.Logger;
@@ -57,7 +56,7 @@ public class SparkExecutorCache {
   private final Duration timeout;
   private final long maxEntrySize;
   private final long maxTotalSize;
-  private volatile Cache<String, CacheValue> state;
+  private volatile Cache<CacheKey, CacheValue> state;
 
   private SparkExecutorCache(Conf conf) {
     this.timeout = conf.timeout();
@@ -95,6 +94,16 @@ public class SparkExecutorCache {
     return maxEntrySize;
   }
 
+  /** Returns the cached value for the key, or null if it is absent. */
+  public <V> V getIfPresent(String group, String key) {
+    if (state == null) {
+      return null;
+    }
+
+    CacheValue value = state.getIfPresent(new CacheKey(group, key));
+    return value != null ? value.get() : null;
+  }
+
   /**
    * Gets the cached value for the key or populates the cache with a new mapping.
    *
@@ -110,13 +119,12 @@ public class SparkExecutorCache {
       return valueSupplier.get();
     }
 
-    String internalKey = group + "_" + key;
-    CacheValue value = state().get(internalKey, loadFunc(valueSupplier, valueSize));
+    CacheValue value = state().get(new CacheKey(group, key), loadFunc(valueSupplier, valueSize));
     Preconditions.checkNotNull(value, "Loaded value must not be null");
     return value.get();
   }
 
-  private <V> Function<String, CacheValue> loadFunc(Supplier<V> valueSupplier, long valueSize) {
+  private <V> Function<CacheKey, CacheValue> loadFunc(Supplier<V> valueSupplier, long valueSize) {
     return key -> {
       long start = System.currentTimeMillis();
       V value = valueSupplier.get();
@@ -132,21 +140,22 @@ public class SparkExecutorCache {
    * @param group a group ID
    */
   public void invalidate(String group) {
+    invalidateGroups(Set.of(group));
+  }
+
+  /**
+   * Invalidates all keys associated with any of the given group IDs.
+   *
+   * @param groups the group IDs to invalidate
+   */
+  public void invalidateGroups(Set<String> groups) {
     if (state != null) {
-      List<String> internalKeys = findInternalKeys(group);
-      LOG.info("Invalidating {} keys associated with {}", internalKeys.size(), group);
-      internalKeys.forEach(internalKey -> state.invalidate(internalKey));
+      state.asMap().keySet().removeIf(key -> groups.contains(key.group()));
       LOG.info("Current cache stats {}", state.stats());
     }
   }
 
-  private List<String> findInternalKeys(String group) {
-    return state.asMap().keySet().stream()
-        .filter(internalKey -> internalKey.startsWith(group))
-        .collect(Collectors.toList());
-  }
-
-  private Cache<String, CacheValue> state() {
+  private Cache<CacheKey, CacheValue> state() {
     if (state == null) {
       synchronized (this) {
         if (state == null) {
@@ -159,7 +168,7 @@ public class SparkExecutorCache {
     return state;
   }
 
-  private Cache<String, CacheValue> initState() {
+  private Cache<CacheKey, CacheValue> initState() {
     return Caffeine.newBuilder()
         .expireAfterAccess(timeout)
         .maximumWeight(maxTotalSize)
@@ -168,6 +177,8 @@ public class SparkExecutorCache {
         .removalListener((key, value, cause) -> LOG.debug("Evicted {} ({})", key, cause))
         .build();
   }
+
+  private record CacheKey(String group, String key) {}
 
   @VisibleForTesting
   static class CacheValue {

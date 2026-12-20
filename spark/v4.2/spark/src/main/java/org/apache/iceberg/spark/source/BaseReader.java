@@ -25,7 +25,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.ContentScanTask;
@@ -49,7 +48,6 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
-import org.apache.iceberg.spark.SparkExecutorCache;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.types.Types;
@@ -229,28 +227,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
     @Override
     protected DeleteLoader newDeleteLoader() {
       if (cacheDeleteFilesOnExecutors) {
-        return new CachingDeleteLoader(this::loadInputFile);
+        return SparkDeleteLoader.forReader(table(), this::loadInputFile);
       }
       return new BaseDeleteLoader(this::loadInputFile);
-    }
-
-    private class CachingDeleteLoader extends BaseDeleteLoader {
-      private final SparkExecutorCache cache;
-
-      CachingDeleteLoader(Function<DeleteFile, InputFile> loadInputFile) {
-        super(loadInputFile);
-        this.cache = SparkExecutorCache.getOrCreate();
-      }
-
-      @Override
-      protected boolean canCache(long size) {
-        return cache != null && size < cache.maxEntrySize();
-      }
-
-      @Override
-      protected <V> V getOrLoad(String key, Supplier<V> valueSupplier, long valueSize) {
-        return cache.getOrLoad(table().name(), key, valueSupplier, valueSize);
-      }
     }
 
     // field lookup for serializable tables that assumes fetching historic schemas is expensive
