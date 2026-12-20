@@ -158,4 +158,89 @@ public class TestConstraintParser {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid primary-key constraint pk: duplicate field ID 1");
   }
+
+  @Test
+  public void testFunctionalDependencyRoundTrip() {
+    Constraint constraint =
+        BaseConstraint.functionalDependency(4, "fd_order", false, 1000L, 1, 2, SortDirection.DESC);
+
+    String expectedJson =
+        "{\"constraint-id\":4,\"type\":\"functional-dependency\",\"name\":\"fd_order\","
+            + "\"enforced\":false,\"timestamp-ms\":1000,\"source-field-id\":1,"
+            + "\"target-field-id\":2,\"direction\":\"desc\"}";
+    String json = ConstraintParser.toJson(constraint, false);
+    assertThat(json).isEqualTo(expectedJson);
+
+    Constraint actual = ConstraintParser.fromJson(json);
+    assertThat(actual).isEqualTo(constraint).isInstanceOf(FunctionalDependencyConstraint.class);
+    assertThat(((FunctionalDependencyConstraint) actual).direction()).isEqualTo(SortDirection.DESC);
+  }
+
+  @Test
+  public void testFunctionalDependencyWithoutDirectionRoundTrip() {
+    String json =
+        "{\"constraint-id\":5,\"type\":\"functional-dependency\",\"name\":\"fd\","
+            + "\"enforced\":false,\"timestamp-ms\":1000,\"source-field-id\":1,"
+            + "\"target-field-id\":2}";
+
+    Constraint constraint = ConstraintParser.fromJson(json);
+    assertThat(((FunctionalDependencyConstraint) constraint).direction()).isNull();
+    assertThat(ConstraintParser.toJson(constraint, false)).isEqualTo(json);
+  }
+
+  @Test
+  public void testFunctionalDependencyPayloadValidation() {
+    assertThatThrownBy(
+            () ->
+                ConstraintParser.fromJson(
+                    "{\"constraint-id\":1,\"type\":\"functional-dependency\",\"name\":\"fd\","
+                        + "\"enforced\":true,\"timestamp-ms\":1000,\"source-field-id\":1,"
+                        + "\"target-field-id\":2}"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid functional-dependency constraint fd: must not be enforced");
+
+    assertThatThrownBy(
+            () ->
+                ConstraintParser.fromJson(
+                    "{\"constraint-id\":1,\"type\":\"functional-dependency\",\"name\":\"fd\","
+                        + "\"enforced\":false,\"timestamp-ms\":1000,\"source-field-id\":1,"
+                        + "\"target-field-id\":2,\"field-ids\":[1]}"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid functional-dependency constraint fd: field IDs must not be set");
+
+    assertThatThrownBy(
+            () ->
+                ConstraintParser.fromJson(
+                    "{\"constraint-id\":1,\"type\":\"functional-dependency\",\"name\":\"fd\","
+                        + "\"enforced\":false,\"timestamp-ms\":1000,\"source-field-id\":1,"
+                        + "\"target-field-id\":2,\"expression\":true}"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid functional-dependency constraint fd: expression must not be set");
+
+    assertThatThrownBy(
+            () ->
+                ConstraintParser.fromJson(
+                    "{\"constraint-id\":1,\"type\":\"functional-dependency\",\"name\":\"fd\","
+                        + "\"enforced\":false,\"timestamp-ms\":1000,\"source-field-id\":1,"
+                        + "\"target-field-id\":2,\"direction\":\"sideways\"}"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid sort direction: sideways");
+
+    assertThatThrownBy(() -> BaseConstraint.functionalDependency(1, "fd", false, 1000L, 1, 1, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid functional-dependency constraint fd: source and target field IDs must differ");
+  }
+
+  @Test
+  public void testDependencyFieldsRejectedOnKeyConstraints() {
+    assertThatThrownBy(
+            () ->
+                ConstraintParser.fromJson(
+                    "{\"constraint-id\":1,\"type\":\"unique\",\"name\":\"uq\",\"enforced\":false,"
+                        + "\"timestamp-ms\":1000,\"field-ids\":[1],\"source-field-id\":2}"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid unique constraint uq: source-field-id, target-field-id, and direction must not be set");
+  }
 }

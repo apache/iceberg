@@ -27,7 +27,8 @@ import java.io.Serializable;
  * href="https://iceberg.apache.org/spec/#table-metadata-fields">table metadata</a> ({@code
  * TableMetadata}). The concrete subtype is determined by {@link #type()}: a {@link CheckConstraint}
  * carries a predicate, and a {@link KeyConstraint} ({@link UniqueConstraint} or {@link
- * PrimaryKeyConstraint}) carries field IDs.
+ * PrimaryKeyConstraint}) carries field IDs, and a {@link FunctionalDependencyConstraint} carries a
+ * source and a target field ID.
  *
  * <p>Iceberg core does not evaluate constraints. Writers, such as Spark, Flink, or PyIceberg, are
  * responsible for enforcing and validating them.

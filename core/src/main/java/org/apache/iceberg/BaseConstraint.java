@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -54,6 +55,18 @@ abstract class BaseConstraint implements Constraint {
   static PrimaryKeyConstraint primaryKey(
       int id, String name, boolean enforced, long timestampMillis, List<Integer> fieldIds) {
     return new PrimaryKey(id, name, enforced, timestampMillis, fieldIds);
+  }
+
+  static FunctionalDependencyConstraint functionalDependency(
+      int id,
+      String name,
+      boolean enforced,
+      long timestampMillis,
+      int sourceFieldId,
+      int targetFieldId,
+      SortDirection direction) {
+    return new FunctionalDependency(
+        id, name, enforced, timestampMillis, sourceFieldId, targetFieldId, direction);
   }
 
   @Override
@@ -197,6 +210,58 @@ abstract class BaseConstraint implements Constraint {
     @Override
     public ConstraintType type() {
       return ConstraintType.PRIMARY_KEY;
+    }
+  }
+
+  static class FunctionalDependency extends BaseConstraint
+      implements FunctionalDependencyConstraint {
+    private final int sourceFieldId;
+    private final int targetFieldId;
+    private final SortDirection direction;
+
+    private FunctionalDependency(
+        int id,
+        String name,
+        boolean enforced,
+        long timestampMillis,
+        int sourceFieldId,
+        int targetFieldId,
+        SortDirection direction) {
+      super(id, name, enforced, timestampMillis);
+      Preconditions.checkArgument(
+          !enforced, "Invalid functional-dependency constraint %s: must not be enforced", name);
+      Preconditions.checkArgument(
+          sourceFieldId != targetFieldId,
+          "Invalid functional-dependency constraint %s: source and target field IDs must differ",
+          name);
+      this.sourceFieldId = sourceFieldId;
+      this.targetFieldId = targetFieldId;
+      this.direction = direction;
+    }
+
+    @Override
+    public ConstraintType type() {
+      return ConstraintType.FUNCTIONAL_DEPENDENCY;
+    }
+
+    @Override
+    public int sourceFieldId() {
+      return sourceFieldId;
+    }
+
+    @Override
+    public int targetFieldId() {
+      return targetFieldId;
+    }
+
+    @Override
+    public SortDirection direction() {
+      return direction;
+    }
+
+    @Override
+    Object payload() {
+      return Arrays.asList(sourceFieldId, targetFieldId, direction);
     }
   }
 }

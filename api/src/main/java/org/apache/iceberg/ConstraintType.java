@@ -28,7 +28,9 @@ public enum ConstraintType {
   /** A set of fields whose values must be distinct across rows when no value is null. */
   UNIQUE("unique"),
   /** A set of required fields whose values must be distinct across rows. */
-  PRIMARY_KEY("primary-key");
+  PRIMARY_KEY("primary-key"),
+  /** A source field whose values determine the values of a target field. */
+  FUNCTIONAL_DEPENDENCY("functional-dependency");
 
   private final String typeName;
 
