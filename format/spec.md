@@ -1075,7 +1075,7 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
 
     - ADDED, DELETED, and REPLACED data file entries whose `snapshot_id` is the snapshot's ID.
     - MODIFIED data file entries whose `modified_snapshot_id` is the snapshot's ID.
-    - The entries at positions set in `tracking.deleted_positions` or `tracking.replaced_positions` of a leaf manifest whose `modified_snapshot_id` is the snapshot's ID, as DELETED or REPLACED entries. These are the only changes produced by a DELETED leaf manifest.
+    - For each live or DELETED leaf manifest whose `modified_snapshot_id` is the snapshot's ID, a DELETED entry for each position in its `tracking.deleted_positions` and a REPLACED entry for each position in its `tracking.replaced_positions`. These are the only changes produced by a DELETED leaf manifest.
 
 ##### Field-level Metrics and Statistics
 
