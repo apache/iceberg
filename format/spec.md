@@ -1069,7 +1069,7 @@ The contents of a file are part of a snapshot if its tracking `status` is **live
 
     A leaf manifest whose `manifest_info.dv` changed must have status MODIFIED and record the snapshot in its `modified_snapshot_id`. When setting a position in `manifest_info.dv` to delete or replace a file in the manifest, the position may be set in either `tracking.deleted_positions` or `tracking.replaced_positions` to produce a DELETED or REPLACED entry for change detection. The DELETED or REPLACED entry can instead be written to another manifest, but each must be produced exactly once. When a live entry is moved to another manifest, its position is set only in `manifest_info.dv`. Deleted and replaced bitmaps may be removed when the manifest metadata is copied to a new root.
 
-    When a leaf manifest is removed from the root manifest, the writer must produce a DELETED entry for it. Its `manifest_info`, including `manifest_info.dv`, must not change. The DELETED entry can also produce DELETED and REPLACED entries for the leaf manifest's live entries by setting their positions in `tracking.deleted_positions` and `tracking.replaced_positions`. In that case, its `modified_snapshot_id` must record the snapshot instead of being preserved.
+    A leaf manifest removed in a snapshot must have a DELETED entry in that snapshot's root manifest. Its `manifest_info`, including `manifest_info.dv`, must not change. That entry can produce DELETED and REPLACED entries for the leaf manifest's live entries by setting their positions in `tracking.deleted_positions` and `tracking.replaced_positions` and recording the snapshot in `modified_snapshot_id`.
 
     The data file changes in a snapshot are:
 
