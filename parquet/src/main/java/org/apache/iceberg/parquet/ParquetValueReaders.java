@@ -26,7 +26,6 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -185,7 +184,7 @@ public class ParquetValueReaders {
   public static ParquetValueReader<Long> lastUpdated(
       Long baseRowId, Long fileLastUpdated, ParquetValueReader<?> seqReader) {
     if (fileLastUpdated != null && baseRowId != null) {
-      return new LastUpdatedSeqReader(fileLastUpdated, (ParquetValueReader<Long>) seqReader);
+      return new LastUpdatedReader<>(fileLastUpdated, (ParquetValueReader<Long>) seqReader);
     } else {
       return ParquetValueReaders.nulls();
     }
@@ -214,15 +213,39 @@ public class ParquetValueReaders {
     return new RecordReader(readers, struct);
   }
 
+  @SuppressWarnings("unchecked")
   public static ParquetValueReader<?> replaceWithMetadataReader(
       int id, ParquetValueReader<?> reader, Map<Integer, ?> idToConstant, int constantDL) {
     if (id == MetadataColumns.ROW_ID.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return ParquetValueReaders.rowIds(baseRowId, reader);
     } else if (id == MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          fileSeqNumber != null || reader == null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID, so null values cannot be inherited",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return ParquetValueReaders.lastUpdated(baseRowId, fileSeqNumber, reader);
+    } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {
+      Object fileTimestamp = idToConstant.get(id);
+      if (fileTimestamp != null) {
+        return new LastUpdatedReader<>(fileTimestamp, (ParquetValueReader<Object>) reader);
+      }
+
+      Preconditions.checkArgument(
+          reader == null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+      return ParquetValueReaders.nulls();
     } else if (idToConstant.containsKey(id)) {
       // containsKey is used because the constant may be null
       return ParquetValueReaders.constant(idToConstant.get(id), constantDL);
@@ -260,10 +283,12 @@ public class ParquetValueReaders {
     }
 
     ParquetValueReader<T> reader = newStructReader.apply(readers);
-    ColumnDescriptor presence =
-        presenceColumn(
-            fileSchema, structPath, constantDefinitionLevel, expectedFields, readersById);
+    if (expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()))) {
+      return reader;
+    }
 
+    ColumnDescriptor presence =
+        ParquetSchemaUtil.presenceColumn(fileSchema, structPath, expectedFields);
     return presence == null
         ? reader
         : new PresenceReader<>(reader, presence, fileSchema.getMaxRepetitionLevel(structPath));
@@ -284,34 +309,6 @@ public class ParquetValueReaders {
     }
 
     throw new IllegalArgumentException(String.format("Missing required field: %s", field.name()));
-  }
-
-  /**
-   * Returns the column whose definition level shows whether the struct is present on each row, or
-   * null if a field reader already reads one or the struct can never be null.
-   */
-  private static ColumnDescriptor presenceColumn(
-      MessageType fileSchema,
-      String[] structPath,
-      int structDefinitionLevel,
-      List<Types.NestedField> expectedFields,
-      Map<Integer, ParquetValueReader<?>> readersById) {
-    boolean hasRealFieldReader =
-        expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()));
-    if (hasRealFieldReader || structDefinitionLevel <= 0) {
-      return null;
-    }
-
-    ColumnDescriptor presence = ParquetSchemaUtil.selectPresenceColumn(fileSchema, structPath);
-    Preconditions.checkState(
-        presence != null || !hasInitialDefault(expectedFields),
-        "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
-        Arrays.toString(structPath));
-    return presence;
-  }
-
-  private static boolean hasInitialDefault(List<Types.NestedField> fields) {
-    return fields.stream().anyMatch(field -> field.initialDefault() != null);
   }
 
   private static class NullReader<T> implements ParquetValueReader<T> {
@@ -367,8 +364,9 @@ public class ParquetValueReaders {
   }
 
   /**
-   * Wraps a struct reader whose fields all read constants, so the struct still has a real column to
-   * report its definition level from. Values come from the wrapped reader.
+   * Wraps a struct reader whose fields all read constants or that has no fields, so the struct
+   * still has a real column to report its definition level from. Values come from the wrapped
+   * reader.
    */
   private static class PresenceReader<T> implements ParquetValueReader<T> {
     private final ParquetValueReader<T> reader;
@@ -555,18 +553,18 @@ public class ParquetValueReaders {
     }
   }
 
-  private static class LastUpdatedSeqReader implements ParquetValueReader<Long> {
-    private final long fileLastUpdated;
-    private final ParquetValueReader<Long> seqReader;
+  private static class LastUpdatedReader<T> implements ParquetValueReader<T> {
+    private final T fileLastUpdated;
+    private final ParquetValueReader<T> reader;
 
-    private LastUpdatedSeqReader(long fileLastUpdated, ParquetValueReader<Long> seqReader) {
+    private LastUpdatedReader(T fileLastUpdated, ParquetValueReader<T> reader) {
       this.fileLastUpdated = fileLastUpdated;
-      this.seqReader = seqReader != null ? seqReader : nulls();
+      this.reader = reader != null ? reader : nulls();
     }
 
     @Override
-    public Long read(Long reuse) {
-      Long rowLastUpdated = seqReader.read(null);
+    public T read(T reuse) {
+      T rowLastUpdated = reader.read(null);
       if (rowLastUpdated != null) {
         return rowLastUpdated;
       }
@@ -576,17 +574,17 @@ public class ParquetValueReaders {
 
     @Override
     public TripleIterator<?> column() {
-      return seqReader.column();
+      return reader.column();
     }
 
     @Override
     public List<TripleIterator<?>> columns() {
-      return seqReader.columns();
+      return reader.columns();
     }
 
     @Override
     public void setPageSource(PageReadStore pageStore) {
-      seqReader.setPageSource(pageStore);
+      reader.setPageSource(pageStore);
     }
   }
 

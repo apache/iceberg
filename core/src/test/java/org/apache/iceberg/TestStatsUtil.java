@@ -315,6 +315,20 @@ public class TestStatsUtil {
     assertSameStructure(expected, actual);
   }
 
+  @ParameterizedTest
+  @FieldSource("BOUNDS_MODES")
+  void vectorBoundsModesKeepCountsOnly(MetricsModes.MetricsMode mode) {
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 4);
+    Types.StructType expected =
+        Types.StructType.of(
+            Types.NestedField.optional(30_003, "value_count", Types.LongType.get()),
+            Types.NestedField.optional(30_004, "null_value_count", Types.LongType.get()));
+
+    Types.StructType actual = StatsUtil.fieldStatsStruct(vector, 30_000, mode);
+
+    assertSameStructure(expected, actual);
+  }
+
   @Test
   public void testContentStatsReadSchema() {
     Schema schema =

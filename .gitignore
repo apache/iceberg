@@ -83,4 +83,5 @@ derby.log
 .githooks/
 
 # claude code
-.claude/
+.claude/*
+!.claude/skills

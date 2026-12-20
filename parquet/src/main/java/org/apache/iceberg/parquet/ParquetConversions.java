@@ -42,12 +42,13 @@ class ParquetConversions {
       case BOOLEAN:
       case INTEGER:
       case DATE:
-      case TIME:
       case TIMESTAMP_NANO:
       case LONG:
       case FLOAT:
       case DOUBLE:
         return (T) value;
+      case TIME:
+        return (T) converterFromParquet(parquetType).apply(value);
       case TIMESTAMP:
         return isTimestampMillis(parquetType) ? (T) timestampMillisToMicros(value) : (T) value;
       case STRING:
@@ -99,6 +100,8 @@ class ParquetConversions {
   static Function<Object, Object> converterFromParquet(PrimitiveType type) {
     if (type.getOriginalType() != null) {
       switch (type.getOriginalType()) {
+        case TIME_MILLIS:
+          return value -> (Integer) value * DateTimeUtil.MICROS_PER_MILLIS;
         case UTF8:
         case ENUM:
         case JSON:

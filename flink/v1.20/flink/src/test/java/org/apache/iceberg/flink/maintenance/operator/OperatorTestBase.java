@@ -18,7 +18,6 @@
  */
 package org.apache.iceberg.flink.maintenance.operator;
 
-import static org.apache.iceberg.flink.MiniFlinkClusterExtension.DISABLE_CLASSLOADER_CHECK_CONFIG;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
@@ -30,16 +29,13 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.apache.flink.configuration.Configuration;
-import org.apache.flink.configuration.MetricOptions;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.core.execution.SavepointFormatType;
 import org.apache.flink.runtime.jobgraph.SavepointConfigOptions;
-import org.apache.flink.runtime.testutils.MiniClusterResourceConfiguration;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.transformations.SinkTransformation;
 import org.apache.flink.streaming.api.watermark.Watermark;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
-import org.apache.flink.test.junit5.MiniClusterExtension;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
@@ -72,8 +68,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 
 public class OperatorTestBase {
-  private static final int NUMBER_TASK_MANAGERS = 1;
-  private static final int SLOTS_PER_TASK_MANAGER = 8;
   private static final Schema SCHEMA_WITH_PRIMARY_KEY =
       new Schema(
           Lists.newArrayList(
@@ -103,15 +97,6 @@ public class OperatorTestBase {
   static final String FILE_NAME_1 = "fileName1";
   static final String FILE_NAME_2 = "fileName2";
   static final Watermark WATERMARK_2 = new Watermark(EVENT_TIME_2);
-
-  @RegisterExtension
-  protected static final MiniClusterExtension MINI_CLUSTER_EXTENSION =
-      new MiniClusterExtension(
-          new MiniClusterResourceConfiguration.Builder()
-              .setNumberTaskManagers(NUMBER_TASK_MANAGERS)
-              .setNumberSlotsPerTaskManager(SLOTS_PER_TASK_MANAGER)
-              .setConfiguration(config())
-              .build());
 
   @TempDir private Path warehouseDir;
 
@@ -450,13 +435,6 @@ public class OperatorTestBase {
                 assertThat(t.getSlotSharingGroup().get().getName()).isEqualTo(name);
               }
             });
-  }
-
-  private static Configuration config() {
-    Configuration config = new Configuration(DISABLE_CLASSLOADER_CHECK_CONFIG);
-    MetricOptions.forReporter(config, "test_reporter")
-        .set(MetricOptions.REPORTER_FACTORY_CLASS, MetricsReporterFactoryForTests.class.getName());
-    return config;
   }
 
   private DeleteFile writeEqualityDelete(Table table, Integer id, String oldData)

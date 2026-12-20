@@ -3014,9 +3014,8 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                             commitTarget()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(
-                    String.format(
-                        "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
-                        branch)));
+                    "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
+                    branch));
   }
 
   private void checkJoinAndFilterConditions(String query, String join, String icebergFilters) {
