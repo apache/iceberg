@@ -52,6 +52,7 @@ import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.spark.SparkEnv;
 import org.apache.spark.scheduler.ExecutorCacheTaskLocation;
+import org.apache.spark.sql.RuntimeConfig;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.expressions.BoundReference;
 import org.apache.spark.sql.catalyst.expressions.EqualTo;
@@ -80,6 +81,17 @@ public class SparkUtil {
       SPARK_CATALOG_CONF_PREFIX + ".%s.hadoop.";
 
   private static final Joiner DOT = Joiner.on(".");
+
+  private static final String LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF =
+      "spark.sql.iceberg.handle-timestamp-without-timezone";
+  private static final String LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION =
+      "handle-timestamp-without-timezone";
+  private static final String LEGACY_USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF =
+      "spark.sql.iceberg.use-timestamp-without-timezone-in-new-tables";
+  private static final String LEGACY_TIMESTAMP_WITHOUT_ZONE_CONF_ERROR =
+      "Spark configuration %s is not supported in Spark 4.2 due to the introduction of native support for timestamp without timezone";
+  private static final String LEGACY_TIMESTAMP_WITHOUT_ZONE_OPTION_ERROR =
+      "Option %s is not supported in Spark 4.2 due to the introduction of native support for timestamp without timezone";
 
   private SparkUtil() {}
 
@@ -179,6 +191,24 @@ public class SparkUtil {
 
   private static String hadoopConfPrefixForCatalog(String catalogName) {
     return String.format(SPARK_CATALOG_HADOOP_CONF_OVERRIDE_FMT_STR, catalogName);
+  }
+
+  static void validateTimestampWithoutTimezoneConfig(
+      RuntimeConfig conf, Map<String, String> options) {
+    Preconditions.checkArgument(
+        !Boolean.parseBoolean(conf.get(LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF, "false")),
+        LEGACY_TIMESTAMP_WITHOUT_ZONE_CONF_ERROR,
+        LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF);
+    Preconditions.checkArgument(
+        !PropertyUtil.propertyAsBoolean(
+            options, LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION, false),
+        LEGACY_TIMESTAMP_WITHOUT_ZONE_OPTION_ERROR,
+        LEGACY_HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION);
+    Preconditions.checkArgument(
+        !Boolean.parseBoolean(
+            conf.get(LEGACY_USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF, "false")),
+        LEGACY_TIMESTAMP_WITHOUT_ZONE_CONF_ERROR,
+        LEGACY_USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF);
   }
 
   /**

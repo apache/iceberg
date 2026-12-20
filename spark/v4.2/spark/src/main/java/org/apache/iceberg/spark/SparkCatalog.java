@@ -914,6 +914,9 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   public final void initialize(String name, CaseInsensitiveStringMap options) {
     super.initialize(name, options);
 
+    SparkSession sparkSession = SparkSession.getActiveSession().get();
+    SparkUtil.validateTimestampWithoutTimezoneConfig(sparkSession.conf(), ImmutableMap.of());
+
     boolean cacheEnabled =
         PropertyUtil.propertyAsBoolean(
             options, CatalogProperties.CACHE_ENABLED, CatalogProperties.CACHE_ENABLED_DEFAULT);
@@ -963,7 +966,6 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
         catalog.getClass().getName());
 
     this.catalogName = name;
-    SparkSession sparkSession = SparkSession.getActiveSession().get();
     this.tables =
         new HadoopTables(
             SparkUtil.hadoopConfCatalogOverrides(SparkSession.getActiveSession().get(), name));

@@ -64,6 +64,7 @@ public class SparkReadConf {
   }
 
   public SparkReadConf(SparkSession spark, Table table, CaseInsensitiveStringMap options) {
+    SparkUtil.validateTimestampWithoutTimezoneConfig(spark.conf(), options);
     this.spark = spark;
     this.table = table;
     this.confParser = new SparkConfParser(spark, table, options);
