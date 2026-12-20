@@ -35,7 +35,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
 import org.apache.iceberg.spark.SparkReadConf;
-import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -161,10 +160,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Dataset<Row> rawChanges = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
-    boolean checkSnapshots =
-        !netChanges
-            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
-                || options.containsKey("endSnapshotId"));
+    boolean checkSnapshots = !netChanges && !options.isEmpty();
     boolean hasIdentifiers = input.isProvided(IDENTIFIER_COLUMNS_PARAM);
     Table table = checkSnapshots || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
     String[] identifierColumns =
@@ -194,7 +190,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     if (checkSnapshots
         && (!computeUpdates || hasExactIdentifiers(rawChanges.schema(), identifierColumns))
         && canSkipChangelogProcessing(table, options, computeUpdates)) {
-      df = rawChanges;
+      df = projectViewSchema(rawChanges, df.schema());
     }
 
     String viewName = viewName(input, tableIdent.name());
@@ -306,11 +302,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
    */
   private static String delimitedName(String columnName) {
     boolean delimited = columnName.startsWith("`") && columnName.endsWith("`");
-    if (delimited) {
-      return columnName;
-    } else {
-      return "`" + columnName.replace("`", "``") + "`";
-    }
+    return delimited ? columnName : quoteColumnName(columnName);
   }
 
   private static Column[] sortSpec(Dataset<Row> df, Column[] repartitionSpec, boolean netChanges) {
@@ -340,6 +332,27 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   @Override
   public String description() {
     return "CreateChangelogViewProcedure";
+  }
+
+  private static String quoteColumnName(String columnName) {
+    return "`" + columnName.replace("`", "``") + "`";
+  }
+
+  private static Dataset<Row> projectViewSchema(Dataset<Row> changes, StructType viewSchema) {
+    // The row encoder drops field IDs and comments, including those on nested fields.
+    StructField[] fields = viewSchema.fields();
+    Column[] columns = new Column[fields.length];
+    for (int i = 0; i < fields.length; i++) {
+      StructField field = fields[i];
+      Column column = changes.col(quoteColumnName(field.name()));
+      if (!field.dataType().equals(changes.schema().apply(i).dataType())) {
+        column = column.cast(field.dataType());
+      }
+
+      columns[i] = column.as(field.name(), field.metadata());
+    }
+
+    return changes.select(columns);
   }
 
   private static boolean hasExactIdentifiers(StructType schema, String[] identifierColumns) {

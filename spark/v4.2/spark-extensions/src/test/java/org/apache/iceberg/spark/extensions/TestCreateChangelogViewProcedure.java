@@ -736,6 +736,29 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void boundedAppendsPreserveViewSchema() {
+    sql(
+        "CREATE TABLE %s (id INT NOT NULL, `a.b` STRING COMMENT 'label', "
+            + "data STRUCT<x: INT, y: STRING>, ```id``` INT) USING iceberg",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'a', named_struct('x', 2, 'y', 'b'), 3)", tableName);
+    long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'all_changes', "
+            + "identifier_columns => array('id'))",
+        catalogName, tableName);
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'bounded_changes', "
+            + "identifier_columns => array('id'), options => map('endSnapshotId', '%s'))",
+        catalogName, tableName, snapshotId);
+
+    assertThat(spark.table("bounded_changes").schema().json())
+        .isEqualTo(spark.table("all_changes").schema().json());
+    assertChangelogPlan("bounded_changes", sql("SELECT * FROM all_changes"), 0);
+  }
+
+  @Test
   void insertOnlyProjectsChangelogMetadata() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
