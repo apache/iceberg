@@ -374,15 +374,34 @@ public class TestChangelogTable extends ExtensionsTestBase {
   }
 
   @Test
-  void groupingPreservesChangelogRows() {
-    assertChangelogGroupingPreservesResults(
-        "SELECT * FROM %s.changes ORDER BY _change_ordinal, _change_type, id");
-  }
+  public void testWindowAcrossChangelogPartitions() {
+    withSQLConf(
+        Map.of(
+            SparkSQLProperties.PRESERVE_DATA_GROUPING,
+            "true",
+            SQLConf.V2_BUCKETING_ENABLED().key(),
+            "true",
+            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
+            "true",
+            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
+            "false",
+            SQLConf.PARTITION_OVERWRITE_MODE().key(),
+            "static"),
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data STRING) USING iceberg "
+                  + "PARTITIONED BY (bucket(8, id), data) TBLPROPERTIES ('%s' = '%d')",
+              tableName, FORMAT_VERSION, formatVersion);
+          sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+          sql("INSERT OVERWRITE %s VALUES (1, 'd')", tableName);
 
-  @Test
-  void groupingPreservesChangelogAggregation() {
-    assertChangelogGroupingPreservesResults(
-        "SELECT id, count(*) FROM %s.changes GROUP BY id ORDER BY id");
+          assertEquals(
+              "The window must include all changes for the same ID",
+              ImmutableList.of(row(1, "a", 3L), row(1, "a", 3L), row(1, "d", 3L)),
+              sql(
+                  "SELECT id, data, count(*) OVER (PARTITION BY id) FROM %s.changes ORDER BY data",
+                  tableName));
+        });
   }
 
   private void createTableWithDefaultRows() {
@@ -481,40 +500,5 @@ public class TestChangelogTable extends ExtensionsTestBase {
 
     // Clean up the changelog view
     sql("DROP VIEW IF EXISTS test_changelog_view");
-  }
-
-  private void assertChangelogGroupingPreservesResults(String query) {
-    withSQLConf(
-        Map.of(
-            SparkSQLProperties.PRESERVE_DATA_GROUPING,
-            "false",
-            SparkSQLProperties.READ_ADAPTIVE_SPLIT_SIZE_ENABLED,
-            "true",
-            SQLConf.V2_BUCKETING_ENABLED().key(),
-            "true",
-            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
-            "true",
-            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
-            "false",
-            SQLConf.PARTITION_OVERWRITE_MODE().key(),
-            "static"),
-        () -> {
-          sql(
-              "CREATE TABLE %s (id INT, data STRING) USING iceberg "
-                  + "PARTITIONED BY (bucket(8, id)) TBLPROPERTIES ('%s' = '%d')",
-              tableName, FORMAT_VERSION, formatVersion);
-          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
-          sql("INSERT INTO %s VALUES (3, 'c')", tableName);
-          sql("INSERT OVERWRITE %s VALUES (1, 'd'), (2, 'b'), (3, 'c')", tableName);
-
-          List<Object[]> expectedRows = sql(query, tableName);
-          withSQLConf(
-              Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true"),
-              () ->
-                  assertEquals(
-                      "Grouping must preserve changelog results",
-                      expectedRows,
-                      sql(query, tableName)));
-        });
   }
 }

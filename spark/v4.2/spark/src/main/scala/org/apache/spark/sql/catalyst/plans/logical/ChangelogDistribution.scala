@@ -27,7 +27,8 @@ import org.apache.spark.sql.catalyst.expressions.Expression
 import org.apache.spark.sql.classic.{Dataset => ClassicDataset}
 import org.apache.spark.sql.classic.{SparkSession => ClassicSparkSession}
 
-case class ChangelogDistribution(keys: Seq[Expression], child: LogicalPlan) extends UnaryNode {
+case class ChangelogDistribution(keys: Seq[Expression], netChanges: Boolean, child: LogicalPlan)
+    extends UnaryNode {
   override def output: Seq[Attribute] = child.output
 
   override protected def withNewChildInternal(newChild: LogicalPlan): LogicalPlan =
@@ -35,14 +36,15 @@ case class ChangelogDistribution(keys: Seq[Expression], child: LogicalPlan) exte
 }
 
 object ChangelogDistribution {
-  def prepare(df: Dataset[Row], columns: Array[Column]): Dataset[Row] = {
+  def prepare(df: Dataset[Row], columns: Array[Column], netChanges: Boolean): Dataset[Row] = {
+    val groupingColumns = columns.toIndexedSeq
     if (Spark3Util.extensionsEnabled(df.sparkSession)) {
-      val keys = df.select(columns: _*).queryExecution.analyzed.output
+      val keys = df.select(groupingColumns: _*).queryExecution.analyzed.output
       ClassicDataset.ofRows(
         df.sparkSession.asInstanceOf[ClassicSparkSession],
-        ChangelogDistribution(keys, df.queryExecution.analyzed))
+        ChangelogDistribution(keys, netChanges, df.queryExecution.analyzed))
     } else {
-      df.repartition(columns: _*)
+      df.repartition(groupingColumns: _*)
     }
   }
 }

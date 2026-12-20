@@ -38,9 +38,13 @@ case class ChangelogDistributionExec(keys: Seq[Expression], child: SparkPlan)
 
   override def outputPartitioning: Partitioning = child.outputPartitioning
 
-  override def requiredChildDistribution: Seq[Distribution] =
-    Seq(
-      ClusteredDistribution(keys, requireAllClusterKeys = !safeGrouping(child.outputPartitioning)))
+  override def requiredChildDistribution: Seq[Distribution] = {
+    if (safeGrouping(child.outputPartitioning)) {
+      Seq(ClusteredDistribution(keys))
+    } else {
+      Seq(ClusteredDistribution(keys, requireAllClusterKeys = true))
+    }
+  }
 
   override protected def doExecute(): RDD[InternalRow] = child.execute()
 

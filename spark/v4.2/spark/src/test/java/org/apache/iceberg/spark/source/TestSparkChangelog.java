@@ -18,12 +18,17 @@
  */
 package org.apache.iceberg.spark.source;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Map;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.connector.catalog.ChangelogContext;
 import org.apache.spark.sql.connector.catalog.ChangelogRange;
+import org.apache.spark.sql.connector.read.SupportsReportPartitioning;
+import org.apache.spark.sql.connector.read.partitioning.UnknownPartitioning;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +38,23 @@ class TestSparkChangelog extends TestBaseWithCatalog {
   @AfterEach
   void removeTable() {
     sql("DROP TABLE IF EXISTS %s", tableName);
+  }
+
+  @Test
+  void directChangelogScanReportsUnknownPartitioning() {
+    sql("CREATE TABLE %s (id INT) USING iceberg PARTITIONED BY (bucket(8, id))", tableName);
+    sql("INSERT INTO %s VALUES (1), (2)", tableName);
+
+    withSQLConf(
+        Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true"),
+        () -> {
+          SparkChangelogTable changes =
+              new SparkChangelogTable(validationCatalog.loadTable(tableIdent));
+          SupportsReportPartitioning scan =
+              (SupportsReportPartitioning)
+                  changes.newScanBuilder(CaseInsensitiveStringMap.empty()).build();
+          assertThat(scan.outputPartitioning()).isInstanceOf(UnknownPartitioning.class);
+        });
   }
 
   @Test

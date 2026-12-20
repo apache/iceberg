@@ -28,16 +28,12 @@ import org.apache.iceberg.ChangelogScanTask;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.PartitionData;
-import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionScanTask;
-import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ArrayUtil;
@@ -45,13 +41,11 @@ import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.expressions.Expressions;
 import org.apache.spark.sql.connector.expressions.Transform;
-import org.apache.spark.sql.connector.read.partitioning.KeyGroupedPartitioning;
-import org.apache.spark.sql.connector.read.partitioning.Partitioning;
 
 class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   private final Long startSnapshotId;
   private final Long endSnapshotId;
-  private final boolean groupByChangeOrdinal;
+  private final ChangelogGrouping grouping;
 
   private List<ScanTaskGroup<PartitionScanTask>> ordinalTaskGroups = null;
 
@@ -62,7 +56,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters,
-      boolean groupByChangeOrdinal) {
+      ChangelogGrouping grouping) {
 
     super(
         spark,
@@ -76,11 +70,15 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         null);
     this.startSnapshotId = readConf.startSnapshotId();
     this.endSnapshotId = readConf.endSnapshotId();
-    this.groupByChangeOrdinal = groupByChangeOrdinal;
+    this.grouping = grouping;
   }
 
   @Override
   protected Types.StructType groupingKeyType() {
+    if (grouping == ChangelogGrouping.NONE) {
+      return Types.StructType.of();
+    }
+
     Types.StructType partitionKeyType = super.groupingKeyType();
     if (!groupByChangeOrdinal()) {
       return partitionKeyType;
@@ -92,27 +90,13 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   }
 
   @Override
-  public Partitioning outputPartitioning() {
-    if (!groupByChangeOrdinal()) {
-      return super.outputPartitioning();
+  protected Transform[] computeGroupingKeyTransforms() {
+    Transform[] transforms = partitionKeyTransforms(super.groupingKeyType());
+    if (groupByChangeOrdinal()) {
+      return ArrayUtil.add(transforms, Expressions.identity(MetadataColumns.CHANGE_ORDINAL.name()));
     }
 
-    Map<Integer, PartitionField> fieldsById = Maps.newHashMap();
-    for (PartitionSpec spec : specs()) {
-      for (PartitionField field : spec.fields()) {
-        fieldsById.putIfAbsent(field.fieldId(), field);
-      }
-    }
-
-    List<PartitionField> fields =
-        super.groupingKeyType().fields().stream()
-            .map(field -> fieldsById.get(field.fieldId()))
-            .collect(Collectors.toList());
-    Transform[] transforms =
-        ArrayUtil.add(
-            Spark3Util.toTransforms(schema(), fields),
-            Expressions.identity(MetadataColumns.CHANGE_ORDINAL.name()));
-    return new KeyGroupedPartitioning(transforms, taskGroups().size());
+    return transforms;
   }
 
   @Override
@@ -181,11 +165,11 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         filtersDesc(),
         startSnapshotId,
         endSnapshotId,
-        groupByChangeOrdinal);
+        grouping);
   }
 
   private boolean groupByChangeOrdinal() {
-    return groupByChangeOrdinal
+    return grouping == ChangelogGrouping.PARTITION_AND_ORDINAL
         && !super.groupingKeyType().fields().isEmpty()
         && super.groupingKeyType().field(MetadataColumns.CHANGE_ORDINAL.name()) == null
         && projection().findField(MetadataColumns.CHANGE_ORDINAL.name()) != null;

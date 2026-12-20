@@ -40,10 +40,23 @@ public class SparkChangelogTable extends SparkChangelogBase
       ImmutableSet.of(TableCapability.BATCH_READ);
 
   private final Schema schema;
+  private final ChangelogGrouping grouping;
 
   public SparkChangelogTable(Table table) {
+    this(table, ChangelogUtil.changelogSchema(table.schema()), ChangelogGrouping.NONE);
+  }
+
+  private SparkChangelogTable(Table table, Schema schema, ChangelogGrouping grouping) {
     super(table);
-    this.schema = ChangelogUtil.changelogSchema(table.schema());
+    this.schema = schema;
+    this.grouping = grouping;
+  }
+
+  /** Returns a copy that can group changes by commit unless the view compares across commits. */
+  public SparkChangelogTable copyForChangelogView(boolean netChanges) {
+    ChangelogGrouping viewGrouping =
+        netChanges ? ChangelogGrouping.PARTITION : ChangelogGrouping.PARTITION_AND_ORDINAL;
+    return grouping == viewGrouping ? this : new SparkChangelogTable(table(), schema, viewGrouping);
   }
 
   @Override
@@ -63,7 +76,7 @@ public class SparkChangelogTable extends SparkChangelogBase
 
   @Override
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
-    return new SparkChangelogScanBuilder(spark(), table(), schema, options);
+    return new SparkChangelogScanBuilder(spark(), table(), schema, options, grouping);
   }
 
   @Override

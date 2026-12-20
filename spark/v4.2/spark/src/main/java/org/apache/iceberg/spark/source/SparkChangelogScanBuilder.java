@@ -49,14 +49,17 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
           MetadataColumns.CHANGE_ORDINAL.name(),
           MetadataColumns.COMMIT_SNAPSHOT_ID.name());
 
-  private final boolean groupByChangeOrdinal;
+  private final ChangelogGrouping grouping;
 
   SparkChangelogScanBuilder(
-      SparkSession spark, Table table, Schema schema, CaseInsensitiveStringMap options) {
+      SparkSession spark,
+      Table table,
+      Schema schema,
+      CaseInsensitiveStringMap options,
+      ChangelogGrouping grouping) {
 
     super(spark, table, schema, options);
-    this.groupByChangeOrdinal =
-        options.getBoolean(SparkReadOptions.CHANGELOG_GROUP_BY_CHANGE_ORDINAL, false);
+    this.grouping = grouping;
   }
 
   @Override
@@ -133,7 +136,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
     Schema projection = projectionWithMetadataColumns();
     IncrementalChangelogScan scan = buildIcebergScan(projection, startSnapshotId, endSnapshotId);
     return new SparkChangelogScan(
-        spark(), table(), scan, readConf(), projection, filters(), groupByChangeOrdinal);
+        spark(), table(), scan, readConf(), projection, filters(), grouping);
   }
 
   private IncrementalChangelogScan buildIcebergScan(
@@ -167,7 +170,7 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
         readConf(),
         projectionWithMetadataColumns(),
         filters(),
-        groupByChangeOrdinal);
+        grouping);
   }
 
   private boolean noSnapshotsAfter(long timestamp) {
