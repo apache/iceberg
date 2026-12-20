@@ -26,8 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.flink.table.expressions.CallExpression;
 import org.apache.flink.table.expressions.FieldReferenceExpression;
 import org.apache.flink.table.expressions.ResolvedExpression;
@@ -43,8 +41,6 @@ import org.apache.iceberg.util.NaNUtil;
 
 public class FlinkFilters {
   private FlinkFilters() {}
-
-  private static final Pattern STARTS_WITH_PATTERN = Pattern.compile("([^%]+)%");
 
   private static final Map<FunctionDefinition, Operation> FILTERS =
       ImmutableMap.<FunctionDefinition, Operation>builder()
@@ -164,33 +160,95 @@ public class FlinkFilters {
 
   private static Optional<Expression> convertLike(CallExpression call) {
     List<ResolvedExpression> args = call.getResolvedChildren();
-    if (args.size() != 2) {
+    if (args.size() != 2 && args.size() != 3) {
       return Optional.empty();
     }
 
-    org.apache.flink.table.expressions.Expression left = args.get(0);
-    org.apache.flink.table.expressions.Expression right = args.get(1);
+    ResolvedExpression left = args.get(0);
+    ResolvedExpression right = args.get(1);
 
-    if (left instanceof FieldReferenceExpression && right instanceof ValueLiteralExpression) {
-      String name = ((FieldReferenceExpression) left).getName();
-      return convertLiteral((ValueLiteralExpression) right)
-          .flatMap(
-              lit -> {
-                if (lit instanceof String) {
-                  String pattern = (String) lit;
-                  Matcher matcher = STARTS_WITH_PATTERN.matcher(pattern);
-                  // exclude special char of LIKE
-                  // '_' is the wildcard of the SQL LIKE
-                  if (!pattern.contains("_") && matcher.matches()) {
-                    return Optional.of(Expressions.startsWith(name, matcher.group(1)));
-                  }
-                }
+    if (!(left instanceof FieldReferenceExpression fieldRef)
+        || !(right instanceof ValueLiteralExpression patternLit)) {
+      return Optional.empty();
+    }
 
-                return Optional.empty();
-              });
+    Character escapeChar = null;
+    if (args.size() == 3) {
+      ResolvedExpression escapeExpr = args.get(2);
+      if (!(escapeExpr instanceof ValueLiteralExpression escapeLit)) {
+        return Optional.empty();
+      }
+
+      Optional<Character> parsedEscape =
+          convertLiteral(escapeLit)
+              .filter(String.class::isInstance)
+              .map(String.class::cast)
+              .filter(escape -> escape.length() == 1 && escape.charAt(0) != 0)
+              .map(escape -> escape.charAt(0));
+      if (parsedEscape.isEmpty()) {
+        return Optional.empty();
+      }
+
+      escapeChar = parsedEscape.get();
+    }
+
+    String name = fieldRef.getName();
+    Character resolvedEscapeChar = escapeChar;
+    return convertLiteral(patternLit)
+        .filter(String.class::isInstance)
+        .map(String.class::cast)
+        .flatMap(pattern -> extractStartsWithPrefix(pattern, resolvedEscapeChar))
+        .map(prefix -> Expressions.startsWith(name, prefix));
+  }
+
+  private static Optional<String> extractStartsWithPrefix(String pattern, Character escapeChar) {
+    int len = pattern.length();
+    StringBuilder prefix = new StringBuilder(len);
+    int idx = 0;
+
+    while (idx < len) {
+      char ch = pattern.charAt(idx);
+      if (escapeChar != null && ch == escapeChar) {
+        if (idx + 1 >= len) {
+          return Optional.empty();
+        }
+
+        char next = pattern.charAt(idx + 1);
+        if (!isEscapableLikeChar(next, escapeChar)) {
+          return Optional.empty();
+        }
+
+        prefix.append(next);
+        idx += 2;
+      } else if (ch == '%') {
+        if (prefix.length() == 0 || !isAllPercent(pattern, idx + 1)) {
+          return Optional.empty();
+        }
+
+        return Optional.of(prefix.toString());
+      } else if (ch == '_') {
+        return Optional.empty();
+      } else {
+        prefix.append(ch);
+        idx++;
+      }
     }
 
     return Optional.empty();
+  }
+
+  private static boolean isEscapableLikeChar(char ch, char escapeChar) {
+    return ch == '%' || ch == '_' || ch == escapeChar;
+  }
+
+  private static boolean isAllPercent(String pattern, int startIndex) {
+    for (int idx = startIndex; idx < pattern.length(); idx++) {
+      if (pattern.charAt(idx) != '%') {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   private static Optional<Expression> convertLogicExpression(
