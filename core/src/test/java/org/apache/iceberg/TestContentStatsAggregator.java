@@ -27,6 +27,7 @@ import java.nio.ByteBuffer;
 import java.util.stream.Stream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -263,6 +264,27 @@ class TestContentStatsAggregator {
       assertThat(valueCount(stringStats)).isEqualTo(20L);
       assertThat(nullValueCount(stringStats)).isEqualTo(1L);
     }
+  }
+
+  private static Stream<Arguments> nullContentStatsCases() {
+    ContentStats file = file(stats(LONG_ID, 12L, 19L, 10L, 0L, null));
+    return Stream.of(
+        Arguments.of(Named.of("null first", new ContentStats[] {null, file})),
+        Arguments.of(Named.of("null last", new ContentStats[] {file, null})),
+        Arguments.of(Named.of("null only", new ContentStats[] {null})));
+  }
+
+  @ParameterizedTest
+  @MethodSource("nullContentStatsCases")
+  public void edgeCaseNullContentStats(ContentStats[] files) {
+    assertThat(aggregate(files)).isNull();
+  }
+
+  @Test
+  public void edgeCaseAllStatsUnknown() {
+    ContentStats file = file(stats(LONG_ID, null, null, null, null, null));
+
+    assertThat(aggregate(file, file)).isNull();
   }
 
   @Test
