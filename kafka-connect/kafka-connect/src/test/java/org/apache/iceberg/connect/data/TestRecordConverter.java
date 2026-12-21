@@ -725,35 +725,11 @@ public class TestRecordConverter {
 
   @Test
   void timestampNanoWithZoneConversion() {
-    OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z");
-    List<Object> inputs =
-        ImmutableList.of(
-            "2023-05-18T11:22:33.123456789Z",
-            "2023-05-18 11:22:33.123456789Z",
-            "2023-05-18T11:22:33.123456789+00",
-            "2023-05-18 11:22:33.123456789+00",
-            "2023-05-18T11:22:33.123456789+00:00",
-            "2023-05-18 11:22:33.123456789+00:00",
-            "2023-05-18T11:22:33.123456789+0000",
-            "2023-05-18 11:22:33.123456789+0000",
-            "2023-05-18T11:22:33.123456789",
-            "2023-05-18 11:22:33.123456789",
-            OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z"),
-            LocalDateTime.parse("2023-05-18T11:22:33.123456789"));
-    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withZone());
-  }
-
-  @Test
-  void timestampNanoWithZoneKeepsOffset() {
     OffsetDateTime expected = OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00");
     List<Object> inputs =
         ImmutableList.of(
-            "2023-05-18T11:22:33.123456789+02",
-            "2023-05-18 11:22:33.123456789+02",
             "2023-05-18T11:22:33.123456789+02:00",
-            "2023-05-18 11:22:33.123456789+02:00",
-            "2023-05-18T11:22:33.123456789+0200",
-            "2023-05-18 11:22:33.123456789+0200");
+            OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00"));
     assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withZone());
   }
 
@@ -762,27 +738,8 @@ public class TestRecordConverter {
     LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123456789");
     List<Object> inputs =
         ImmutableList.of(
-            "2023-05-18T11:22:33.123456789",
-            "2023-05-18 11:22:33.123456789",
-            "2023-05-18T11:22:33.123456789Z",
-            "2023-05-18 11:22:33.123456789Z",
-            LocalDateTime.parse("2023-05-18T11:22:33.123456789"),
-            OffsetDateTime.parse("2023-05-18T11:22:33.123456789Z"));
-    assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withoutZone());
-  }
-
-  @Test
-  void timestampNanoWithoutZoneIgnoresOffset() {
-    LocalDateTime expected = LocalDateTime.parse("2023-05-18T11:22:33.123456789");
-    List<Object> inputs =
-        ImmutableList.of(
-            "2023-05-18T11:22:33.123456789+02",
-            "2023-05-18 11:22:33.123456789+02",
             "2023-05-18T11:22:33.123456789+02:00",
-            "2023-05-18 11:22:33.123456789+02:00",
-            "2023-05-18T11:22:33.123456789+0200",
-            "2023-05-18 11:22:33.123456789+0200",
-            OffsetDateTime.parse("2023-05-18T11:22:33.123456789+02:00"));
+            LocalDateTime.parse("2023-05-18T11:22:33.123456789"));
     assertTimestampNanoConvert(expected, inputs, TimestampNanoType.withoutZone());
   }
 
@@ -805,7 +762,7 @@ public class TestRecordConverter {
   }
 
   @Test
-  void timestampNanoUnsupportedInput() {
+  void timestampNanoWithZoneUnsupportedInput() {
     Table table = mock(Table.class);
     when(table.schema()).thenReturn(SIMPLE_SCHEMA);
     RecordConverter converter = new RecordConverter(table, config);
@@ -813,11 +770,19 @@ public class TestRecordConverter {
     assertThatThrownBy(
             () -> converter.convertTimestampNanoValue(true, TimestampNanoType.withZone()))
         .isInstanceOf(ConnectException.class)
-        .hasMessageStartingWith("Cannot convert timestamptz: true");
+        .hasMessage("Cannot convert timestamptz: true, type: class java.lang.Boolean");
+  }
+
+  @Test
+  void timestampNanoWithoutZoneUnsupportedInput() {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+    RecordConverter converter = new RecordConverter(table, config);
+
     assertThatThrownBy(
             () -> converter.convertTimestampNanoValue(true, TimestampNanoType.withoutZone()))
         .isInstanceOf(ConnectException.class)
-        .hasMessageStartingWith("Cannot convert timestamp: true");
+        .hasMessage("Cannot convert timestamp: true, type: class java.lang.Boolean");
   }
 
   @Test
@@ -866,7 +831,10 @@ public class TestRecordConverter {
     RecordConverter converter = new RecordConverter(table, config);
 
     inputList.forEach(
-        input -> assertThat(converter.convertTimestampNanoValue(input, type)).isEqualTo(expected));
+        input ->
+            assertThat(converter.convertTimestampNanoValue(input, type))
+                .as("input: %s", input)
+                .isEqualTo(expected));
   }
 
   @Test

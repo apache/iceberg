@@ -601,6 +601,12 @@ class RecordConverter {
     return convertLocalDateTime(value);
   }
 
+  /**
+   * Converts a value for a nanosecond timestamp column.
+   *
+   * <p>Numbers and {@link Date} values are read as epoch milliseconds, the same as for timestamp
+   * columns. Only strings and {@code java.time} values carry nanosecond precision.
+   */
   protected Temporal convertTimestampNanoValue(Object value, TimestampNanoType type) {
     return type.shouldAdjustToUTC() ? convertOffsetDateTime(value) : convertLocalDateTime(value);
   }
