@@ -45,7 +45,8 @@ class SparkOrderingUtil {
 
     int prefixLength = countReportableFields(sortOrder, projection);
     if (prefixLength == 0) {
-      LOG.debug("Cannot report ordering: no leading sort key is a projected identity field");
+      LOG.debug(
+          "Cannot report ordering: the first sort key is not a projected, non-floating-point identity field");
     }
 
     return prefixLength;
@@ -111,12 +112,16 @@ class SparkOrderingUtil {
     return true;
   }
 
-  // Spark can only use leading sort fields that are projected identity transforms
+  // Spark can only use leading sort fields that are projected identity transforms. A floating
+  // point field ends the prefix because writers that follow the table spec sort a NaN with the
+  // sign bit set first, and Spark sorts every NaN last.
   private static int countReportableFields(SortOrder sortOrder, Schema projection) {
     int count = 0;
     for (SortField sortField : sortOrder.fields()) {
+      Types.NestedField field = projection.findField(sortField.sourceId());
       if (!sortField.transform().isIdentity()
-          || projection.findField(sortField.sourceId()) == null) {
+          || field == null
+          || MergingSortedRowDataReader.isFloatingPoint(sortField, field)) {
         break;
       }
 

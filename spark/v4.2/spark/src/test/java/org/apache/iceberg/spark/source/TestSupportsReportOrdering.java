@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
@@ -474,6 +475,37 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
   }
 
   @Test
+  void floatingPointSortKeyWithNegativeNaNKeepsSparkOrder() throws IOException {
+    sql(
+        "CREATE TABLE %s (id INT, score DOUBLE, p STRING) USING iceberg PARTITIONED BY (p)",
+        tableName);
+    setSortOrder(tableIdent, "p", "score");
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    // the table spec's sort order puts a NaN with the sign bit set first
+    double negativeNaN = Double.longBitsToDouble(0xfff8000000000000L);
+    DataFile file1 =
+        sortedDataFile(
+            table,
+            scoreRecord(table, 1, negativeNaN),
+            scoreRecord(table, 2, 1.0),
+            scoreRecord(table, 3, 3.0));
+    DataFile file2 = sortedDataFile(table, scoreRecord(table, 4, 2.0));
+    table.newAppend().appendFile(file1).appendFile(file2).commit();
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () ->
+            assertThat(reportedOrdering(tableIdent))
+                .extracting(SortOrder::describe)
+                .containsExactly("p ASC NULLS FIRST"));
+    assertResultUnchanged(
+        ORDERING_ENABLED,
+        "SELECT id, row_number() OVER (PARTITION BY p ORDER BY score) AS rn FROM %s",
+        tableName);
+  }
+
+  @Test
   void timeTravelAfterSortColumnRenameUsesSnapshotColumnNames() {
     createPartitionedTable(tableName);
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -714,6 +746,20 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
   }
 
   @Test
+  void emptyTableReportsNoOrdering() {
+    sql(
+        "CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p)",
+        tableName);
+    setSortOrder(tableIdent, "p", "id");
+
+    withSQLConf(ORDERING_ENABLED, () -> assertThat(reportedOrdering(tableIdent)).isEmpty());
+    assertResultUnchanged(
+        ORDERING_ENABLED,
+        "SELECT p, id, row_number() OVER (PARTITION BY p ORDER BY id) AS rn FROM %s",
+        tableName);
+  }
+
+  @Test
   void orderingWithoutGroupingIsIgnored() {
     createPartitionedTable(tableName);
     Map<String, String> conf =
@@ -915,6 +961,28 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
   }
 
   @Test
+  void multiFileOrcTasksUseRowReads() {
+    sql(
+        "CREATE TABLE %s (id INT, data STRING, p STRING) USING iceberg PARTITIONED BY (p) "
+            + "TBLPROPERTIES ('%s'='orc', '%s'='true')",
+        tableName, TableProperties.DEFAULT_FILE_FORMAT, TableProperties.ORC_VECTORIZATION_ENABLED);
+    setSortOrder(tableIdent, "p", "id");
+    sql("INSERT INTO %s VALUES (1, 'a', 'A'), (3, 'c', 'A'), (10, 'j', 'B')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b', 'A'), (4, 'd', 'A'), (11, 'k', 'B')", tableName);
+
+    withSQLConf(
+        ORDERING_ENABLED,
+        () -> {
+          SparkPartitioningAwareScan<?> scan = buildScan(tableIdent, ImmutableMap.of(), null);
+          assertThat(scan.outputOrdering()).hasSize(numSortFields());
+          assertThat(scan.toBatch().createReaderFactory())
+              .isInstanceOf(SparkRowReaderFactory.class);
+        });
+    assertSortRemovedAndResultUnchanged(
+        "SELECT p, id, row_number() OVER (PARTITION BY p ORDER BY id) AS rn FROM %s", tableName);
+  }
+
+  @Test
   void copyOnWriteMergeIsCorrect() {
     assertMergeIsCorrect(RowLevelOperationMode.COPY_ON_WRITE);
   }
@@ -1010,6 +1078,24 @@ class TestSupportsReportOrdering extends TestBaseWithCatalog {
     }
 
     return ids;
+  }
+
+  private DataFile sortedDataFile(Table table, Record... records) throws IOException {
+    DataFile file =
+        FileHelpers.writeDataFile(
+            table,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            TestHelpers.Row.of("A"),
+            Arrays.asList(records));
+    return DataFiles.builder(table.spec()).copy(file).withSortOrder(table.sortOrder()).build();
+  }
+
+  private static Record scoreRecord(Table table, int id, double score) {
+    Record record = GenericRecord.create(table.schema());
+    record.setField("id", id);
+    record.setField("score", score);
+    record.setField("p", "A");
+    return record;
   }
 
   // rows of partition A are split across two files with interleaved and duplicate IDs

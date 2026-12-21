@@ -86,9 +86,9 @@ class TestSparkOrderingUtil {
   }
 
   @Test
-  void floatingPointKeyInLastPositionReported() {
+  void floatingPointKeyEndsThePrefix() {
     SortOrder sortOrder = SortOrder.builderFor(SCHEMA).asc("id").asc("score").build();
-    assertThat(prefixLength(sortOrder, SCHEMA)).isEqualTo(2);
+    assertThat(prefixLength(sortOrder, SCHEMA)).isEqualTo(1);
   }
 
   @Test
