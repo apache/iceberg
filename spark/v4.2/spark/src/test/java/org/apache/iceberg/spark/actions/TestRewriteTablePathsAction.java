@@ -309,6 +309,263 @@ public class TestRewriteTablePathsAction extends TestBase {
   }
 
   @Test
+  void multiplePrefixesRewriteDataUnderAnotherPrefix() throws Exception {
+    String sourceLocation = newTableLocation() + "table";
+    String sourceDataLocation = newTableLocation() + "data";
+    String targetLocation = targetTableLocation() + "table";
+    String targetDataLocation = targetTableLocation() + "data";
+    Table sourceTable =
+        createTableWithSnapshots(
+            sourceLocation,
+            2,
+            ImmutableMap.of(TableProperties.WRITE_DATA_LOCATION, sourceDataLocation));
+    List<String> sourceDataFiles = dataFileLocations(sourceLocation);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefixes(
+                ImmutableMap.of(
+                    sourceLocation, targetLocation, sourceDataLocation, targetDataLocation))
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(3)
+        .hasManifestLists(2)
+        .hasManifests(2)
+        .hasContentFiles(2)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    Table targetTable = TABLES.load(targetLocation);
+    assertManifestLengthsMatchOnDisk(targetTable);
+    assertThat(targetTable.properties())
+        .containsEntry(TableProperties.WRITE_DATA_LOCATION, targetDataLocation);
+    assertThat(dataFileLocations(targetLocation))
+        .containsExactlyInAnyOrderElementsOf(
+            sourceDataFiles.stream()
+                .map(path -> targetDataLocation + path.substring(sourceDataLocation.length()))
+                .collect(Collectors.toList()));
+    assertEquals("Rows should match after copy", rows(sourceLocation), rows(targetLocation));
+  }
+
+  @Test
+  void multiplePrefixesRewriteDeletesReferencingDataUnderAnotherPrefix() throws Exception {
+    assumeThat(formatVersion)
+        .as("Delete files require format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    String sourceLocation = newTableLocation() + "table";
+    String sourceDataLocation = newTableLocation() + "data";
+    String targetLocation = targetTableLocation() + "table";
+    Table sourceTable = createTableWithSnapshots(sourceLocation, 2);
+    sourceTable
+        .updateProperties()
+        .set(TableProperties.WRITE_DATA_LOCATION, sourceDataLocation)
+        .commit();
+    DataFile dataFile =
+        SnapshotChanges.builderFor(sourceTable).build().addedDataFiles().iterator().next();
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(
+                sourceTable,
+                sourceTable
+                    .io()
+                    .newOutputFile(sourceTable.locationProvider().newDataLocation("deletes")),
+                ImmutableList.of(Pair.of(dataFile.location(), 0L)),
+                formatVersion)
+            .first();
+    sourceTable.newRowDelta().addDeletes(deleteFile).commit();
+    assertThat(deleteFile.location())
+        .as("The delete file must be under another prefix than the data file it references")
+        .startsWith(sourceDataLocation);
+    List<Object[]> expectedRows = rows(sourceLocation);
+    assertThat(expectedRows).as("The delete must apply at the source").hasSize(1);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefixes(
+                ImmutableMap.of(
+                    sourceLocation,
+                    targetLocation,
+                    sourceDataLocation,
+                    targetTableLocation() + "data"))
+            .execute();
+
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetLocation));
+    assertEquals("Rows should match after copy", expectedRows, rows(targetLocation));
+  }
+
+  @Test
+  void multiplePrefixesRewritePositionDeletesUnderTwoPrefixes() throws Exception {
+    assumeThat(formatVersion)
+        .as("Only v2 position delete files hold rows for several data files")
+        .isEqualTo(2);
+
+    String sourceLocation = newTableLocation() + "b/t";
+    String sourceDataLocation = newTableLocation() + "data/t";
+    String targetLocation = targetTableLocation() + "t";
+    Table sourceTable = createTableWithSnapshots(sourceLocation, 1);
+    DataFile tableDataFile = appendDataFile(sourceTable, "a.parquet", 2);
+    sourceTable
+        .updateProperties()
+        .set(TableProperties.WRITE_DATA_LOCATION, sourceDataLocation)
+        .commit();
+    DataFile dataFile = appendDataFile(sourceTable, "b.parquet", 3);
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(
+                sourceTable,
+                sourceTable
+                    .io()
+                    .newOutputFile(sourceTable.locationProvider().newDataLocation("deletes")),
+                ImmutableList.of(
+                    Pair.of(tableDataFile.location(), 0L), Pair.of(dataFile.location(), 0L)),
+                formatVersion)
+            .first();
+    sourceTable.newRowDelta().addDeletes(deleteFile).commit();
+    List<Object[]> expectedRows = rows(sourceLocation);
+    assertThat(expectedRows).as("The deletes must apply at the source").hasSize(1);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefixes(
+                ImmutableMap.of(
+                    sourceLocation,
+                    targetLocation,
+                    sourceDataLocation,
+                    targetTableLocation() + "t-data"))
+            .execute();
+
+    copyTableFiles(result);
+    assertEquals("Rows should match after copy", expectedRows, rows(targetLocation));
+  }
+
+  @Test
+  void multiplePrefixesResumeFromTargetTable() throws Exception {
+    String sourceLocation = newTableLocation() + "table";
+    String sourceDataLocation = newTableLocation() + "data";
+    String targetLocation = targetTableLocation() + "table";
+    Map<String, String> prefixes =
+        ImmutableMap.of(
+            sourceLocation, targetLocation, sourceDataLocation, targetTableLocation() + "data");
+    Table sourceTable =
+        createTableWithSnapshots(
+            sourceLocation,
+            2,
+            ImmutableMap.of(TableProperties.WRITE_DATA_LOCATION, sourceDataLocation));
+    copyTableFiles(
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefixes(prefixes)
+            .stagingLocation(stagingLocation())
+            .execute());
+    Table targetTable = TABLES.load(targetLocation);
+    appendDataFile(sourceTable, "c.parquet", 3);
+
+    RewriteTablePath.Result result =
+        actions()
+            .rewriteTablePath(sourceTable)
+            .rewriteLocationPrefixes(prefixes)
+            .targetTable(targetTable)
+            .execute();
+
+    assertThat(result)
+        .hasVersionFiles(1)
+        .hasManifestLists(1)
+        .hasManifests(1)
+        .hasContentFiles(1)
+        .hasNoOtherFiles();
+    copyTableFiles(result);
+    assertManifestLengthsMatchOnDisk(TABLES.load(targetLocation));
+    assertEquals(
+        "Rows should match after the resumed copy",
+        rowsSorted(sourceLocation, "c1"),
+        rowsSorted(targetLocation, "c1"));
+  }
+
+  @Test
+  void rewriteLocationPrefixAndMapIsRejected() throws Exception {
+    Map<String, String> prefixes = ImmutableMap.of(tableLocation, targetTableLocation());
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(table)
+                    .rewriteLocationPrefix(tableLocation, targetTableLocation())
+                    .rewriteLocationPrefixes(prefixes)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot set both location prefix (%s) and location prefixes (%s)",
+            tableLocation, prefixes);
+  }
+
+  @Test
+  void multiplePrefixesRejectPathOutsideSourcePrefixes() throws Exception {
+    String sourceLocation = newTableLocation() + "table";
+    String sourceDataLocation = newTableLocation() + "data";
+    String otherLocation = newTableLocation() + "other";
+    Table sourceTable =
+        createTableWithSnapshots(
+            sourceLocation,
+            1,
+            ImmutableMap.of(TableProperties.WRITE_DATA_LOCATION, sourceDataLocation));
+    Map<String, String> prefixes =
+        ImmutableMap.of(
+            sourceLocation,
+            targetTableLocation() + "table",
+            otherLocation,
+            targetTableLocation() + "other");
+
+    assertThatThrownBy(
+            () ->
+                actions().rewriteTablePath(sourceTable).rewriteLocationPrefixes(prefixes).execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Path %s does not start with any of [%s/, %s/]",
+            sourceDataLocation, otherLocation, sourceLocation);
+  }
+
+  @Test
+  void multiplePrefixesRejectStagingLocationContainingSourcePrefix() throws Exception {
+    String sourceLocation = newTableLocation() + "table";
+    Table sourceTable = createTableWithSnapshots(sourceLocation, 0);
+    Map<String, String> prefixes = ImmutableMap.of(sourceLocation, targetTableLocation());
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(sourceTable)
+                    .rewriteLocationPrefixes(prefixes)
+                    .stagingLocation(newTableLocation())
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid staging location: %s contains source prefix %s",
+            newTableLocation(), sourceLocation);
+  }
+
+  @Test
+  void multiplePrefixesRejectStagingLocationEqualToSourcePrefix() throws Exception {
+    String sourceLocation = newTableLocation() + "table";
+    Table sourceTable = createTableWithSnapshots(sourceLocation, 0);
+    Map<String, String> prefixes = ImmutableMap.of(sourceLocation, targetTableLocation());
+
+    assertThatThrownBy(
+            () ->
+                actions()
+                    .rewriteTablePath(sourceTable)
+                    .rewriteLocationPrefixes(prefixes)
+                    .stagingLocation(sourceLocation)
+                    .execute())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Invalid staging location: %s/ contains source prefix %s",
+            sourceLocation, sourceLocation);
+  }
+
+  @Test
   public void testStartVersion() throws Exception {
     RewriteTablePath.Result result =
         actions()
@@ -2273,6 +2530,10 @@ public class TestRewriteTablePathsAction extends TestBase {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Source prefix('null') cannot be empty");
 
+    assertThatThrownBy(() -> actions.rewriteLocationPrefixes(ImmutableMap.of()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Invalid location prefixes: {}");
+
     assertThatThrownBy(() -> actions.stagingLocation(""))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Staging location('') cannot be empty");
@@ -3067,6 +3328,16 @@ public class TestRewriteTablePathsAction extends TestBase {
 
   private List<Object[]> rows(String location) {
     return rowsToJava(spark.read().format("iceberg").load(location).collectAsList());
+  }
+
+  private List<String> dataFileLocations(String location) {
+    return spark
+        .read()
+        .format("iceberg")
+        .load(location + "#files")
+        .select("file_path")
+        .as(Encoders.STRING())
+        .collectAsList();
   }
 
   private List<Object[]> rowsSorted(String location, String sortCol) {

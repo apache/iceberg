@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.actions;
 
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import org.apache.iceberg.Table;
 
@@ -57,6 +58,21 @@ public interface RewriteTablePath extends Action<RewriteTablePath, RewriteTableP
    * @return this for method chaining
    */
   RewriteTablePath rewriteLocationPrefix(String sourcePrefix, String targetPrefix);
+
+  /**
+   * Configure source prefixes that will be replaced by their target prefixes in all paths.
+   *
+   * <p>No source or target prefix may equal or contain another prefix. The action fails if this is
+   * combined with {@link #rewriteLocationPrefix(String, String)} or if the staging location equals
+   * or contains a source prefix.
+   *
+   * @param prefixes map from each source prefix to the target prefix that replaces it
+   * @return this for method chaining
+   */
+  default RewriteTablePath rewriteLocationPrefixes(Map<String, String> prefixes) {
+    throw new UnsupportedOperationException(
+        "This implementation does not support multiple location prefixes.");
+  }
 
   /**
    * First metadata version to rewrite, identified by name of a metadata.json file in the table's

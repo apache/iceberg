@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.iceberg.avro.Avro;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
@@ -45,8 +46,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestRewriteTablePathUtil extends TestBase {
 
@@ -501,8 +506,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/");
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
     assertThat(result.copyPlan())
         .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
@@ -529,8 +533,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/");
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
     assertThat(result.copyPlan())
         .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
@@ -558,8 +561,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/");
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
     assertThat(result.copyPlan())
         .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
@@ -586,8 +588,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/",
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"),
             "/staging/",
             ImmutableMap.of());
 
@@ -630,8 +631,7 @@ public class TestRewriteTablePathUtil extends TestBase {
           table.io(),
           formatVersion,
           table.specs(),
-          "/path/to/",
-          "/path/new/");
+          RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
       try (ManifestReader<DataFile> reader =
           ManifestFiles.read(rewrittenManifest(manifest, output), table.io(), table.specs())) {
@@ -680,8 +680,7 @@ public class TestRewriteTablePathUtil extends TestBase {
           table.io(),
           formatVersion,
           table.specs(),
-          "/path/to/",
-          "/path/new/",
+          RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"),
           "/staging/",
           ImmutableMap.of());
 
@@ -726,8 +725,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/");
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
     assertThat(result.copyPlan())
         .containsExactly(Pair.of(FILE_B.location(), "/path/new/data-b.parquet"));
@@ -753,13 +751,13 @@ public class TestRewriteTablePathUtil extends TestBase {
     RewriteTablePathUtil.RewriteResult<DeleteFile> deleteFileRewriteResult =
         RewriteTablePathUtil.rewriteDeleteManifest(
             manifest,
-            Set.of(1000L),
+            0L,
+            Set.of(),
             output,
             table.io(),
             formatVersion,
             table.specs(),
-            sourcePrefix,
-            targetPrefix,
+            RewriteTablePathUtil.PrefixMapping.of(sourcePrefix, targetPrefix),
             stagingDir,
             ImmutableMap.of());
 
@@ -793,13 +791,13 @@ public class TestRewriteTablePathUtil extends TestBase {
                 temp.resolve("junit" + System.nanoTime()).toFile().toString()));
     RewriteTablePathUtil.rewriteDeleteManifest(
         manifest,
-        Set.of(1000L),
+        0L,
+        Set.of(),
         output,
         table.io(),
         formatVersion,
         table.specs(),
-        sourcePrefix,
-        targetPrefix,
+        RewriteTablePathUtil.PrefixMapping.of(sourcePrefix, targetPrefix),
         stagingDir,
         ImmutableMap.of(FILE_A_DELETES.location(), measuredSizeForA));
 
@@ -886,8 +884,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             formatVersion,
             ImmutableMap.of(measured.path(), rewrittenLength),
             ImmutableMap.of(),
-            sourcePrefix,
-            targetPrefix,
+            RewriteTablePathUtil.PrefixMapping.of(sourcePrefix, targetPrefix),
             stagingDir,
             outputPath);
 
@@ -935,8 +932,7 @@ public class TestRewriteTablePathUtil extends TestBase {
             formatVersion,
             ImmutableMap.of(),
             ImmutableMap.of(manifest.path(), targetLength),
-            sourcePrefix,
-            sourcePrefix + "/relocated",
+            RewriteTablePathUtil.PrefixMapping.of(sourcePrefix, sourcePrefix + "/relocated"),
             temp.resolve("staging").toString(),
             outputPath);
 
@@ -959,13 +955,13 @@ public class TestRewriteTablePathUtil extends TestBase {
     RewriteTablePathUtil.RewriteResult<DataFile> result =
         RewriteTablePathUtil.rewriteDataManifest(
             manifest,
-            Set.of(table.currentSnapshot().snapshotId()),
+            0L,
+            Set.of(),
             output,
             table.io(),
             formatVersion,
             table.specs(),
-            "/path/to/",
-            "/path/new/");
+            RewriteTablePathUtil.PrefixMapping.of("/path/to/", "/path/new/"));
 
     assertThat(result.rewrittenManifestLengths())
         .as("recorded length should be keyed by source path and match the rewritten manifest")
@@ -1111,6 +1107,364 @@ public class TestRewriteTablePathUtil extends TestBase {
     Record record = records.get(0);
     assertThat(record.get(0)).asString().startsWith(targetPrefix).endsWith("data/file.parquet");
     assertThat(record.get(1)).isEqualTo(0L);
+  }
+
+  private static Stream<Arguments> emptyPrefixes() {
+    Map<String, String> nullSource = Maps.newHashMap();
+    nullSource.put(null, "s3://x/t");
+    Map<String, String> nullTarget = Maps.newHashMap();
+    nullTarget.put("s3://b/t", null);
+    return Stream.of(
+        Arguments.of(null, "Invalid location prefixes: null"),
+        Arguments.of(ImmutableMap.of(), "Invalid location prefixes: {}"),
+        Arguments.of(ImmutableMap.of("", "s3://x/t"), "Invalid source prefix: ''"),
+        Arguments.of(nullSource, "Invalid source prefix: 'null'"),
+        Arguments.of(
+            ImmutableMap.of("s3://b/t", ""),
+            "Invalid target prefix for source prefix s3://b/t: ''"),
+        Arguments.of(nullTarget, "Invalid target prefix for source prefix s3://b/t: 'null'"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("emptyPrefixes")
+  void prefixMappingRejectsEmptyPrefixes(Map<String, String> prefixes, String message) {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    assertThatThrownBy(() -> RewriteTablePathUtil.PrefixMapping.of(prefixes))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(message);
+  }
+
+  private static Stream<Arguments> overlappingPrefixes() {
+    return Stream.of(
+        Arguments.of(
+            ImmutableMap.of("s3://b/t", "s3://b/t"),
+            "Invalid location prefixes: source prefix s3://b/t overlaps target prefix s3://b/t"),
+        Arguments.of(
+            ImmutableMap.of("/wh/t", "/wh/t/"),
+            "Invalid location prefixes: source prefix /wh/t overlaps target prefix /wh/t/"),
+        Arguments.of(
+            ImmutableMap.of("/wh/t", "/wh/t/backup"),
+            "Invalid location prefixes: source prefix /wh/t overlaps target prefix /wh/t/backup"),
+        Arguments.of(
+            ImmutableMap.of("s3://b/t", "s3://x/t", "s3://b/t/", "s3://y/t"),
+            "Invalid location prefixes: source prefix s3://b/t overlaps source prefix s3://b/t/"),
+        Arguments.of(
+            ImmutableMap.of("s3://b/t", "s3://x/t", "s3://b/t/data", "s3://y/t"),
+            "Invalid location prefixes: source prefix s3://b/t overlaps source prefix s3://b/t/data"),
+        Arguments.of(
+            ImmutableMap.of("s3://a/t", "s3://x/t", "s3://b/t", "s3://x/t"),
+            "Invalid location prefixes: target prefix s3://x/t overlaps target prefix s3://x/t"),
+        Arguments.of(
+            ImmutableMap.of("s3://a/t", "s3://x/t", "s3://b/t", "s3://x/t/data"),
+            "Invalid location prefixes: target prefix s3://x/t overlaps target prefix s3://x/t/data"),
+        Arguments.of(
+            ImmutableMap.of("hdfs://nn/t", "s3://b/t/copy", "s3://b/t", "s3://x/t"),
+            "Invalid location prefixes: source prefix s3://b/t overlaps target prefix s3://b/t/copy"),
+        Arguments.of(
+            ImmutableMap.of("s3://a/t", "s3://x", "s3://x/t", "s3://y/t"),
+            "Invalid location prefixes: source prefix s3://x/t overlaps target prefix s3://x"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("overlappingPrefixes")
+  void prefixMappingRejectsOverlappingPrefixes(Map<String, String> prefixes, String message) {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    assertThatThrownBy(() -> RewriteTablePathUtil.PrefixMapping.of(prefixes))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(message);
+  }
+
+  @Test
+  void prefixMappingRewritesPathsUnderEachSourcePrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of(
+                "s3://b/t", "s3://dr/t",
+                "s3://b/t-data", "s3://dr/t-data",
+                "hdfs://nn/meta/t", "s3://dr/t-metadata"));
+
+    assertThat(prefixes.newPath("s3://b/t")).isEqualTo("s3://dr/t");
+    assertThat(prefixes.newPath("s3://b/t/data/f.parquet")).isEqualTo("s3://dr/t/data/f.parquet");
+    assertThat(prefixes.newPath("s3://b/t-data/f.parquet")).isEqualTo("s3://dr/t-data/f.parquet");
+    assertThat(prefixes.newPath("hdfs://nn/meta/t/v1.metadata.json"))
+        .isEqualTo("s3://dr/t-metadata/v1.metadata.json");
+  }
+
+  @Test
+  void prefixMappingRejectsPathOutsideSourcePrefixes() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of("s3://b/t", "s3://dr/t", "s3://b/t-data", "s3://dr/t-data"));
+
+    assertThatThrownBy(() -> prefixes.newPath("s3://b/t2/f.parquet"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Path s3://b/t2/f.parquet does not start with any of [s3://b/t/, s3://b/t-data/]");
+  }
+
+  @Test
+  void prefixMappingStagesEachSourcePrefixApart() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of("hdfs://nn2/t", "s3://dr/t", "hdfs://nn1/t", "s3://dr/t-nn1"));
+
+    assertThat(prefixes.stagingPath("hdfs://nn1/t/metadata/v1.metadata.json", "/staging/"))
+        .as("Staging directories follow the sorted source prefixes, not the map order")
+        .isEqualTo("/staging/0/metadata/v1.metadata.json");
+    assertThat(prefixes.stagingPath("hdfs://nn2/t/metadata/v1.metadata.json", "/staging/"))
+        .isEqualTo("/staging/1/metadata/v1.metadata.json");
+  }
+
+  @Test
+  void prefixMappingRoundTripsThroughSerialization() throws IOException, ClassNotFoundException {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of("s3://b/t", "s3://dr/t", "s3://imports/t", "s3://dr/t-imported"));
+    String path = "s3://imports/t/dt=1/000000_0";
+
+    RewriteTablePathUtil.PrefixMapping javaCopy = TestHelpers.roundTripSerialize(prefixes);
+    RewriteTablePathUtil.PrefixMapping kryoCopy =
+        TestHelpers.KryoHelpers.roundTripSerialize(prefixes);
+
+    assertThat(javaCopy.newPath(path)).isEqualTo(prefixes.newPath(path));
+    assertThat(javaCopy.stagingPath(path, "/staging/"))
+        .isEqualTo(prefixes.stagingPath(path, "/staging/"));
+    assertThat(kryoCopy.newPath(path)).isEqualTo(prefixes.newPath(path));
+    assertThat(kryoCopy.stagingPath(path, "/staging/"))
+        .isEqualTo(prefixes.stagingPath(path, "/staging/"));
+    assertThatThrownBy(() -> javaCopy.newPath("s3://other/f"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Path s3://other/f does not start with any of [s3://b/t/, s3://imports/t/]");
+    assertThatThrownBy(() -> kryoCopy.newPath("s3://other/f"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Path s3://other/f does not start with any of [s3://b/t/, s3://imports/t/]");
+  }
+
+  @Test
+  void replacePathsRewritesEachLocationUnderItsOwnPrefix() {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            "s3://b/t",
+            ImmutableMap.of(
+                TableProperties.WRITE_DATA_LOCATION, "s3://data/t",
+                TableProperties.WRITE_METADATA_LOCATION, "hdfs://nn/meta/t"));
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of(
+                "s3://b/t", "s3://dr/t",
+                "s3://data/t", "s3://dr/t-data",
+                "hdfs://nn/meta/t", "s3://dr/t-metadata"));
+
+    TableMetadata replaced = RewriteTablePathUtil.replacePaths(metadata, prefixes);
+
+    assertThat(replaced.location()).isEqualTo("s3://dr/t");
+    assertThat(replaced.properties())
+        .containsEntry(TableProperties.WRITE_DATA_LOCATION, "s3://dr/t-data")
+        .containsEntry(TableProperties.WRITE_METADATA_LOCATION, "s3://dr/t-metadata");
+  }
+
+  @Test
+  void rewritePositionDeleteRewritesRowsUnderEachSourcePrefix() throws IOException {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    String tablePrefix = temp.resolve("table").toAbsolutePath().toString();
+    DeleteFile deleteFile =
+        writeAvroPositionDeletes(
+            tablePrefix + "/data/deletes.avro",
+            ImmutableList.of(
+                Pair.of("/a/t/f1.parquet", 0L),
+                Pair.of("/a/t/f1.parquet", 1L),
+                Pair.of("/b/t/f2.parquet", 0L)));
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of(
+                tablePrefix,
+                temp.resolve("target").toAbsolutePath().toString(),
+                "/a/t",
+                "/c/t",
+                "/b/t",
+                "/z/t"));
+    OutputFile output = Files.localOutput(temp.resolve("rewritten-deletes.avro").toFile());
+
+    RewriteTablePathUtil.rewritePositionDelete(
+        deleteFile,
+        output,
+        table.io(),
+        PartitionSpec.unpartitioned(),
+        prefixes,
+        new AvroPositionDeleteReaderWriter());
+
+    assertThat(readAvroPositionDeletes(output.toInputFile()))
+        .containsExactly(
+            Pair.of("/c/t/f1.parquet", 0L),
+            Pair.of("/c/t/f1.parquet", 1L),
+            Pair.of("/z/t/f2.parquet", 0L));
+  }
+
+  @Test
+  void rewritePositionDeleteWritesRowsInTargetPrefixOrder() throws IOException {
+    assumeThat(formatVersion)
+        .as("Path rewriting does not depend on the format version")
+        .isEqualTo(3);
+
+    String tableLocation = temp.resolve("b/t").toAbsolutePath().toString();
+    String dataLocation = temp.resolve("data/t").toAbsolutePath().toString();
+    String tableTarget = temp.resolve("dr/t").toAbsolutePath().toString();
+    String dataTarget = temp.resolve("dr/t-data").toAbsolutePath().toString();
+    DeleteFile deleteFile =
+        writeAvroPositionDeletes(
+            tableLocation + "/data/deletes.avro",
+            ImmutableList.of(
+                Pair.of(tableLocation + "/data/f1.parquet", 0L),
+                Pair.of(dataLocation + "/f2.parquet", 0L)));
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(
+            ImmutableMap.of(tableLocation, tableTarget, dataLocation, dataTarget));
+    OutputFile output = Files.localOutput(temp.resolve("rewritten-deletes.avro").toFile());
+
+    RewriteTablePathUtil.rewritePositionDelete(
+        deleteFile,
+        output,
+        table.io(),
+        PartitionSpec.unpartitioned(),
+        prefixes,
+        new AvroPositionDeleteReaderWriter());
+
+    assertThat(readAvroPositionDeletes(output.toInputFile()))
+        .as("Rows should stay sorted although t-data sorts before t")
+        .containsExactly(
+            Pair.of(dataTarget + "/f2.parquet", 0L), Pair.of(tableTarget + "/data/f1.parquet", 0L));
+  }
+
+  @Test
+  void rewriteDeleteManifestRewritesReferencesUnderTheirOwnPrefix() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files only work for format version 2+")
+        .isGreaterThanOrEqualTo(2);
+
+    DataFile dataFile =
+        DataFiles.builder(SPEC).copy(FILE_A).withPath("/b/t/data/f.parquet").build();
+    DeleteFile deleteFile =
+        FileMetadata.deleteFileBuilder(SPEC)
+            .copy(newDeletes(dataFile))
+            .withPath("/a/t/data/deletes")
+            .build();
+    ManifestFile manifest = writeDeleteManifest(formatVersion, 1000L, deleteFile);
+    OutputFile output =
+        Files.localOutput(
+            FileFormat.AVRO.addExtension(
+                temp.resolve("junit" + System.nanoTime()).toFile().toString()));
+    RewriteTablePathUtil.PrefixMapping prefixes =
+        RewriteTablePathUtil.PrefixMapping.of(ImmutableMap.of("/a/t", "/x/t", "/b/t", "/y/t"));
+
+    RewriteTablePathUtil.rewriteDeleteManifest(
+        manifest,
+        0L,
+        Set.of(),
+        output,
+        table.io(),
+        formatVersion,
+        table.specs(),
+        prefixes,
+        "/staging/",
+        ImmutableMap.of());
+
+    try (ManifestReader<DeleteFile> reader =
+        ManifestFiles.readDeleteManifest(
+            rewrittenManifest(manifest, output), table.io(), table.specs())) {
+      DeleteFile rewritten = Iterables.getOnlyElement(reader);
+      assertThat(rewritten.location()).isEqualTo("/x/t/data/deletes");
+      assertThat(ContentFileUtil.referencedDataFileLocation(rewritten))
+          .isEqualTo("/y/t/data/f.parquet");
+    }
+  }
+
+  private static DeleteFile writeAvroPositionDeletes(
+      String location, List<Pair<String, Long>> deletes) throws IOException {
+    File file = new File(location);
+    try (PositionDeleteWriter<Record> writer =
+        new AvroPositionDeleteReaderWriter()
+            .writer(
+                Files.localOutput(file), FileFormat.AVRO, PartitionSpec.unpartitioned(), null)) {
+      for (Pair<String, Long> delete : deletes) {
+        writer.write(PositionDelete.<Record>create().set(delete.first(), delete.second()));
+      }
+    }
+
+    return FileMetadata.deleteFileBuilder(PartitionSpec.unpartitioned())
+        .ofPositionDeletes()
+        .withFormat(FileFormat.AVRO)
+        .withPath(file.getAbsolutePath())
+        .withFileSizeInBytes(file.length())
+        .withRecordCount(deletes.size())
+        .build();
+  }
+
+  private static List<Pair<String, Long>> readAvroPositionDeletes(InputFile file)
+      throws IOException {
+    List<Pair<String, Long>> rows = Lists.newArrayList();
+    try (CloseableIterable<Record> reader =
+        new AvroPositionDeleteReaderWriter()
+            .reader(file, FileFormat.AVRO, PartitionSpec.unpartitioned())) {
+      for (Record record : reader) {
+        rows.add(Pair.of(record.get(0).toString(), (Long) record.get(1)));
+      }
+    }
+
+    return rows;
+  }
+
+  private static class AvroPositionDeleteReaderWriter
+      implements RewriteTablePathUtil.PositionDeleteReaderWriter {
+    @Override
+    public CloseableIterable<Record> reader(
+        InputFile inputFile, FileFormat format, PartitionSpec spec) {
+      return Avro.read(inputFile)
+          .project(DeleteSchemaUtil.pathPosSchema())
+          .createResolvingReader(PlannedDataReader::create)
+          .build();
+    }
+
+    @Override
+    public PositionDeleteWriter<Record> writer(
+        OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition)
+        throws IOException {
+      return Avro.writeDeletes(outputFile)
+          .createWriterFunc(DataWriter::create)
+          .overwrite()
+          .withSpec(spec)
+          .buildPositionWriter();
+    }
   }
 
   /** Returns one position delete record that carries row data, as 1.11 and earlier could write. */
