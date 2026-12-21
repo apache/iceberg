@@ -25,8 +25,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
+import org.apache.iceberg.rest.CredentialRefresh;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.RESTClient;
@@ -52,14 +54,26 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
   private final CachedSupplier<AwsCredentials> credentialCache;
   private final String catalogEndpoint;
   private final String credentialsEndpoint;
+  private final CredentialRefresh delegatedRefresh;
   private AuthManager authManager;
   private AuthSession authSession;
 
   private VendedCredentialsProvider(Map<String, String> properties) {
     Preconditions.checkArgument(null != properties, "Invalid properties: null");
-    Preconditions.checkArgument(null != properties.get(URI), "Invalid credentials endpoint: null");
-    Preconditions.checkArgument(
-        null != properties.get(CatalogProperties.URI), "Invalid catalog endpoint: null");
+    String refreshImpl = properties.get(CredentialRefresh.IMPL);
+    if (refreshImpl == null) {
+      Preconditions.checkArgument(
+          null != properties.get(URI), "Invalid credentials endpoint: null");
+      Preconditions.checkArgument(
+          null != properties.get(CatalogProperties.URI), "Invalid catalog endpoint: null");
+      this.delegatedRefresh = null;
+    } else {
+      this.delegatedRefresh =
+          DynConstructors.builder(CredentialRefresh.class)
+              .impl(refreshImpl, Map.class)
+              .<CredentialRefresh>build()
+              .newInstance(properties);
+    }
     this.properties = properties;
     this.credentialCache =
         CachedSupplier.builder(() -> credentialFromProperties().orElseGet(this::refreshCredential))
@@ -76,6 +90,7 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
 
   @Override
   public void close() {
+    IoUtils.closeQuietlyV2(delegatedRefresh, null);
     IoUtils.closeQuietlyV2(authSession, null);
     IoUtils.closeQuietlyV2(authManager, null);
     IoUtils.closeQuietlyV2(client, null);
@@ -107,6 +122,10 @@ public class VendedCredentialsProvider implements AwsCredentialsProvider, SdkAut
   }
 
   LoadCredentialsResponse fetchCredentials() {
+    if (delegatedRefresh != null) {
+      return delegatedRefresh.fetch();
+    }
+
     return httpClient()
         .get(
             credentialsEndpoint,

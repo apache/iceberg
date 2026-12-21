@@ -21,6 +21,7 @@ package org.apache.iceberg.spark.source;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.spark.SparkExecutorCache;
 import org.apache.spark.util.KnownSizeEstimation;
 import org.slf4j.Logger;
@@ -45,7 +46,11 @@ public class SerializableTableWithSize extends SerializableTable
   private final transient Object serializationMarker;
 
   protected SerializableTableWithSize(Table table) {
-    super(table);
+    this(table, table.io());
+  }
+
+  private SerializableTableWithSize(Table table, FileIO fileIO) {
+    super(table, fileIO);
     this.serializationMarker = new Object();
   }
 
@@ -55,10 +60,14 @@ public class SerializableTableWithSize extends SerializableTable
   }
 
   public static Table copyOf(Table table) {
+    return copyOf(table, table.io());
+  }
+
+  static Table copyOf(Table table, FileIO fileIO) {
     if (table instanceof BaseMetadataTable) {
-      return new SerializableMetadataTableWithSize((BaseMetadataTable) table);
+      return new SerializableMetadataTableWithSize((BaseMetadataTable) table, fileIO);
     } else {
-      return new SerializableTableWithSize(table);
+      return new SerializableTableWithSize(table, fileIO);
     }
   }
 
@@ -80,7 +89,11 @@ public class SerializableTableWithSize extends SerializableTable
     private final transient Object serializationMarker;
 
     protected SerializableMetadataTableWithSize(BaseMetadataTable metadataTable) {
-      super(metadataTable);
+      this(metadataTable, metadataTable.io());
+    }
+
+    private SerializableMetadataTableWithSize(BaseMetadataTable metadataTable, FileIO fileIO) {
+      super(metadataTable, fileIO);
       this.serializationMarker = new Object();
     }
 

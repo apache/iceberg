@@ -124,6 +124,7 @@ import org.apache.iceberg.rest.responses.CreateNamespaceResponse;
 import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.ListNamespacesResponse;
 import org.apache.iceberg.rest.responses.ListTablesResponse;
+import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.rest.responses.OAuthTokenResponse;
 import org.apache.iceberg.types.Types;
@@ -147,6 +148,40 @@ import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
 
 public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
+  @Test
+  void refreshUsesTheAuthenticatedTableCredentialsRoute() {
+    RESTClient client = Mockito.mock(RESTClient.class);
+    RESTTableOperations operations =
+        new RESTTableOperations(
+            client,
+            "v1/warehouse/namespaces/ns/tables/table",
+            () -> Map.of("X-Test-Caller", "table-caller"),
+            null,
+            null,
+            Set.of(Endpoint.V1_TABLE_CREDENTIALS));
+
+    try (CredentialRefresh refresh =
+        CredentialRefresh.forTable(
+            new BaseTable(operations, "table"),
+            null,
+            Map.of("planId", "plan", "referenced-by", "view"))) {
+      refresh.fetch();
+    }
+
+    verify(client)
+        .get(
+            eq("v1/warehouse/namespaces/ns/tables/table/credentials"),
+            eq(Map.of("planId", "plan", "referenced-by", "view")),
+            eq(LoadCredentialsResponse.class),
+            eq(
+                Map.of(
+                    "X-Test-Caller",
+                    "table-caller",
+                    "X-Iceberg-Access-Delegation",
+                    "vended-credentials")),
+            any());
+  }
+
   private static final ObjectMapper MAPPER = RESTObjectMapper.mapper();
   private static final ResourcePaths RESOURCE_PATHS =
       ResourcePaths.forCatalogProperties(
