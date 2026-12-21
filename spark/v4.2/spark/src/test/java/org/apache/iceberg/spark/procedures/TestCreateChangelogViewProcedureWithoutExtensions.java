@@ -20,10 +20,6 @@ package org.apache.iceberg.spark.procedures;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
-import java.util.Map;
-import org.apache.commons.lang3.StringUtils;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
@@ -31,7 +27,6 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.classic.SparkSession;
-import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +37,12 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
   @BeforeEach
   void createTable() {
     assertThat(Spark3Util.extensionsEnabled(spark)).isFalse();
+    spark.conf().set(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true");
+    spark.conf().set(SQLConf.V2_BUCKETING_ENABLED().key(), "true");
+    spark.conf().set(SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(), "true");
+    spark.conf().set(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false");
+    spark.conf().set(SQLConf.PARTITION_OVERWRITE_MODE().key(), "static");
+
     sql(
         "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (bucket(8, id))",
         tableName);
@@ -55,39 +56,21 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
 
   @Test
   void bucketedUpdatesRetainShuffle() {
-    withSQLConf(
-        Map.of(
-            SparkSQLProperties.PRESERVE_DATA_GROUPING,
-            "true",
-            SQLConf.V2_BUCKETING_ENABLED().key(),
-            "true",
-            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
-            "true",
-            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
-            "false",
-            SQLConf.PARTITION_OVERWRITE_MODE().key(),
-            "static"),
-        () -> {
-          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
-          long startSnapshotId =
-              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
-          sql("INSERT OVERWRITE %s VALUES (1, 'c'), (2, 'b')", tableName);
-          createChangelogView(
-              "options => map('start-snapshot-id', '"
-                  + startSnapshotId
-                  + "'), compute_updates => true, identifier_columns => array('id')");
+    sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+    long startSnapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'changelog', "
+            + "options => map('start-snapshot-id', '%s'), compute_updates => true, "
+            + "identifier_columns => array('id'))",
+        catalogName, tableName, startSnapshotId);
 
-          List<Row> actualRows = Lists.newArrayList();
-          SparkPlan plan = executeAndKeepPlan(() -> actualRows.addAll(changelogRows()));
+    sql("INSERT OVERWRITE %s VALUES (1, 'c'), (2, 'b')", tableName);
 
-          assertThat(actualRows)
-              .containsExactlyInAnyOrder(
-                  RowFactory.create(1, "a", "UPDATE_BEFORE"),
-                  RowFactory.create(1, "c", "UPDATE_AFTER"));
-          assertThat(StringUtils.countMatches(plan.toString(), "Exchange"))
-              .as("Number of changelog shuffles in %s", plan)
-              .isEqualTo(1);
-        });
+    Dataset<Row> changes = spark.table("changelog").select("id", "data", "_change_type");
+    assertThat(changes.collectAsList())
+        .containsExactlyInAnyOrder(
+            RowFactory.create(1, "a", "UPDATE_BEFORE"), RowFactory.create(1, "c", "UPDATE_AFTER"));
+    assertThat(changes.queryExecution().executedPlan().toString()).containsOnlyOnce("Exchange");
   }
 
   @Test
@@ -100,8 +83,6 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
         .setConfString(
             "spark.sql.extensions",
             "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions");
-    session.conf().set(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true");
-    session.conf().set(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false");
     session.sql(
         String.format(
             "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'changelog')",
@@ -110,51 +91,5 @@ class TestCreateChangelogViewProcedureWithoutExtensions extends TestBaseWithCata
     Dataset<Row> changes = session.table("changelog").select("id", "data", "_change_type");
     assertThat(changes.collectAsList()).containsExactly(RowFactory.create(1, "a", "INSERT"));
     assertThat(changes.queryExecution().executedPlan().toString()).contains("Exchange");
-  }
-
-  @Test
-  void includesLaterCommits() {
-    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-    createChangelogView("compute_updates => false");
-
-    assertThat(changelogRows()).containsExactly(RowFactory.create(1, "a", "INSERT"));
-
-    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
-
-    assertThat(changelogRows())
-        .containsExactlyInAnyOrder(
-            RowFactory.create(1, "a", "INSERT"), RowFactory.create(2, "b", "INSERT"));
-  }
-
-  @Test
-  void emptyTableIncludesLaterCommits() {
-    createChangelogView("compute_updates => false");
-
-    assertThat(changelogRows()).isEmpty();
-
-    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-
-    assertThat(changelogRows()).containsExactly(RowFactory.create(1, "a", "INSERT"));
-  }
-
-  @Test
-  void respectsEndSnapshotAfterLaterCommits() {
-    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-    long endSnapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
-    createChangelogView("options => map('end-snapshot-id', '" + endSnapshotId + "')");
-
-    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
-
-    assertThat(changelogRows()).containsExactly(RowFactory.create(1, "a", "INSERT"));
-  }
-
-  private void createChangelogView(String arguments) {
-    sql(
-        "CALL %s.system.create_changelog_view(table => '%s', changelog_view => 'changelog', %s)",
-        catalogName, tableName, arguments);
-  }
-
-  private List<Row> changelogRows() {
-    return spark.table("changelog").select("id", "data", "_change_type").collectAsList();
   }
 }

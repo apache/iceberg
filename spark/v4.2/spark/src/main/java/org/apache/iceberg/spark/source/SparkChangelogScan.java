@@ -29,10 +29,12 @@ import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.SparkSession;
+import org.apache.spark.sql.connector.expressions.Transform;
 
 class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   private final Long startSnapshotId;
@@ -71,9 +73,20 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
 
     Schema comparisonColumns = TypeUtil.select(projection(), groupingSourceIds);
     Types.StructType key = Partitioning.groupingKeyType(comparisonColumns, specs());
+    if (key.fields().isEmpty()) {
+      return key;
+    }
 
     // Spark 4.2 rejects the entire grouping key when truncate adds a width argument.
-    return filterGroupingKey(key, transform -> !"truncate".equals(transform.name()));
+    Transform[] transforms = toGroupingKeyTransforms(key);
+    Set<Integer> truncateIds = Sets.newHashSet();
+    for (int pos = 0; pos < transforms.length; pos++) {
+      if ("truncate".equals(transforms[pos].name())) {
+        truncateIds.add(key.fields().get(pos).fieldId());
+      }
+    }
+
+    return truncateIds.isEmpty() ? key : TypeUtil.selectNot(key, truncateIds);
   }
 
   @Override

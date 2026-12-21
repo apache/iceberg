@@ -26,18 +26,19 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.iceberg.ChangelogOperation;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkSQLProperties;
-import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TestChangelogDistribution extends ExtensionsTestBase {
@@ -46,17 +47,6 @@ class TestChangelogDistribution extends ExtensionsTestBase {
   private static final String INSERT = ChangelogOperation.INSERT.name();
   private static final String UPDATE_BEFORE = ChangelogOperation.UPDATE_BEFORE.name();
   private static final String UPDATE_AFTER = ChangelogOperation.UPDATE_AFTER.name();
-
-  private static final Map<String, String> CHANGELOG_GROUPING_CONF =
-      Map.of(
-          SparkSQLProperties.PRESERVE_DATA_GROUPING,
-          "true",
-          SQLConf.V2_BUCKETING_ENABLED().key(),
-          "true",
-          SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
-          "false",
-          SQLConf.PARTITION_OVERWRITE_MODE().key(),
-          "static");
 
   private static final Map<String, String> SINGLE_SPLIT_TABLE_PROPERTIES =
       Map.of(
@@ -82,6 +72,14 @@ class TestChangelogDistribution extends ExtensionsTestBase {
     };
   }
 
+  @BeforeAll
+  static void configureGrouping() {
+    spark.conf().set(SparkSQLProperties.PRESERVE_DATA_GROUPING, "true");
+    spark.conf().set(SQLConf.V2_BUCKETING_ENABLED().key(), "true");
+    spark.conf().set(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false");
+    spark.conf().set(SQLConf.PARTITION_OVERWRITE_MODE().key(), "static");
+  }
+
   @AfterEach
   void removeTable() {
     sql("DROP VIEW IF EXISTS table_changes");
@@ -99,10 +97,10 @@ class TestChangelogDistribution extends ExtensionsTestBase {
         0);
   }
 
-  @Test
-  void truncatePreservesBucketGroupingOnSameColumn() {
-    assertGroupedChangelog(
-        Map.of(), "bucket(8, id), truncate(1, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
+  @ParameterizedTest
+  @ValueSource(strings = {"bucket(8, id), truncate(1, id)", "truncate(1, id), bucket(8, id)"})
+  void truncatePreservesBucketGroupingOnSameColumn(String partitioning) {
+    assertGroupedChangelog(Map.of(), partitioning, UPDATE_OPTIONS, UPDATE_ROWS, 0);
   }
 
   @Test
@@ -132,50 +130,40 @@ class TestChangelogDistribution extends ExtensionsTestBase {
   @ParameterizedTest
   @ValueSource(strings = {"compute_updates => false", "net_changes => true"})
   void nestedPartitionFieldPreservesBucketGrouping(String options) {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          sql(
-              "CREATE TABLE %s (id INT, data STRUCT<item: INT>) USING iceberg "
-                  + "PARTITIONED BY (bucket(8, id), data.item) TBLPROPERTIES (%s)",
-              tableName, tablePropsAsString(SINGLE_SPLIT_TABLE_PROPERTIES));
-          sql(
-              "INSERT INTO %s VALUES (1, named_struct('item', 10)), (2, named_struct('item', 20))",
-              tableName);
-          long startSnapshotId =
-              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
-          sql(
-              "INSERT OVERWRITE %s VALUES (1, named_struct('item', 11)), (2, named_struct('item', 20))",
-              tableName);
+    sql(
+        "CREATE TABLE %s (id INT, data STRUCT<item: INT>) USING iceberg "
+            + "PARTITIONED BY (bucket(8, id), data.item) TBLPROPERTIES (%s)",
+        tableName, tablePropsAsString(SINGLE_SPLIT_TABLE_PROPERTIES));
+    sql(
+        "INSERT INTO %s VALUES (1, named_struct('item', 10)), (2, named_struct('item', 20))",
+        tableName);
+    long startSnapshotId = currentSnapshotId();
+    sql(
+        "INSERT OVERWRITE %s VALUES (1, named_struct('item', 11)), (2, named_struct('item', 20))",
+        tableName);
 
-          assertChangelog(
-              startSnapshotId,
-              options,
-              List.of(
-                  RowFactory.create(1, RowFactory.create(10), DELETE, 0),
-                  RowFactory.create(1, RowFactory.create(11), INSERT, 0)),
-              0);
-        });
+    assertChangelog(
+        startSnapshotId,
+        options,
+        List.of(
+            RowFactory.create(1, RowFactory.create(10), DELETE, 0),
+            RowFactory.create(1, RowFactory.create(11), INSERT, 0)),
+        0);
   }
 
-  @Test
-  void strictClusteringRetainsShuffle() {
-    assertGroupedChangelog(
-        Map.of(SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION().key(), "true"),
-        "bucket(1, id)",
-        UPDATE_OPTIONS,
-        UPDATE_ROWS,
-        1);
+  @ParameterizedTest
+  @MethodSource("shuffleConfigurations")
+  void updatesRetainShuffle(String partitioning, Map<String, String> conf) {
+    assertGroupedChangelog(conf, partitioning, UPDATE_OPTIONS, UPDATE_ROWS, 1);
   }
 
-  @Test
-  void disabledGroupingRetainsShuffle() {
-    assertGroupedChangelog(
-        Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "false"),
-        "bucket(8, id)",
-        UPDATE_OPTIONS,
-        UPDATE_ROWS,
-        1);
+  static List<Arguments> shuffleConfigurations() {
+    return List.of(
+        Arguments.of(
+            "bucket(1, id)",
+            Map.of(SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION().key(), "true")),
+        Arguments.of("bucket(8, id)", Map.of(SparkSQLProperties.PRESERVE_DATA_GROUPING, "false")),
+        Arguments.of("bucket(8, id)", Map.of(SQLConf.V2_BUCKETING_ENABLED().key(), "false")));
   }
 
   @ParameterizedTest
@@ -193,150 +181,92 @@ class TestChangelogDistribution extends ExtensionsTestBase {
         0);
   }
 
-  @Test
-  void disabledBucketingRetainsShuffle() {
-    assertGroupedChangelog(
-        Map.of(SQLConf.V2_BUCKETING_ENABLED().key(), "false"),
-        "bucket(8, id)",
-        UPDATE_OPTIONS,
-        UPDATE_ROWS,
-        1);
-  }
-
   @ParameterizedTest
   @ValueSource(strings = {"data", "truncate(1, id)"})
   void unusablePartitionFieldDoesNotSplitScan(String partitioning) {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          sql(
-              "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (%s)",
-              tableName, partitioning);
-          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
-          long startSnapshotId =
-              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
-          overwriteChangelogRows();
+    sql(
+        "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (%s)",
+        tableName, partitioning);
+    long startSnapshotId = insertInitialRows();
+    overwriteChangelogRows();
 
-          SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
-          assertThat(SparkPlanUtil.collectBatchScans(plan))
-              .singleElement()
-              .isInstanceOfSatisfying(
-                  BatchScanExec.class, scan -> assertThat(scan.inputPartitions().size()).isOne());
-        });
+    SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
+    assertThat(SparkPlanUtil.collectBatchScans(plan))
+        .singleElement()
+        .isInstanceOfSatisfying(
+            BatchScanExec.class, scan -> assertThat(scan.inputPartitions().size()).isOne());
   }
 
   @Test
   void explicitRepartitionOfChangesRetainsShuffle() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          createInitialChangelogSnapshot("bucket(8, id)");
-          SparkPlan plan =
-              executeAndKeepPlan("SELECT /*+ REPARTITION(id) */ * FROM %s.changes", tableName);
-          assertThat(plan.toString()).contains("REPARTITION_BY_COL");
-        });
+    createInitialChangelogSnapshot("bucket(8, id)");
+    SparkPlan plan =
+        executeAndKeepPlan("SELECT /*+ REPARTITION(id) */ * FROM %s.changes", tableName);
+    assertThat(plan.toString()).contains("REPARTITION_BY_COL");
   }
 
   @Test
   void incompatibleBucketsRetainShuffle() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
-          sql(
-              "ALTER TABLE %s REPLACE PARTITION FIELD bucket(8, id) WITH bucket(16, id)",
-              tableName);
-          overwriteChangelogRows();
-          assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
-        });
+    long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
+    sql("ALTER TABLE %s REPLACE PARTITION FIELD bucket(8, id) WITH bucket(16, id)", tableName);
+    overwriteChangelogRows();
+    assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
   }
 
   @Test
   void includesLaterCommits() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
-          overwriteChangelogRows();
-          List<Object[]> result =
-              sql(
-                  "CALL %s.system.create_changelog_view(table => '%s', "
-                      + "options => map('start-snapshot-id', '%s'), %s)",
-                  catalogName, tableName, startSnapshotId, UPDATE_OPTIONS);
-          String viewName = (String) result.get(0)[0];
+    long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
+    overwriteChangelogRows();
+    assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
 
-          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
+    sql("INSERT INTO %s VALUES (3, 'e')", tableName);
 
-          sql("INSERT INTO %s VALUES (3, 'e')", tableName);
-
-          List<Row> expectedRows = Lists.newArrayList(UPDATE_ROWS);
-          expectedRows.add(RowFactory.create(3, "e", INSERT, 2));
-          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(expectedRows);
-        });
+    List<Row> expectedRows = Lists.newArrayList(UPDATE_ROWS);
+    expectedRows.add(RowFactory.create(3, "e", INSERT, 2));
+    assertThat(changelogRows()).containsExactlyInAnyOrderElementsOf(expectedRows);
   }
 
   @Test
   void netChangesAfterDroppingLastColumn() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
-          sql("INSERT INTO %s VALUES (1)", tableName);
-          validationCatalog.loadTable(tableIdent).updateSchema().deleteColumn("id").commit();
-          sql("REFRESH TABLE %s", tableName);
+    sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    validationCatalog.loadTable(tableIdent).updateSchema().deleteColumn("id").commit();
+    sql("REFRESH TABLE %s", tableName);
 
-          List<Object[]> result =
-              sql(
-                  "CALL %s.system.create_changelog_view(table => '%s', net_changes => true)",
-                  catalogName, tableName);
-          String viewName = (String) result.get(0)[0];
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', net_changes => true)",
+        catalogName, tableName);
 
-          assertThat(spark.table(viewName).select("_change_type").collectAsList())
-              .containsExactly(RowFactory.create(INSERT));
-        });
+    assertThat(spark.table("table_changes").select("_change_type").collectAsList())
+        .containsExactly(RowFactory.create(INSERT));
   }
 
   @Test
   void emptyTableIncludesLaterCommits() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          sql(
-              "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (bucket(8, id))",
-              tableName);
-          List<Object[]> result =
-              sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
-          String viewName = (String) result.get(0)[0];
+    sql(
+        "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (bucket(8, id))",
+        tableName);
+    sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
 
-          assertThat(spark.table(viewName).collectAsList()).isEmpty();
+    assertThat(changelogRows()).isEmpty();
 
-          sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
 
-          assertThat(spark.table(viewName).select("id", "data", "_change_type").collectAsList())
-              .containsExactly(RowFactory.create(1, "a", INSERT));
-        });
+    assertThat(changelogRows()).containsExactly(RowFactory.create(1, "a", INSERT, 0));
   }
 
   @Test
   void respectsEndSnapshotAfterLaterCommits() {
-    withSQLConf(
-        CHANGELOG_GROUPING_CONF,
-        () -> {
-          long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
-          overwriteChangelogRows();
-          long endSnapshotId =
-              validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
-          List<Object[]> result =
-              sql(
-                  "CALL %s.system.create_changelog_view(table => '%s', "
-                      + "options => map('start-snapshot-id', '%s', 'end-snapshot-id', '%s'), %s)",
-                  catalogName, tableName, startSnapshotId, endSnapshotId, UPDATE_OPTIONS);
-          String viewName = (String) result.get(0)[0];
+    long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
+    overwriteChangelogRows();
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', "
+            + "options => map('start-snapshot-id', '%s', 'end-snapshot-id', '%s'), %s)",
+        catalogName, tableName, startSnapshotId, currentSnapshotId(), UPDATE_OPTIONS);
 
-          sql("INSERT INTO %s VALUES (3, 'e')", tableName);
+    sql("INSERT INTO %s VALUES (3, 'e')", tableName);
 
-          assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
-        });
+    assertThat(changelogRows()).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
   }
 
   private void assertGroupedChangelog(
@@ -346,10 +276,8 @@ class TestChangelogDistribution extends ExtensionsTestBase {
       List<Row> expectedRows,
       int expectedShuffles) {
 
-    Map<String, String> conf = Maps.newHashMap(CHANGELOG_GROUPING_CONF);
-    conf.putAll(confOverrides);
     withSQLConf(
-        conf,
+        confOverrides,
         () -> {
           long startSnapshotId = createInitialChangelogSnapshot(partitioning);
           overwriteChangelogRows();
@@ -362,7 +290,15 @@ class TestChangelogDistribution extends ExtensionsTestBase {
     sql(
         "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (%s) TBLPROPERTIES (%s)",
         tableName, partitioning, tablePropsAsString(SINGLE_SPLIT_TABLE_PROPERTIES));
+    return insertInitialRows();
+  }
+
+  private long insertInitialRows() {
     sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+    return currentSnapshotId();
+  }
+
+  private long currentSnapshotId() {
     return validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
   }
 
@@ -373,28 +309,23 @@ class TestChangelogDistribution extends ExtensionsTestBase {
 
   private SparkPlan assertChangelog(
       long startSnapshotId, String options, List<Row> expectedRows, int expectedShuffles) {
-    List<Object[]> result =
-        sql(
-            "CALL %s.system.create_changelog_view(table => '%s', "
-                + "options => map('start-snapshot-id', '%s'), %s)",
-            catalogName, tableName, startSnapshotId, options);
-    String viewName = (String) result.get(0)[0];
-    Dataset<Row> changes =
-        spark.sql("SELECT id, data, _change_type, _change_ordinal FROM " + viewName);
+    sql(
+        "CALL %s.system.create_changelog_view(table => '%s', "
+            + "options => map('start-snapshot-id', '%s'), %s)",
+        catalogName, tableName, startSnapshotId, options);
 
-    List<Row> actualRows = Lists.newArrayList();
-    SparkPlan plan = executeAndKeepPlan(() -> actualRows.addAll(changes.collectAsList()));
-
-    assertThat(actualRows).containsExactlyInAnyOrderElementsOf(expectedRows);
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () -> assertThat(changelogRows()).containsExactlyInAnyOrderElementsOf(expectedRows));
     assertThat(StringUtils.countMatches(plan.toString(), "Exchange"))
         .as("Number of changelog shuffles in %s", plan)
         .isEqualTo(expectedShuffles);
     return plan;
   }
 
-  private List<Row> changelogRows(String viewName) {
+  private List<Row> changelogRows() {
     return spark
-        .table(viewName)
+        .table("table_changes")
         .select("id", "data", "_change_type", "_change_ordinal")
         .collectAsList();
   }
