@@ -22,7 +22,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.iceberg.IncrementalChangelogScan;
+import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionScanTask;
 import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.ScanTask;
@@ -37,7 +39,7 @@ import org.apache.spark.sql.SparkSession;
 class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
   private final Long startSnapshotId;
   private final Long endSnapshotId;
-  private final Set<Integer> groupingFieldIds;
+  private final Set<Integer> groupingSourceIds;
 
   SparkChangelogScan(
       SparkSession spark,
@@ -46,7 +48,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
       SparkReadConf readConf,
       Schema projection,
       List<Expression> filters,
-      Set<Integer> groupingFieldIds) {
+      Set<Integer> groupingSourceIds) {
 
     super(
         spark,
@@ -60,16 +62,26 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         null);
     this.startSnapshotId = readConf.startSnapshotId();
     this.endSnapshotId = readConf.endSnapshotId();
-    this.groupingFieldIds = groupingFieldIds;
+    this.groupingSourceIds = groupingSourceIds;
   }
 
   @Override
   protected Types.StructType computeGroupingKeyType() {
-    if (groupingFieldIds.isEmpty()) {
+    if (groupingSourceIds.isEmpty()) {
       return Types.StructType.of();
     }
 
-    return Partitioning.groupingKeyType(TypeUtil.select(projection(), groupingFieldIds), specs());
+    Schema comparisonColumns = TypeUtil.select(projection(), groupingSourceIds);
+    Types.StructType key = Partitioning.groupingKeyType(comparisonColumns, specs());
+
+    // Spark 4.2 rejects the entire grouping key when truncate adds a width argument.
+    Set<Integer> truncateIds =
+        specs().stream()
+            .flatMap(spec -> spec.fields().stream())
+            .filter(field -> field.transform().toString().startsWith("truncate["))
+            .map(PartitionField::fieldId)
+            .collect(Collectors.toSet());
+    return truncateIds.isEmpty() ? key : TypeUtil.selectNot(key, truncateIds);
   }
 
   @Override
@@ -102,6 +114,6 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
         filtersDesc(),
         startSnapshotId,
         endSnapshotId,
-        groupingFieldIds);
+        groupingSourceIds);
   }
 }

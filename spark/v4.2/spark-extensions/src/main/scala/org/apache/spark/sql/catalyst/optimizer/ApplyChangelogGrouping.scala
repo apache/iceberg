@@ -18,7 +18,6 @@
  */
 package org.apache.spark.sql.catalyst.optimizer
 
-import org.apache.iceberg.spark.SparkSQLProperties
 import org.apache.iceberg.spark.source.SparkChangelogTable
 import org.apache.spark.sql.catalyst.expressions.Attribute
 import org.apache.spark.sql.catalyst.plans.logical.ChangelogDistribution
@@ -40,20 +39,19 @@ object ApplyChangelogGrouping extends Rule[LogicalPlan] {
             None,
             None)
           if ChangelogDistribution.isChangelogRepartition(repartition) &&
-            groupingEnabled && keys.forall(_.isInstanceOf[Attribute]) =>
+            groupingEnabled && keys.nonEmpty && keys.forall(_.isInstanceOf[Attribute]) =>
         val columns = repartition.references.map(_.name).toSet
         val grouped = table.copyForChangelogView(columns.asJava)
-        ChangelogDistribution(keys, relation.copy(table = grouped))
+        if (grouped eq table) {
+          repartition
+        } else {
+          ChangelogDistribution(keys, relation.copy(table = grouped))
+        }
     }
   }
 
   private def groupingEnabled: Boolean = {
     conf.v2BucketingEnabled &&
-    !conf.getConf(SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION) &&
-    conf
-      .getConfString(
-        SparkSQLProperties.PRESERVE_DATA_GROUPING,
-        SparkSQLProperties.PRESERVE_DATA_GROUPING_DEFAULT.toString)
-      .equalsIgnoreCase("true")
+    !conf.getConf(SQLConf.REQUIRE_ALL_CLUSTER_KEYS_FOR_DISTRIBUTION)
   }
 }

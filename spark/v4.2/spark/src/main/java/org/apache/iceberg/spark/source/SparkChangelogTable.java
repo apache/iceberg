@@ -24,6 +24,7 @@ import org.apache.iceberg.ChangelogUtil;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.connector.catalog.MetadataColumn;
 import org.apache.spark.sql.connector.catalog.SupportsMetadataColumns;
@@ -42,26 +43,31 @@ public class SparkChangelogTable extends SparkChangelogBase
       ImmutableSet.of(TableCapability.BATCH_READ);
 
   private final Schema schema;
-  private final Set<Integer> groupingFieldIds;
+  private final Set<Integer> groupingSourceIds;
 
   public SparkChangelogTable(Table table) {
     this(table, ChangelogUtil.changelogSchema(table.schema()), Set.of());
   }
 
-  private SparkChangelogTable(Table table, Schema schema, Set<Integer> groupingFieldIds) {
+  private SparkChangelogTable(Table table, Schema schema, Set<Integer> groupingSourceIds) {
     super(table);
     this.schema = schema;
-    this.groupingFieldIds = groupingFieldIds;
+    this.groupingSourceIds = groupingSourceIds;
   }
 
-  /** Returns a changelog table that can group scan tasks by the given comparison columns. */
+  /** Returns a copy grouped by the comparison columns, or this table if grouping is disabled. */
   public SparkChangelogTable copyForChangelogView(Set<String> columns) {
-    Set<Integer> fieldIds =
+    SparkReadConf readConf = new SparkReadConf(spark(), table());
+    if (!readConf.preserveDataGrouping()) {
+      return this;
+    }
+
+    Set<Integer> sourceIds =
         schema.columns().stream()
             .filter(field -> field.type().isPrimitiveType() && columns.contains(field.name()))
             .map(Types.NestedField::fieldId)
             .collect(Collectors.toUnmodifiableSet());
-    return new SparkChangelogTable(table(), schema, fieldIds);
+    return new SparkChangelogTable(table(), schema, sourceIds);
   }
 
   @Override
@@ -81,7 +87,7 @@ public class SparkChangelogTable extends SparkChangelogBase
 
   @Override
   public ScanBuilder newScanBuilder(CaseInsensitiveStringMap options) {
-    return new SparkChangelogScanBuilder(spark(), table(), schema, options, groupingFieldIds);
+    return new SparkChangelogScanBuilder(spark(), table(), schema, options, groupingSourceIds);
   }
 
   @Override

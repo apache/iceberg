@@ -100,6 +100,12 @@ class TestChangelogDistribution extends ExtensionsTestBase {
   }
 
   @Test
+  void truncatePreservesBucketGroupingOnSameColumn() {
+    assertGroupedChangelog(
+        Map.of(), "bucket(8, id), truncate(1, id)", UPDATE_OPTIONS, UPDATE_ROWS, 0);
+  }
+
+  @Test
   void bucketedCarryoversAvoidShuffle() {
     assertGroupedChangelog(
         Map.of(),
@@ -197,14 +203,15 @@ class TestChangelogDistribution extends ExtensionsTestBase {
         1);
   }
 
-  @Test
-  void unrelatedPartitionFieldDoesNotSplitScan() {
+  @ParameterizedTest
+  @ValueSource(strings = {"data", "truncate(1, id)"})
+  void unusablePartitionFieldDoesNotSplitScan(String partitioning) {
     withSQLConf(
         CHANGELOG_GROUPING_CONF,
         () -> {
           sql(
-              "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (data)",
-              tableName);
+              "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (%s)",
+              tableName, partitioning);
           sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
           long startSnapshotId =
               validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
@@ -265,6 +272,27 @@ class TestChangelogDistribution extends ExtensionsTestBase {
           List<Row> expectedRows = Lists.newArrayList(UPDATE_ROWS);
           expectedRows.add(RowFactory.create(3, "e", INSERT, 2));
           assertThat(changelogRows(viewName)).containsExactlyInAnyOrderElementsOf(expectedRows);
+        });
+  }
+
+  @Test
+  void netChangesAfterDroppingLastColumn() {
+    withSQLConf(
+        CHANGELOG_GROUPING_CONF,
+        () -> {
+          sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+          sql("INSERT INTO %s VALUES (1)", tableName);
+          validationCatalog.loadTable(tableIdent).updateSchema().deleteColumn("id").commit();
+          sql("REFRESH TABLE %s", tableName);
+
+          List<Object[]> result =
+              sql(
+                  "CALL %s.system.create_changelog_view(table => '%s', net_changes => true)",
+                  catalogName, tableName);
+          String viewName = (String) result.get(0)[0];
+
+          assertThat(spark.table(viewName).select("_change_type").collectAsList())
+              .containsExactly(RowFactory.create(INSERT));
         });
   }
 
