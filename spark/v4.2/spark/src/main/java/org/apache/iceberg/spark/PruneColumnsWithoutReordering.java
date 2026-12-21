@@ -227,6 +227,15 @@ public class PruneColumnsWithoutReordering extends TypeUtil.CustomOrderSchemaVis
             requestedDecimal.precision(),
             decimal.precision());
         break;
+      case VECTOR:
+        // a vector is read whole, so the requested array must match exactly
+        DataType expectedVector = SparkSchemaUtil.convert(primitive);
+        Preconditions.checkArgument(
+            expectedVector.sameType(current),
+            "Cannot project %s to incompatible type: %s",
+            primitive,
+            current);
+        break;
       case GEOMETRY:
         Types.GeometryType geometry = (Types.GeometryType) primitive;
         GeometryType requestedGeometry = (GeometryType) current;
@@ -277,5 +286,6 @@ public class PruneColumnsWithoutReordering extends TypeUtil.CustomOrderSchemaVis
           .put(TypeID.GEOMETRY, ImmutableSet.of(GeometryType.class))
           .put(TypeID.GEOGRAPHY, ImmutableSet.of(GeographyType.class))
           .put(TypeID.UNKNOWN, ImmutableSet.of(NullType$.class))
+          .put(TypeID.VECTOR, ImmutableSet.of(ArrayType.class))
           .buildOrThrow();
 }

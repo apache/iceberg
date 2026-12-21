@@ -63,7 +63,12 @@ public class ParquetWithSparkSchemaVisitor<T> {
       // if not a primitive, the typeId must be a group
       GroupType group = type.asGroupType();
       LogicalTypeAnnotation annotation = group.getLogicalTypeAnnotation();
-      if (LogicalTypeAnnotation.listType().equals(annotation)) {
+      if (annotation instanceof LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation) {
+        // FINITE_VECTOR is a subtype of LIST, but a vector is written whole
+        Preconditions.checkArgument(
+            sType instanceof ArrayType, "Invalid vector: %s is not an array", sType);
+        return visitor.vector((ArrayType) sType, group);
+      } else if (LogicalTypeAnnotation.listType().equals(annotation)) {
         Preconditions.checkArgument(
             !group.isRepetition(Repetition.REPEATED),
             "Invalid list: top-level group is repeated: %s",
@@ -222,6 +227,10 @@ public class ParquetWithSparkSchemaVisitor<T> {
 
   public T list(ArrayType sArray, GroupType array, T element) {
     return null;
+  }
+
+  public T vector(ArrayType sArray, GroupType vector) {
+    throw new UnsupportedOperationException("Not implemented for vector");
   }
 
   public T map(MapType sMap, GroupType map, T key, T value) {

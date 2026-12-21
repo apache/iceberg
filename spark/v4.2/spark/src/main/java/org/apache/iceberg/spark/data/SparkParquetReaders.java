@@ -172,6 +172,15 @@ public class SparkParquetReaders {
     }
 
     @Override
+    public ParquetValueReader<?> vector(Types.VectorType expected, GroupType vector) {
+      if (expected == null) {
+        return null;
+      }
+
+      return SparkParquetVectors.reader(expected, type, vector, currentPath());
+    }
+
+    @Override
     public ParquetValueReader<?> list(
         Types.ListType expectedList, GroupType array, ParquetValueReader<?> elementReader) {
       String[] repeatedPath = currentPath();
