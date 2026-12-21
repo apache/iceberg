@@ -252,6 +252,14 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return applyCarryoverRemoveIterator(df, repartitionSpec, netChanges);
   }
 
+  private static String[] identifierColumns(ProcedureInput input, Table table) {
+    if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
+      return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
+    }
+
+    return table.schema().identifierFieldNames().toArray(new String[0]);
+  }
+
   private Identifier changelogTableIdent(Identifier tableIdent) {
     List<String> namespace = Lists.newArrayList();
     namespace.addAll(Arrays.asList(tableIdent.namespace()));
@@ -354,14 +362,6 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     names.addAll(Arrays.asList(schema.fieldNames()));
     return names.size() == schema.size();
-  }
-
-  private static String[] identifierColumns(ProcedureInput input, Table table) {
-    if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
-      return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
-    }
-
-    return table.schema().identifierFieldNames().toArray(new String[0]);
   }
 
   private static String quoteColumnName(String columnName) {
