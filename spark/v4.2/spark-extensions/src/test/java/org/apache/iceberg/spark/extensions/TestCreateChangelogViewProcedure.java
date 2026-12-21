@@ -869,6 +869,23 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void emptyAppendRejectsMismatchedIdentifierCase() {
+    sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.newAppend().commit();
+    spark.catalog().refreshTable(tableName);
+
+    withSQLConf(
+        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false"),
+        () -> {
+          String view = boundedView(table.currentSnapshot(), "identifier_columns => array('ID')");
+          assertThatThrownBy(() -> sql("SELECT * FROM %s", view))
+              .isInstanceOf(IllegalArgumentException.class)
+              .hasMessageContaining("FIELD_NOT_FOUND");
+        });
+  }
+
+  @Test
   void insertOnlyRejectsUnorderableIdentifier() {
     sql("CREATE TABLE %s (id INT, data MAP<STRING, STRING>) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, map('a', 'b'))", tableName);

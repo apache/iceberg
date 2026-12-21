@@ -25,12 +25,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.base.Suppliers;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -162,23 +164,16 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     Dataset<Row> df = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
+    Supplier<Table> table = Suppliers.memoize(() -> loadSparkTable(tableIdent).table());
+    String[] identifierColumns =
+        input.isProvided(IDENTIFIER_COLUMNS_PARAM)
+            ? input.asStringArray(IDENTIFIER_COLUMNS_PARAM)
+            : table.get().schema().identifierFieldNames().toArray(new String[0]);
     Set<String> unorderableColumnNames =
         Arrays.stream(df.schema().fields())
             .filter(field -> !OrderUtils.isOrderable(field.dataType()))
             .map(StructField::name)
             .collect(Collectors.toSet());
-
-    boolean checkSnapshots =
-        !netChanges
-            && unorderableColumnNames.isEmpty()
-            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
-                || options.containsKey("endSnapshotId"));
-    String[] identifierColumns = input.asStringArray(IDENTIFIER_COLUMNS_PARAM, null);
-    Table table =
-        identifierColumns == null || checkSnapshots ? loadSparkTable(tableIdent).table() : null;
-    if (identifierColumns == null) {
-      identifierColumns = table.schema().identifierFieldNames().toArray(new String[0]);
-    }
 
     Preconditions.checkArgument(
         identifierColumns.length > 0 || unorderableColumnNames.isEmpty(),
@@ -187,7 +182,13 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     boolean computeUpdates = shouldComputeUpdateImages(input);
     boolean skipShuffleAndSort =
-        checkSnapshots && canSkipShuffleAndSort(table, options, computeUpdates);
+        !netChanges
+            && unorderableColumnNames.isEmpty()
+            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+                || options.containsKey("endSnapshotId"))
+            && (!computeUpdates || hasExactIdentifiers(df.schema(), identifierColumns))
+            && canSkipShuffleAndSort(table.get(), options, computeUpdates);
+
     if (computeUpdates) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
       df = computeUpdateImages(identifierColumns, df, skipShuffleAndSort);
@@ -331,6 +332,12 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
       Dataset<Row> df, Column[] repartitionSpec, boolean netChanges) {
     return df.repartition(repartitionSpec)
         .sortWithinPartitions(sortSpec(df, repartitionSpec, netChanges));
+  }
+
+  private static boolean hasExactIdentifiers(StructType schema, String[] identifierColumns) {
+    // An empty scan may have no partitions where ComputeUpdateIterator can validate field names.
+    return Arrays.stream(identifierColumns)
+        .allMatch(name -> schema.getFieldIndex(name).isDefined());
   }
 
   private boolean canSkipShuffleAndSort(
