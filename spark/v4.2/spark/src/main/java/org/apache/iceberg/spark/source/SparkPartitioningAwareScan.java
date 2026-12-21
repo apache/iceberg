@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -154,14 +155,7 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
 
   private Transform[] groupingKeyTransforms() {
     if (groupingKeyTransforms == null) {
-      Map<Integer, PartitionField> fieldsById = indexFieldsById(specs());
-
-      List<PartitionField> groupingKeyFields =
-          groupingKeyType().fields().stream()
-              .map(field -> fieldsById.get(field.fieldId()))
-              .collect(Collectors.toList());
-
-      this.groupingKeyTransforms = Spark3Util.toTransforms(schema(), groupingKeyFields);
+      this.groupingKeyTransforms = toGroupingKeyTransforms(groupingKeyType());
     }
 
     return groupingKeyTransforms;
@@ -177,6 +171,34 @@ abstract class SparkPartitioningAwareScan<T extends PartitionScanTask> extends S
     }
 
     return fieldsById;
+  }
+
+  final StructType filterGroupingKey(StructType key, Predicate<Transform> keep) {
+    if (key.fields().isEmpty()) {
+      return key;
+    }
+
+    Transform[] transforms = toGroupingKeyTransforms(key);
+    List<NestedField> retainedFields = Lists.newArrayList();
+    List<Transform> retainedTransforms = Lists.newArrayList();
+    for (int pos = 0; pos < transforms.length; pos++) {
+      if (keep.test(transforms[pos])) {
+        retainedFields.add(key.fields().get(pos));
+        retainedTransforms.add(transforms[pos]);
+      }
+    }
+
+    this.groupingKeyTransforms = retainedTransforms.toArray(new Transform[0]);
+    return StructType.of(retainedFields);
+  }
+
+  private Transform[] toGroupingKeyTransforms(StructType key) {
+    Map<Integer, PartitionField> fieldsById = indexFieldsById(specs());
+    List<PartitionField> fields =
+        key.fields().stream()
+            .map(field -> fieldsById.get(field.fieldId()))
+            .collect(Collectors.toList());
+    return Spark3Util.toTransforms(schema(), fields);
   }
 
   protected Set<PartitionSpec> specs() {

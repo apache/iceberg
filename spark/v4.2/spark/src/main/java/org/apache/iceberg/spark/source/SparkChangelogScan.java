@@ -22,9 +22,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.apache.iceberg.IncrementalChangelogScan;
-import org.apache.iceberg.PartitionField;
 import org.apache.iceberg.PartitionScanTask;
 import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.ScanTask;
@@ -75,13 +73,7 @@ class SparkChangelogScan extends SparkPartitioningAwareScan<PartitionScanTask> {
     Types.StructType key = Partitioning.groupingKeyType(comparisonColumns, specs());
 
     // Spark 4.2 rejects the entire grouping key when truncate adds a width argument.
-    Set<Integer> truncateIds =
-        specs().stream()
-            .flatMap(spec -> spec.fields().stream())
-            .filter(field -> field.transform().toString().startsWith("truncate["))
-            .map(PartitionField::fieldId)
-            .collect(Collectors.toSet());
-    return truncateIds.isEmpty() ? key : TypeUtil.selectNot(key, truncateIds);
+    return filterGroupingKey(key, transform -> !"truncate".equals(transform.name()));
   }
 
   @Override

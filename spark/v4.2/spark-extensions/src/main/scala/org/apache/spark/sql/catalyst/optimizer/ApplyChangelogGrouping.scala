@@ -41,11 +41,9 @@ object ApplyChangelogGrouping extends Rule[LogicalPlan] {
           if ChangelogDistribution.isChangelogRepartition(repartition) &&
             groupingEnabled && keys.nonEmpty && keys.forall(_.isInstanceOf[Attribute]) =>
         val columns = repartition.references.map(_.name).toSet
-        val grouped = table.copyForChangelogView(columns.asJava)
-        if (grouped eq table) {
-          repartition
-        } else {
-          ChangelogDistribution(keys, relation.copy(table = grouped))
+        Option(table.copyForChangelogView(columns.asJava)) match {
+          case Some(grouped) => ChangelogDistribution(keys, relation.copy(table = grouped))
+          case None => repartition
         }
     }
   }

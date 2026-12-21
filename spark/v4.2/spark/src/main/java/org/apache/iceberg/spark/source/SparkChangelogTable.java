@@ -55,11 +55,11 @@ public class SparkChangelogTable extends SparkChangelogBase
     this.groupingSourceIds = groupingSourceIds;
   }
 
-  /** Returns a copy grouped by the comparison columns, or this table if grouping is disabled. */
+  /** Returns a copy grouped by the comparison columns, or {@code null} if grouping is disabled. */
   public SparkChangelogTable copyForChangelogView(Set<String> columns) {
     SparkReadConf readConf = new SparkReadConf(spark(), table());
     if (!readConf.preserveDataGrouping()) {
-      return this;
+      return null;
     }
 
     Set<Integer> sourceIds =
