@@ -75,9 +75,7 @@ public abstract class DeleteReadTests {
               "structData",
               Types.StructType.of(optional(100, "structInnerData", Types.StringType.get()))),
           optional(
-              5,
-              "intStruct",
-              Types.StructType.of(required(7, "key", Types.IntegerType.get()))));
+              5, "intStruct", Types.StructType.of(required(7, "key", Types.IntegerType.get()))));
 
   public static final Schema DATE_SCHEMA =
       new Schema(
