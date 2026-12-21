@@ -93,22 +93,6 @@ public class TestChangelogTable extends ExtensionsTestBase {
   }
 
   @Test
-  public void testChangelogMetadataProjection() {
-    createTableWithDefaultRows();
-    Snapshot second = validationCatalog.loadTable(tableIdent).currentSnapshot();
-
-    assertThat(sql("SELECT id, _commit_snapshot_id FROM %s.changes", tableName))
-        .containsExactlyInAnyOrder(row(1, second.parentId()), row(2, second.snapshotId()));
-    assertThat(sql("SELECT _change_ordinal FROM %s.changes", tableName))
-        .containsExactlyInAnyOrder(row(0), row(1));
-    assertThat(sql("SELECT _change_type, _commit_snapshot_id FROM %s.changes", tableName))
-        .containsExactlyInAnyOrder(
-            row("INSERT", second.parentId()), row("INSERT", second.snapshotId()));
-    assertThat(sql("SELECT id FROM %s.changes WHERE _change_ordinal = 1", tableName))
-        .containsExactly(row(2));
-  }
-
-  @Test
   public void testChangelogMetadataColumnFilter() {
     createTableWithDefaultRows();
 

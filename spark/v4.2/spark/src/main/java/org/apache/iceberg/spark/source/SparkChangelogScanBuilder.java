@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.source;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import org.apache.iceberg.ChangelogUtil;
 import org.apache.iceberg.IncrementalChangelogScan;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
@@ -53,13 +52,6 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
   SparkChangelogScanBuilder(
       SparkSession spark, Table table, Schema schema, CaseInsensitiveStringMap options) {
     super(spark, table, schema, options);
-  }
-
-  @Override
-  protected Schema projectionWithMetadataColumns() {
-    // ChangelogRowReader always appends all three changelog columns in a fixed order.
-    Schema projection = super.projectionWithMetadataColumns();
-    return ChangelogUtil.changelogSchema(ChangelogUtil.dropChangelogMetadata(projection));
   }
 
   @Override
