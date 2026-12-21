@@ -37,6 +37,9 @@ import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TestHelpers.Row;
+import org.apache.iceberg.deletes.EqualityDeleteWriter;
+import org.apache.iceberg.formats.FormatModelRegistry;
+import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -54,7 +57,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass(name = "fileFormat = {0}")
 @MethodSource("parameters")
@@ -68,7 +73,11 @@ public abstract class DeleteReadTests {
           optional(
               4,
               "structData",
-              Types.StructType.of(optional(100, "structInnerData", Types.StringType.get()))));
+              Types.StructType.of(optional(100, "structInnerData", Types.StringType.get()))),
+          optional(
+              5,
+              "intStruct",
+              Types.StructType.of(required(7, "key", Types.IntegerType.get()))));
 
   public static final Schema DATE_SCHEMA =
       new Schema(
@@ -633,6 +642,80 @@ public abstract class DeleteReadTests {
             structDataDelete.copy("structData", structRecord2));
     StructLikeSet expected = rowSetWithoutIds(table, records, 200, 201, 202);
     testEqualityDeletes(equalityDeletes, expected);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testEqualityDeleteWithNullNestedKey(boolean nullParentInDelete) throws IOException {
+    Record nullKey = GenericRecord.create(table.schema().findType("structData").asStructType());
+    Record matched = nullKey.copy("structInnerData", "delete");
+    Record kept = nullKey.copy("structInnerData", "keep");
+    Record row = records.get(0);
+    appendRows(
+        List.of(
+            row.copy("id", 131, "structData", nullKey),
+            row.copy("id", 132, "structData", matched),
+            row.copy("id", 133, "structData", kept)));
+
+    Record delete = GenericRecord.create(table.schema().select("structData"));
+    deleteByNestedKey(
+        "structData.structInnerData",
+        List.of(
+            delete.copy("structData", nullParentInDelete ? null : nullKey),
+            delete.copy("structData", matched)));
+
+    StructLikeSet expected =
+        rowSetWithoutIds(table, records, 29, 43, 61, 89, 100, 121, 122, 131, 132);
+    StructLikeSet actual = rowSet(tableName, table, "*");
+    assertThat(actual).as("Table should contain expected rows").isEqualTo(expected);
+    checkDeleteCount(9L);
+  }
+
+  @Test
+  public void testEqualityDeleteWithRequiredNestedKey() throws IOException {
+    Record key = GenericRecord.create(table.schema().findType("intStruct").asStructType());
+    key.setField("key", 1);
+    appendRows(List.of(records.get(0).copy("id", 131, "intStruct", key)));
+
+    Record nullParent = GenericRecord.create(table.schema().select("intStruct"));
+    deleteByNestedKey("intStruct.key", List.of(nullParent));
+
+    StructLikeSet expected = rowSetWithoutIds(table, records, 29, 43, 61, 89, 100, 121, 122);
+    StructLikeSet actual = rowSet(tableName, table, "*");
+    assertThat(actual).as("Table should contain expected rows").isEqualTo(expected);
+    checkDeleteCount(7L);
+  }
+
+  private void appendRows(List<Record> rows) throws IOException {
+    DataFile extraRows =
+        FileHelpers.writeDataFile(
+            table, Files.localOutput(temp.resolve("data").toFile()), dataFile.partition(), rows);
+    table.newAppend().appendFile(extraRows).commit();
+    records.addAll(rows);
+  }
+
+  private void deleteByNestedKey(String key, List<Record> deletes) throws IOException {
+    Schema deleteSchema = table.schema().select(key);
+    OutputFile output = Files.localOutput(temp.resolve("delete").toFile());
+    EqualityDeleteWriter<Record> writer =
+        FormatModelRegistry.equalityDeleteWriteBuilder(
+                format, Record.class, table.encryption().encrypt(output))
+            .schema(deleteSchema)
+            .spec(table.spec())
+            .partition(dataFile.partition())
+            .equalityFieldIds(deleteSchema.findField(key).fieldId())
+            .build();
+    try (writer) {
+      writer.write(deletes);
+    }
+
+    DeleteFile eqDeletes = writer.toDeleteFile();
+    // ORC statistics can prune a delete with a null parent before row matching (#19162).
+    if (format == FileFormat.ORC) {
+      eqDeletes = eqDeletes.copyWithoutStats();
+    }
+
+    table.newRowDelta().addDeletes(eqDeletes).commit();
   }
 
   private void testEqualityDeletes(List<Record> equalityDeletes, StructLikeSet expected)

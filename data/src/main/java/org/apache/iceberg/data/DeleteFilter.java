@@ -282,11 +282,7 @@ public abstract class DeleteFilter<T> {
       Set<Integer> ids, Schema deleteSchema, StructLikeSet deletes) {
     // A null parent makes every equality field below it null, even a required field.
     List<Types.NestedField> fields =
-        ids.stream()
-            .sorted()
-            .map(deleteSchema::findField)
-            .map(Types.NestedField::asOptional)
-            .toList();
+        ids.stream().map(deleteSchema::findField).map(Types.NestedField::asOptional).toList();
     Types.StructType keyType = Types.StructType.of(fields);
     StructLikeSet keys = StructLikeSet.create(keyType);
     Function<StructLike, Record> deleteKey = keyProjection(deleteSchema, keyType);
