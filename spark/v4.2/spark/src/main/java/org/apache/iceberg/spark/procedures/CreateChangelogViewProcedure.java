@@ -165,10 +165,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
     Supplier<Table> table = Suppliers.memoize(() -> loadSparkTable(tableIdent).table());
-    String[] identifierColumns =
-        input.isProvided(IDENTIFIER_COLUMNS_PARAM)
-            ? input.asStringArray(IDENTIFIER_COLUMNS_PARAM)
-            : table.get().schema().identifierFieldNames().toArray(new String[0]);
+    String[] identifierColumns = identifierColumns(input, table);
     Set<String> unorderableColumnNames =
         Arrays.stream(df.schema().fields())
             .filter(field -> !OrderUtils.isOrderable(field.dataType()))
@@ -214,13 +211,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(CreateChangelogViewProcedure::delimitedName)
             .map(df::col)
             .toArray(Column[]::new);
-
-    Dataset<Row> input = prepareInput(df, repartitionSpec, false, skipShuffleAndSort);
-    StructType schema = df.schema();
-    return input.mapPartitions(
-        (MapPartitionsFunction<Row, Row>)
-            rowIterator -> ChangelogIterator.computeUpdates(rowIterator, schema, identifierFields),
-        Encoders.row(schema));
+    return applyChangelogIterator(df, repartitionSpec, identifierFields, skipShuffleAndSort);
   }
 
   private boolean shouldComputeUpdateImages(ProcedureInput input) {
@@ -251,15 +242,15 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(df::col)
             .toArray(Column[]::new);
 
-    Dataset<Row> input = prepareInput(df, repartitionSpec, netChanges, skipShuffleAndSort);
-    StructType schema = df.schema();
-    return input.mapPartitions(
-        (MapPartitionsFunction<Row, Row>)
-            rowIterator ->
-                netChanges
-                    ? ChangelogIterator.removeNetCarryovers(rowIterator, schema)
-                    : ChangelogIterator.removeCarryovers(rowIterator, schema),
-        Encoders.row(schema));
+    return applyCarryoverRemoveIterator(df, repartitionSpec, netChanges, skipShuffleAndSort);
+  }
+
+  private String[] identifierColumns(ProcedureInput input, Supplier<Table> table) {
+    if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
+      return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
+    } else {
+      return table.get().schema().identifierFieldNames().toArray(new String[0]);
+    }
   }
 
   private Identifier changelogTableIdent(Identifier tableIdent) {
@@ -276,6 +267,36 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   private String viewName(ProcedureInput input, String tableName) {
     String defaultValue = String.format("`%s_changes`", tableName);
     return input.asString(CHANGELOG_VIEW_PARAM, defaultValue);
+  }
+
+  private Dataset<Row> applyChangelogIterator(
+      Dataset<Row> df,
+      Column[] repartitionSpec,
+      String[] identifierFields,
+      boolean skipShuffleAndSort) {
+
+    StructType schema = df.schema();
+
+    return prepareInput(df, repartitionSpec, false, skipShuffleAndSort)
+        .mapPartitions(
+            (MapPartitionsFunction<Row, Row>)
+                rowIterator ->
+                    ChangelogIterator.computeUpdates(rowIterator, schema, identifierFields),
+            Encoders.row(schema));
+  }
+
+  private Dataset<Row> applyCarryoverRemoveIterator(
+      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges, boolean skipShuffleAndSort) {
+    StructType schema = df.schema();
+
+    return prepareInput(df, repartitionSpec, netChanges, skipShuffleAndSort)
+        .mapPartitions(
+            (MapPartitionsFunction<Row, Row>)
+                rowIterator ->
+                    netChanges
+                        ? ChangelogIterator.removeNetCarryovers(rowIterator, schema)
+                        : ChangelogIterator.removeCarryovers(rowIterator, schema),
+            Encoders.row(schema));
   }
 
   /**

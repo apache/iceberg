@@ -842,7 +842,7 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   void incompleteHistoryRetainsShuffleAndSort() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b'), (3, 'c')", tableName);
     Table table = validationCatalog.loadTable(tableIdent);
     Snapshot append = table.currentSnapshot();
     table
@@ -853,8 +853,12 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
     spark.catalog().refreshTable(tableName);
 
     String view = boundedView(append, "compute_updates => false");
-    assertThat(changelogPlan(view, row(2, "b", INSERT, 0, append.snapshotId())))
-        .contains("Exchange", "Sort [");
+    String plan =
+        changelogPlan(
+            view,
+            row(2, "b", INSERT, 0, append.snapshotId()),
+            row(3, "c", INSERT, 0, append.snapshotId()));
+    assertThat(plan).contains("Exchange", "Sort [");
   }
 
   @Test
