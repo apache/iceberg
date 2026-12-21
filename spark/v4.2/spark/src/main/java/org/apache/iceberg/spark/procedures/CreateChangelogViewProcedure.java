@@ -23,6 +23,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DataOperations;
@@ -36,6 +37,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -166,15 +168,10 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
     boolean checkSnapshots =
-        !netChanges
-            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
-                || options.containsKey(END_SNAPSHOT_ID_ALIAS));
-    boolean hasIdentifiers = input.isProvided(IDENTIFIER_COLUMNS_PARAM);
-    Table table = checkSnapshots || !hasIdentifiers ? loadSparkTable(tableIdent).table() : null;
-    String[] identifierColumns =
-        hasIdentifiers
-            ? input.asStringArray(IDENTIFIER_COLUMNS_PARAM)
-            : table.schema().identifierFieldNames().toArray(new String[0]);
+        !netChanges && hasEndSnapshotId(options) && hasUnambiguousColumns(rawChanges.schema());
+    boolean needsTable = checkSnapshots || !input.isProvided(IDENTIFIER_COLUMNS_PARAM);
+    Table table = needsTable ? loadSparkTable(tableIdent).table() : null;
+    String[] identifierColumns = identifierColumns(input, table);
     Set<String> unorderableColumnNames =
         Arrays.stream(rawChanges.schema().fields())
             .filter(field -> !OrderUtils.isOrderable(field.dataType()))
@@ -186,24 +183,26 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
         "Identifier field is required as table contains unorderable columns: %s",
         unorderableColumnNames);
 
+    // Both paths rely on Spark's validation and the output schema of the row encoder.
     boolean computeUpdates = shouldComputeUpdateImages(input);
-    Dataset<Row> df;
+    Dataset<Row> processedChanges;
     if (computeUpdates) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
-      df = computeUpdateImages(identifierColumns, rawChanges);
+      processedChanges = computeUpdateImages(identifierColumns, rawChanges);
     } else {
-      df = removeCarryoverRows(rawChanges, netChanges);
+      processedChanges = removeCarryoverRows(rawChanges, netChanges);
     }
 
-    if (checkSnapshots
-        && (!computeUpdates || hasExactIdentifiers(rawChanges.schema(), identifierColumns))
-        && canSkipChangelogProcessing(table, options, computeUpdates)) {
-      df = projectViewSchema(rawChanges, df.schema());
-    }
-
+    boolean skipProcessing =
+        checkSnapshots
+            && (!computeUpdates || hasExactIdentifiers(rawChanges.schema(), identifierColumns))
+            && canSkipChangelogProcessing(table, options, computeUpdates);
+    Dataset<Row> view =
+        skipProcessing
+            ? projectViewSchema(rawChanges, processedChanges.schema())
+            : processedChanges;
     String viewName = viewName(input, tableIdent.name());
-
-    df.createOrReplaceTempView(viewName);
+    view.createOrReplaceTempView(viewName);
 
     return asScanIterator(OUTPUT_TYPE, toOutputRows(viewName));
   }
@@ -340,6 +339,29 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   @Override
   public String description() {
     return "CreateChangelogViewProcedure";
+  }
+
+  private static boolean hasEndSnapshotId(CaseInsensitiveStringMap options) {
+    return options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+        || options.containsKey(END_SNAPSHOT_ID_ALIAS);
+  }
+
+  private boolean hasUnambiguousColumns(StructType schema) {
+    if (SparkUtil.caseSensitive(spark())) {
+      return true;
+    }
+
+    Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    names.addAll(Arrays.asList(schema.fieldNames()));
+    return names.size() == schema.size();
+  }
+
+  private static String[] identifierColumns(ProcedureInput input, Table table) {
+    if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
+      return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
+    }
+
+    return table.schema().identifierFieldNames().toArray(new String[0]);
   }
 
   private static String quoteColumnName(String columnName) {

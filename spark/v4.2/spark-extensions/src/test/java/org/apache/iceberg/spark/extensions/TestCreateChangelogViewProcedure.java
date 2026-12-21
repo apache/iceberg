@@ -20,6 +20,7 @@ package org.apache.iceberg.spark.extensions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.Arrays;
 import java.util.List;
@@ -30,6 +31,7 @@ import org.apache.iceberg.ChangelogOperation;
 import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.hive.HiveCatalog;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkReadOptions;
@@ -759,27 +761,31 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
-  void insertOnlyProjectsChangelogMetadata() {
-    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
-    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-    Table table = validationCatalog.loadTable(tableIdent);
-    long firstSnapshotId = table.currentSnapshot().snapshotId();
-    sql("INSERT INTO %s VALUES (2, 'b')", tableName);
-    table.refresh();
-    long secondSnapshotId = table.currentSnapshot().snapshotId();
-    List<Object[]> result =
-        sql(
-            "CALL %s.system.create_changelog_view(table => '%s', options => map('%s', '%s'))",
-            catalogName, tableName, SparkReadOptions.END_SNAPSHOT_ID, secondSnapshotId);
-    String view = (String) result.get(0)[0];
+  void boundedUpdatesPreserveColumnsDifferingOnlyInCase() {
+    assumeThat(validationCatalog)
+        .as("Hive requires case-insensitively unique column names")
+        .isNotInstanceOf(HiveCatalog.class);
 
-    assertThat(sql("SELECT id, _commit_snapshot_id FROM %s", view))
-        .containsExactlyInAnyOrder(row(1, firstSnapshotId), row(2, secondSnapshotId));
-    assertThat(sql("SELECT _change_ordinal FROM %s", view))
-        .containsExactlyInAnyOrder(row(0), row(1));
-    assertThat(sql("SELECT _change_type, _commit_snapshot_id FROM %s", view))
-        .containsExactlyInAnyOrder(row(INSERT, firstSnapshotId), row(INSERT, secondSnapshotId));
-    assertThat(sql("SELECT id FROM %s WHERE _change_ordinal = 1", view)).containsExactly(row(2));
+    String caseSensitive = SQLConf.CASE_SENSITIVE().key();
+    withSQLConf(
+        Map.of(caseSensitive, "true"),
+        () -> {
+          sql("CREATE TABLE %s (id INT, c STRING, C STRING) USING iceberg", tableName);
+          sql("INSERT INTO %s VALUES (1, 'a', 'b')", tableName);
+          long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+
+          withSQLConf(
+              Map.of(caseSensitive, "false"),
+              () ->
+                  sql(
+                      "CALL %s.system.create_changelog_view(table => '%s', "
+                          + "changelog_view => 'bounded_changes', identifier_columns => array('id'), "
+                          + "options => map('%s', '%s'))",
+                      catalogName, tableName, SparkReadOptions.END_SNAPSHOT_ID, snapshotId));
+
+          assertThat(sql("SELECT * FROM bounded_changes"))
+              .containsExactly(row(1, "a", "b", INSERT, 0, snapshotId));
+        });
   }
 
   @Test
@@ -825,15 +831,16 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
-  void unboundedEmptyInputIncludesLaterAppend() {
+  void unboundedViewRemovesCarryoversFromLaterOverwrite() {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<Object[]> result =
         sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
-
     long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+    sql("INSERT OVERWRITE %s VALUES (1, 'a')", tableName);
+
     assertEquals(
-        "An unbounded view must include snapshots committed before it is read",
+        "Only the original insert should remain after the overwrite",
         ImmutableList.of(row(1, "a", INSERT, 0, snapshotId)),
         sql("SELECT * FROM %s", result.get(0)[0]));
   }
@@ -883,17 +890,18 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
-  void overwriteRetainsShuffleAndSort() {
+  void overwriteBeforeFinalAppendRetainsShuffleAndSort() {
     withSQLConf(
         Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false"),
         () -> {
           sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
-          sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+          sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
           Table table = validationCatalog.loadTable(tableIdent);
           long startSnapshotId = table.currentSnapshot().snapshotId();
-          sql("INSERT OVERWRITE %s VALUES (1, 'b')", tableName);
+          sql("INSERT OVERWRITE %s VALUES (1, 'a'), (2, 'c')", tableName);
+          sql("INSERT INTO %s VALUES (3, 'd')", tableName);
           table.refresh();
-          long endSnapshotId = table.currentSnapshot().snapshotId();
+          Snapshot append = table.currentSnapshot();
           List<Object[]> result =
               sql(
                   "CALL %s.system.create_changelog_view(table => '%s', "
@@ -903,12 +911,14 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
                   SparkReadOptions.START_SNAPSHOT_ID,
                   startSnapshotId,
                   SparkReadOptions.END_SNAPSHOT_ID,
-                  endSnapshotId);
+                  append.snapshotId());
 
           assertChangelogPlan(
               (String) result.get(0)[0],
               ImmutableList.of(
-                  row(1, "a", DELETE, 0, endSnapshotId), row(1, "b", INSERT, 0, endSnapshotId)),
+                  row(2, "b", DELETE, 0, append.parentId()),
+                  row(2, "c", INSERT, 0, append.parentId()),
+                  row(3, "d", INSERT, 1, append.snapshotId())),
               1);
         });
   }
