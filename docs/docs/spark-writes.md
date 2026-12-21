@@ -427,13 +427,12 @@ data.writeTo("prod.db.sample").option("mergeSchema","true").append()
 ```
 ## Writing Distribution Modes
 
-Iceberg's default Spark writers require that the data in each spark task is clustered by partition values. This
-distribution is required to minimize the number of file handles that are held open while writing. By default, starting
-in Iceberg 1.2.0, Iceberg also requests that Spark pre-sort data to be written to fit this distribution. The
-request to Spark is done through the table property `write.distribution-mode` with the value `hash`. Spark doesn't respect
-distribution mode in CTAS/RTAS before 3.5.0.
+The `write.distribution-mode` table property controls how Iceberg asks Spark to distribute rows across write tasks.
+Iceberg can also request that Spark sort rows within each task independently of the distribution mode.
 
-Let's go through writing the data against below sample table:
+Spark doesn't respect distribution mode in CTAS/RTAS before 3.5.0.
+
+Consider the following partitioned table:
 
 ```sql
 CREATE TABLE prod.db.sample (
@@ -445,36 +444,36 @@ USING iceberg
 PARTITIONED BY (days(ts), category)
 ```
 
-To write data to the sample table, data needs to be sorted by `days(ts), category` but this is taken care
-of automatically by the default `hash` distribution. Previously this would have required manually sorting, but this
-is no longer the case.
+Because this table is partitioned and has no sort order, Iceberg requests hash distribution by
+`days(ts)` and `category` by default for the following insert:
 
 ```sql
 INSERT INTO prod.db.sample
 SELECT id, data, category, ts FROM another_table
 ```
 
-There are 3 options for `write.distribution-mode`
+For inserts and overwrites, the default `write.distribution-mode` depends on the table's partitioning and sort order:
 
-* `none` - This is the previous default for Iceberg.  
-This mode does not request any shuffles or sort to be performed automatically by Spark. Because no work is done
-automatically by Spark, the data must be *manually* sorted by partition value. The data must be sorted either within
-each spark task, or globally within the entire dataset. A global sort will minimize the number of output files.  
-A sort can be avoided by using the Spark [write fanout](spark-configuration.md#write-options) property but this will cause all
-file handles to remain open until each write task has completed.
-* `hash` - This mode is the new default and requests that Spark uses a hash-based exchange to shuffle the incoming
+* `none` - The default for unpartitioned tables without a sort order.
+This mode does not request a shuffle to redistribute data across Spark tasks. Iceberg may still request sorting
+within each task to satisfy the table's partitioning and sort order requirements.
+* `hash` - The default for partitioned tables without a sort order since Iceberg 1.2.0.
+Previously, the default for these tables was `none`.
+This mode requests that Spark use a hash-based exchange to shuffle the incoming
 write data before writing.  
 Practically, this means that each row is hashed based on the row's partition value and then placed
 in a corresponding Spark task based upon that value. Further division and coalescing of tasks may take place because of
 [Spark's Adaptive Query planning](#controlling-file-sizes).
-* `range` - This mode requests that Spark perform a range based exchange to shuffle the data before writing.  
-This is a two stage procedure which is more expensive than the `hash` mode. The first stage samples the data to
-be written based on the partition and sort columns. The second stage uses the range information to shuffle the input data into Spark
-tasks. Each task gets an exclusive range of the input data which clusters the data by partition and also globally sorts.  
-While this is more expensive than the hash distribution, the global ordering can be beneficial for read performance if
-sorted columns are used during queries. This mode is used by default if a table is created with a
-sort-order. Further division and coalescing of tasks may take place because of
+* `range` - The default for all tables with a sort order, regardless of partitioning.
+Spark samples the partition and sort columns to determine range boundaries, then shuffles rows so that
+each task receives a distinct range of values. Sorting within each task produces a global ordering.
+Range distribution is more expensive than hash distribution, but global ordering can improve read performance
+for queries that filter on the sorted columns. Further division and coalescing of tasks may take place because of
 [Spark's Adaptive Query planning](#controlling-file-sizes).
+
+If no distribution mode is explicitly configured, adding a sort order to the sample table with
+`WRITE LOCALLY ORDERED BY` changes the default from `hash` to `range`. To keep hash distribution,
+use `WRITE DISTRIBUTED BY PARTITION LOCALLY ORDERED BY`.
 
 ## Controlling File Sizes
 
