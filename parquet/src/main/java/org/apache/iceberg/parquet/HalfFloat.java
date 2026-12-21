@@ -25,13 +25,13 @@ package org.apache.iceberg.parquet;
  * public and java.lang.Float only gained half-float support in Java 20, so they are implemented
  * here with integer arithmetic. Float to half conversion rounds to nearest, ties to even.
  */
-final class HalfFloat {
+public final class HalfFloat {
   private static final int EXPONENT_MASK = 0x7c00;
 
   private HalfFloat() {}
 
   /** Returns the half-precision bits for a float; values beyond the half range become infinity. */
-  static short fromFloat(float value) {
+  public static short fromFloat(float value) {
     int bits = Float.floatToRawIntBits(value);
     int sign = bits & 0x80000000;
     bits ^= sign;
@@ -56,7 +56,7 @@ final class HalfFloat {
   }
 
   /** Returns the float value of half-precision bits. */
-  static float toFloat(short half) {
+  public static float toFloat(short half) {
     int sign = (half & 0x8000) << 16;
     int exponent = (half >>> 10) & 0x1f;
     int mantissa = half & 0x3ff;
@@ -73,7 +73,7 @@ final class HalfFloat {
   }
 
   /** Returns true if the half-precision bits are neither infinity nor NaN. */
-  static boolean isFinite(short half) {
+  public static boolean isFinite(short half) {
     return (half & EXPONENT_MASK) != EXPONENT_MASK;
   }
 }

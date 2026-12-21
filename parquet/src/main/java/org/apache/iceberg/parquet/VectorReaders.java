@@ -48,7 +48,7 @@ public class VectorReaders {
       ColumnDescriptor element,
       int repeatedDefinitionLevel,
       int repeatedRepetitionLevel) {
-    checkCompatible(expected, fileVector);
+    validate(expected, fileVector);
 
     ParquetValueReader<E> elementReader =
         (ParquetValueReader<E>) elementReader(expected.elementType(), element);
@@ -58,7 +58,13 @@ public class VectorReaders {
             repeatedDefinitionLevel, repeatedRepetitionLevel, elementReader));
   }
 
-  private static void checkCompatible(VectorType expected, GroupType fileVector) {
+  /**
+   * Checks that a FINITE_VECTOR group in a file can be read as the expected vector type.
+   *
+   * @throws IllegalArgumentException if the dimension or element type differs; there is no vector
+   *     promotion
+   */
+  public static void validate(VectorType expected, GroupType fileVector) {
     FiniteVectorLogicalTypeAnnotation annotation =
         (FiniteVectorLogicalTypeAnnotation) fileVector.getLogicalTypeAnnotation();
     ElementType fileElementType =
