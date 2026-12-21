@@ -182,29 +182,15 @@ class TestChangelogDistribution extends ExtensionsTestBase {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"data", "truncate(1, id)"})
-  void unusablePartitionFieldDoesNotSplitScan(String partitioning) {
-    sql(
-        "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (%s)",
-        tableName, partitioning);
-    long startSnapshotId = insertInitialRows();
-    overwriteChangelogRows();
-
-    SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
-    assertThat(SparkPlanUtil.collectBatchScans(plan))
-        .singleElement()
-        .isInstanceOfSatisfying(
-            BatchScanExec.class, scan -> assertThat(scan.inputPartitions().size()).isOne());
+  @ValueSource(strings = {"", "PARTITIONED BY (data)"})
+  void updatesWithoutMatchingPartitionFieldRetainRepartition(String partitioning) {
+    SparkPlan plan = assertSingleSplitWithShuffle(partitioning);
+    assertThat(plan.toString()).contains("REPARTITION_BY_COL");
   }
 
   @Test
-  void unpartitionedTableRetainsRepartition() {
-    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
-    long startSnapshotId = insertInitialRows();
-    overwriteChangelogRows();
-
-    SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
-    assertThat(plan.toString()).contains("REPARTITION_BY_COL");
+  void truncateDoesNotSplitScan() {
+    assertSingleSplitWithShuffle("PARTITIONED BY (truncate(1, id))");
   }
 
   @Test
@@ -286,6 +272,19 @@ class TestChangelogDistribution extends ExtensionsTestBase {
     sql("INSERT INTO %s VALUES (3, 'e')", tableName);
 
     assertThat(changelogRows()).containsExactlyInAnyOrderElementsOf(UPDATE_ROWS);
+  }
+
+  private SparkPlan assertSingleSplitWithShuffle(String partitioning) {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg %s", tableName, partitioning);
+    long startSnapshotId = insertInitialRows();
+    overwriteChangelogRows();
+
+    SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
+    assertThat(SparkPlanUtil.collectBatchScans(plan))
+        .singleElement()
+        .isInstanceOfSatisfying(
+            BatchScanExec.class, scan -> assertThat(scan.inputPartitions().size()).isOne());
+    return plan;
   }
 
   private void assertGroupedChangelog(

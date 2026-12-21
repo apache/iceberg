@@ -18,10 +18,10 @@
  */
 package org.apache.iceberg.spark.source;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogUtil;
-import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -57,21 +57,25 @@ public class SparkChangelogTable extends SparkChangelogBase
   }
 
   /**
-   * Returns a copy grouped by the comparison columns, or {@code null} if grouping is disabled or
-   * all partition specs are unpartitioned.
+   * Returns a copy grouped by the comparison columns, or {@code null} if grouping is disabled or no
+   * partition spec uses a comparison column.
    */
   public SparkChangelogTable copyForChangelogView(Set<String> columns) {
     SparkReadConf readConf = new SparkReadConf(spark(), table());
-    if (!readConf.preserveDataGrouping() || !Partitioning.isPartitioned(table())) {
+    if (!readConf.preserveDataGrouping()) {
       return null;
     }
 
     Set<Integer> sourceIds =
-        schema.columns().stream()
+        table().specs().values().stream()
+            .flatMap(spec -> spec.fields().stream())
+            .filter(field -> !field.transform().isVoid())
+            .map(field -> schema.asStruct().field(field.sourceId()))
+            .filter(Objects::nonNull)
             .filter(field -> field.type().isPrimitiveType() && columns.contains(field.name()))
             .map(Types.NestedField::fieldId)
             .collect(Collectors.toUnmodifiableSet());
-    return new SparkChangelogTable(table(), schema, sourceIds);
+    return sourceIds.isEmpty() ? null : new SparkChangelogTable(table(), schema, sourceIds);
   }
 
   @Override
