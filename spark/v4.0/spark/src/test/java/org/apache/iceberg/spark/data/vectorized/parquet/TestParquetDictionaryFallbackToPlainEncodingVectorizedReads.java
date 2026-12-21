@@ -35,7 +35,7 @@ import org.junit.jupiter.api.Test;
 
 public class TestParquetDictionaryFallbackToPlainEncodingVectorizedReads
     extends TestParquetVectorizedReads {
-  private static final int NUM_ROWS = 1_000_000;
+  private static final int NUM_ROWS = 200_000;
 
   @Override
   protected int getNumRows() {
@@ -61,7 +61,8 @@ public class TestParquetDictionaryFallbackToPlainEncodingVectorizedReads
         .schema(schema)
         .createWriterFunc(GenericParquetWriter::create)
         .named("test")
-        .set(TableProperties.PARQUET_DICT_SIZE_BYTES, "512000")
+        .set(TableProperties.PARQUET_DICT_SIZE_BYTES, "102400")
+        .set(TableProperties.PARQUET_PAGE_ROW_LIMIT, "100")
         .build();
   }
 
