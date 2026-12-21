@@ -21,6 +21,7 @@ package org.apache.iceberg.spark.source;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogUtil;
+import org.apache.iceberg.Partitioning;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -55,10 +56,13 @@ public class SparkChangelogTable extends SparkChangelogBase
     this.groupingSourceIds = groupingSourceIds;
   }
 
-  /** Returns a copy grouped by the comparison columns, or {@code null} if grouping is disabled. */
+  /**
+   * Returns a copy grouped by the comparison columns, or {@code null} if grouping is disabled or
+   * all partition specs are unpartitioned.
+   */
   public SparkChangelogTable copyForChangelogView(Set<String> columns) {
     SparkReadConf readConf = new SparkReadConf(spark(), table());
-    if (!readConf.preserveDataGrouping()) {
+    if (!readConf.preserveDataGrouping() || !Partitioning.isPartitioned(table())) {
       return null;
     }
 

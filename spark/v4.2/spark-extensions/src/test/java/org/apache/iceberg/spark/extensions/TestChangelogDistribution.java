@@ -198,6 +198,25 @@ class TestChangelogDistribution extends ExtensionsTestBase {
   }
 
   @Test
+  void unpartitionedTableRetainsRepartition() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    long startSnapshotId = insertInitialRows();
+    overwriteChangelogRows();
+
+    SparkPlan plan = assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 1);
+    assertThat(plan.toString()).contains("REPARTITION_BY_COL");
+  }
+
+  @Test
+  void bucketedChangesAvoidShuffleAfterDroppingPartitionField() {
+    long startSnapshotId = createInitialChangelogSnapshot("bucket(8, id)");
+    overwriteChangelogRows();
+    sql("ALTER TABLE %s DROP PARTITION FIELD bucket(8, id)", tableName);
+
+    assertChangelog(startSnapshotId, UPDATE_OPTIONS, UPDATE_ROWS, 0);
+  }
+
+  @Test
   void explicitRepartitionOfChangesRetainsShuffle() {
     createInitialChangelogSnapshot("bucket(8, id)");
     SparkPlan plan =
