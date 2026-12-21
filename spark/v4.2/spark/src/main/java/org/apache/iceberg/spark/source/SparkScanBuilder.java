@@ -21,13 +21,16 @@ package org.apache.iceberg.spark.source;
 import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.BatchScan;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.IncrementalAppendScan;
+import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.MetricsModes;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -45,6 +48,7 @@ import org.apache.iceberg.expressions.GroupedAggregateEvaluator;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkAggregates;
 import org.apache.iceberg.spark.SparkSchemaUtil;
@@ -227,10 +231,7 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       }
     }
 
-    if (table().specs().values().stream()
-        .noneMatch(spec -> spec.identitySourceIds().containsAll(groupByFieldIds))) {
-      LOG.info(
-          "Skipping grouped aggregate pushdown: no spec identity partitions all group by fields");
+    if (!canGroupBy(groupByFieldIds)) {
       return false;
     }
 
@@ -263,6 +264,41 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
     StructType pushedSchema = SparkSchemaUtil.convert(new Schema(resultType.fields()));
     localScan = new SparkLocalScan(table(), pushedSchema, rows, filters());
+    return true;
+  }
+
+  private boolean canGroupBy(List<Integer> groupByFieldIds) {
+    Set<Integer> groupableSpecIds = Sets.newHashSet();
+    for (PartitionSpec spec : table().specs().values()) {
+      if (spec.identitySourceIds().containsAll(groupByFieldIds)) {
+        groupableSpecIds.add(spec.specId());
+      }
+    }
+
+    if (groupableSpecIds.isEmpty()) {
+      LOG.info(
+          "Skipping grouped aggregate pushdown: no spec identity partitions all group by fields");
+      return false;
+    }
+
+    if (snapshot != null && startSnapshotId == null) {
+      if (snapshot.deleteManifests(table().io()).stream()
+          .anyMatch(manifest -> manifest.hasAddedFiles() || manifest.hasExistingFiles())) {
+        LOG.info("Skipping grouped aggregate pushdown: detected row level deletes");
+        return false;
+      }
+
+      for (ManifestFile manifest : snapshot.dataManifests(table().io())) {
+        if ((manifest.hasAddedFiles() || manifest.hasExistingFiles())
+            && !groupableSpecIds.contains(manifest.partitionSpecId())) {
+          LOG.info(
+              "Skipping grouped aggregate pushdown: manifest spec {} cannot be grouped",
+              manifest.partitionSpecId());
+          return false;
+        }
+      }
+    }
+
     return true;
   }
 

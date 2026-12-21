@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.DeleteFiles;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
@@ -1236,6 +1237,67 @@ public class TestAggregatePushDown extends CatalogTestBase {
         "SELECT id, region, count(*) FROM %s GROUP BY id, region ORDER BY id, region", false);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void groupByAddedPartitionField(boolean deleteOldFiles) throws Exception {
+    sql("CREATE TABLE %s (id LONG, region STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    int specId = table.spec().specId();
+    table.updateSpec().addField("region").commit();
+    sql("REFRESH TABLE %s", tableName);
+    sql("INSERT INTO %s VALUES (3, 'east'), (4, 'west')", tableName);
+    table.refresh();
+
+    if (deleteOldFiles) {
+      DeleteFiles delete = table.newDelete();
+      try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+        for (FileScanTask task : tasks) {
+          if (task.file().specId() == specId) {
+            delete.deleteFile(task.file());
+          }
+        }
+      }
+
+      delete.commit();
+      assertThat(table.currentSnapshot().dataManifests(table.io()))
+          .anyMatch(
+              manifest ->
+                  manifest.partitionSpecId() == specId
+                      && manifest.hasDeletedFiles()
+                      && !manifest.hasAddedFiles()
+                      && !manifest.hasExistingFiles());
+      sql("REFRESH TABLE %s", tableName);
+    } else {
+      assertGroupedAggregationPlanning("SELECT region, count(*) FROM %s GROUP BY region");
+    }
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", deleteOldFiles);
+  }
+
+  @Test
+  public void groupBySnapshotBeforePartitionChange() {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region)",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'west')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    long snapshotId = table.currentSnapshot().snapshotId();
+    table.updateSpec().removeField("region").commit();
+    sql("REFRESH TABLE %s", tableName);
+    sql("INSERT INTO %s VALUES (3, 'east'), (4, 'west')", tableName);
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s VERSION AS OF "
+            + snapshotId
+            + " GROUP BY region ORDER BY region",
+        true);
+    assertGroupedAggregationPlanning("SELECT region, count(*) FROM %s GROUP BY region");
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", false);
+  }
+
   private void assertGroupedAggregationPlanning(String query) {
     AtomicInteger scans = new AtomicInteger();
     Listeners.register(event -> scans.incrementAndGet(), ScanEvent.class);
@@ -1251,22 +1313,32 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertThat(scans.get()).isEqualTo(expected);
   }
 
-  @Test
-  public void groupByWithRowDeletes() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"merge-on-read", "copy-on-write"})
+  public void groupByWithRowDeletes(String mode) throws Exception {
     sql(
         "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region) "
-            + "TBLPROPERTIES ('format-version'='2', 'write.delete.mode'='merge-on-read')",
-        tableName);
+            + "TBLPROPERTIES ('format-version'='2', 'write.delete.mode'='%s')",
+        tableName, mode);
     sql("INSERT INTO %s VALUES (1, 'east'), (2, 'east'), (3, 'west')", tableName);
     sql("DELETE FROM %s WHERE id = 1", tableName);
 
     Table table = validationCatalog.loadTable(tableIdent);
+    boolean hasDeletes = mode.equals("merge-on-read");
     try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
-      assertThat(tasks).anyMatch(task -> !task.deletes().isEmpty());
+      if (hasDeletes) {
+        assertThat(tasks).anyMatch(task -> !task.deletes().isEmpty());
+      } else {
+        assertThat(tasks).allMatch(task -> task.deletes().isEmpty());
+      }
+    }
+
+    if (hasDeletes) {
+      assertGroupedAggregationPlanning("SELECT region, count(*) FROM %s GROUP BY region");
     }
 
     assertGroupedAggregation(
-        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", false);
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", !hasDeletes);
   }
 
   private void assertGroupedAggregation(String query, boolean pushDown) {
