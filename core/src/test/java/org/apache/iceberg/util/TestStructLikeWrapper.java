@@ -20,7 +20,13 @@ package org.apache.iceberg.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.CharBuffer;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.apache.iceberg.PartitionData;
+import org.apache.iceberg.TestHelpers;
+import org.apache.iceberg.types.JavaHash;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
@@ -43,5 +49,54 @@ public class TestStructLikeWrapper {
 
     // StructLikeWrapper.equals previously threw an exception when the type and data mismatch
     assertThat(integerStruct).isNotEqualTo(stringStruct);
+  }
+
+  @Test
+  public void hashCodeMapWithStructValues() {
+    Types.StructType valueStructType =
+        Types.StructType.of(Types.NestedField.required(2, "x", Types.IntegerType.get()));
+    Types.StructType rowType =
+        Types.StructType.of(
+            Types.NestedField.optional(
+                1, "m", Types.MapType.ofOptional(3, 4, Types.StringType.get(), valueStructType)));
+
+    TestHelpers.Row inner1 = TestHelpers.Row.of(42);
+    TestHelpers.Row inner2 = TestHelpers.Row.of(42);
+
+    TestHelpers.Row row1 = TestHelpers.Row.of(Collections.singletonMap("k", inner1));
+    TestHelpers.Row row2 = TestHelpers.Row.of(Collections.singletonMap("k", inner2));
+
+    StructLikeWrapper wrapper1 = StructLikeWrapper.forType(rowType).set(row1);
+    StructLikeWrapper wrapper2 = StructLikeWrapper.forType(rowType).set(row2);
+
+    assertThat(wrapper1.hashCode()).isEqualTo(wrapper2.hashCode());
+  }
+
+  @Test
+  public void hashCodeMapWithCharSequenceAndOrderIndependence() {
+    Types.MapType mapType =
+        Types.MapType.ofOptional(1, 2, Types.StringType.get(), Types.StringType.get());
+    Types.StructType rowType = Types.StructType.of(Types.NestedField.optional(3, "m", mapType));
+
+    Map<CharSequence, CharSequence> map1 = new LinkedHashMap<>();
+    map1.put("a", "1");
+    map1.put("b", "2");
+
+    Map<CharSequence, CharSequence> map2 = new LinkedHashMap<>();
+    map2.put(CharBuffer.wrap("b"), CharBuffer.wrap("2"));
+    map2.put(CharBuffer.wrap("a"), CharBuffer.wrap("1"));
+
+    TestHelpers.Row row1 = TestHelpers.Row.of(map1);
+    TestHelpers.Row row2 = TestHelpers.Row.of(map2);
+
+    StructLikeWrapper wrapper1 = StructLikeWrapper.forType(rowType).set(row1);
+    StructLikeWrapper wrapper2 = StructLikeWrapper.forType(rowType).set(row2);
+
+    assertThat(wrapper1.hashCode()).isEqualTo(wrapper2.hashCode());
+
+    JavaHash<Map<CharSequence, CharSequence>> mapHash = JavaHash.forType(mapType);
+    assertThat(mapHash.hash(null)).isZero();
+    assertThat(mapHash.hash(Collections.singletonMap("k", null)))
+        .isEqualTo(mapHash.hash(Collections.singletonMap(CharBuffer.wrap("k"), null)));
   }
 }

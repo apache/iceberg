@@ -37,6 +37,8 @@ public interface JavaHash<T> {
         return (JavaHash<T>) JavaHashes.struct(type.asFileType().asStruct());
       case LIST:
         return (JavaHash<T>) JavaHashes.list(type.asListType());
+      case MAP:
+        return (JavaHash<T>) JavaHashes.map(type.asMapType());
       default:
         return Objects::hashCode;
     }
