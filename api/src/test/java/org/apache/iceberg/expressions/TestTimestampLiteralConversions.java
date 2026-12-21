@@ -23,139 +23,42 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.format.DateTimeParseException;
 import org.apache.iceberg.types.Types;
-import org.apache.iceberg.util.DateTimeUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestTimestampLiteralConversions {
-  @Test
-  public void testTimestampToTimestampNanoConversion() {
-    Literal<Long> timestamp =
-        Literal.of("2017-11-16T14:31:08.000000001").to(Types.TimestampType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(1510842668000000L);
-
-    Literal<Long> timestampNano = timestamp.to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(1510842668000000000L);
-
-    timestamp = Literal.of("1970-01-01T00:00:00.000000001").to(Types.TimestampType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(0L);
-
-    timestampNano = timestamp.to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(0L);
-
-    timestamp = Literal.of("1969-12-31T23:59:59.999999999").to(Types.TimestampType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(0L);
-
-    timestampNano = timestamp.to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(0L);
-
-    timestamp = Literal.of("1969-12-31T23:59:59.999999000").to(Types.TimestampType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(-1L);
-
-    timestampNano = timestamp.to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(-1000L);
+  @ParameterizedTest
+  @ValueSource(longs = {1510842668000000L, 0L, -1L})
+  public void testTimestampToTimestampNanoConversion(long micros) {
+    Literal<Long> timestamp = Expressions.micros(micros);
+    assertThat(timestamp.to(Types.TimestampNanoType.withoutZone()).value())
+        .isEqualTo(micros * 1000L);
   }
 
-  @Test
-  public void testTimestampToDateConversion() {
-    Literal<Long> ts =
-        Literal.of("2017-11-16T14:31:08.000001").to(Types.TimestampType.withoutZone());
-    int dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(DateTimeUtil.isoDateToDays("2017-11-16"));
-
-    ts = Literal.of("1970-01-01T00:00:00.000001").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0);
-
-    ts = Literal.of("1969-12-31T23:59:59.999999").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(-1);
-
-    ts = Literal.of("2017-11-16T14:31:08.000000001").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(DateTimeUtil.isoDateToDays("2017-11-16"));
-
-    ts = Literal.of("1970-01-01T00:00:00.000000001").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0).isEqualTo(DateTimeUtil.isoDateToDays("1970-01-01"));
-
-    ts = Literal.of("1969-12-31T23:59:59.999999999").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0).isEqualTo(DateTimeUtil.isoDateToDays("1970-01-01"));
-
-    ts = Literal.of("1969-12-31T23:59:59.999999000").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(-1).isEqualTo(DateTimeUtil.isoDateToDays("1969-12-31"));
+  @ParameterizedTest
+  @ValueSource(longs = {-1L, 1L})
+  public void testTimestampMicrosToDateConversion(long micros) {
+    assertThat(Expressions.micros(micros).to(Types.DateType.get())).isNull();
   }
 
-  @Test
-  public void testTimestampMicrosToDateConversion() {
-    Literal<Long> ts =
-        Literal.of("2017-11-16T14:31:08.000000001").to(Types.TimestampType.withoutZone());
-    int dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(DateTimeUtil.isoDateToDays("2017-11-16"));
-
-    ts = Literal.of("1970-01-01T00:00:00.000000001").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0);
-
-    ts = Literal.of("1969-12-31T23:59:59.999999999").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0);
-
-    ts = Literal.of("1969-12-31T23:59:59.999999000").to(Types.TimestampType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(-1);
+  @ParameterizedTest
+  @ValueSource(longs = {-1L, 1L, -1000L})
+  public void testTimestampNanosToDateConversion(long nanos) {
+    assertThat(Expressions.nanos(nanos).to(Types.DateType.get())).isNull();
   }
 
-  @Test
-  public void testTimestampNanoToTimestampConversion() {
-    Literal<Long> timestamp =
-        Literal.of("2017-11-16T14:31:08.000000001").to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(1510842668000000001L);
-
-    Literal<Long> timestampNano = timestamp.to(Types.TimestampType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(1510842668000000L);
-
-    timestamp =
-        Literal.of("1970-01-01T00:00:00.000000001").to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(1L);
-
-    timestampNano = timestamp.to(Types.TimestampType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(0L);
-
-    timestamp =
-        Literal.of("1969-12-31T23:59:59.999999999").to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(-1L);
-
-    timestampNano = timestamp.to(Types.TimestampType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(-1L);
-
-    timestamp =
-        Literal.of("1969-12-31T23:59:59.999999000").to(Types.TimestampNanoType.withoutZone());
-    assertThat(timestamp.value()).isEqualTo(-1000L);
-
-    timestampNano = timestamp.to(Types.TimestampType.withoutZone());
-    assertThat(timestampNano.value()).isEqualTo(-1L);
+  @ParameterizedTest
+  @ValueSource(longs = {-1L, 1L, 1500L})
+  public void rejectsInexactTimestampNanos(long nanos) {
+    assertThat(Expressions.nanos(nanos).to(Types.TimestampType.withoutZone())).isNull();
   }
 
-  @Test
-  public void testTimestampNanosToDateConversion() {
-    Literal<Long> ts =
-        Literal.of("2017-11-16T14:31:08.000000001").to(Types.TimestampNanoType.withoutZone());
-    int dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(DateTimeUtil.isoDateToDays("2017-11-16"));
-
-    ts = Literal.of("1970-01-01T00:00:00.000000001").to(Types.TimestampNanoType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(0);
-
-    ts = Literal.of("1969-12-31T23:59:59.999999999").to(Types.TimestampNanoType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(-1);
-
-    ts = Literal.of("1969-12-31T23:59:59.999999000").to(Types.TimestampNanoType.withoutZone());
-    dateOrdinal = (Integer) ts.to(Types.DateType.get()).value();
-    assertThat(dateOrdinal).isEqualTo(-1);
+  @ParameterizedTest
+  @ValueSource(longs = {-1000L, 0L, 1000L})
+  public void testTimestampNanoToTimestampConversion(long nanos) {
+    assertThat(Expressions.nanos(nanos).to(Types.TimestampType.withoutZone()).value())
+        .isEqualTo(nanos / 1000L);
   }
 
   @Test
@@ -174,8 +77,7 @@ public class TestTimestampLiteralConversions {
         .isInstanceOf(DateTimeParseException.class)
         .hasMessageContaining("could not be parsed");
 
-    assertThat(isoTimestampNanosWithZoneOffset.to(Types.TimestampType.withZone()).value())
-        .isEqualTo(1510842668000000L);
+    assertThat(isoTimestampNanosWithZoneOffset.to(Types.TimestampType.withZone())).isNull();
 
     assertThat(isoTimestampNanosWithZoneOffset.to(Types.TimestampNanoType.withZone()).value())
         .isEqualTo(1510842668000000001L);
@@ -220,8 +122,7 @@ public class TestTimestampLiteralConversions {
         .isInstanceOf(DateTimeParseException.class)
         .hasMessageContaining("could not be parsed");
 
-    assertThat(isoTimestampNanosWithoutZoneOffset.to(Types.TimestampType.withoutZone()).value())
-        .isEqualTo(1510842668000000L);
+    assertThat(isoTimestampNanosWithoutZoneOffset.to(Types.TimestampType.withoutZone())).isNull();
 
     assertThat(isoTimestampNanosWithoutZoneOffset.to(Types.TimestampNanoType.withoutZone()).value())
         .isEqualTo(1510842668000000001L);

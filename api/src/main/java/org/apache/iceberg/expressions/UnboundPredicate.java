@@ -20,7 +20,6 @@ package org.apache.iceberg.expressions;
 
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -177,7 +176,7 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
           boundTerm.type());
     }
 
-    Literal<T> lit = convertLiteral(literal(), boundTerm.type());
+    Literal<T> lit = literal().to(boundTerm.type());
 
     if (lit == null) {
       throw new ValidationException(
@@ -219,7 +218,7 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
                 Lists.transform(
                     literals,
                     lit -> {
-                      Literal<T> converted = convertLiteral(lit, boundTerm.type());
+                      Literal<T> converted = lit.to(boundTerm.type());
                       ValidationException.check(
                           converted != null,
                           "Invalid value for conversion to type %s: %s (%s)",
@@ -256,28 +255,6 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
     }
 
     return new BoundSetPredicate<>(op(), boundTerm, literalSet);
-  }
-
-  private static <T> Literal<T> convertLiteral(Literal<T> literal, Type type) {
-    boolean losesPrecision =
-        switch (type.typeId()) {
-          case DATE ->
-              (literal instanceof Literals.TimestampLiteral micros
-                      && micros.value() % TimeUnit.DAYS.toMicros(1) != 0)
-                  || (literal instanceof Literals.TimestampNanoLiteral nanos
-                      && nanos.value() % TimeUnit.DAYS.toNanos(1) != 0);
-          case TIMESTAMP ->
-              literal instanceof Literals.TimestampNanoLiteral nanos
-                  && nanos.value() % TimeUnit.MICROSECONDS.toNanos(1) != 0;
-          default -> false;
-        };
-
-    if (losesPrecision) {
-      throw new ValidationException(
-          "Cannot convert %s to %s without losing precision", literal, type);
-    }
-
-    return literal.to(type);
   }
 
   @Override

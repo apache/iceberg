@@ -171,7 +171,21 @@ public class TestPredicateBinding {
 
     assertThatThrownBy(() -> predicate.bind(struct))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Cannot convert %s to %s without losing precision", literal, type);
+        .hasMessage(
+            "Invalid value for conversion to type %s: %s (java.lang.Long)", type, literal.value());
+  }
+
+  @Test
+  void rejectsLossyTimestampString() {
+    StructType struct = StructType.of(required(1, "ts", Types.TimestampType.withoutZone()));
+    UnboundPredicate<String> predicate =
+        Expressions.lessThan("ts", "1970-01-01T00:00:00.000001500");
+
+    assertThatThrownBy(() -> predicate.bind(struct))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Invalid value for conversion to type timestamp: 1970-01-01T00:00:00.000001500"
+                + " (java.lang.String)");
   }
 
   @Test
@@ -182,13 +196,19 @@ public class TestPredicateBinding {
 
     assertThatThrownBy(() -> predicate.bind(struct))
         .isInstanceOf(ValidationException.class)
-        .hasMessage("Cannot convert 1500 to timestamp without losing precision");
+        .hasMessageStartingWith("Invalid value for conversion to type timestamp: 1500 (");
   }
 
-  @Test
-  void bindsTimestampAtMidnightToDate() {
+  private static List<Literal<Long>> midnightTimestamps() {
+    return List.of(
+        Expressions.micros(TimeUnit.DAYS.toMicros(-1)),
+        Expressions.nanos(TimeUnit.DAYS.toNanos(-1)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("midnightTimestamps")
+  void bindsTimestampAtMidnightToDate(Literal<Long> midnight) {
     StructType struct = StructType.of(required(1, "d", Types.DateType.get()));
-    Literal<Long> midnight = Expressions.micros(TimeUnit.DAYS.toMicros(-1));
 
     BoundPredicate<Integer> bound =
         assertAndUnwrap(Expressions.predicate(LT, "d", midnight).bind(struct));

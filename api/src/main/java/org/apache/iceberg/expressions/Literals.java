@@ -24,6 +24,7 @@ import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -33,6 +34,7 @@ import java.util.Comparator;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.io.BaseEncoding;
 import org.apache.iceberg.types.Comparators;
@@ -50,6 +52,7 @@ class Literals {
   private static final OffsetDateTime EPOCH = Instant.ofEpochSecond(0).atOffset(ZoneOffset.UTC);
   private static final BaseEncoding BASE16_ENCODING = BaseEncoding.base16();
   private static final LocalDate EPOCH_DAY = EPOCH.toLocalDate();
+  private static final long NANOS_PER_MICRO = TimeUnit.MICROSECONDS.toNanos(1);
 
   /**
    * Create a {@link Literal} from an Object.
@@ -447,6 +450,10 @@ class Literals {
         case TIMESTAMP:
           return (Literal<T>) this;
         case DATE:
+          if (value() % TimeUnit.DAYS.toMicros(1) != 0) {
+            return null;
+          }
+
           return (Literal<T>) new DateLiteral(DateTimeUtil.microsToDays(value()));
         case TIMESTAMP_NANO:
           return (Literal<T>) new TimestampNanoLiteral(DateTimeUtil.microsToNanos(value()));
@@ -471,8 +478,16 @@ class Literals {
     public <T> Literal<T> to(Type type) {
       switch (type.typeId()) {
         case DATE:
+          if (value() % TimeUnit.DAYS.toNanos(1) != 0) {
+            return null;
+          }
+
           return (Literal<T>) new DateLiteral(DateTimeUtil.nanosToDays(value()));
         case TIMESTAMP:
+          if (value() % NANOS_PER_MICRO != 0) {
+            return null;
+          }
+
           return (Literal<T>) new TimestampLiteral(DateTimeUtil.nanosToMicros(value()));
         case TIMESTAMP_NANO:
           return (Literal<T>) this;
@@ -562,13 +577,16 @@ class Literals {
           return (Literal<T>) new TimeLiteral(timeMicros);
 
         case TIMESTAMP:
-          if (((Types.TimestampType) type).shouldAdjustToUTC()) {
-            long timestampMicros = DateTimeUtil.isoTimestamptzToMicros(value().toString());
-            return (Literal<T>) new TimestampLiteral(timestampMicros);
-          } else {
-            long timestampMicros = DateTimeUtil.isoTimestampToMicros(value().toString());
-            return (Literal<T>) new TimestampLiteral(timestampMicros);
+          OffsetDateTime timestamp =
+              ((Types.TimestampType) type).shouldAdjustToUTC()
+                  ? OffsetDateTime.parse(value(), DateTimeFormatter.ISO_DATE_TIME)
+                  : LocalDateTime.parse(value(), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                      .atOffset(ZoneOffset.UTC);
+          if (timestamp.getNano() % NANOS_PER_MICRO != 0) {
+            return null;
           }
+
+          return (Literal<T>) new TimestampLiteral(DateTimeUtil.microsFromTimestamptz(timestamp));
 
         case TIMESTAMP_NANO:
           if (((Types.TimestampNanoType) type).shouldAdjustToUTC()) {

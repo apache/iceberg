@@ -65,18 +65,16 @@ public class TestMiscLiteralConversions {
 
   @Test
   public void testTimestampWithMicrosecondsToDate() {
-    final Literal<Long> micros =
-        Literal.of("2017-08-18T14:21:01.919432755").to(Types.TimestampType.withoutZone());
-    final Literal<Integer> dateOfNanos = micros.to(Types.DateType.get());
-    assertThat(dateOfNanos).isEqualTo(Literal.of("2017-08-18").to(Types.DateType.get()));
+    Literal<Long> micros =
+        Literal.of("2017-08-18T14:21:01.919432").to(Types.TimestampType.withoutZone());
+    assertThat(micros.to(Types.DateType.get())).isNull();
   }
 
   @Test
   public void testTimestampWithNanosecondsToDate() {
-    final Literal<Long> nanos =
+    Literal<Long> nanos =
         Literal.of("2017-08-18T14:21:01.919432755").to(Types.TimestampNanoType.withoutZone());
-    final Literal<Integer> dateOfNanos = nanos.to(Types.DateType.get());
-    assertThat(dateOfNanos).isEqualTo(Literal.of("2017-08-18").to(Types.DateType.get()));
+    assertThat(nanos.to(Types.DateType.get())).isNull();
   }
 
   @Test

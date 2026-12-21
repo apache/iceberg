@@ -82,7 +82,9 @@ public interface Literal<T> extends Serializable {
    * for cases where substituting one type is a common mistake (e.g. 34 instead of 34L) or where
    * this API avoids requiring a concrete class (e.g., dates).
    *
-   * <p>If conversion to a target type is not supported, this method returns null.
+   * <p>If conversion to a target type is not supported, this method returns {@code null}. This
+   * method also returns {@code null} if converting a timestamp to a date, or a nanosecond timestamp
+   * or timestamp string to microseconds, would lose precision.
    *
    * <p>This method may return {@link Literals#aboveMax} or {@link Literals#belowMin} when the
    * target type is not as wide as the original type. These values indicate that the containing
