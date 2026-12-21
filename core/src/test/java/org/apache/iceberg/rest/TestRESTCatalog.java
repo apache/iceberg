@@ -158,6 +158,7 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
             () -> Map.of("X-Test-Caller", "table-caller"),
             null,
             null,
+            null,
             Set.of(Endpoint.V1_TABLE_CREDENTIALS));
 
     try (CredentialRefresh refresh =
