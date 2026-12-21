@@ -20,7 +20,6 @@ package org.apache.iceberg.spark.source;
 
 import java.io.Serializable;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +37,7 @@ import org.apache.iceberg.io.ResolvingFileIO;
 import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.io.SupportsStorageCredentials;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.CredentialRefresh;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
@@ -85,25 +85,7 @@ public class SparkDriverCredentials implements SparkPlugin {
     Preconditions.checkArgument(
         uri != null && table.location().startsWith("s3"),
         "Driver credential refresh requires an Iceberg REST catalog and S3 storage");
-    Preconditions.checkArgument(
-        !properties.containsKey("s3.client-factory-impl")
-            && !properties.containsKey("client.factory")
-            && !properties.containsKey("client.credentials-provider")
-            && !Boolean.parseBoolean(properties.get("s3.remote-signing-enabled"))
-            && !Boolean.parseBoolean(properties.get("s3.access-grants.enabled"))
-            && !"false".equalsIgnoreCase(properties.get("client.refresh-credentials-enabled")),
-        "Driver credential refresh requires the default S3 client and vended credentials");
-    Preconditions.checkArgument(
-        conf.getBoolean("spark.authenticate", false)
-            && (conf.getBoolean("spark.network.crypto.enabled", false)
-                || conf.getBoolean("spark.ssl.rpc.enabled", false)),
-        "Driver credential refresh requires authenticated and encrypted Spark RPC");
-
-    Driver driver = activeDriver;
-    Preconditions.checkState(
-        driver != null,
-        "Add %s to spark.plugins to use driver credential refresh",
-        SparkDriverCredentials.class.getName());
+    Driver driver = configuredDriver(conf, properties);
 
     List<StorageCredential> credentials =
         supports.credentials().stream()
@@ -132,6 +114,30 @@ public class SparkDriverCredentials implements SparkPlugin {
         S3_IO,
         executorProperties,
         io instanceof HadoopConfigurable configurable ? configurable.getConf() : null);
+  }
+
+  private static Driver configuredDriver(SparkConf conf, Map<String, String> properties) {
+    Preconditions.checkArgument(
+        !properties.containsKey("s3.client-factory-impl")
+            && !properties.containsKey("client.factory")
+            && !properties.containsKey("client.credentials-provider")
+            && !Boolean.parseBoolean(properties.get("s3.remote-signing-enabled"))
+            && !Boolean.parseBoolean(properties.get("s3.access-grants.enabled"))
+            && !"false".equalsIgnoreCase(properties.get("client.refresh-credentials-enabled")),
+        "Driver credential refresh requires the default S3 client and vended credentials");
+    Preconditions.checkArgument(
+        conf.getBoolean("spark.authenticate", false)
+            && (conf.getBoolean("spark.network.crypto.enabled", false)
+                || conf.getBoolean("spark.ssl.rpc.enabled", false)),
+        "Driver credential refresh requires authenticated and encrypted Spark RPC");
+
+    Driver driver = activeDriver;
+    Preconditions.checkState(
+        driver != null,
+        "Add %s to spark.plugins to use driver credential refresh",
+        SparkDriverCredentials.class.getName());
+
+    return driver;
   }
 
   @Override
@@ -227,8 +233,8 @@ public class SparkDriverCredentials implements SparkPlugin {
         ThreadPools.newFixedThreadPool("spark-s3-credential-refresh", REFRESH_THREADS);
     // shortcut: keep scopes for the application, release them with scans before supporting
     // streaming.
-    private final Map<ScopeKey, String> ids = new HashMap<>();
-    private final Map<String, Scope> scopes = new HashMap<>();
+    private final Map<ScopeKey, String> ids = Maps.newHashMap();
+    private final Map<String, Scope> scopes = Maps.newHashMap();
 
     @Override
     public Map<String, String> init(SparkContext context, PluginContext pluginContext) {
