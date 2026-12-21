@@ -184,10 +184,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     boolean skipShuffleAndSort =
         !netChanges
             && unorderableColumnNames.isEmpty()
-            && (options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
-                || options.containsKey("endSnapshotId"))
             && (!computeUpdates || hasExactIdentifiers(df.schema(), identifierColumns))
-            && canSkipShuffleAndSort(table.get(), options, computeUpdates);
+            && snapshotsAllowSkippingShuffle(table, options, computeUpdates);
 
     if (computeUpdates) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
@@ -217,7 +215,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(df::col)
             .toArray(Column[]::new);
 
-    Dataset<Row> input = skipShuffleAndSort ? df : repartitionAndSort(df, repartitionSpec, false);
+    Dataset<Row> input = prepareInput(df, repartitionSpec, false, skipShuffleAndSort);
     StructType schema = df.schema();
     return input.mapPartitions(
         (MapPartitionsFunction<Row, Row>)
@@ -253,8 +251,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(df::col)
             .toArray(Column[]::new);
 
-    Dataset<Row> input =
-        skipShuffleAndSort ? df : repartitionAndSort(df, repartitionSpec, netChanges);
+    Dataset<Row> input = prepareInput(df, repartitionSpec, netChanges, skipShuffleAndSort);
     StructType schema = df.schema();
     return input.mapPartitions(
         (MapPartitionsFunction<Row, Row>)
@@ -328,10 +325,15 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return "CreateChangelogViewProcedure";
   }
 
-  private static Dataset<Row> repartitionAndSort(
-      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges) {
-    return df.repartition(repartitionSpec)
-        .sortWithinPartitions(sortSpec(df, repartitionSpec, netChanges));
+  private static Dataset<Row> prepareInput(
+      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges, boolean skipShuffleAndSort) {
+    // Ambiguous metadata columns must fail before an existing view is replaced.
+    Column[] sortSpec = sortSpec(df, repartitionSpec, netChanges);
+    if (skipShuffleAndSort) {
+      return df;
+    }
+
+    return df.repartition(repartitionSpec).sortWithinPartitions(sortSpec);
   }
 
   private static boolean hasExactIdentifiers(StructType schema, String[] identifierColumns) {
@@ -340,8 +342,13 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
         .allMatch(name -> schema.getFieldIndex(name).isDefined());
   }
 
-  private boolean canSkipShuffleAndSort(
-      Table table, CaseInsensitiveStringMap options, boolean computeUpdates) {
+  private boolean snapshotsAllowSkippingShuffle(
+      Supplier<Table> tableSupplier, CaseInsensitiveStringMap options, boolean computeUpdates) {
+    if (!hasEndSnapshotId(options)) {
+      return false;
+    }
+
+    Table table = tableSupplier.get();
     SparkReadConf readConf = new SparkReadConf(spark(), table, options);
     Long endSnapshotId = readConf.endSnapshotId();
     if (endSnapshotId == null
@@ -371,5 +378,10 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     // Expired snapshots may have truncated the history before the requested start.
     return false;
+  }
+
+  private static boolean hasEndSnapshotId(CaseInsensitiveStringMap options) {
+    return options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+        || options.containsKey("endSnapshotId");
   }
 }

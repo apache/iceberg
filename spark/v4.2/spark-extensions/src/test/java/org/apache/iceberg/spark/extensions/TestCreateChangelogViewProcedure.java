@@ -869,6 +869,30 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  void ambiguousChangeTypeDoesNotReplaceExistingView() {
+    sql("CREATE TABLE %s (id INT, _CHANGE_TYPE STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+
+    sql("CREATE TEMP VIEW existing_view AS SELECT 1 AS marker");
+    try {
+      withSQLConf(
+          Map.of(SQLConf.CASE_SENSITIVE().key(), "false"),
+          () -> {
+            String arguments =
+                "changelog_view => 'existing_view', identifier_columns => array('id')";
+            assertThatThrownBy(() -> boundedView(append, arguments))
+                .isInstanceOf(AnalysisException.class)
+                .hasMessageContaining("AMBIGUOUS_REFERENCE");
+          });
+
+      assertThat(scalarSql("SELECT marker FROM existing_view")).isEqualTo(1);
+    } finally {
+      spark.catalog().dropTempView("existing_view");
+    }
+  }
+
+  @Test
   void emptyAppendRejectsMismatchedIdentifierCase() {
     sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
     Table table = validationCatalog.loadTable(tableIdent);
