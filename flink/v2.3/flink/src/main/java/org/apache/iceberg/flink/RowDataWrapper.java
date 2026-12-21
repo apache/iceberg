@@ -139,7 +139,9 @@ public class RowDataWrapper implements StructLike {
       case CHAR:
       case VARCHAR:
         // Reuse a cached String but never create one: Flink compares values that hold a cached
-        // String in UTF-16 order instead of UTF-8 byte order (FLINK-40265)
+        // String in UTF-16 order instead of UTF-8 byte order (FLINK-40265). Values read from data
+        // files have none, but values built from a String, like identity partition constants,
+        // keep comparing in UTF-16 order.
         return value -> {
           if (value instanceof BinaryStringData string && string.getJavaObject() != null) {
             return string.getJavaObject();
