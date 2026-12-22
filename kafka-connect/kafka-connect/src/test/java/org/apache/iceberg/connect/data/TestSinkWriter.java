@@ -22,7 +22,12 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -35,12 +40,17 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.TableSinkConfig;
 import org.apache.iceberg.connect.events.TableReference;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
+import org.apache.iceberg.io.FileInfo;
+import org.apache.iceberg.io.SupportsPrefixOperations;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
@@ -386,6 +396,61 @@ public class TestSinkWriter {
     Types.NestedField added = catalog.loadTable(TABLE_IDENTIFIER).schema().findField("amount");
     assertThat(added).isNotNull();
     assertThat(added.type()).isEqualTo(Types.DecimalType.of(3, 0));
+  }
+
+  @Test
+  public void testCloseDeletesUncommittedDataFiles() {
+    TableIdentifier identifier = TableIdentifier.of(NAMESPACE, "uncommitted");
+    Table table = catalog.createTable(identifier, SCHEMA);
+
+    saveAndClose(catalog, ImmutableList.of(identifier.toString()));
+
+    assertThat(((SupportsPrefixOperations) table.io()).listPrefix(table.location() + "/data"))
+        .extracting(FileInfo::location)
+        .isEmpty();
+  }
+
+  @Test
+  public void testCloseContinuesAfterFailedDelete() {
+    TableIdentifier identifier1 = TableIdentifier.of(NAMESPACE, "failed_delete1");
+    TableIdentifier identifier2 = TableIdentifier.of(NAMESPACE, "failed_delete2");
+    Table table1 = spy(catalog.createTable(identifier1, SCHEMA));
+    Table table2 = spy(catalog.createTable(identifier2, SCHEMA));
+
+    InMemoryFileIO io = spy(new InMemoryFileIO());
+    doThrow(new RuntimeException("Delete failed")).when(io).deleteFile(anyString());
+    when(table1.io()).thenReturn(io);
+    when(table2.io()).thenReturn(io);
+
+    Catalog mockCatalog = mock(Catalog.class);
+    when(mockCatalog.name()).thenReturn("test");
+    when(mockCatalog.loadTable(identifier1)).thenReturn(table1);
+    when(mockCatalog.loadTable(identifier2)).thenReturn(table2);
+
+    saveAndClose(mockCatalog, ImmutableList.of(identifier1.toString(), identifier2.toString()));
+
+    verify(io, times(2)).deleteFile(anyString());
+  }
+
+  private static void saveAndClose(Catalog tableCatalog, List<String> tables) {
+    IcebergSinkConfig config = mock(IcebergSinkConfig.class);
+    when(config.tableConfig(any())).thenReturn(mock(TableSinkConfig.class));
+    when(config.tables()).thenReturn(tables);
+
+    SinkWriter sinkWriter = new SinkWriter(tableCatalog, config);
+    SinkRecord rec =
+        new SinkRecord(
+            "topic",
+            1,
+            null,
+            "key",
+            null,
+            ImmutableMap.of("id", 123L),
+            100L,
+            Instant.now().toEpochMilli(),
+            TimestampType.LOG_APPEND_TIME);
+    sinkWriter.save(ImmutableList.of(rec));
+    sinkWriter.close();
   }
 
   private List<IcebergWriterResult> sinkWriterTest(
