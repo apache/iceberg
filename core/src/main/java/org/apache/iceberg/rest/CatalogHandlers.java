@@ -878,10 +878,12 @@ public class CatalogHandlers {
             table.uuid().toString(),
             tasksPerPlanTask.applyAsInt(configuredScan),
             request.minRowsRequested());
-    List<String> nextPlanTasks =
-        initial.second() == null
-            ? Collections.emptyList()
-            : IN_MEMORY_PLANNING_STATE.nextPlanTask(initial.second());
+    List<String> nextPlanTasks = Collections.emptyList();
+    if (initial.second() != null) {
+      nextPlanTasks = IN_MEMORY_PLANNING_STATE.nextPlanTask(initial.second());
+      // the initial file scan tasks are part of this response, so they are not kept
+      IN_MEMORY_PLANNING_STATE.releasePlanTask(initial.second());
+    }
     PlanTableScanResponse.Builder builder =
         PlanTableScanResponse.builder(table.specs())
             .withPlanStatus(PlanStatus.COMPLETED)
@@ -907,10 +909,18 @@ public class CatalogHandlers {
       Catalog catalog, TableIdentifier ident, String planId) {
     Table table = catalog.loadTable(ident);
     PlanStatus status = IN_MEMORY_PLANNING_STATE.asyncPlanStatus(planId);
-    if (status != PlanStatus.COMPLETED) {
+    if (status == PlanStatus.SUBMITTED) {
       return FetchPlanningResultResponse.builder().withPlanStatus(status).build();
     }
 
+    if (status != PlanStatus.COMPLETED) {
+      // clients do not need to cancel a failed or cancelled plan, so release what is left of it
+      IN_MEMORY_PLANNING_STATE.releasePlan(planId);
+      return FetchPlanningResultResponse.builder().withPlanStatus(status).build();
+    }
+
+    // The state of a completed plan is kept so that this call can be retried. It is released when
+    // the client fetches the last plan task, or when the plan is cancelled.
     Pair<List<FileScanTask>, String> initial = IN_MEMORY_PLANNING_STATE.initialScanTasksFor(planId);
     return FetchPlanningResultResponse.builder(table.specs())
         .withPlanStatus(PlanStatus.COMPLETED)
@@ -930,12 +940,12 @@ public class CatalogHandlers {
   public static FetchScanTasksResponse fetchScanTasks(
       Catalog catalog, TableIdentifier ident, FetchScanTasksRequest request) {
     Table table = catalog.loadTable(ident);
-    String planTask = request.planTask();
-    List<FileScanTask> fileScanTasks = IN_MEMORY_PLANNING_STATE.fileScanTasksForPlanTask(planTask);
+    Pair<List<FileScanTask>, List<String>> tasks =
+        IN_MEMORY_PLANNING_STATE.consumePlanTask(request.planTask());
 
     return FetchScanTasksResponse.builder(table.specs())
-        .withFileScanTasks(fileScanTasks)
-        .withPlanTasks(IN_MEMORY_PLANNING_STATE.nextPlanTask(planTask))
+        .withFileScanTasks(tasks.first())
+        .withPlanTasks(tasks.second())
         .build();
   }
 
@@ -1007,7 +1017,7 @@ public class CatalogHandlers {
       if (!planTasks.iterator().hasNext()) {
         String planTaskKey = planTaskPrefix + "0";
         // Add empty scan to planning state so async calls know the scan completed
-        IN_MEMORY_PLANNING_STATE.addPlanTask(planTaskKey, Collections.emptyList());
+        IN_MEMORY_PLANNING_STATE.addPlanTask(planId, planTaskKey, Collections.emptyList());
         return Pair.of(Collections.emptyList(), planTaskKey);
       }
 
@@ -1023,7 +1033,7 @@ public class CatalogHandlers {
       List<FileScanTask> initialFileScanTasks = null;
       for (List<FileScanTask> taskGrouping : taskGroupings) {
         String planTaskKey = planTaskPrefix + planTaskSequence++;
-        IN_MEMORY_PLANNING_STATE.addPlanTask(planTaskKey, taskGrouping);
+        IN_MEMORY_PLANNING_STATE.addPlanTask(planId, planTaskKey, taskGrouping);
         if (previousPlanTask != null) {
           IN_MEMORY_PLANNING_STATE.addNextPlanTask(previousPlanTask, planTaskKey);
         } else {

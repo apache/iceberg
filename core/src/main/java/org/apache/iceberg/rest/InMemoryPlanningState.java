@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.exceptions.NoSuchPlanIdException;
 import org.apache.iceberg.exceptions.NoSuchPlanTaskException;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -44,11 +45,13 @@ class InMemoryPlanningState {
 
   private final Map<String, List<FileScanTask>> planTaskToFileScanTasks;
   private final Map<String, String> planTaskToNext;
+  private final Map<String, String> planTaskToPlanId;
   private final Map<String, PlanStatus> asyncPlanningStates;
 
   private InMemoryPlanningState() {
     this.planTaskToFileScanTasks = Maps.newConcurrentMap();
     this.planTaskToNext = Maps.newConcurrentMap();
+    this.planTaskToPlanId = Maps.newConcurrentMap();
     this.asyncPlanningStates = Maps.newConcurrentMap();
   }
 
@@ -63,7 +66,8 @@ class InMemoryPlanningState {
     return instance;
   }
 
-  void addPlanTask(String planTaskKey, List<FileScanTask> tasks) {
+  void addPlanTask(String planId, String planTaskKey, List<FileScanTask> tasks) {
+    planTaskToPlanId.put(planTaskKey, planId);
     planTaskToFileScanTasks.put(planTaskKey, tasks);
   }
 
@@ -109,13 +113,65 @@ class InMemoryPlanningState {
     asyncPlanningStates.put(plan, PlanStatus.FAILED);
   }
 
-  List<FileScanTask> fileScanTasksForPlanTask(String planTaskKey) {
-    List<FileScanTask> tasks = planTaskToFileScanTasks.get(planTaskKey);
+  /**
+   * Returns the file scan tasks and next plan task for a plan task and removes them from the state.
+   *
+   * <p>The REST spec does not require clients to cancel a plan after they fetched every plan task,
+   * so the state has to be released here: each plan task is returned only once, and fetching it
+   * again fails with {@link NoSuchPlanTaskException}. When the plan task is the last one of its
+   * plan, everything left for the plan is released too, including the initial file scan tasks and
+   * the status of an async plan.
+   *
+   * @param planTaskKey the plan task key
+   * @return pair of the file scan tasks and the next plan tasks
+   * @throws NoSuchPlanTaskException if the plan task is not found
+   */
+  Pair<List<FileScanTask>, List<String>> consumePlanTask(String planTaskKey) {
+    List<FileScanTask> tasks = planTaskToFileScanTasks.remove(planTaskKey);
     if (tasks == null) {
       throw new NoSuchPlanTaskException("Could not find tasks for plan task %s", planTaskKey);
     }
 
-    return tasks;
+    String nextPlanTask = planTaskToNext.remove(planTaskKey);
+    String planId = planTaskToPlanId.remove(planTaskKey);
+    if (nextPlanTask == null && planId != null) {
+      releasePlan(planId);
+    }
+
+    return Pair.of(
+        tasks, nextPlanTask != null ? ImmutableList.of(nextPlanTask) : ImmutableList.of());
+  }
+
+  /**
+   * Removes a plan task whose file scan tasks were already returned to the client.
+   *
+   * @param planTaskKey the plan task key
+   */
+  void releasePlanTask(String planTaskKey) {
+    planTaskToFileScanTasks.remove(planTaskKey);
+    planTaskToNext.remove(planTaskKey);
+    planTaskToPlanId.remove(planTaskKey);
+  }
+
+  /**
+   * Removes all plan tasks of a plan and the status of an async plan.
+   *
+   * @param planId the plan identifier
+   */
+  void releasePlan(String planId) {
+    planTaskToPlanId
+        .entrySet()
+        .removeIf(
+            entry -> {
+              if (!planId.equals(entry.getValue())) {
+                return false;
+              }
+
+              planTaskToFileScanTasks.remove(entry.getKey());
+              planTaskToNext.remove(entry.getKey());
+              return true;
+            });
+    asyncPlanningStates.remove(planId);
   }
 
   List<String> nextPlanTask(String planTaskKey) {
@@ -164,6 +220,7 @@ class InMemoryPlanningState {
   void cancelPlan(String planId) {
     planTaskToNext.entrySet().removeIf(entry -> entry.getKey().contains(planId));
     planTaskToFileScanTasks.entrySet().removeIf(entry -> entry.getKey().contains(planId));
+    planTaskToPlanId.entrySet().removeIf(entry -> planId.equals(entry.getValue()));
     // Clear the ongoing plan status in case the planID is an async one.
     if (asyncPlanningStates.containsKey(planId)) {
       PlanStatus existingStatus = asyncPlanningStates.get(planId);
@@ -179,9 +236,20 @@ class InMemoryPlanningState {
     }
   }
 
+  @VisibleForTesting
+  int planTaskCount() {
+    return planTaskToFileScanTasks.size();
+  }
+
+  @VisibleForTesting
+  int asyncPlanCount() {
+    return asyncPlanningStates.size();
+  }
+
   void clear() {
     planTaskToFileScanTasks.clear();
     planTaskToNext.clear();
+    planTaskToPlanId.clear();
     asyncPlanningStates.clear();
   }
 }
