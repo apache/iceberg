@@ -55,9 +55,6 @@ import org.apache.iceberg.util.NaNUtil;
  * </ul>
  */
 class MapBackedContentStats implements ContentStats {
-  private static final StatsUtil.PartitionSourceBounds<?> NO_BOUNDS =
-      new StatsUtil.PartitionSourceBounds<>(null, null);
-
   private final Schema tableSchema;
   private final Map<Integer, PartitionSpec> specsById;
   private final Map<Integer, SpecPositions> specPositionsById = Maps.newHashMap();
@@ -245,12 +242,14 @@ class MapBackedContentStats implements ContentStats {
       inferredNanCount = allNaN ? Long.valueOf(recordCount) : zeroIfFloatingPoint(sourceType);
     }
 
-    StatsUtil.PartitionSourceBounds<T> bounds = noBounds();
+    StatsUtil.PartitionSourceBounds<T> bounds;
     if (!allNull && !allNaN) {
       bounds = sourceBounds(sourceId, sourceType, partitionPositions, identityPosition);
       if (hasTimeTransform(partitionPositions)) {
         bounds = withTimeUpperBound(sourceType, partitionPositions, bounds);
       }
+    } else {
+      bounds = new StatsUtil.PartitionSourceBounds<>(null, null);
     }
 
     return new FieldStatsStruct<>(
@@ -285,7 +284,8 @@ class MapBackedContentStats implements ContentStats {
     }
 
     Comparator<T> comparator = Comparators.forType(sourceType.asPrimitiveType());
-    StatsUtil.PartitionSourceBounds<T> partitionBounds = noBounds();
+    StatsUtil.PartitionSourceBounds<T> partitionBounds =
+        new StatsUtil.PartitionSourceBounds<>(null, null);
     for (int position : partitionPositions) {
       partitionBounds = narrowest(comparator, partitionBounds, partitionFieldBounds(position));
     }
@@ -341,11 +341,6 @@ class MapBackedContentStats implements ContentStats {
     return (StatsUtil.PartitionSourceBounds<T>)
         StatsUtil.sourceBoundsFor(
             tableSchema, wrappedSpec.fields().get(position), partitionValue(position));
-  }
-
-  @SuppressWarnings("unchecked")
-  private static <T> StatsUtil.PartitionSourceBounds<T> noBounds() {
-    return (StatsUtil.PartitionSourceBounds<T>) NO_BOUNDS;
   }
 
   private static void addKeys(Set<Integer> ids, Map<Integer, ?> map) {
