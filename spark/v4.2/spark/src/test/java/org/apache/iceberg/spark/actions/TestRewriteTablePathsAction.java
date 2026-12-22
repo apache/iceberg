@@ -1918,21 +1918,30 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
     assertThat(expireResult.deletedManifestListsCount()).isEqualTo(expiredManifestListCount);
 
-    // create 100 more snapshots
+    // keep a short metadata log so that the oldest version files drop out of it, and merge
+    // manifests early
+    int previousVersionsMax = 2;
+    sourceTable
+        .updateProperties()
+        .set(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, String.valueOf(previousVersionsMax))
+        .set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "2")
+        .commit();
+
+    // create more snapshots
+    int appendCount = 3;
     List<ThreeColumnRecord> records =
         Lists.newArrayList(new ThreeColumnRecord(1, "AAAAAAAAAA", "AAAA"));
     Dataset<Row> df = spark.createDataFrame(records, ThreeColumnRecord.class).coalesce(1);
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < appendCount; i++) {
       df.select("c1", "c2", "c3").write().format("iceberg").mode("append").save(location);
     }
     sourceTable.refresh();
+    assertThat(sourceTable.currentSnapshot().allManifests(sourceTable.io()))
+        .as("Manifests should be merged")
+        .hasSize(1);
 
-    // each iteration generate 1 version file, 1 manifest list, 1 manifest and 1 data file
-    int totalIteration = 102;
-    // v1/v2/v3.metadata.json has been deleted in v104.metadata.json, and there is no way to find
-    // the first snapshot
-    // from the version file history
-    int missingVersionFile = 1;
+    // each snapshot has 1 manifest list, 1 manifest and 1 data file
+    int totalSnapshots = 2 + appendCount;
     // the first snapshot cannot be found, but its data file is still live and is copied
     int missingDataFile = 0;
     RewriteTablePath.Result result =
@@ -1943,10 +1952,10 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     assertThat(result)
-        .hasVersionFiles(totalIteration - missingVersionFile)
-        .hasManifestLists(totalIteration - expiredManifestListCount)
-        .hasManifests(totalIteration)
-        .hasContentFiles(totalIteration - missingDataFile)
+        .hasVersionFiles(previousVersionsMax + 1)
+        .hasManifestLists(totalSnapshots - expiredManifestListCount)
+        .hasManifests(totalSnapshots)
+        .hasContentFiles(totalSnapshots - missingDataFile)
         .hasNoOtherFiles();
   }
 
