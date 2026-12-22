@@ -110,6 +110,7 @@ import org.apache.iceberg.variants.Variant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
@@ -1398,7 +1399,7 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {2, 3})
+  @FieldSource("org.apache.iceberg.TestHelpers#V2_AND_V3")
   void testUpsertAfterSchemaEvolution(int formatVersion) throws Exception {
     // A restart replays the records against the already created table, which hides failures
     Configuration configuration = new Configuration();
@@ -1435,7 +1436,7 @@ class TestDynamicIcebergSink extends TestFlinkIcebergSinkBase {
     env.execute("upsert after schema evolution");
 
     Table table = CATALOG_EXTENSION.catalog().loadTable(TableIdentifier.of(DATABASE, "t1"));
-    assertThat(table.schema().sameSchema(SimpleDataUtil.SCHEMA2)).isTrue();
+    assertThat(table.schema().asStruct()).isEqualTo(SimpleDataUtil.SCHEMA2.asStruct());
     SimpleDataUtil.assertTableRecords(
         table, ImmutableList.of(SimpleDataUtil.createRecord(1, "b", "x")));
   }

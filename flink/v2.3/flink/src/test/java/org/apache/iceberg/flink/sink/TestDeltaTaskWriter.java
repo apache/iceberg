@@ -379,17 +379,9 @@ public class TestDeltaTaskWriter extends TestBase {
   @Test
   public void testTaskWritersShareInsertedRowTrackerFromResolver() throws IOException {
     createAndInitTable(false);
-    InsertedRowTracker[] shared = new InsertedRowTracker[1];
+    InsertedRowTracker shared = InsertedRowTracker.create(table.schema().select("id").asStruct());
     RowDataTaskWriterFactory taskWriterFactory =
-        createTaskWriterFactory(
-            Sets.newHashSet(idFieldId()),
-            (partition, keyType) -> {
-              if (shared[0] == null) {
-                shared[0] = InsertedRowTracker.create(keyType);
-              }
-
-              return shared[0];
-            });
+        createTaskWriterFactory(Sets.newHashSet(idFieldId()), (partition, keyType) -> shared);
     taskWriterFactory.initialize(1, 1);
 
     TaskWriter<RowData> first = taskWriterFactory.create();

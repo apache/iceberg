@@ -32,6 +32,7 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.PartitionField;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
@@ -48,6 +49,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.StructLikeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -152,7 +154,8 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
                             element.schema(),
                             element.spec(),
                             (partition, keyType) ->
-                                insertedRowTracker(trackerScope, partition, keyType));
+                                insertedRowTracker(
+                                    trackerScope, element.spec(), partition, keyType));
                       });
 
               taskWriterFactory.initialize(subTaskId, attemptId);
@@ -160,86 +163,6 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
             })
         .write(element.rowData());
     metrics.mainMetricsGroup().getNumRecordsSendCounter().inc();
-  }
-
-  private InsertedRowTracker insertedRowTracker(
-      TrackerScope trackerScope, StructLike partition, Types.StructType keyType) {
-    TableTrackers trackers =
-        insertedRowTrackers.computeIfAbsent(trackerScope, scope -> new TableTrackers(keyType));
-    if (!trackers.acceptsKeyType(keyType)) {
-      LOG.warn(
-          "Not sharing inserted-row tracker for table {} branch {}: key type {} of the earlier "
-              + "writers does not accept key type {} of the new writer (an equality field's type, "
-              + "optionality or position changed). Re-writes of a key across these schema versions "
-              + "within one checkpoint will produce equality deletes that cannot apply to data "
-              + "written in the same commit",
-          trackerScope.tableName,
-          trackerScope.branch,
-          trackers.keyType(),
-          keyType);
-      return null;
-    }
-
-    return trackers.forPartition(partition);
-  }
-
-  private static class TrackerScope {
-    private final String tableName;
-    private final String branch;
-    private final Integer specId;
-    private final Set<Integer> equalityFields;
-
-    private TrackerScope(WriteTarget writeTarget) {
-      this.tableName = writeTarget.tableName();
-      this.branch = writeTarget.branch();
-      this.specId = writeTarget.specId();
-      this.equalityFields = writeTarget.equalityFields();
-    }
-
-    @Override
-    public boolean equals(Object other) {
-      if (this == other) {
-        return true;
-      }
-
-      if (other == null || getClass() != other.getClass()) {
-        return false;
-      }
-
-      TrackerScope that = (TrackerScope) other;
-      return Objects.equals(tableName, that.tableName)
-          && Objects.equals(branch, that.branch)
-          && Objects.equals(specId, that.specId)
-          && Objects.equals(equalityFields, that.equalityFields);
-    }
-
-    @Override
-    public int hashCode() {
-      return Objects.hash(tableName, branch, specId, equalityFields);
-    }
-  }
-
-  /** Inserted-row trackers of one table within one checkpoint, one per partition. */
-  private static class TableTrackers {
-    private final Types.StructType keyType;
-    private final Map<StructLike, InsertedRowTracker> byPartition = Maps.newHashMap();
-
-    private TableTrackers(Types.StructType keyType) {
-      this.keyType = keyType;
-    }
-
-    private Types.StructType keyType() {
-      return keyType;
-    }
-
-    private boolean acceptsKeyType(Types.StructType otherKeyType) {
-      return byPartition.isEmpty()
-          || byPartition.values().iterator().next().acceptsKeyType(otherKeyType);
-    }
-
-    private InsertedRowTracker forPartition(StructLike partition) {
-      return byPartition.computeIfAbsent(partition, part -> InsertedRowTracker.create(keyType));
-    }
   }
 
   @Override
@@ -317,5 +240,75 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
   @VisibleForTesting
   Map<WriteTarget, RowDataTaskWriterFactory> getTaskWriterFactories() {
     return taskWriterFactories;
+  }
+
+  private InsertedRowTracker insertedRowTracker(
+      TrackerScope trackerScope,
+      PartitionSpec spec,
+      StructLike partition,
+      Types.StructType keyType) {
+    return insertedRowTrackers
+        .computeIfAbsent(trackerScope, scope -> new TableTrackers(spec.partitionType(), keyType))
+        .forPartition(partition);
+  }
+
+  private static class TrackerScope {
+    private final String tableName;
+    private final String branch;
+    private final Integer specId;
+    private final Set<Integer> equalityFields;
+
+    private TrackerScope(WriteTarget writeTarget) {
+      this.tableName = writeTarget.tableName();
+      this.branch = writeTarget.branch();
+      this.specId = writeTarget.specId();
+      this.equalityFields = writeTarget.equalityFields();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) {
+        return true;
+      }
+
+      if (other == null || getClass() != other.getClass()) {
+        return false;
+      }
+
+      TrackerScope that = (TrackerScope) other;
+      return Objects.equals(tableName, that.tableName)
+          && Objects.equals(branch, that.branch)
+          && Objects.equals(specId, that.specId)
+          && Objects.equals(equalityFields, that.equalityFields);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(tableName, branch, specId, equalityFields);
+    }
+  }
+
+  /** Inserted-row trackers of one table within one checkpoint, one per partition. */
+  private static class TableTrackers {
+    private final Types.StructType keyType;
+    private final Map<StructLike, InsertedRowTracker> byPartition;
+    private InsertedRowTracker unpartitioned;
+
+    private TableTrackers(Types.StructType partitionType, Types.StructType keyType) {
+      this.keyType = keyType;
+      this.byPartition = StructLikeMap.create(partitionType);
+    }
+
+    private InsertedRowTracker forPartition(StructLike partition) {
+      if (partition == null) {
+        if (unpartitioned == null) {
+          unpartitioned = InsertedRowTracker.create(keyType);
+        }
+
+        return unpartitioned;
+      }
+
+      return byPartition.computeIfAbsent(partition, part -> InsertedRowTracker.create(keyType));
+    }
   }
 }

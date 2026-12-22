@@ -432,8 +432,9 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     assertThat(results).hasSize(2);
     assertThat(dataFiles(results)).hasSize(2);
     assertThat(deleteFiles(results))
-        .as("Distinct keys never hit the shared tracker")
-        .noneMatch(file -> file.content() == FileContent.POSITION_DELETES);
+        .as("Distinct keys never hit the shared tracker; each writer emits its insert-time delete")
+        .hasSize(2)
+        .allMatch(file -> file.content() == FileContent.EQUALITY_DELETES);
 
     commit(table, results);
     assertTableRows(
@@ -488,7 +489,8 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
 
     // Promoting the equality field changes the tracker key type, so the writers cannot share a
     // tracker. The second writer must still work, with a private tracker; the re-write is then
-    // retired by an equality delete, which cannot apply within this commit (documented limitation).
+    // retired by an equality delete, which cannot apply within this commit. Tracked in
+    // https://github.com/apache/iceberg/issues/18350.
     table.updateSchema().updateColumn("id", Types.LongType.get()).commit();
     Schema schemaAfter = table.schema();
     dynamicWriter.write(
@@ -541,6 +543,81 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
 
     commit(table, results);
     assertTableRows(table, SimpleDataUtil.createRecord(1, "after"));
+
+    dynamicWriter.close();
+  }
+
+  @Test
+  void testUpsertOfSameKeyAcrossKeyColumnBecomingOptionalWithinCheckpoint() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Schema requiredId =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "data", Types.StringType.get()));
+    Table table = catalog.createTable(TABLE1, requiredId);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+
+    Schema schemaBefore = table.schema();
+    dynamicWriter.write(
+        upsertRecord(table, schemaBefore, SimpleDataUtil.createRowData(1, "before")), null);
+
+    // The sink makes a column optional when records declare it optional. A key column changing
+    // optionality must not stop the writers from sharing a tracker.
+    table.updateSchema().makeColumnOptional("id").commit();
+    Schema schemaAfter = table.schema();
+    dynamicWriter.write(
+        upsertRecord(table, schemaAfter, SimpleDataUtil.createRowData(1, "after")), null);
+
+    Collection<DynamicWriteResult> results = dynamicWriter.prepareCommit();
+    assertThat(results).hasSize(2);
+    DynamicWriteResult firstWriter = resultWithDelete(results, FileContent.EQUALITY_DELETES);
+    DynamicWriteResult secondWriter = resultWithDelete(results, FileContent.POSITION_DELETES);
+    assertThat(secondWriter.writeResult().referencedDataFiles())
+        .containsExactly(firstWriter.writeResult().dataFiles()[0].location());
+
+    commit(table, results);
+    assertTableRows(table, SimpleDataUtil.createRecord(1, "after"));
+
+    dynamicWriter.close();
+  }
+
+  @Test
+  void testUpsertOfNullKeyAfterKeyColumnBecomesOptionalWithinCheckpoint() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Schema requiredId =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "data", Types.StringType.get()));
+    Table table = catalog.createTable(TABLE1, requiredId);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+
+    dynamicWriter.write(
+        upsertRecord(table, table.schema(), SimpleDataUtil.createRowData(1, "one")), null);
+
+    // The tracker was created for a required key. It must still match null keys, which are only
+    // possible once the key column is optional.
+    table.updateSchema().makeColumnOptional("id").commit();
+    Schema schemaAfter = table.schema();
+    dynamicWriter.write(
+        upsertRecord(
+            table, schemaAfter, GenericRowData.of(null, StringData.fromString("null-before"))),
+        null);
+    dynamicWriter.write(
+        upsertRecord(
+            table, schemaAfter, GenericRowData.of(null, StringData.fromString("null-after"))),
+        null);
+
+    Collection<DynamicWriteResult> results = dynamicWriter.prepareCommit();
+    assertThat(results).hasSize(2);
+    DynamicWriteResult secondWriter = resultWithDelete(results, FileContent.POSITION_DELETES);
+    assertThat(secondWriter.writeResult().referencedDataFiles())
+        .containsExactly(secondWriter.writeResult().dataFiles()[0].location());
+
+    commit(table, results);
+    assertTableRows(
+        table,
+        SimpleDataUtil.createRecord(1, "one"),
+        SimpleDataUtil.createRecord(null, "null-after"));
 
     dynamicWriter.close();
   }
@@ -639,11 +716,7 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
 
     dynamicWriter.write(
         upsertRecord(table, table.schema(), SimpleDataUtil.createRowData(1, "first")), null);
-    assertThat(insertedRowTrackers(dynamicWriter)).hasSize(1);
-
-    Collection<DynamicWriteResult> firstCheckpoint = dynamicWriter.prepareCommit();
-    assertThat(insertedRowTrackers(dynamicWriter)).isEmpty();
-    commit(table, firstCheckpoint);
+    commit(table, dynamicWriter.prepareCommit());
 
     // The key's row is now committed at a lower sequence number, so the next checkpoint retires it
     // with an equality delete. A tracker surviving prepareCommit would instead emit a position
@@ -659,11 +732,7 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     commit(table, secondCheckpoint);
     assertTableRows(table, SimpleDataUtil.createRecord(1, "second"));
 
-    dynamicWriter.write(
-        upsertRecord(table, table.schema(), SimpleDataUtil.createRowData(2, "open")), null);
-    assertThat(insertedRowTrackers(dynamicWriter)).hasSize(1);
     dynamicWriter.close();
-    assertThat(insertedRowTrackers(dynamicWriter)).isEmpty();
   }
 
   @Test
@@ -683,7 +752,6 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     // never with the other table's writer for the same key.
     table2.updateSchema().addColumn("extra", Types.StringType.get()).commit();
     dynamicWriter.write(upsertRecord(table2, table2.schema(), rowData(1, "after", "x")), null);
-    assertThat(insertedRowTrackers(dynamicWriter)).hasSize(2);
 
     Collection<DynamicWriteResult> results = dynamicWriter.prepareCommit();
     Collection<DynamicWriteResult> table1Results = resultsFor(results, TABLE1);
@@ -691,7 +759,10 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     assertThat(table1Results).hasSize(1);
     assertThat(table2Results).hasSize(2);
     assertThat(deleteFiles(table1Results))
-        .noneMatch(file -> file.content() == FileContent.POSITION_DELETES);
+        .as("The other table's writer only emits its own insert-time equality delete")
+        .hasSize(1)
+        .allMatch(file -> file.content() == FileContent.EQUALITY_DELETES);
+    assertThat(table1Results.iterator().next().writeResult().referencedDataFiles()).isEmpty();
 
     DynamicWriteResult table2Second = resultWithDelete(table2Results, FileContent.POSITION_DELETES);
     DynamicWriteResult table2First = resultWithDelete(table2Results, FileContent.EQUALITY_DELETES);
@@ -702,6 +773,60 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     commit(table2, table2Results);
     assertTableRows(table1, SimpleDataUtil.createRecord(1, "table1"));
     assertTableRows(table2, SimpleDataUtil.createRecord(1, "after", "x"));
+
+    dynamicWriter.close();
+  }
+
+  @Test
+  void testInsertedRowTrackersAreScopedPerBranch() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Table table = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+
+    dynamicWriter.write(
+        upsertRecord(table, table.schema(), SimpleDataUtil.createRowData(1, "main")), null);
+    DynamicRecordInternal branchRecord =
+        upsertRecord(table, table.schema(), SimpleDataUtil.createRowData(1, "branch"));
+    branchRecord.setBranch("b1");
+    dynamicWriter.write(branchRecord, null);
+
+    // A tracker shared across branches would let the branch writer retire the main writer's row
+    Collection<DynamicWriteResult> results = dynamicWriter.prepareCommit();
+    assertThat(results).hasSize(2);
+    assertThat(results)
+        .allSatisfy(
+            result -> {
+              assertThat(result.writeResult().deleteFiles())
+                  .hasSize(1)
+                  .allMatch(file -> file.content() == FileContent.EQUALITY_DELETES);
+              assertThat(result.writeResult().referencedDataFiles()).isEmpty();
+            });
+
+    dynamicWriter.close();
+  }
+
+  @Test
+  void testInsertedRowTrackersAreScopedPerPartition() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    PartitionSpec spec = PartitionSpec.builderFor(SimpleDataUtil.SCHEMA).identity("data").build();
+    Table table = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA, spec);
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+
+    // Without upsert mode the same key may live in two partitions. A tracker shared across
+    // partitions would retire the first row with a position delete written under the second
+    // partition.
+    dynamicWriter.write(
+        cdcRecord(table, table.schema(), SimpleDataUtil.createInsert(1, "a")), null);
+    dynamicWriter.write(
+        cdcRecord(table, table.schema(), SimpleDataUtil.createInsert(1, "b")), null);
+
+    Collection<DynamicWriteResult> results = dynamicWriter.prepareCommit();
+    assertThat(dataFiles(results)).hasSize(2);
+    assertThat(deleteFiles(results)).isEmpty();
+
+    commit(table, results);
+    assertTableRows(
+        table, SimpleDataUtil.createRecord(1, "a"), SimpleDataUtil.createRecord(1, "b"));
 
     dynamicWriter.close();
   }
@@ -737,14 +862,6 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     record.setEqualityFieldIds(Sets.newHashSet(1));
     record.setRowData(row);
     return record;
-  }
-
-  private static Map<?, ?> insertedRowTrackers(DynamicWriter dynamicWriter) {
-    DynFields.BoundField<Map<?, ?>> trackersField =
-        DynFields.builder()
-            .hiddenImpl(DynamicWriter.class, "insertedRowTrackers")
-            .build(dynamicWriter);
-    return trackersField.get();
   }
 
   private static Collection<DynamicWriteResult> resultsFor(

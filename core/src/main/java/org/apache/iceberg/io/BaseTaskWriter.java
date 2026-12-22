@@ -182,18 +182,17 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
    * delete cannot do that, because it only applies to data files with a strictly lower data
    * sequence number than its own, and every file in one commit shares a sequence number.
    *
-   * <p>A tracker may be shared by several {@code BaseEqualityDeltaWriter}s that write the same
-   * table within one commit, for example when a schema evolution makes a sink open a second writer
-   * mid-commit. A shared tracker lives as long as the commit it belongs to; the sink that created
-   * it drops it at commit time, and a writer only clears a tracker it created itself.
+   * <p>Writers that share a tracker must write the same table, branch, partition spec, and
+   * partition, and the files they produce must be committed together in one commit. A writer only
+   * clears a tracker it created itself.
    */
-  public static class InsertedRowTracker {
+  public static final class InsertedRowTracker {
     private final Types.StructType keyType;
     private final Map<StructLike, PathOffset> offsetsByKey;
 
     private InsertedRowTracker(Types.StructType keyType) {
       this.keyType = keyType;
-      this.offsetsByKey = StructLikeMap.create(keyType);
+      this.offsetsByKey = StructLikeMap.create(allOptional(keyType));
     }
 
     /**
@@ -206,19 +205,18 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
       return new InsertedRowTracker(keyType);
     }
 
-    /** Returns the struct type of the equality fields this tracker is keyed by. */
-    public Types.StructType keyType() {
+    Types.StructType keyType() {
       return keyType;
     }
 
     /**
      * Returns whether keys of the given struct type can be stored and looked up in this tracker.
      *
-     * <p>Keys are compared by position, type and optionality, which is what {@link StructLikeMap}
-     * uses; field names, docs and defaults may differ. Field IDs must match so that the two key
-     * types describe the same equality fields.
+     * <p>The key types must have the same field IDs and types in the same order. Optionality, field
+     * names, docs and defaults may differ: keys are stored under an all-optional key type, so keys
+     * of a required and an optional version of a field compare equal.
      */
-    public boolean acceptsKeyType(Types.StructType otherKeyType) {
+    boolean acceptsKeyType(Types.StructType otherKeyType) {
       List<Types.NestedField> fields = keyType.fields();
       List<Types.NestedField> otherFields = otherKeyType.fields();
       if (fields.size() != otherFields.size()) {
@@ -228,14 +226,21 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
       for (int pos = 0; pos < fields.size(); pos += 1) {
         Types.NestedField field = fields.get(pos);
         Types.NestedField otherField = otherFields.get(pos);
-        if (field.fieldId() != otherField.fieldId()
-            || field.isOptional() != otherField.isOptional()
-            || !field.type().equals(otherField.type())) {
+        if (field.fieldId() != otherField.fieldId() || !field.type().equals(otherField.type())) {
           return false;
         }
       }
 
       return true;
+    }
+
+    private static Types.StructType allOptional(Types.StructType keyType) {
+      List<Types.NestedField> optionalFields = Lists.newArrayList();
+      for (Types.NestedField field : keyType.fields()) {
+        optionalFields.add(field.asOptional());
+      }
+
+      return Types.StructType.of(optionalFields);
     }
 
     private void clear() {
@@ -287,9 +292,13 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
     /**
      * Creates an equality delta writer that records inserted rows in a shared tracker.
      *
-     * @param sharedInsertedRows a tracker shared with other writers of the same table within the
-     *     current commit, or null to use a private tracker. It must accept the equality-delete
-     *     schema's struct type as key type, see {@link InsertedRowTracker#acceptsKeyType}.
+     * <p>Writers that share a tracker must write the same table, branch, partition spec, and
+     * partition, and the files they produce must be committed together in one commit. If the
+     * tracker's key type does not match the equality-delete schema, the writer logs a warning and
+     * uses a private tracker instead.
+     *
+     * @param sharedInsertedRows a tracker shared with other writers, or null to use a private
+     *     tracker
      */
     protected BaseEqualityDeltaWriter(
         StructLike partition,
@@ -300,11 +309,6 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
         InsertedRowTracker sharedInsertedRows) {
       Preconditions.checkNotNull(schema, "Iceberg table schema cannot be null.");
       Preconditions.checkNotNull(deleteSchema, "Equality-delete schema cannot be null.");
-      Preconditions.checkArgument(
-          sharedInsertedRows == null || sharedInsertedRows.acceptsKeyType(deleteSchema.asStruct()),
-          "Shared inserted-row tracker key type %s must match equality-delete schema %s",
-          sharedInsertedRows != null ? sharedInsertedRows.keyType() : null,
-          deleteSchema.asStruct());
       this.structProjection = StructProjection.create(schema, deleteSchema);
       this.positionDelete = PositionDelete.create();
 
@@ -314,11 +318,8 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
           posDeleteWriter != null
               ? posDeleteWriter
               : createPosDeleteWriter(partition, deleteGranularity);
-      this.ownsInsertedRows = sharedInsertedRows == null;
-      this.insertedRows =
-          ownsInsertedRows
-              ? InsertedRowTracker.create(deleteSchema.asStruct())
-              : sharedInsertedRows;
+      this.insertedRows = sharedOrPrivateInsertedRows(sharedInsertedRows, deleteSchema.asStruct());
+      this.ownsInsertedRows = insertedRows != sharedInsertedRows;
       this.partitionKey = partition;
     }
 
@@ -454,6 +455,25 @@ public abstract class BaseTaskWriter<T> implements TaskWriter<T> {
         setFailure(e);
         throw e;
       }
+    }
+
+    private InsertedRowTracker sharedOrPrivateInsertedRows(
+        InsertedRowTracker sharedInsertedRows, Types.StructType keyType) {
+      if (sharedInsertedRows == null) {
+        return InsertedRowTracker.create(keyType);
+      }
+
+      if (!sharedInsertedRows.acceptsKeyType(keyType)) {
+        LOG.warn(
+            "Not sharing inserted-row tracker: its key type {} does not match equality-delete "
+                + "schema {}. Re-writes of a key across writers within one commit will produce "
+                + "equality deletes that do not apply to rows written in the same commit",
+            sharedInsertedRows.keyType(),
+            keyType);
+        return InsertedRowTracker.create(keyType);
+      }
+
+      return sharedInsertedRows;
     }
   }
 

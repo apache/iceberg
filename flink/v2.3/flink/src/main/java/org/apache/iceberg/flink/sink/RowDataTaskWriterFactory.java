@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.FileFormat;
@@ -127,11 +128,15 @@ public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
   }
 
   /**
-   * @param insertedRowTrackers resolves, for a partition (null when unpartitioned) and equality-key
-   *     struct type, the inserted-row tracker that delta writers created by this factory share with
-   *     other writers of the same table within one checkpoint; null to keep a private tracker per
-   *     writer
+   * Creates a factory whose delta writers share inserted-row trackers with other writers.
+   *
+   * <p>The resolver is not serialized, so a deserialized factory always gives each delta writer a
+   * private tracker.
+   *
+   * @param insertedRowTrackers resolves the tracker for a partition (null when unpartitioned) and
+   *     equality-key struct type, or null to give each delta writer a private tracker
    */
+  @Internal
   public RowDataTaskWriterFactory(
       SerializableSupplier<Table> tableSupplier,
       RowType flinkSchema,

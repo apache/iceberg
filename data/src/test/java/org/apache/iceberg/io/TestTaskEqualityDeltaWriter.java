@@ -19,7 +19,6 @@
 package org.apache.iceberg.io;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
 import java.io.IOException;
@@ -580,89 +579,136 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
 
     assertThat(firstResult.dataFiles()).hasSize(1);
     assertThat(secondResult.dataFiles()).hasSize(1);
-    DataFile firstDataFile = firstResult.dataFiles()[0];
-    DataFile secondDataFile = secondResult.dataFiles()[0];
 
     assertThat(secondResult.deleteFiles())
         .as("Second writer should retire the first writer's row with a position delete")
         .hasSize(1)
         .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
-    assertThat(secondResult.referencedDataFiles()).containsExactly(firstDataFile.location());
+    assertThat(secondResult.referencedDataFiles())
+        .containsExactly(firstResult.dataFiles()[0].location());
 
     assertThat(firstResult.deleteFiles())
         .as("First writer should retire the second writer's row with a position delete")
         .hasSize(1)
         .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
-    assertThat(firstResult.referencedDataFiles()).containsExactly(secondDataFile.location());
+    assertThat(firstResult.referencedDataFiles())
+        .containsExactly(secondResult.dataFiles()[0].location());
 
-    // closing a writer again is a no-op
-    first.close();
-
-    // closing a writer must not clear the shared tracker: a third writer still finds key 2
-    GenericTaskDeltaWriter third =
-        createTaskWriter(
-            equalityFieldIds, deleteSchema, DeleteGranularity.FILE, sharedInsertedRows);
-    third.deleteKey(keyRecord.copy("id", 2));
-    WriteResult thirdResult = third.complete();
-    assertThat(thirdResult.dataFiles()).isEmpty();
-    assertThat(thirdResult.deleteFiles())
-        .hasSize(1)
-        .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
-    assertThat(thirdResult.referencedDataFiles()).containsExactly(firstDataFile.location());
-
-    RowDelta rowDelta = table.newRowDelta();
-    for (WriteResult result : ImmutableList.of(firstResult, secondResult, thirdResult)) {
-      Arrays.stream(result.dataFiles()).forEach(rowDelta::addRows);
-      Arrays.stream(result.deleteFiles()).forEach(rowDelta::addDeletes);
-    }
-
-    rowDelta.commit();
+    commit(firstResult, secondResult);
 
     assertThat(actualRowSet("*"))
-        .as("Only the last write of key 1 should survive; key 2 should be deleted")
-        .isEqualTo(expectedRowSet(ImmutableList.of(createRecord(1, "ddd"))));
+        .isEqualTo(
+            expectedRowSet(ImmutableList.of(createRecord(1, "ddd"), createRecord(2, "bbb"))));
   }
 
   @Test
-  public void testSharedInsertedRowTrackerAcceptsRenamedKeyField() throws IOException {
+  public void testClosingWriterKeepsSharedInsertedRowTracker() throws IOException {
     List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
     Schema deleteSchema = table.schema().select("id");
-    Types.StructType renamedKeyType =
-        Types.StructType.of(
+    InsertedRowTracker sharedInsertedRows = InsertedRowTracker.create(deleteSchema.asStruct());
+    GenericRecord keyRecord = GenericRecord.create(deleteSchema);
+
+    GenericTaskDeltaWriter first =
+        createTaskWriter(
+            equalityFieldIds, deleteSchema, DeleteGranularity.FILE, sharedInsertedRows);
+    first.write(createRecord(1, "aaa"));
+    WriteResult firstResult = first.complete();
+
+    GenericTaskDeltaWriter second =
+        createTaskWriter(
+            equalityFieldIds, deleteSchema, DeleteGranularity.FILE, sharedInsertedRows);
+    second.deleteKey(keyRecord.copy("id", 1));
+    WriteResult secondResult = second.complete();
+
+    assertThat(secondResult.dataFiles()).isEmpty();
+    assertThat(secondResult.deleteFiles())
+        .as("The tracker still holds the closed writer's row")
+        .hasSize(1)
+        .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
+    assertThat(secondResult.referencedDataFiles())
+        .containsExactly(firstResult.dataFiles()[0].location());
+
+    commit(firstResult, secondResult);
+
+    assertThat(actualRowSet("*")).isEqualTo(expectedRowSet(ImmutableList.of()));
+  }
+
+  @Test
+  public void testSharedInsertedRowTrackerAcrossRenamedKeyField() throws IOException {
+    List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
+    Schema deleteSchema = table.schema().select("id");
+    Schema renamedDeleteSchema =
+        new Schema(
             Types.NestedField.from(table.schema().findField(idFieldId))
                 .withName("renamed_id")
                 .withDoc("doc")
                 .build());
-    InsertedRowTracker sharedInsertedRows = InsertedRowTracker.create(renamedKeyType);
+    InsertedRowTracker sharedInsertedRows = InsertedRowTracker.create(deleteSchema.asStruct());
 
-    assertThat(sharedInsertedRows.acceptsKeyType(deleteSchema.asStruct())).isTrue();
-
-    GenericTaskDeltaWriter writer =
+    GenericTaskDeltaWriter first =
         createTaskWriter(
-            equalityFieldIds, deleteSchema, DeleteGranularity.FILE, sharedInsertedRows);
-    writer.write(createRecord(1, "aaa"));
-    writer.write(createRecord(1, "bbb"));
-    WriteResult result = writer.complete();
+            equalityFieldIds,
+            deleteSchema,
+            deleteSchema,
+            DeleteGranularity.FILE,
+            sharedInsertedRows);
+    GenericTaskDeltaWriter renamed =
+        createTaskWriter(
+            equalityFieldIds,
+            deleteSchema,
+            renamedDeleteSchema,
+            DeleteGranularity.FILE,
+            sharedInsertedRows);
 
-    assertThat(result.deleteFiles())
-        .hasSize(1)
-        .allMatch(file -> file.content() == FileContent.POSITION_DELETES);
+    first.write(createRecord(1, "aaa"));
+    renamed.deleteKey(GenericRecord.create(renamedDeleteSchema).copy("renamed_id", 1));
+    renamed.write(createRecord(1, "bbb"));
+
+    WriteResult firstResult = first.complete();
+    WriteResult renamedResult = renamed.complete();
+
+    assertThat(firstResult.deleteFiles()).isEmpty();
+    assertThat(renamedResult.deleteFiles())
+        .filteredOn(file -> file.content() == FileContent.POSITION_DELETES)
+        .hasSize(1);
+    assertThat(renamedResult.referencedDataFiles())
+        .containsExactly(firstResult.dataFiles()[0].location());
+
+    commit(firstResult, renamedResult);
+
+    assertThat(actualRowSet("*"))
+        .isEqualTo(expectedRowSet(ImmutableList.of(createRecord(1, "bbb"))));
   }
 
   @Test
-  public void testSharedInsertedRowTrackerRejectsMismatchedKeyType() {
-    List<Integer> equalityFieldIds = Lists.newArrayList(idFieldId);
-    Schema deleteSchema = table.schema().select("id");
-    InsertedRowTracker dataKeyedTracker =
-        InsertedRowTracker.create(table.schema().select("data").asStruct());
+  public void testMismatchedSharedInsertedRowTrackerFallsBackToPrivateTracker() throws IOException {
+    Schema idSchema = table.schema().select("id");
+    Schema idAndDataSchema = table.schema().select("id", "data");
+    InsertedRowTracker idKeyedTracker = InsertedRowTracker.create(idSchema.asStruct());
 
-    assertThatThrownBy(
-            () ->
-                createTaskWriter(
-                    equalityFieldIds, deleteSchema, DeleteGranularity.FILE, dataKeyedTracker))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("Shared inserted-row tracker key type")
-        .hasMessageContaining("must match equality-delete schema");
+    // The tracker is keyed by id alone, so a writer keyed by (id, data) does not share it
+    GenericTaskDeltaWriter idAndDataKeyed =
+        createTaskWriter(
+            Lists.newArrayList(idFieldId, dataFieldId),
+            idAndDataSchema,
+            DeleteGranularity.FILE,
+            idKeyedTracker);
+    GenericTaskDeltaWriter idKeyed =
+        createTaskWriter(
+            Lists.newArrayList(idFieldId), idSchema, DeleteGranularity.FILE, idKeyedTracker);
+
+    idAndDataKeyed.write(createRecord(1, "aaa"));
+    idKeyed.deleteKey(GenericRecord.create(idSchema).copy("id", 1));
+
+    WriteResult idAndDataResult = idAndDataKeyed.complete();
+    WriteResult idResult = idKeyed.complete();
+
+    assertThat(idAndDataResult.deleteFiles()).isEmpty();
+    assertThat(idResult.deleteFiles())
+        .as("The shared tracker never saw the row, so the delete is an equality delete")
+        .hasSize(1)
+        .allMatch(file -> file.content() == FileContent.EQUALITY_DELETES);
+    assertThat(idResult.referencedDataFiles()).isEmpty();
   }
 
   @Test
@@ -696,61 +742,21 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     assertThat(secondResult.referencedDataFiles())
         .containsExactly(firstResult.dataFiles()[0].location());
 
-    RowDelta rowDelta = table.newRowDelta();
-    for (WriteResult result : ImmutableList.of(firstResult, secondResult)) {
-      Arrays.stream(result.dataFiles()).forEach(rowDelta::addRows);
-      Arrays.stream(result.deleteFiles()).forEach(rowDelta::addDeletes);
-    }
-
-    rowDelta.commit();
+    commit(firstResult, secondResult);
 
     assertThat(actualRowSet("*"))
         .isEqualTo(
             expectedRowSet(ImmutableList.of(createRecord(1, "ccc"), createRecord(2, "bbb"))));
   }
 
-  @Test
-  public void testInsertedRowTrackerKeyTypeCompatibility() {
-    Types.NestedField id = table.schema().findField(idFieldId);
-    Types.StructType keyType = Types.StructType.of(id);
-    InsertedRowTracker tracker = InsertedRowTracker.create(keyType);
+  private void commit(WriteResult... results) {
+    RowDelta rowDelta = table.newRowDelta();
+    for (WriteResult result : results) {
+      Arrays.stream(result.dataFiles()).forEach(rowDelta::addRows);
+      Arrays.stream(result.deleteFiles()).forEach(rowDelta::addDeletes);
+    }
 
-    assertThat(tracker.keyType()).isEqualTo(keyType);
-    assertThat(tracker.acceptsKeyType(keyType)).isTrue();
-    assertThat(
-            tracker.acceptsKeyType(
-                Types.StructType.of(
-                    Types.NestedField.from(id)
-                        .withName("renamed")
-                        .withDoc("doc")
-                        .withWriteDefault(7)
-                        .build())))
-        .as("Names, docs and defaults do not affect how keys compare")
-        .isTrue();
-    assertThat(
-            tracker.acceptsKeyType(
-                Types.StructType.of(Types.NestedField.from(id).withId(id.fieldId() + 100).build())))
-        .as("A different field ID describes a different equality field")
-        .isFalse();
-    assertThat(
-            tracker.acceptsKeyType(
-                Types.StructType.of(
-                    Types.NestedField.from(id).isOptional(!id.isOptional()).build())))
-        .as("Optionality must match")
-        .isFalse();
-    assertThat(
-            tracker.acceptsKeyType(
-                Types.StructType.of(
-                    Types.NestedField.from(id).ofType(Types.LongType.get()).build())))
-        .as("A promoted key type compares differently")
-        .isFalse();
-    assertThat(tracker.acceptsKeyType(Types.StructType.of(id, table.schema().findField("data"))))
-        .as("The number of key fields must match")
-        .isFalse();
-
-    assertThatThrownBy(() -> InsertedRowTracker.create(null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("Inserted-row tracker key type cannot be null");
+    rowDelta.commit();
   }
 
   /**
@@ -772,18 +778,31 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
       Schema eqDeleteRowSchema,
       DeleteGranularity deleteGranularity,
       InsertedRowTracker sharedInsertedRows) {
+    List<String> columns = Lists.newArrayList();
+    for (Integer fieldId : equalityFieldIds) {
+      columns.add(table.schema().findField(fieldId).name());
+    }
+
+    return createTaskWriter(
+        equalityFieldIds,
+        eqDeleteRowSchema,
+        table.schema().select(columns),
+        deleteGranularity,
+        sharedInsertedRows);
+  }
+
+  private GenericTaskDeltaWriter createTaskWriter(
+      List<Integer> equalityFieldIds,
+      Schema eqDeleteRowSchema,
+      Schema deleteSchema,
+      DeleteGranularity deleteGranularity,
+      InsertedRowTracker sharedInsertedRows) {
     FileWriterFactory<Record> fileWriterFactory =
         new GenericFileWriterFactory.Builder(table)
             .dataFileFormat(format)
             .equalityFieldIds(ArrayUtil.toIntArray(equalityFieldIds))
             .equalityDeleteRowSchema(eqDeleteRowSchema)
             .build();
-
-    List<String> columns = Lists.newArrayList();
-    for (Integer fieldId : equalityFieldIds) {
-      columns.add(table.schema().findField(fieldId).name());
-    }
-    Schema deleteSchema = table.schema().select(columns);
 
     return new GenericTaskDeltaWriter(
         table.schema(),
@@ -815,7 +834,7 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
         boolean useDv,
         InsertedRowTracker sharedInsertedRows) {
       super(spec, format, fileWriterFactory, fileFactory, io, targetFileSize, useDv);
-      // without a shared tracker, use the constructor that existed before shared trackers
+      // a null tracker goes through the constructor without a tracker argument
       this.deltaWriter =
           sharedInsertedRows == null
               ? new GenericEqualityDeltaWriter(
