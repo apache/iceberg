@@ -24,8 +24,6 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.stream.IntStream;
-import org.apache.hadoop.conf.Configuration;
-import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableProperties;
@@ -34,25 +32,18 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.parquet.Parquet;
+import org.apache.iceberg.parquet.ParquetFileTestUtils;
 import org.apache.iceberg.relocated.com.google.common.base.Function;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
-import org.apache.parquet.hadoop.util.HadoopInputFile;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public class TestParquetDictionaryFallbackToPlainEncodingVectorizedReads
     extends TestParquetVectorizedReads {
-  private static final int NUM_ROWS = 200_000;
-
-  @Override
-  protected int getNumRows() {
-    return NUM_ROWS;
-  }
-
   @Override
   Iterable<Record> generateData(
       Schema schema,
@@ -73,7 +64,9 @@ public class TestParquetDictionaryFallbackToPlainEncodingVectorizedReads
         .createWriterFunc(GenericParquetWriter::create)
         .named("test")
         .set(TableProperties.PARQUET_DICT_SIZE_BYTES, "102400")
+        // Small pages let a column mix dictionary and plain pages
         .set(TableProperties.PARQUET_PAGE_ROW_LIMIT, "100")
+        // 16 MiB yields two row groups
         .set(TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES, "16777216")
         .build();
   }
@@ -93,12 +86,11 @@ public class TestParquetDictionaryFallbackToPlainEncodingVectorizedReads
     Schema schema = new Schema(SUPPORTED_PRIMITIVES.fields());
     File testFile = temp.resolve("fallback.parquet").toFile();
     try (FileAppender<Record> writer = getParquetWriter(schema, testFile)) {
-      writer.addAll(generateData(schema, NUM_ROWS, 0L, 0.0f, IDENTITY));
+      writer.addAll(generateData(schema, getNumRows(), 0L, 0.0f, IDENTITY));
     }
 
     try (ParquetFileReader reader =
-        ParquetFileReader.open(
-            HadoopInputFile.fromPath(new Path(testFile.toURI()), new Configuration()))) {
+        ParquetFileReader.open(ParquetFileTestUtils.file(Files.localInput(testFile)))) {
       List<BlockMetaData> rowGroups = reader.getFooter().getBlocks();
       assertThat(rowGroups).hasSizeGreaterThan(1);
 
