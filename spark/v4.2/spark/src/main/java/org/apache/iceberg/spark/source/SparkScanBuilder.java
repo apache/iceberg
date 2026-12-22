@@ -105,7 +105,8 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
   private final Long startSnapshotId;
   private final Long endSnapshotId;
   private Scan localScan;
-  private Set<String> scalarIndexResolvedFilePaths = null;
+  private Set<String> scalarIndexMatchedFilePaths = null;
+  private Set<String> scalarIndexUncoveredFilePaths = null;
 
   SparkScanBuilder(SparkSession spark, Table table, CaseInsensitiveStringMap options) {
     this(
@@ -160,7 +161,8 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
   public Predicate[] pushPredicates(Predicate[] predicates) {
     Predicate[] postScanPredicates = super.pushPredicates(predicates);
-    this.scalarIndexResolvedFilePaths = null;
+    this.scalarIndexMatchedFilePaths = null;
+    this.scalarIndexUncoveredFilePaths = null;
     tryPruneUsingScalarIndex();
     return postScanPredicates;
   }
@@ -187,8 +189,9 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
   /**
    * If a SCALAR index exists on a column referenced by an equality, {@code IN}, or range predicate
    * in {@link #filters()}, resolves the predicate(s) against the index's leaf files and records the
-   * matching source file paths in {@link #scalarIndexResolvedFilePaths}, so {@link #buildBatchScan}
-   * can constrain the scan to just those files via {@link FileScanTaskFilteringScan}.
+   * matching source file paths in {@link #scalarIndexMatchedFilePaths} and the files the index does
+   * not cover in {@link #scalarIndexUncoveredFilePaths}, so {@link #buildBatchScan} can constrain
+   * the scan to just those files via {@link FileScanTaskFilteringScan}.
    *
    * <p>An equality predicate (HASH or IDENTITY transform) resolves to a single transform value. An
    * {@code IN} predicate resolves to one transform value per literal (HASH or IDENTITY), queried as
@@ -206,10 +209,10 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
    * also satisfy it, so it must live in one of these files. The predicate itself is still pushed
    * down and applied as a residual regardless, so a wrong or stale resolution here can only miss an
    * optimization, never produce a wrong result -- except for the zero-match case (key confirmed
-   * absent from a fully fresh index, with no uncovered files), which is deliberately NOT pruned to
-   * zero files here: that would be a correctness-sensitive optimization (a bug would silently
-   * return wrong empty results, not just miss a speedup), left as a documented follow-up rather
-   * than attempted in this pass.
+   * absent from the covered files, with no uncovered files), where no file is planned at all. A
+   * wrong resolution would then silently return an empty result, so predicate literals are first
+   * converted to the key column type, and a column with a literal that cannot be represented in
+   * that type is not resolved.
    *
    * <p>Staleness is handled via the covered/uncovered-files model from Huaxin Gao's Primary Key
    * Index for Apache Iceberg proposal (Section 8, "Staleness Semantics"): files that existed at the
@@ -269,9 +272,14 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     }
   }
 
-  /** Groups the pushable predicates (EQ/IN/range on a named column) by column name. */
+  /**
+   * Groups the pushable predicates (EQ/IN/range on a named column) by column name, with literals
+   * converted to the column type. A column with a literal that cannot be represented exactly in the
+   * column type is left out, so it is never resolved through an index.
+   */
   private Map<String, List<UnboundPredicate<?>>> candidatePredicatesByColumn() {
     Map<String, List<UnboundPredicate<?>>> candidatesByColumn = Maps.newLinkedHashMap();
+    Set<String> ineligibleColumns = Sets.newHashSet();
     for (Expression expr : filters()) {
       if (!(expr instanceof UnboundPredicate) || !SCALAR_INDEX_PRUNABLE_OPS.contains(expr.op())) {
         continue;
@@ -283,9 +291,75 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       }
 
       String columnName = ((NamedReference<?>) predicate.term()).name();
-      candidatesByColumn.computeIfAbsent(columnName, c -> Lists.newArrayList()).add(predicate);
+      Types.NestedField field = schema().findField(columnName);
+      if (field == null) {
+        continue;
+      }
+
+      UnboundPredicate<?> keyPredicate = inColumnType(field, columnName, predicate);
+      if (keyPredicate == null) {
+        ineligibleColumns.add(columnName);
+      } else {
+        candidatesByColumn.computeIfAbsent(columnName, c -> Lists.newArrayList()).add(keyPredicate);
+      }
     }
+
+    ineligibleColumns.forEach(candidatesByColumn::remove);
     return candidatesByColumn;
+  }
+
+  /**
+   * Returns {@code predicate} with its literals converted to the type of {@code field}, or {@code
+   * null} if a literal cannot be represented exactly in that type. The transform value of a key is
+   * computed from its typed value, so a literal of another type (for example an int against a long
+   * column) would hash to a different value and could falsely resolve to no file.
+   */
+  private static UnboundPredicate<?> inColumnType(
+      Types.NestedField field, String columnName, UnboundPredicate<?> predicate) {
+    List<? extends Literal<?>> literals =
+        predicate.op() == Expression.Operation.IN
+            ? predicate.literals()
+            : ImmutableList.of(predicate.literal());
+    List<Object> values = Lists.newArrayListWithExpectedSize(literals.size());
+    for (Literal<?> literal : literals) {
+      Object value = keyValue(field.type(), literal);
+      if (value == null) {
+        return null;
+      }
+
+      values.add(value);
+    }
+
+    if (predicate.op() == Expression.Operation.IN) {
+      return Expressions.in(columnName, values);
+    }
+
+    return Expressions.predicate(predicate.op(), columnName, values.get(0));
+  }
+
+  private static Object keyValue(Type type, Literal<?> literal) {
+    if (!type.isPrimitiveType()) {
+      return null;
+    }
+
+    Literal<?> converted = literal.to(type);
+    if (converted == null) {
+      return null;
+    }
+
+    Object value;
+    try {
+      value = converted.value();
+    } catch (UnsupportedOperationException e) {
+      // AboveMax or BelowMin: the literal is outside the range of the column type.
+      return null;
+    }
+
+    if (value instanceof CharSequence) {
+      value = value.toString();
+    }
+
+    return type.typeId().javaClass().isInstance(value) ? value : null;
   }
 
   /** Tries each composite (multi-column) SCALAR index whose key columns are all constrained. */
@@ -307,7 +381,7 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
    * or a range comparison) against a SCALAR index covering that column, discovered from {@code
    * availableIndexes} (as returned by {@link IndexCatalog#listIndexes}) by matching the column's
    * field ID against {@link IndexMetadata#keyColumnIds()} -- not by any naming convention. Returns
-   * {@code true} if it resolved and set {@link #scalarIndexResolvedFilePaths}, {@code false} to let
+   * {@code true} if it resolved and set {@link #scalarIndexMatchedFilePaths}, {@code false} to let
    * {@link #tryPruneUsingScalarIndex()} try the next column's predicates instead.
    */
   private boolean tryPruneUsingScalarIndex(
@@ -544,9 +618,10 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
   /**
    * Collects the candidate leaf files for {@code resolved}, enforces the planning-cost bound, reads
-   * the matching entries, and sets {@link #scalarIndexResolvedFilePaths} to the covered match files
-   * plus any uncovered files. Returns {@code true} if pruning was applied, {@code false} to fall
-   * back to normal planning.
+   * the matching entries, and sets {@link #scalarIndexMatchedFilePaths} to the covered match files
+   * and {@link #scalarIndexUncoveredFilePaths} to the uncovered files. Both sets being empty is a
+   * valid resolution: no file can match. Returns {@code true} if pruning was applied, {@code false}
+   * to fall back to normal planning.
    */
   private boolean resolveAndSetFilePaths(
       List<TrackingFileEntry> trackedLeafFiles,
@@ -587,27 +662,20 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
               table().io().newInputFile(leaf.location()), keyFields, resolved.leafFilter));
     }
 
-    if (matches.isEmpty() && uncoveredFilePaths.isEmpty()) {
-      // 0 matches (key not present in covered files) and no uncovered files either -- fall back to
-      // normal planning rather than prune to zero; the original predicate itself still gets applied
-      // downstream and yields no rows.
-      return false;
-    }
-
     // Uncovered files are unconditionally included regardless of what the index says -- they're not
-    // covered by it, so they must always be scanned.
-    Set<String> resolvedPaths = Sets.newHashSet(uncoveredFilePaths);
-    matches.forEach(m -> resolvedPaths.add(m.filePath()));
-    this.scalarIndexResolvedFilePaths = resolvedPaths;
+    // covered by it, so they must always be scanned. With no match and no uncovered file, no data
+    // file can contain the key and the scan plans no tasks.
+    Set<String> matchedPaths = Sets.newHashSet();
+    matches.forEach(m -> matchedPaths.add(m.filePath()));
+    this.scalarIndexMatchedFilePaths = matchedPaths;
+    this.scalarIndexUncoveredFilePaths = uncoveredFilePaths;
     LOG.info(
-        "SCALAR index on {} resolved {} to {} file(s) ({} covered match(es), {} uncovered"
-            + " file(s)): {}",
+        "SCALAR index on {} resolved {} to {} covered match file(s) and {} uncovered file(s): {}",
         label,
         resolved.literalValueForLog,
-        resolvedPaths.size(),
-        matches.size(),
+        matchedPaths.size(),
         uncoveredFilePaths.size(),
-        resolvedPaths);
+        Sets.union(matchedPaths, uncoveredFilePaths));
     return true;
   }
 
@@ -989,8 +1057,9 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
   // row-level operations may need to see files beyond ones matching a single equality predicate)
   // and are intentionally left untouched by this optimization.
   private BatchScan withScalarIndexPruning(BatchScan scan) {
-    if (scan != null && scalarIndexResolvedFilePaths != null) {
-      return new FileScanTaskFilteringScan(scan, scalarIndexResolvedFilePaths);
+    if (scan != null && scalarIndexMatchedFilePaths != null) {
+      return new FileScanTaskFilteringScan(
+          scan, scalarIndexMatchedFilePaths, scalarIndexUncoveredFilePaths);
     }
 
     return scan;
