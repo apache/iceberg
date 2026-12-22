@@ -5683,6 +5683,10 @@ components:
           type: integer
           format: int64
           description: "The first row ID assigned to the first row in the data file"
+        last-updated-timestamp-micros:
+          type: integer
+          format: int64
+          description: "The timestamp, in microseconds, of the snapshot that added or last modified the data file's data. Omitted if the timestamp is unknown."
         column-sizes:
           allOf:
             - $ref: '#/components/schemas/CountMap'

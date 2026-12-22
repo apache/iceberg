@@ -1533,6 +1533,11 @@ class DataFile(ContentFile):
         alias='first-row-id',
         description='The first row ID assigned to the first row in the data file',
     )
+    last_updated_timestamp_micros: int | None = Field(
+        None,
+        alias='last-updated-timestamp-micros',
+        description="The timestamp, in microseconds, of the snapshot that added or last modified the data file's data. Omitted if the timestamp is unknown.",
+    )
     column_sizes: CountMap | None = Field(
         None,
         alias='column-sizes',
