@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +42,12 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.puffin.Blob;
+import org.apache.iceberg.puffin.BlobMetadata;
+import org.apache.iceberg.puffin.Puffin;
+import org.apache.iceberg.puffin.PuffinCompressionCodec;
+import org.apache.iceberg.puffin.PuffinReader;
+import org.apache.iceberg.puffin.PuffinWriter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -1111,6 +1119,111 @@ public class TestRewriteTablePathUtil extends TestBase {
     Record record = records.get(0);
     assertThat(record.get(0)).asString().startsWith(targetPrefix).endsWith("data/file.parquet");
     assertThat(record.get(1)).isEqualTo(0L);
+  }
+
+  @Test
+  public void testRewriteDVFileMultipleBlobs() throws IOException {
+    assumeThat(formatVersion).as("Deletion vectors are supported in format version 3").isEqualTo(3);
+
+    String sourcePrefix = temp.resolve("source").toString();
+    String targetPrefix = temp.resolve("target").toString();
+    OutputFile sourcePuffin = Files.localOutput(temp.resolve("source/data/dv.puffin").toString());
+    OutputFile targetPuffin = Files.localOutput(temp.resolve("target/data/dv.puffin").toString());
+
+    byte[] payload1 = "dv-payload-1".getBytes(StandardCharsets.UTF_8);
+    byte[] payload2 = "dv-payload-2-longer".getBytes(StandardCharsets.UTF_8);
+
+    long sourceLength;
+    long firstBlobOffset;
+    long firstBlobLength;
+    try (PuffinWriter writer = Puffin.write(sourcePuffin).build()) {
+      BlobMetadata meta1 =
+          writer.write(
+              new Blob(
+                  "deletion-vector-v1",
+                  ImmutableList.of(1),
+                  10L,
+                  1L,
+                  ByteBuffer.wrap(payload1),
+                  PuffinCompressionCodec.NONE,
+                  ImmutableMap.of(
+                      "referenced-data-file",
+                      sourcePrefix + "/data/file1.parquet",
+                      "cardinality",
+                      "3")));
+      writer.write(
+          new Blob(
+              "deletion-vector-v1",
+              ImmutableList.of(1),
+              11L,
+              2L,
+              ByteBuffer.wrap(payload2),
+              // Exercise non-NONE codec preservation during streaming rewrite
+              PuffinCompressionCodec.ZSTD,
+              ImmutableMap.of(
+                  "referenced-data-file",
+                  sourcePrefix + "/data/file2.parquet",
+                  "cardinality",
+                  "5")));
+      writer.finish();
+      sourceLength = writer.length();
+      firstBlobOffset = meta1.offset();
+      firstBlobLength = meta1.length();
+    }
+
+    DeleteFile dvFile =
+        FileMetadata.deleteFileBuilder(PartitionSpec.unpartitioned())
+            .ofPositionDeletes()
+            .withFormat(FileFormat.PUFFIN)
+            .withPath(sourcePuffin.location())
+            .withFileSizeInBytes(sourceLength)
+            .withContentOffset(firstBlobOffset)
+            .withContentSizeInBytes(firstBlobLength)
+            .withRecordCount(3)
+            .withReferencedDataFile(sourcePrefix + "/data/file1.parquet")
+            .build();
+
+    long rewrittenLength =
+        RewriteTablePathUtil.rewritePositionDelete(
+            dvFile,
+            targetPuffin,
+            table.io(),
+            PartitionSpec.unpartitioned(),
+            sourcePrefix,
+            targetPrefix,
+            null);
+
+    assertThat(rewrittenLength).isGreaterThan(0L).isEqualTo(targetPuffin.toInputFile().getLength());
+
+    try (PuffinReader reader = Puffin.read(targetPuffin.toInputFile()).build()) {
+      List<Pair<BlobMetadata, ByteBuffer>> blobs =
+          Lists.newArrayList(reader.readAll(reader.fileMetadata().blobs()));
+      assertThat(blobs).hasSize(2);
+
+      BlobMetadata firstMeta = blobs.get(0).first();
+      assertThat(firstMeta.type()).isEqualTo("deletion-vector-v1");
+      assertThat(firstMeta.inputFields()).containsExactly(1);
+      assertThat(firstMeta.snapshotId()).isEqualTo(10L);
+      assertThat(firstMeta.sequenceNumber()).isEqualTo(1L);
+      assertThat(firstMeta.offset()).isEqualTo(firstBlobOffset);
+      assertThat(firstMeta.length()).isEqualTo(firstBlobLength);
+      assertThat(firstMeta.compressionCodec()).isEqualTo(PuffinCompressionCodec.NONE.codecName());
+      assertThat(firstMeta.properties())
+          .containsEntry("referenced-data-file", targetPrefix + "/data/file1.parquet")
+          .containsEntry("cardinality", "3");
+      assertThat(blobs.get(0).second()).isEqualTo(ByteBuffer.wrap(payload1));
+
+      BlobMetadata secondMeta = blobs.get(1).first();
+      assertThat(secondMeta.type()).isEqualTo("deletion-vector-v1");
+      assertThat(secondMeta.inputFields()).containsExactly(1);
+      assertThat(secondMeta.snapshotId()).isEqualTo(11L);
+      assertThat(secondMeta.sequenceNumber()).isEqualTo(2L);
+      assertThat(secondMeta.compressionCodec()).isEqualTo(PuffinCompressionCodec.ZSTD.codecName());
+      assertThat(secondMeta.properties())
+          .containsEntry("referenced-data-file", targetPrefix + "/data/file2.parquet")
+          .containsEntry("cardinality", "5");
+      assertThat(blobs.get(1).second()).isEqualTo(ByteBuffer.wrap(payload2));
+    }
   }
 
   /** Returns one position delete record that carries row data, as 1.11 and earlier could write. */
