@@ -37,10 +37,8 @@ import org.apache.iceberg.expressions.ManifestEvaluator;
 import org.apache.iceberg.expressions.ResidualEvaluator;
 import org.apache.iceberg.expressions.StrictMetricsEvaluator;
 import org.apache.iceberg.io.CloseableIterable;
-import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
-import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -55,20 +53,6 @@ import org.slf4j.LoggerFactory;
 
 abstract class ManifestFilterManager<F extends ContentFile<F>> {
   private static final Logger LOG = LoggerFactory.getLogger(ManifestFilterManager.class);
-  private static final Joiner COMMA = Joiner.on(",");
-
-  protected static class DeleteException extends ValidationException {
-    private final String partition;
-
-    private DeleteException(String partition) {
-      super("Operation would delete existing data");
-      this.partition = partition;
-    }
-
-    public String partition() {
-      return partition;
-    }
-  }
 
   private final Map<Integer, PartitionSpec> specsById;
   private final PartitionSet deleteFilePartitions;
@@ -81,8 +65,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
 
   private Expression deleteExpression = Expressions.alwaysFalse();
   private long minSequenceNumber = 0;
-  private boolean failAnyDelete = false;
-  private boolean failMissingDeletePaths = false;
   private boolean caseSensitive = true;
   private boolean allDeletesReferenceManifests = true;
   // this is only being used for the DeleteManifestFilterManager to detect orphaned DVs for removed
@@ -113,14 +95,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
   protected abstract ManifestReader<F> newManifestReader(ManifestFile manifest);
 
   protected abstract Set<F> newFileSet();
-
-  protected void failAnyDelete() {
-    this.failAnyDelete = true;
-  }
-
-  protected void failMissingDeletePaths() {
-    this.failMissingDeletePaths = true;
-  }
 
   protected Set<F> filesToBeDeleted() {
     return deleteFiles;
@@ -199,13 +173,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     deletePaths.add(path.toString());
   }
 
-  boolean containsDeletes() {
-    return !deletePaths.isEmpty()
-        || !deleteFiles.isEmpty()
-        || deleteExpression != Expressions.alwaysFalse()
-        || !dropPartitions.isEmpty();
-  }
-
   /**
    * Filter deleted files out of a list of manifests.
    *
@@ -215,7 +182,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
    */
   List<ManifestFile> filterManifests(Schema tableSchema, List<ManifestFile> manifests) {
     if (manifests == null || manifests.isEmpty()) {
-      validateRequiredDeletes();
       return ImmutableList.of();
     }
 
@@ -235,8 +201,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
 
     deleteFiles.addAll(deletedFiles(filtered));
 
-    validateRequiredDeletes(filtered);
-
     return Arrays.asList(filtered);
   }
 
@@ -250,58 +214,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
     return allDeletesReferenceManifests
         && !manifestsWithDeletes.isEmpty()
         && manifestLocations.containsAll(manifestsWithDeletes);
-  }
-
-  /**
-   * Creates a snapshot summary builder with the files deleted from the set of filtered manifests.
-   *
-   * @param manifests a set of filtered manifests
-   * @return a snapshot summary builder describing the files deleted from the filtered manifests
-   */
-  SnapshotSummary.Builder buildSummary(Iterable<ManifestFile> manifests) {
-    SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
-
-    for (ManifestFile manifest : manifests) {
-      PartitionSpec manifestSpec = specsById.get(manifest.partitionSpecId());
-      Pair<Set<F>, Integer> result = filteredManifestResults.get(manifest);
-      if (result != null) {
-        for (F file : result.first()) {
-          summaryBuilder.deletedFile(manifestSpec, file);
-        }
-        summaryBuilder.incrementDuplicateDeletes(result.second());
-      }
-    }
-
-    return summaryBuilder;
-  }
-
-  /**
-   * Throws a {@link ValidationException} if any deleted file was not present in a filtered
-   * manifest.
-   *
-   * @param manifests a set of filtered manifests
-   */
-  @SuppressWarnings("CollectionUndefinedEquality")
-  private void validateRequiredDeletes(ManifestFile... manifests) {
-    if (failMissingDeletePaths) {
-      Set<F> deletedFiles = deletedFiles(manifests);
-      ValidationException.check(
-          deletedFiles.containsAll(deleteFiles),
-          "Missing required files to delete: %s",
-          COMMA.join(
-              deleteFiles.stream()
-                  .filter(f -> !deletedFiles.contains(f))
-                  .map(ContentFile::location)
-                  .collect(Collectors.toList())));
-
-      Set<String> deletedFilePaths =
-          deletedFiles.stream().map(ContentFile::location).collect(Collectors.toSet());
-
-      ValidationException.check(
-          deletedFilePaths.containsAll(deletePaths),
-          "Missing required files to delete: %s",
-          COMMA.join(Iterables.filter(deletePaths, path -> !deletedFilePaths.contains(path))));
-    }
   }
 
   int duplicateDeleteCount(List<ManifestFile> manifests) {
@@ -493,10 +405,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
               file.location());
 
           if (allRowsMatch) {
-            if (failAnyDelete) {
-              throw new DeleteException(reader.spec().partitionToPath(file.partition()));
-            }
-
             // as soon as a deleted file is detected, stop scanning
             return true;
           }
