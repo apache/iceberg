@@ -112,6 +112,10 @@ class SparkCopyOnWriteOperation implements RowLevelOperation {
       metaAttrs.add(SparkMetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.asRef());
     }
 
+    if (TableUtil.supportsRowTimestamp(table)) {
+      metaAttrs.add(SparkMetadataColumns.LAST_UPDATED_TIMESTAMP.asRef());
+    }
+
     return metaAttrs.toArray(NamedReference[]::new);
   }
 }

@@ -29,6 +29,7 @@ import org.apache.spark.sql.catalyst.ProjectingInternalRow;
 import org.apache.spark.sql.catalyst.expressions.GenericInternalRow;
 import org.apache.spark.sql.types.LongType$;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.sql.types.TimestampType$;
 import scala.collection.JavaConverters;
 
 class ExtractRowLineage implements Function<InternalRow, InternalRow> {
@@ -36,15 +37,22 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
       new StructType()
           .add(MetadataColumns.ROW_ID.name(), LongType$.MODULE$, true)
           .add(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name(), LongType$.MODULE$, true);
-  private static final InternalRow EMPTY_LINEAGE_ROW = new GenericInternalRow(2);
+  private static final StructType ROW_LINEAGE_WITH_TIMESTAMP_SCHEMA =
+      ROW_LINEAGE_SCHEMA.add(
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name(), TimestampType$.MODULE$, true);
 
   private final boolean rowLineageRequired;
+  private final boolean rowTimestampRequired;
+  private final InternalRow emptyLineageRow;
 
   private ProjectingInternalRow cachedRowLineageProjection;
 
   ExtractRowLineage(Schema writeSchema) {
     Preconditions.checkArgument(writeSchema != null, "Write schema cannot be null");
     this.rowLineageRequired = writeSchema.findField(MetadataColumns.ROW_ID.name()) != null;
+    this.rowTimestampRequired =
+        writeSchema.findField(MetadataColumns.LAST_UPDATED_TIMESTAMP.name()) != null;
+    this.emptyLineageRow = new GenericInternalRow(rowTimestampRequired ? 3 : 2);
   }
 
   @Override
@@ -56,7 +64,7 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
 
     // If metadata row is null but the write schema requires lineage, return an empty lineage row
     if (meta == null) {
-      return EMPTY_LINEAGE_ROW;
+      return emptyLineageRow;
     }
 
     ProjectingInternalRow metaProj = (ProjectingInternalRow) meta;
@@ -72,12 +80,15 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
   private ProjectingInternalRow rowLineageProjection(ProjectingInternalRow metadataRow) {
     Integer rowIdOrdinal = null;
     Integer lastUpdatedOrdinal = null;
+    Integer timestampOrdinal = null;
     for (int i = 0; i < metadataRow.numFields(); i++) {
       String fieldName = metadataRow.schema().fields()[i].name();
       if (fieldName.equals(MetadataColumns.ROW_ID.name())) {
         rowIdOrdinal = i;
       } else if (fieldName.equals(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name())) {
         lastUpdatedOrdinal = i;
+      } else if (fieldName.equals(MetadataColumns.LAST_UPDATED_TIMESTAMP.name())) {
+        timestampOrdinal = i;
       }
     }
 
@@ -85,8 +96,16 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
     Preconditions.checkArgument(
         lastUpdatedOrdinal != null,
         "Expected to find last updated sequence number in metadata row");
-    List<Object> rowLineageProjectionOrdinals = ImmutableList.of(rowIdOrdinal, lastUpdatedOrdinal);
+    if (!rowTimestampRequired) {
+      List<Object> ordinals = ImmutableList.of(rowIdOrdinal, lastUpdatedOrdinal);
+      return new ProjectingInternalRow(
+          ROW_LINEAGE_SCHEMA, JavaConverters.asScala(ordinals).toIndexedSeq());
+    }
+
+    Preconditions.checkArgument(
+        timestampOrdinal != null, "Expected to find last updated timestamp in metadata row");
+    List<Object> ordinals = ImmutableList.of(rowIdOrdinal, lastUpdatedOrdinal, timestampOrdinal);
     return new ProjectingInternalRow(
-        ROW_LINEAGE_SCHEMA, JavaConverters.asScala(rowLineageProjectionOrdinals).toIndexedSeq());
+        ROW_LINEAGE_WITH_TIMESTAMP_SCHEMA, JavaConverters.asScala(ordinals).toIndexedSeq());
   }
 }
