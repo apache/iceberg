@@ -65,7 +65,9 @@ public class EncryptionUtil {
                 CatalogProperties.ENCRYPTION_KMS_IMPL_GCP;
             case CatalogProperties.ENCRYPTION_KMS_TYPE_ALIYUN ->
                 CatalogProperties.ENCRYPTION_KMS_IMPL_ALIYUN;
-            default -> throw new IllegalStateException("Unsupported KMS type: " + kmsType);
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_SNOWFLAKE ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_SNOWFLAKE;
+            default -> throw new IllegalArgumentException("Unsupported KMS type: " + kmsType);
           };
     }
 
@@ -115,11 +117,6 @@ public class EncryptionUtil {
             tableProperties,
             TableProperties.ENCRYPTION_DEK_LENGTH,
             TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT);
-
-    Preconditions.checkState(
-        dataKeyLength == 16 || dataKeyLength == 24 || dataKeyLength == 32,
-        "Invalid data key length: %s (must be 16, 24, or 32)",
-        dataKeyLength);
 
     return new StandardEncryptionManager(keys, tableKeyId, dataKeyLength, kmsClient);
   }

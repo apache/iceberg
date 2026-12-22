@@ -18,6 +18,10 @@
  */
 package org.apache.iceberg.hive;
 
+import static org.apache.iceberg.TableProperties.COMMIT_NUM_STATUS_CHECKS;
+import static org.apache.iceberg.TableProperties.COMMIT_STATUS_CHECKS_MAX_WAIT_MS;
+import static org.apache.iceberg.TableProperties.COMMIT_STATUS_CHECKS_MIN_WAIT_MS;
+import static org.apache.iceberg.TableProperties.COMMIT_STATUS_CHECKS_TOTAL_WAIT_MS;
 import static org.apache.iceberg.TableProperties.FORMAT_VERSION;
 import static org.apache.iceberg.TableProperties.HIVE_LOCK_ENABLED;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +64,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.commons.support.ReflectionSupport;
 
 public class TestHiveCommits extends HiveTableTestBase {
+  private static final Map<String, String> FAST_COMMIT_STATUS_CHECK =
+      ImmutableMap.of(
+          COMMIT_NUM_STATUS_CHECKS, "1",
+          COMMIT_STATUS_CHECKS_MIN_WAIT_MS, "1",
+          COMMIT_STATUS_CHECKS_MAX_WAIT_MS, "10",
+          COMMIT_STATUS_CHECKS_TOTAL_WAIT_MS, "100");
+
   private static final TableIdentifier NEW_TABLE_IDENTIFIER =
       TableIdentifier.of(DB_NAME, "created_tbl");
 
@@ -202,7 +213,7 @@ public class TestHiveCommits extends HiveTableTestBase {
     failCommitAndThrowException(spyOps);
     breakFallbackCatalogCommitCheck(spyOps);
 
-    assertThatThrownBy(() -> spyOps.commit(metadataV2, metadataV1))
+    assertThatThrownBy(() -> spyOps.commit(metadataV2, withFastCommitStatusCheck(metadataV1)))
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("Datacenter on fire");
 
@@ -241,7 +252,7 @@ public class TestHiveCommits extends HiveTableTestBase {
     commitAndThrowException(ops, spyOps);
     breakFallbackCatalogCommitCheck(spyOps);
 
-    assertThatThrownBy(() -> spyOps.commit(metadataV2, metadataV1))
+    assertThatThrownBy(() -> spyOps.commit(metadataV2, withFastCommitStatusCheck(metadataV1)))
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("Datacenter on fire");
 
@@ -427,7 +438,7 @@ public class TestHiveCommits extends HiveTableTestBase {
   @Test
   void alreadyExistsUnknownOnCreate() throws TException, InterruptedException {
     HiveTableOperations ops = (HiveTableOperations) catalog.newTableOps(NEW_TABLE_IDENTIFIER);
-    TableMetadata metadata = newTableMetadata(ImmutableMap.of());
+    TableMetadata metadata = newTableMetadata(FAST_COMMIT_STATUS_CHECK);
     HiveTableOperations spyOps = spy(ops);
     createAndThrowAlreadyExists(ops, spyOps);
     breakFallbackCatalogCommitCheck(spyOps);
@@ -779,6 +790,10 @@ public class TestHiveCommits extends HiveTableTestBase {
     doThrow(new TException("Datacenter on fire"))
         .when(spyOperations)
         .persistTable(any(), anyBoolean(), any());
+  }
+
+  private static TableMetadata withFastCommitStatusCheck(TableMetadata metadata) {
+    return TableMetadata.buildFrom(metadata).setProperties(FAST_COMMIT_STATUS_CHECK).build();
   }
 
   private void breakFallbackCatalogCommitCheck(HiveTableOperations spyOperations) {

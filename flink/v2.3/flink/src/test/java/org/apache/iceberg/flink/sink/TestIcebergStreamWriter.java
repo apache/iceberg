@@ -192,8 +192,8 @@ public class TestIcebergStreamWriter {
       // Still not emit the data file yet, because there is no checkpoint.
       assertThat(testHarness.extractOutputValues()).isEmpty();
     }
-    // Once we closed the iceberg stream writer, there will left an orphan data file.
-    assertThat(scanDataFiles()).hasSize(1);
+    // Closing the iceberg stream writer aborts the uncommitted data file.
+    assertThat(scanDataFiles()).isEmpty();
   }
 
   private Set<String> scanDataFiles() throws IOException {

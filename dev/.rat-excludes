@@ -29,3 +29,5 @@ sitemap.xml
 **/*_index.md
 **/.venv/**
 **/runtime-deps.txt
+.agents/**
+.claude/**

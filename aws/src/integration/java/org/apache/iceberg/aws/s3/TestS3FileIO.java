@@ -41,6 +41,7 @@ import java.util.Random;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -87,6 +88,7 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -103,14 +105,18 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ServiceClientConfiguration;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.ObjectVersion;
 import software.amazon.awssdk.services.s3.model.S3Error;
 import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.paginators.ListObjectVersionsIterable;
 import software.amazon.awssdk.services.s3.paginators.ListObjectsV2Iterable;
 
 @Testcontainers
@@ -157,6 +163,67 @@ public class TestS3FileIO {
   public void after() {
     if (null != s3FileIO) {
       s3FileIO.close();
+    }
+  }
+
+  @Test
+  void recoveryIgnoresUnrelatedPrefixMatch() {
+    S3Client client = mock(S3Client.class);
+    ListObjectVersionsIterable response = mock(ListObjectVersionsIterable.class);
+    ObjectVersion unrelated =
+        ObjectVersion.builder()
+            .key("path/data.parquet.backup")
+            .isLatest(false)
+            .lastModified(Instant.parse("2026-01-01T00:00:00Z"))
+            .build();
+    Mockito.when(
+            client.listObjectVersionsPaginator((Consumer<ListObjectVersionsRequest.Builder>) any()))
+        .thenReturn(response);
+    Mockito.when(response.versions()).thenReturn(() -> List.of(unrelated).iterator());
+
+    try (S3FileIO fileIO = new S3FileIO(() -> client)) {
+      assertThat(fileIO.recoverFile("s3://bucket/path/data.parquet")).isFalse();
+      verify(client, never()).copyObject((Consumer<CopyObjectRequest.Builder>) any());
+    }
+  }
+
+  @Test
+  void recoveryChoosesExactKeyOverNewerPrefixMatch() {
+    S3Client client = mock(S3Client.class);
+    ListObjectVersionsIterable response = mock(ListObjectVersionsIterable.class);
+    ObjectVersion exact =
+        ObjectVersion.builder()
+            .key("path/data.parquet")
+            .versionId("exact-version")
+            .isLatest(false)
+            .lastModified(Instant.parse("2026-01-01T00:00:00Z"))
+            .build();
+    ObjectVersion unrelated =
+        ObjectVersion.builder()
+            .key("path/data.parquet.backup")
+            .isLatest(true)
+            .lastModified(exact.lastModified().plusSeconds(1))
+            .build();
+    Mockito.when(
+            client.listObjectVersionsPaginator((Consumer<ListObjectVersionsRequest.Builder>) any()))
+        .thenReturn(response);
+    Mockito.when(response.versions()).thenReturn(() -> List.of(exact, unrelated).iterator());
+
+    try (S3FileIO fileIO = new S3FileIO(() -> client)) {
+      assertThat(fileIO.recoverFile("s3://bucket/path/data.parquet")).isTrue();
+      ArgumentCaptor<Consumer<CopyObjectRequest.Builder>> copy = ArgumentCaptor.captor();
+      verify(client).copyObject(copy.capture());
+      CopyObjectRequest.Builder builder = CopyObjectRequest.builder();
+      copy.getValue().accept(builder);
+      assertThat(builder.build())
+          .isEqualTo(
+              CopyObjectRequest.builder()
+                  .sourceBucket("bucket")
+                  .sourceKey(exact.key())
+                  .sourceVersionId(exact.versionId())
+                  .destinationBucket("bucket")
+                  .destinationKey(exact.key())
+                  .build());
     }
   }
 

@@ -19,12 +19,14 @@
 package org.apache.iceberg.aws.lakeformation;
 
 import java.util.Map;
+import java.util.function.Supplier;
 import org.apache.iceberg.aws.AssumeRoleAwsClientFactory;
 import org.apache.iceberg.aws.AwsProperties;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.base.Suppliers;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
-import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.regions.PartitionMetadata;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.glue.model.GetTableRequest;
@@ -56,6 +58,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
   private String tableName;
   private String glueCatalogId;
   private String glueAccountId;
+  private Map<String, String> properties;
 
   public LakeFormationAwsClientFactory() {}
 
@@ -72,6 +75,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
     this.tableName = catalogProperties.get(AwsProperties.LAKE_FORMATION_TABLE_NAME);
     this.glueCatalogId = catalogProperties.get(AwsProperties.GLUE_CATALOG_ID);
     this.glueAccountId = catalogProperties.get(AwsProperties.GLUE_ACCOUNT_ID);
+    this.properties = Maps.newHashMap(catalogProperties);
   }
 
   @Override
@@ -83,8 +87,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
           .applyMutation(s3FileIOProperties()::applyEndpointConfigurations)
           .applyMutation(s3FileIOProperties()::applyServiceConfigurations)
           .applyMutation(s3FileIOProperties()::applyRetryConfigurations)
-          .credentialsProvider(
-              new LakeFormationCredentialsProvider(lakeFormation(), buildTableArn()))
+          .credentialsProvider(lakeFormationCredentialsProvider())
           .region(Region.of(region()))
           .build();
     } else {
@@ -99,8 +102,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
           .applyMutation(httpClientProperties()::applyHttpClientConfigurations)
           .applyMutation(awsProperties()::applyKmsEndpointConfigurations)
           .applyMutation(awsClientProperties()::applyRetryConfigurations)
-          .credentialsProvider(
-              new LakeFormationCredentialsProvider(lakeFormation(), buildTableArn()))
+          .credentialsProvider(lakeFormationCredentialsProvider())
           .region(Region.of(region()))
           .build();
     } else {
@@ -135,7 +137,16 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
         "arn:%s:glue:%s:%s:table/%s/%s", partitionName, region(), glueAccountId, dbName, tableName);
   }
 
-  private LakeFormationClient lakeFormation() {
+  private AwsCredentialsProvider lakeFormationCredentialsProvider() {
+    return new LakeFormationCredentialsProvider(
+        this::lakeFormation, buildTableArn(), properties, credentialsCache());
+  }
+
+  LakeFormationCredentialsCache credentialsCache() {
+    return LakeFormationCredentialsCache.instance();
+  }
+
+  LakeFormationClient lakeFormation() {
     return LakeFormationClient.builder()
         .applyMutation(this::applyAssumeRoleConfigurations)
         .applyMutation(httpClientProperties()::applyHttpClientConfigurations)
@@ -143,16 +154,28 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
   }
 
   static class LakeFormationCredentialsProvider implements AwsCredentialsProvider {
-    private final LakeFormationClient client;
+    private final Supplier<LakeFormationClient> client;
     private final String tableArn;
+    private final LakeFormationCredentialsCache cache;
+    private final LakeFormationCredentialsCache.Key cacheKey;
 
-    LakeFormationCredentialsProvider(LakeFormationClient lakeFormationClient, String tableArn) {
-      this.client = lakeFormationClient;
+    LakeFormationCredentialsProvider(
+        Supplier<LakeFormationClient> lakeFormationClient,
+        String tableArn,
+        Map<String, String> catalogProperties,
+        LakeFormationCredentialsCache cache) {
+      this.client = Suppliers.memoize(lakeFormationClient::get);
       this.tableArn = tableArn;
+      this.cache = cache;
+      this.cacheKey = new LakeFormationCredentialsCache.Key(tableArn, catalogProperties);
     }
 
     @Override
     public AwsCredentials resolveCredentials() {
+      return cache.resolve(cacheKey, this::fetchCredentials);
+    }
+
+    private GetTemporaryGlueTableCredentialsResponse fetchCredentials() {
       GetTemporaryGlueTableCredentialsRequest getTemporaryGlueTableCredentialsRequest =
           GetTemporaryGlueTableCredentialsRequest.builder()
               .tableArn(tableArn)
@@ -161,10 +184,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
               // and Iceberg only supports COLUMN_PERMISSION at this time
               .supportedPermissionTypes(PermissionType.COLUMN_PERMISSION)
               .build();
-      GetTemporaryGlueTableCredentialsResponse response =
-          client.getTemporaryGlueTableCredentials(getTemporaryGlueTableCredentialsRequest);
-      return AwsSessionCredentials.create(
-          response.accessKeyId(), response.secretAccessKey(), response.sessionToken());
+      return client.get().getTemporaryGlueTableCredentials(getTemporaryGlueTableCredentialsRequest);
     }
   }
 }

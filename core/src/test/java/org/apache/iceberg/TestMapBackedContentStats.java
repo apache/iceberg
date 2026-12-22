@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.apache.iceberg.geospatial.GeoBound;
 import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -151,8 +152,17 @@ class TestMapBackedContentStats {
     MapBackedContentStats stats = new MapBackedContentStats(schema).wrap(file);
 
     FieldStats<?> geom = stats.statsFor(10);
-    assertThat(geom.lowerBound()).isInstanceOf(GeospatialBound.class).isEqualTo(lower);
-    assertThat(geom.upperBound()).isInstanceOf(GeospatialBound.class).isEqualTo(upper);
+    Types.StructType statsType = geom.type();
+    assertThat((StructLike) geom.lowerBound())
+        .isInstanceOf(GeoBound.class)
+        .usingComparator(
+            Comparators.forType(statsType.fieldType(StatsUtil.LOWER_BOUND_NAME).asStructType()))
+        .isEqualTo(lower);
+    assertThat((StructLike) geom.upperBound())
+        .isInstanceOf(GeoBound.class)
+        .usingComparator(
+            Comparators.forType(statsType.fieldType(StatsUtil.UPPER_BOUND_NAME).asStructType()))
+        .isEqualTo(upper);
   }
 
   @Test

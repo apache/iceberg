@@ -29,3 +29,7 @@
 /docs/**       export-ignore
 /site          export-ignore
 /site/**       export-ignore
+/.agents       export-ignore
+/.agents/**    export-ignore
+/.claude       export-ignore
+/.claude/**    export-ignore
