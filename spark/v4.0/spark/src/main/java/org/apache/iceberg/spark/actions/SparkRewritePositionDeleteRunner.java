@@ -19,17 +19,16 @@
 package org.apache.iceberg.spark.actions;
 
 import static org.apache.iceberg.MetadataTableType.POSITION_DELETES;
+import static org.apache.spark.sql.functions.broadcast;
 import static org.apache.spark.sql.functions.col;
-import static org.apache.spark.sql.functions.element_at;
 import static org.apache.spark.sql.functions.lit;
-import static org.apache.spark.sql.functions.map;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileContent;
 import org.apache.iceberg.MetadataTableType;
@@ -53,8 +52,12 @@ import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.internal.SQLConf;
+import org.apache.spark.sql.types.DataTypes;
+import org.apache.spark.sql.types.StructField;
+import org.apache.spark.sql.types.StructType;
 
 class SparkRewritePositionDeleteRunner
     extends SparkRewriteRunner<
@@ -117,20 +120,34 @@ class SparkRewritePositionDeleteRunner
     // keep only valid position deletes targeting live data files with data_sequence_number <=
     // delete_file_seq_num so that promoting rewritten deletes to maxRewrittenDataSequenceNumber
     // cannot resurrect inapplicable deletes for re-added data files
-    Column[] deleteSeqMapEntries =
+    StructType seqSchema =
+        DataTypes.createStructType(
+            new StructField[] {
+              DataTypes.createStructField("_delete_file_path", DataTypes.StringType, false),
+              DataTypes.createStructField("_delete_seq_num", DataTypes.LongType, false)
+            });
+    List<Row> seqRows =
         group.rewrittenDeleteFiles().stream()
-            .flatMap(f -> Stream.of(lit(f.location()), lit(f.dataSequenceNumber())))
-            .toArray(Column[]::new);
-    Column deleteSeqNum =
-        element_at(map(deleteSeqMapEntries), posDeletes.col(PositionDeletesTable.DELETE_FILE_PATH));
+            .map(f -> RowFactory.create(f.location(), f.dataSequenceNumber()))
+            .toList();
+    Dataset<Row> deleteSeqs = spark().createDataFrame(seqRows, seqSchema);
+    Dataset<Row> withSeq =
+        posDeletes.join(
+            broadcast(deleteSeqs),
+            posDeletes
+                .col(PositionDeletesTable.DELETE_FILE_PATH)
+                .equalTo(deleteSeqs.col("_delete_file_path")),
+            "inner");
 
     Dataset<Row> dataFiles = dataFiles(partitionType, partition);
     Column joinCond =
-        posDeletes
+        withSeq
             .col("file_path")
             .equalTo(dataFiles.col("file_path"))
-            .and(deleteSeqNum.isNull().or(deleteSeqNum.geq(dataFiles.col("data_sequence_number"))));
-    Dataset<Row> validDeletes = posDeletes.join(dataFiles, joinCond, "leftsemi");
+            .and(withSeq.col("_delete_seq_num").geq(dataFiles.col("data_sequence_number")));
+    Column[] outputColumns =
+        Arrays.stream(posDeletes.columns()).map(withSeq::col).toArray(Column[]::new);
+    Dataset<Row> validDeletes = withSeq.join(dataFiles, joinCond, "leftsemi").select(outputColumns);
 
     // write the packed deletes into new files where each split becomes a new file
     validDeletes
