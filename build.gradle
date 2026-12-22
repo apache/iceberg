@@ -306,6 +306,12 @@ subprojects {
     })
 
     systemProperty 'project.version', project.version
+
+    def verificationDir = System.getProperty('verificationDir')
+    if (verificationDir != null) {
+      systemProperty 'verificationDir', verificationDir
+      inputs.dir(verificationDir).withPropertyName('verificationDir').withPathSensitivity(PathSensitivity.RELATIVE)
+    }
   }
 
   plugins.withType(ScalaPlugin.class) {
