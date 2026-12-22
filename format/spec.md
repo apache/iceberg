@@ -2401,6 +2401,8 @@ The binary single-value serialization can be used to store the lower and upper b
 | **`geometry`**     | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
 | **`geography`**    | **`JSON string`**                         | `POINT (30 10)`                            | Stored using WKT representation, see [Appendix G](#appendix-g-geospatial-notes) |
 
+For `date` and the timestamp types, years from 0000 to 9999 are written as four digits without a sign. Other years are written with a leading `+` or `-` and at least four digits, following the ISO-8601 expanded year representation (for example, `+294247-01-10` or `-0001-01-01`). Readers must reject an unsigned year with more than four digits.
+
 ## Appendix E: Format version changes
 
 ### Version 4
