@@ -38,7 +38,6 @@ import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.data.DataTestBase;
-import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
@@ -252,7 +251,8 @@ public class TestFlinkParquetReader extends DataTestBase {
     Schema readSchema = new Schema(idField, pointField);
 
     // Build a StructLike default: {x: 0, y: null}.
-    GenericRecord pointDefault = GenericRecord.create(pointType);
+    org.apache.iceberg.data.GenericRecord pointDefault =
+        org.apache.iceberg.data.GenericRecord.create(pointType);
     pointDefault.set(0, 0);
     pointDefault.set(1, null);
 
@@ -266,7 +266,8 @@ public class TestFlinkParquetReader extends DataTestBase {
 
     // Write a simple record using the write schema (no "point" column).
     OutputFile output = new InMemoryOutputFile();
-    GenericRecord row = GenericRecord.create(writeSchema);
+    org.apache.iceberg.data.GenericRecord row =
+        org.apache.iceberg.data.GenericRecord.create(writeSchema);
     row.set(0, 42L);
     try (FileAppender<Record> writer =
         Parquet.write(output)
