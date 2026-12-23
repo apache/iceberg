@@ -39,7 +39,9 @@ import static org.apache.iceberg.expressions.Expressions.or;
 import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.apache.iceberg.expressions.Expressions.truncate;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.readTimestampMillis;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimestampMillis;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,6 +55,7 @@ import java.math.RoundingMode;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -74,6 +77,7 @@ import org.apache.iceberg.types.Types.FloatType;
 import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.LongType;
 import org.apache.iceberg.types.Types.StringType;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.ParquetProperties.WriterVersion;
 import org.apache.parquet.column.page.DictionaryPageReadStore;
@@ -718,6 +722,35 @@ public class TestDictionaryRowGroupFilter {
           .as("Should skip: time is not in the dictionary")
           .isFalse();
     }
+  }
+
+  @Test
+  public void testTimestampMillisDictionaryInMicros() throws IOException {
+    long millis = -1L;
+    long micros = MILLISECONDS.toMicros(millis);
+    int rowCount = 32;
+    InputFile input = writeTimestampMillisDictionary(millis, rowCount);
+
+    assertThat(readTimestampMillis(input, false, lessThan("ts", micros + 1)))
+        .containsExactlyElementsOf(
+            Collections.nCopies(rowCount, DateTimeUtil.timestampFromMillis(millis)));
+    assertThat(readTimestampMillis(input, false, greaterThan("ts", micros))).isEmpty();
+  }
+
+  @Test
+  public void testTimestampMillisOverflowKeepsRowGroup() throws IOException {
+    int rowCount = 32;
+    InputFile input = writeTimestampMillisDictionary(Long.MAX_VALUE, rowCount);
+
+    assertThat(readTimestampMillis(input, false, greaterThan("ts", 0L))).hasSize(rowCount);
+  }
+
+  private InputFile writeTimestampMillisDictionary(long millis, int rowCount) throws IOException {
+    return writeTimestampMillis(
+        temp.resolve("timestamps.parquet").toFile(),
+        false,
+        Collections.nCopies(rowCount, millis),
+        builder -> builder.withWriterVersion(writerVersion).withStatisticsEnabled("ts", false));
   }
 
   @Test

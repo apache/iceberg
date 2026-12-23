@@ -25,6 +25,7 @@ import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MAX_MILLIS;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.createTempFile;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimestampMillis;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import org.apache.avro.generic.GenericData;
 import org.apache.iceberg.Metrics;
@@ -98,6 +100,34 @@ class TestParquetUtil {
     assertThat(metrics.upperBounds())
         .containsEntry(
             1, Conversions.toByteBuffer(Types.TimeType.get(), MILLISECONDS.toMicros(MAX_MILLIS)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void timestampMillisFileBoundsInMicros(boolean adjustedToUTC) throws IOException {
+    InputFile input = writeTimestampMillis(createTempFile(temp), adjustedToUTC, List.of(-1L, 1L));
+    Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
+    Types.TimestampType type =
+        adjustedToUTC ? Types.TimestampType.withZone() : Types.TimestampType.withoutZone();
+
+    assertThat(metrics.lowerBounds())
+        .containsEntry(2, Conversions.toByteBuffer(type, MILLISECONDS.toMicros(-1L)));
+    assertThat(metrics.upperBounds())
+        .containsEntry(2, Conversions.toByteBuffer(type, MILLISECONDS.toMicros(1L)));
+  }
+
+  @Test
+  void timestampMillisOverflowKeepsCountsWithoutBounds() throws IOException {
+    int rowCount = 32;
+    InputFile input =
+        writeTimestampMillis(
+            createTempFile(temp), false, Collections.nCopies(rowCount, Long.MAX_VALUE));
+    Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
+
+    assertThat(metrics.valueCounts()).containsEntry(2, (long) rowCount);
+    assertThat(metrics.nullValueCounts()).containsEntry(2, 0L);
+    assertThat(metrics.lowerBounds()).doesNotContainKey(2);
+    assertThat(metrics.upperBounds()).doesNotContainKey(2);
   }
 
   private static void write(Parquet.WriteBuilder builder) throws IOException {

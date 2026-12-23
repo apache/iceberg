@@ -20,16 +20,23 @@ package org.apache.iceberg.parquet;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.iceberg.expressions.Expressions.equal;
+import static org.apache.iceberg.expressions.Expressions.greaterThan;
+import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.readTimestampMillis;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimestampMillis;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.stream.Stream;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.types.Types.StringType;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -40,6 +47,7 @@ import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.apache.parquet.schema.Types;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -114,5 +122,38 @@ class TestParquetMetricsRowGroupFilter {
           .as("Should skip: time below lower bound")
           .isFalse();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void timestampMillisBoundsInMicros(boolean adjustedToUTC) throws IOException {
+    long millis = -1L;
+    long micros = MILLISECONDS.toMicros(millis);
+    int rowCount = 32;
+    InputFile input =
+        writeTimestampMillis(
+            new File(temp, "timestamps.parquet"),
+            adjustedToUTC,
+            Collections.nCopies(rowCount, millis));
+    Object expected =
+        adjustedToUTC
+            ? DateTimeUtil.timestamptzFromMillis(millis)
+            : DateTimeUtil.timestampFromMillis(millis);
+
+    assertThat(readTimestampMillis(input, adjustedToUTC, lessThan("ts", micros + 1)))
+        .containsExactlyElementsOf(Collections.nCopies(rowCount, expected));
+    assertThat(readTimestampMillis(input, adjustedToUTC, greaterThan("ts", micros))).isEmpty();
+  }
+
+  @Test
+  void timestampMillisOverflowKeepsRowGroup() throws IOException {
+    int rowCount = 32;
+    InputFile input =
+        writeTimestampMillis(
+            new File(temp, "timestamps.parquet"),
+            false,
+            Collections.nCopies(rowCount, Long.MAX_VALUE));
+
+    assertThat(readTimestampMillis(input, false, greaterThan("ts", 0L))).hasSize(rowCount);
   }
 }

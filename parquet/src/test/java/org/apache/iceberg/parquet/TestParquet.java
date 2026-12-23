@@ -37,10 +37,13 @@ import static org.apache.iceberg.expressions.Expressions.greaterThan;
 import static org.apache.iceberg.expressions.Expressions.greaterThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.isNull;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
+import static org.apache.iceberg.expressions.Expressions.not;
 import static org.apache.iceberg.expressions.Expressions.notEqual;
 import static org.apache.iceberg.expressions.Expressions.notNull;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.createTempFile;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.readTimestampMillis;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.write;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimestampMillis;
 import static org.apache.iceberg.relocated.com.google.common.collect.Iterables.getOnlyElement;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
@@ -54,6 +57,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -72,7 +76,6 @@ import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.data.Record;
-import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.data.parquet.InternalReader;
 import org.apache.iceberg.deletes.EqualityDeleteWriter;
@@ -87,7 +90,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
-import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.util.DateTimeUtil;
@@ -99,12 +101,9 @@ import org.apache.iceberg.variants.Variants;
 import org.apache.parquet.avro.AvroParquetWriter;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.statistics.Statistics;
-import org.apache.parquet.example.data.Group;
-import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.BadConfigurationException;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetWriter;
-import org.apache.parquet.hadoop.example.ExampleParquetWriter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
@@ -114,18 +113,18 @@ import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.io.LocalOutputFile;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.MessageTypeParser;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestParquet {
   private static final Schema MILLIS_TIMESTAMP_SCHEMA =
-      millisTimestampSchema(Types.TimestampType.withoutZone());
+      new Schema(
+          required(1, "id", Types.LongType.get()),
+          optional(2, "ts", Types.TimestampType.withoutZone()));
 
   @TempDir private Path temp;
 
@@ -799,49 +798,36 @@ public class TestParquet {
     return Pair.of(file, size);
   }
 
-  @ParameterizedTest
-  @CsvSource({"statistics, false", "statistics, true", "dictionary, false", "bloom, false"})
-  void timestampMillisFilterKeepsMatchingRows(String filter, boolean adjustedToUTC)
-      throws IOException {
-    Types.TimestampType timestampType =
-        adjustedToUTC ? Types.TimestampType.withZone() : Types.TimestampType.withoutZone();
-    Schema schema = millisTimestampSchema(timestampType);
+  @Test
+  void timestampMillisBloomFilter() throws IOException {
     LocalDateTime timestamp = LocalDateTime.parse("1969-12-31T23:59:59.999");
     int rowCount = 32;
     long millis = DateTimeUtil.millisFromTimestamp(timestamp);
     long micros = DateTimeUtil.microsFromTimestamp(timestamp);
-    InputFile input = localInput(writeTimestampMillisFile(millis, rowCount, filter, adjustedToUTC));
-    boolean bloom = filter.equals("bloom");
-    Expression matching = bloom ? equal("ts", micros) : lessThan("ts", micros + 1);
-    Expression nonMatching =
-        bloom ? equal("ts", micros + DateTimeUtil.MICROS_PER_SECOND) : greaterThan("ts", micros);
-    try (CloseableIterable<Record> rows = readTimestampMillisFile(input, schema, matching)) {
-      Object expected = adjustedToUTC ? DateTimeUtil.timestamptzFromMillis(millis) : timestamp;
-      assertThat(rows)
-          .extracting(row -> row.getField("ts"))
-          .containsExactlyElementsOf(Collections.nCopies(rowCount, expected));
-    }
+    InputFile input =
+        writeTimestampMillis(
+            createTempFile(temp),
+            false,
+            Collections.nCopies(rowCount, millis),
+            builder ->
+                builder
+                    .withStatisticsEnabled("ts", false)
+                    .withDictionaryEncoding(false)
+                    .withBloomFilterEnabled("ts", true));
 
-    try (CloseableIterable<Record> rows = readTimestampMillisFile(input, schema, nonMatching)) {
-      assertThat(rows).isEmpty();
-    }
-
-    if (filter.equals("statistics")) {
-      Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
-      assertThat(Conversions.<Long>fromByteBuffer(timestampType, metrics.lowerBounds().get(2)))
-          .isEqualTo(micros);
-      assertThat(Conversions.<Long>fromByteBuffer(timestampType, metrics.upperBounds().get(2)))
-          .isEqualTo(micros);
-    }
+    assertThat(readTimestampMillis(input, false, equal("ts", micros)))
+        .containsExactlyElementsOf(Collections.nCopies(rowCount, timestamp));
+    assertThat(
+            readTimestampMillis(input, false, equal("ts", micros + DateTimeUtil.MICROS_PER_SECOND)))
+        .isEmpty();
+    assertThat(readTimestampMillis(input, false, equal("ts", micros + 1))).isEmpty();
   }
 
   @Test
   void timestampMillisPredicatePushdownRespectsFractionalBounds() throws IOException {
     LocalDateTime timestamp = LocalDateTime.parse("1969-12-31T23:59:59.999");
-    File file =
-        writeTimestampMillisFile(
-            DateTimeUtil.millisFromTimestamp(timestamp), 1, "statistics", false);
-    String justBefore = timestamp.minusNanos(1_000).toString();
+    File file = createTempFile(temp);
+    writeTimestampMillis(file, false, List.of(DateTimeUtil.millisFromTimestamp(timestamp)));
     String justAfter = timestamp.plusNanos(1_000).toString();
     assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, equal("ts", timestamp.toString())))
         .containsExactly(1L);
@@ -849,66 +835,19 @@ public class TestParquet {
         .containsExactly(1L);
     assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, greaterThanOrEqual("ts", justAfter)))
         .isEmpty();
-    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, equal("ts", justBefore))).isEmpty();
+    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, equal("ts", justAfter))).isEmpty();
+    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, notEqual("ts", justAfter)))
+        .containsExactly(1L);
+    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, not(notEqual("ts", justAfter)))).isEmpty();
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"statistics", "dictionary"})
-  void timestampMillisOverflowFallsBack(String filter) throws IOException {
-    int rowCount = 32;
-    InputFile input = localInput(writeTimestampMillisFile(Long.MAX_VALUE, rowCount, filter, false));
-    try (CloseableIterable<Record> rows =
-        readTimestampMillisFile(input, MILLIS_TIMESTAMP_SCHEMA, greaterThan("ts", 0L))) {
-      assertThat(rows).hasSize(rowCount);
-    }
-
-    if (filter.equals("statistics")) {
-      Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
-      assertThat(metrics.valueCounts()).containsEntry(2, (long) rowCount);
-      assertThat(metrics.nullValueCounts()).containsEntry(2, 0L);
-      assertThat(metrics.lowerBounds()).doesNotContainKey(2);
-      assertThat(metrics.upperBounds()).doesNotContainKey(2);
-    }
-  }
-
-  private static Schema millisTimestampSchema(Types.TimestampType timestampType) {
-    return new Schema(required(1, "id", Types.LongType.get()), required(2, "ts", timestampType));
-  }
-
-  private CloseableIterable<Record> readTimestampMillisFile(
-      InputFile input, Schema schema, Expression filter) {
-    return Parquet.read(input)
-        .project(schema)
-        .createReaderFunc(GenericParquetReaders::buildReader)
-        .filter(filter)
-        .build();
-  }
-
-  private File writeTimestampMillisFile(
-      long timestampMillis, int rowCount, String filter, boolean adjustedToUTC) throws IOException {
-    MessageType fileSchema =
-        MessageTypeParser.parseMessageType(
-            "message test { required int64 id = 1; required int64 ts (TIMESTAMP(MILLIS,%s)) = 2; }"
-                .formatted(adjustedToUTC));
+  @Test
+  void timestampMillisNullPredicates() throws IOException {
     File file = createTempFile(temp);
-    try (ParquetWriter<Group> writer =
-        ExampleParquetWriter.builder(ParquetIO.file(Files.localOutput(file)))
-            .withType(fileSchema)
-            .withStatisticsEnabled("ts", filter.equals("statistics"))
-            .withDictionaryEncoding(filter.equals("dictionary"))
-            .withBloomFilterEnabled("ts", filter.equals("bloom"))
-            .build()) {
-      Group row =
-          new SimpleGroupFactory(fileSchema)
-              .newGroup()
-              .append("id", 1L)
-              .append("ts", timestampMillis);
-      for (int i = 0; i < rowCount; i++) {
-        writer.write(row);
-      }
-    }
+    writeTimestampMillis(file, false, Arrays.asList(null, 0L));
 
-    return file;
+    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, isNull("ts"))).containsExactly(1L);
+    assertThat(filterIds(MILLIS_TIMESTAMP_SCHEMA, file, notNull("ts"))).containsExactly(2L);
   }
 
   @Test
