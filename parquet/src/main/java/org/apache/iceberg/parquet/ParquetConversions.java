@@ -48,9 +48,8 @@ class ParquetConversions {
       case DOUBLE:
         return (T) value;
       case TIME:
-        return (T) converterFromParquet(parquetType).apply(value);
       case TIMESTAMP:
-        return isTimestampMillis(parquetType) ? (T) timestampMillisToMicros(value) : (T) value;
+        return (T) converterFromParquet(parquetType).apply(value);
       case STRING:
         return (T) ((Binary) value).toStringUsingUTF8();
       case UUID:
@@ -89,8 +88,6 @@ class ParquetConversions {
         return value -> ((Float) fromParquet.apply(value)).doubleValue();
       } else if (icebergType.typeId() == Type.TypeID.UUID) {
         return binary -> UUIDUtil.convert(((Binary) binary).toByteBuffer());
-      } else if (icebergType.typeId() == Type.TypeID.TIMESTAMP && isTimestampMillis(parquetType)) {
-        return ParquetConversions::timestampMillisToMicros;
       }
     }
 
@@ -102,6 +99,8 @@ class ParquetConversions {
       switch (type.getOriginalType()) {
         case TIME_MILLIS:
           return value -> (Integer) value * DateTimeUtil.MICROS_PER_MILLIS;
+        case TIMESTAMP_MILLIS:
+          return value -> Math.multiplyExact((Long) value, DateTimeUtil.MICROS_PER_MILLIS);
         case UTF8:
         case ENUM:
         case JSON:
@@ -143,9 +142,5 @@ class ParquetConversions {
   static boolean isTimestampMillis(PrimitiveType type) {
     return type.getLogicalTypeAnnotation() instanceof TimestampLogicalTypeAnnotation timestamp
         && timestamp.getUnit() == TimeUnit.MILLIS;
-  }
-
-  private static Long timestampMillisToMicros(Object value) {
-    return Math.multiplyExact((Long) value, DateTimeUtil.MICROS_PER_MILLIS);
   }
 }

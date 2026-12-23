@@ -302,10 +302,11 @@ public class ParquetBloomRowGroupFilter {
               return bloom.findHash(hashValue);
             case LONG:
             case TIME:
+              hashValue = bloom.hash(((Number) value).longValue());
+              return bloom.findHash(hashValue);
             case TIMESTAMP:
               long valueToHash = ((Number) value).longValue();
-              if (type.typeId() == Type.TypeID.TIMESTAMP
-                  && ParquetConversions.isTimestampMillis(primitiveType)) {
+              if (ParquetConversions.isTimestampMillis(primitiveType)) {
                 if (valueToHash % DateTimeUtil.MICROS_PER_MILLIS != 0) {
                   return ROWS_CANNOT_MATCH;
                 }
