@@ -143,7 +143,9 @@ public class LocationProviders {
           LocationUtil.stripTrailingSlash(dataLocation(properties, tableLocation));
       // if the storage location is within the table prefix, don't add table and database name
       // context
-      if (storageLocation.startsWith(tableLocation)) {
+      String tablePath = LocationUtil.stripTrailingSlash(tableLocation);
+      if (storageLocation.equals(tablePath)
+          || storageLocation.startsWith(tablePath + LocationUtil.PATH_SEPARATOR)) {
         this.context = null;
       } else {
         this.context = pathContext(tableLocation);
