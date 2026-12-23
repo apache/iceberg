@@ -36,6 +36,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.ByteBuffers;
+import org.apache.iceberg.util.UUIDUtil;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -96,21 +97,31 @@ class TestVariantBuilder {
             .putLong(10, uuid.getLeastSignificantBits());
     uuidBytes.position(2);
 
-    VariantBuilder builder = new VariantBuilder(EMPTY);
-    builder.startArray();
+    VariantBuilder builder = new VariantBuilder(FIELDS);
+    builder.startObject();
+    builder.appendKey("a");
     builder.appendString(utf8);
+    builder.appendKey("b");
     builder.appendBinary(binary);
+    builder.appendKey("c");
     builder.appendDecimal16(unscaled, 1);
+    builder.appendKey("d");
     builder.appendUUID(uuidBytes);
-    builder.endArray();
+    builder.endObject();
 
     VariantValue expected =
-        array(
-            Variants.of("☃ iceberg"),
-            Variants.of(ByteBuffer.wrap(new byte[] {1, 2, 3})),
-            Variants.of(PhysicalType.DECIMAL16, new BigDecimal("-24.4")),
-            Variants.ofUUID(uuid));
-    assertBuilt(builder, EMPTY, expected);
+        object(
+            FIELDS,
+            ImmutableMap.of(
+                "a",
+                Variants.of("☃ iceberg"),
+                "b",
+                Variants.of(ByteBuffer.wrap(new byte[] {1, 2, 3})),
+                "c",
+                Variants.of(PhysicalType.DECIMAL16, new BigDecimal("-24.4")),
+                "d",
+                Variants.ofUUID(uuid)));
+    assertBuilt(builder, FIELDS, expected);
     assertThat(utf8.position()).isEqualTo(2);
     assertThat(binary.position()).isEqualTo(2);
     assertThat(unscaled.position()).isEqualTo(2);
@@ -212,71 +223,49 @@ class TestVariantBuilder {
   }
 
   @Test
-  void arrayWithDataOver64KBMatchesExpectedLayout() {
-    VariantValue big = Variants.of(Strings.repeat("x", 70_000));
-    VariantBuilder builder = new VariantBuilder(EMPTY);
-    builder.startArray();
-    builder.appendValue(big);
-    builder.appendInt(1);
-    builder.endArray();
-
-    assertBuilt(builder, EMPTY, array(big, Variants.of(1)));
-  }
-
-  @ParameterizedTest
-  @ValueSource(ints = {0, 1, 255, 256})
-  void arrayMatchesExpectedLayout(int numElements) {
-    VariantValue[] elements = new VariantValue[numElements];
-    VariantBuilder builder = new VariantBuilder(EMPTY);
-    builder.startArray();
-    for (int index = 0; index < numElements; index += 1) {
-      elements[index] = index % 2 == 0 ? Variants.of(index) : Variants.of("e" + index);
-      builder.appendValue(elements[index]);
-    }
-    builder.endArray();
-
-    assertBuilt(builder, EMPTY, array(elements));
-  }
-
-  @Test
-  void nestedContainersMatchExpectedLayout() {
-    VariantValue inner = array(Variants.of(1), Variants.of(2));
-    VariantValue object = object(FIELDS, ImmutableMap.of("d", inner, "a", array()));
-    VariantValue expected = array(object, Variants.ofNull());
+  void nestedObjectsMatchExpectedLayout() {
+    VariantValue inner = object(FIELDS, ImmutableMap.of("b", Variants.of(2), "a", Variants.of(1)));
+    VariantValue expected =
+        object(
+            FIELDS,
+            ImmutableMap.of(
+                "d", inner, "a", object(FIELDS, ImmutableMap.of()), "c", Variants.ofNull()));
 
     VariantBuilder builder = new VariantBuilder(FIELDS);
-    builder.startArray();
     builder.startObject();
     builder.appendKey("d");
-    builder.startArray();
-    builder.appendInt(1);
+    builder.startObject();
+    builder.appendKey("b");
     builder.appendInt(2);
-    builder.endArray();
     builder.appendKey("a");
-    builder.startArray();
-    builder.endArray();
+    builder.appendInt(1);
     builder.endObject();
+    builder.appendKey("a");
+    builder.startObject();
+    builder.endObject();
+    builder.appendKey("c");
     builder.appendNull();
-    builder.endArray();
+    builder.endObject();
 
     assertBuilt(builder, FIELDS, expected);
   }
 
   @Test
   void nestingUpToMaxDepthIsReadable() {
-    VariantBuilder builder = new VariantBuilder(EMPTY);
+    VariantBuilder builder = new VariantBuilder(FIELDS);
     for (int level = 0; level < VariantUtil.MAX_VARIANT_DEPTH; level += 1) {
-      builder.startArray();
+      builder.startObject();
+      builder.appendKey("a");
     }
 
     builder.appendInt(34);
     for (int level = 0; level < VariantUtil.MAX_VARIANT_DEPTH; level += 1) {
-      builder.endArray();
+      builder.endObject();
     }
 
     VariantValue value = builder.build().value();
     for (int level = 0; level < VariantUtil.MAX_VARIANT_DEPTH; level += 1) {
-      value = value.asArray().get(0);
+      value = value.asObject().get("a");
     }
 
     VariantTestUtil.assertEqual(Variants.of(34), value);
@@ -299,9 +288,10 @@ class TestVariantBuilder {
   @Test
   void resetDiscardsUnfinishedValue() {
     VariantBuilder builder = new VariantBuilder(FIELDS);
-    builder.startArray();
     builder.startObject();
     builder.appendKey("a");
+    builder.startObject();
+    builder.appendKey("b");
 
     builder.reset();
     builder.appendInt(34);
@@ -331,22 +321,23 @@ class TestVariantBuilder {
   void rejectedValueLeavesBuilderUnchanged(
       Consumer<VariantBuilder> call, Class<? extends Exception> type, String message) {
     VariantBuilder builder = new VariantBuilder(FIELDS);
-    builder.startArray();
+    builder.startObject();
+    builder.appendKey("a");
     builder.appendInt(1);
+    builder.appendKey("b");
 
     assertThatThrownBy(() -> call.accept(builder)).isInstanceOf(type).hasMessage(message);
 
     builder.appendInt(2);
-    builder.endArray();
+    builder.endObject();
 
-    assertBuilt(builder, FIELDS, array(Variants.of(1), Variants.of(2)));
+    assertBuilt(
+        builder, FIELDS, object(FIELDS, ImmutableMap.of("a", Variants.of(1), "b", Variants.of(2))));
   }
 
   @Test
   void duplicateFieldLeavesObjectOpen() {
     VariantBuilder builder = new VariantBuilder(FIELDS);
-    builder.startArray();
-    builder.appendInt(7);
     builder.startObject();
     builder.appendKey("b");
     builder.appendInt(1);
@@ -356,9 +347,6 @@ class TestVariantBuilder {
     assertThatThrownBy(builder::endObject)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot add duplicate field: b");
-    assertThatThrownBy(builder::endArray)
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Cannot end an array: no array is open");
     assertThatThrownBy(builder::value)
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Cannot get value: no value is complete");
@@ -428,12 +416,6 @@ class TestVariantBuilder {
             IllegalStateException.class,
             "Cannot add a key: no object is open"),
         misuse(
-            "key inside an array",
-            VariantBuilder::startArray,
-            builder -> builder.appendKey("a"),
-            IllegalStateException.class,
-            "Cannot add a key: no object is open"),
-        misuse(
             "two keys in a row",
             builder -> {
               builder.startObject();
@@ -462,23 +444,6 @@ class TestVariantBuilder {
             VariantBuilder::endObject,
             IllegalStateException.class,
             "Cannot end an object: no object is open"),
-        misuse(
-            "end object inside an array",
-            VariantBuilder::startArray,
-            VariantBuilder::endObject,
-            IllegalStateException.class,
-            "Cannot end an object: no object is open"),
-        misuse(
-            "end array with nothing open",
-            VariantBuilder::endArray,
-            IllegalStateException.class,
-            "Cannot end an array: no array is open"),
-        misuse(
-            "end array inside an object",
-            VariantBuilder::startObject,
-            VariantBuilder::endArray,
-            IllegalStateException.class,
-            "Cannot end an array: no array is open"),
         misuse(
             "second value",
             builder -> builder.appendInt(1),
@@ -638,7 +603,7 @@ class TestVariantBuilder {
       }
       case BINARY -> builder.appendBinary((ByteBuffer) value);
       case STRING -> builder.appendString((String) value);
-      case UUID -> builder.appendUUID((UUID) value);
+      case UUID -> builder.appendUUID(UUIDUtil.convertToByteBuffer((UUID) value));
       default -> throw new IllegalArgumentException("Unexpected type: " + primitive.type());
     }
   }

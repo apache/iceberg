@@ -25,22 +25,20 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.UUID;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.ByteBuffers;
-import org.apache.iceberg.util.UUIDUtil;
 
 /**
  * Builds one serialized variant value at a time into a reusable buffer, using field names from an
  * existing metadata dictionary.
  *
  * <p>Values are appended in order. In an object, each value follows {@link #appendKey(String)} or
- * {@link #appendFieldId(int)}; in an array, each value is an element. The result is the same bytes
- * that {@link VariantValue#writeTo(ByteBuffer, int)} writes for the equivalent value built with
- * {@link Variants}.
+ * {@link #appendFieldId(int)}. The result is the same bytes that {@link
+ * VariantValue#writeTo(ByteBuffer, int)} writes for the equivalent value built with {@link
+ * Variants}.
  */
-public class VariantBuilder {
+public final class VariantBuilder {
   private static final int UUID_SIZE = 16;
   private static final int MAX_DECIMAL4_UNSCALED = 999_999_999;
   private static final long MAX_DECIMAL8_UNSCALED = 999_999_999_999_999_999L;
@@ -245,11 +243,6 @@ public class VariantBuilder {
     position += PrimitiveWrapper.writeBinary(buffer, position, value);
   }
 
-  /** Appends a UUID. */
-  public void appendUUID(UUID value) {
-    appendUUID(UUIDUtil.convertToByteBuffer(value));
-  }
-
   /**
    * Appends a UUID from the next 16 big-endian bytes of a buffer, without changing its position.
    *
@@ -284,7 +277,7 @@ public class VariantBuilder {
   /** Starts an object whose fields are appended as a key followed by a value. */
   public void startObject() {
     startValue(0);
-    push(true /* object */);
+    push();
   }
 
   /**
@@ -309,8 +302,7 @@ public class VariantBuilder {
     Preconditions.checkArgument(
         id >= 0 && id < metadata.dictionarySize(), "Invalid field ID: %s", id);
     Container object = current();
-    Preconditions.checkState(
-        object != null && object.isObject, "Cannot add a key: no object is open");
+    Preconditions.checkState(object != null, "Cannot add a key: no object is open");
     Preconditions.checkState(
         object.pendingId < 0, "Cannot add a key: the previous key has no value");
     object.pendingId = id;
@@ -324,8 +316,7 @@ public class VariantBuilder {
    */
   public void endObject() {
     Container object = current();
-    Preconditions.checkState(
-        object != null && object.isObject, "Cannot end an object: no object is open");
+    Preconditions.checkState(object != null, "Cannot end an object: no object is open");
     Preconditions.checkState(
         object.pendingId < 0, "Cannot end an object: the last key has no value");
 
@@ -354,40 +345,6 @@ public class VariantBuilder {
       }
 
       nextOffset += fieldSize;
-    }
-
-    ByteBuffers.writeLittleEndianUnsigned(
-        buffer, dataSize, offsetListOffset + count * offsetSize, offsetSize);
-    this.position = dataOffset + dataSize;
-  }
-
-  /** Starts an array whose elements are the values appended until {@link #endArray()}. */
-  public void startArray() {
-    startValue(0);
-    push(false /* array */);
-  }
-
-  /**
-   * Finishes the current array.
-   *
-   * @throws IllegalStateException if no array is open
-   */
-  public void endArray() {
-    Container array = current();
-    Preconditions.checkState(
-        array != null && !array.isObject, "Cannot end an array: no array is open");
-
-    int count = array.count;
-    int dataSize = position - array.dataStart;
-    int offsetSize = VariantUtil.sizeOf(dataSize);
-    int headerSize = VariantUtil.arrayHeaderSize(count, offsetSize);
-    int dataOffset = moveData(array.dataStart, dataSize, headerSize, true /* keep order */);
-    this.depth -= 1;
-
-    int offsetListOffset = VariantUtil.writeArrayHeader(buffer, array.dataStart, count, offsetSize);
-    for (int index = 0; index < count; index += 1) {
-      ByteBuffers.writeLittleEndianUnsigned(
-          buffer, array.offsets[index], offsetListOffset + index * offsetSize, offsetSize);
     }
 
     ByteBuffers.writeLittleEndianUnsigned(
@@ -425,8 +382,7 @@ public class VariantBuilder {
       Preconditions.checkState(!complete, "Cannot append a second value: call reset() first");
     } else {
       Preconditions.checkState(
-          !container.isObject || container.pendingId >= 0,
-          "Cannot add an object field without a key");
+          container.pendingId >= 0, "Cannot add an object field without a key");
     }
   }
 
@@ -440,12 +396,12 @@ public class VariantBuilder {
     }
   }
 
-  private void push(boolean isObject) {
+  private void push() {
     if (depth == containers.size()) {
       containers.add(new Container());
     }
 
-    containers.get(depth).reset(isObject, position);
+    containers.get(depth).reset(position);
     this.depth += 1;
   }
 
@@ -487,7 +443,6 @@ public class VariantBuilder {
   }
 
   private static final class Container {
-    private boolean isObject;
     private int dataStart;
     private int[] ids = new int[8];
     private int[] offsets = new int[8];
@@ -498,8 +453,7 @@ public class VariantBuilder {
     private int count;
     private int pendingId;
 
-    private void reset(boolean newIsObject, int newDataStart) {
-      this.isObject = newIsObject;
+    private void reset(int newDataStart) {
       this.dataStart = newDataStart;
       this.count = 0;
       this.pendingId = -1;
