@@ -88,6 +88,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: apache/iceberg-verification
+        # Bump the ref to adopt new iceberg-verification fixtures.
         ref: 92e62c0a598741372a258c7b0c03f7960ea33c43
         path: .iceberg-verification
         persist-credentials: false

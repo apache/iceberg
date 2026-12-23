@@ -306,12 +306,6 @@ subprojects {
     })
 
     systemProperty 'project.version', project.version
-
-    def verificationDir = System.getProperty('verificationDir')
-    if (verificationDir != null) {
-      systemProperty 'verificationDir', verificationDir
-      inputs.dir(verificationDir).withPropertyName('verificationDir').withPathSensitivity(PathSensitivity.RELATIVE)
-    }
   }
 
   plugins.withType(ScalaPlugin.class) {
@@ -428,6 +422,12 @@ project(':iceberg-common') {
 project(':iceberg-core') {
   test {
     useJUnitPlatform()
+
+    def verificationDir = System.getProperty('verificationDir')
+    if (verificationDir != null) {
+      systemProperty 'verificationDir', verificationDir
+      inputs.dir(verificationDir).withPropertyName('verificationDir').withPathSensitivity(PathSensitivity.RELATIVE)
+    }
   }
   dependencies {
     api project(':iceberg-api')

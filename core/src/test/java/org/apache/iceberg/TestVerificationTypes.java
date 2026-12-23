@@ -60,13 +60,16 @@ class TestVerificationTypes {
 
     if (testCase.has("canonical")) {
       JsonNode written = JsonUtil.mapper().readTree(SchemaParser.toJson(schema));
-      assertThat(written.get("fields").get(0).get("type").asText())
-          .isEqualTo(testCase.get("canonical").asText());
+      assertThat(written.get("fields").get(0).get("type")).isEqualTo(testCase.get("canonical"));
     }
   }
 
   private static List<Arguments> cases() throws IOException {
     String dir = System.getProperty("verificationDir");
+    if (System.getenv("GITHUB_ACTIONS") != null) {
+      assertThat(dir).as("verificationDir must be set on CI").isNotNull();
+    }
+
     assumeThat(dir).as("verificationDir is not set").isNotNull();
     Path root = Paths.get(dir, "table-spec", "types");
 
