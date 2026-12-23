@@ -501,6 +501,23 @@ public final class ORCSchemaUtil {
         .map(Integer::parseInt);
   }
 
+  static boolean hasFieldId(TypeDescription orcType, int fieldId) {
+    if (icebergID(orcType).filter(id -> id == fieldId).isPresent()) {
+      return true;
+    }
+
+    List<TypeDescription> children = orcType.getChildren();
+    if (children != null) {
+      for (TypeDescription child : children) {
+        if (hasFieldId(child, fieldId)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   public static int fieldId(TypeDescription orcType) {
     String idStr = orcType.getAttributeValue(ICEBERG_ID_ATTRIBUTE);
     Preconditions.checkNotNull(idStr, "Missing expected '%s' property", ICEBERG_ID_ATTRIBUTE);
