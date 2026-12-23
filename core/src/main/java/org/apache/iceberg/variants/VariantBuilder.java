@@ -33,10 +33,10 @@ import org.apache.iceberg.util.ByteBuffers;
  * Builds one serialized variant value at a time into a reusable buffer, using field names from an
  * existing metadata dictionary.
  *
- * <p>Values are appended in order. In an object, each value follows {@link #appendKey(String)} or
- * {@link #appendFieldId(int)}. The result is the same bytes that {@link
- * VariantValue#writeTo(ByteBuffer, int)} writes for the equivalent value built with {@link
- * Variants}.
+ * <p>Values are written in the order they are appended. In an object, each value follows {@link
+ * #appendKey(String)} or {@link #appendFieldId(int)}, and the field IDs are written in name order.
+ * Fields appended in name order give the same bytes that {@link VariantValue#writeTo(ByteBuffer,
+ * int)} writes for the equivalent value built with {@link Variants}.
  */
 public final class VariantBuilder {
   private static final int UUID_SIZE = 16;
@@ -49,7 +49,6 @@ public final class VariantBuilder {
   private final int fieldIdSize;
   private final List<Container> containers = Lists.newArrayList();
   private ByteBuffer buffer = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
-  private byte[] scratch = new byte[0];
   private int depth = 0;
   private int position = 0;
   private boolean complete = false;
@@ -325,26 +324,18 @@ public final class VariantBuilder {
     int dataSize = position - object.dataStart;
     int offsetSize = VariantUtil.sizeOf(dataSize);
     int headerSize = VariantUtil.objectHeaderSize(count, fieldIdSize, offsetSize);
-    int dataOffset = moveData(object.dataStart, dataSize, headerSize, order == null);
+    int dataOffset = moveData(object.dataStart, dataSize, headerSize);
     this.depth -= 1;
 
     int fieldIdListOffset =
         VariantUtil.writeObjectHeader(buffer, object.dataStart, count, fieldIdSize, offsetSize);
     int offsetListOffset = fieldIdListOffset + count * fieldIdSize;
-    int nextOffset = 0;
     for (int index = 0; index < count; index += 1) {
       int field = order == null ? index : order[index];
-      int fieldSize = object.size(field, dataSize);
       ByteBuffers.writeLittleEndianUnsigned(
           buffer, object.ids[field], fieldIdListOffset + index * fieldIdSize, fieldIdSize);
       ByteBuffers.writeLittleEndianUnsigned(
-          buffer, nextOffset, offsetListOffset + index * offsetSize, offsetSize);
-      if (order != null) {
-        System.arraycopy(
-            scratch, object.offsets[field], buffer.array(), dataOffset + nextOffset, fieldSize);
-      }
-
-      nextOffset += fieldSize;
+          buffer, object.offsets[field], offsetListOffset + index * offsetSize, offsetSize);
     }
 
     ByteBuffers.writeLittleEndianUnsigned(
@@ -410,18 +401,9 @@ public final class VariantBuilder {
   }
 
   // makes room for a container header in front of its data; returns where the data now starts
-  private int moveData(int dataStart, int dataSize, int headerSize, boolean keepOrder) {
+  private int moveData(int dataStart, int dataSize, int headerSize) {
     ensure(headerSize);
-    if (keepOrder) {
-      System.arraycopy(buffer.array(), dataStart, buffer.array(), dataStart + headerSize, dataSize);
-    } else {
-      if (scratch.length < dataSize) {
-        this.scratch = new byte[dataSize];
-      }
-
-      System.arraycopy(buffer.array(), dataStart, scratch, 0, dataSize);
-    }
-
+    System.arraycopy(buffer.array(), dataStart, buffer.array(), dataStart + headerSize, dataSize);
     return dataStart + headerSize;
   }
 
@@ -468,11 +450,6 @@ public final class VariantBuilder {
       ids[count] = id;
       offsets[count] = offset;
       count += 1;
-    }
-
-    // values are appended in order, so each one ends where the next one starts
-    private int size(int index, int dataSize) {
-      return (index + 1 < count ? offsets[index + 1] : dataSize) - offsets[index];
     }
 
     // returns null when the fields are already in name order, else the indexes in name order

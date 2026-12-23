@@ -138,17 +138,12 @@ class TestVariantBuilder {
                     "a", Variants.of(1), "b", Variants.of("two"), "c", Variants.ofNull()))),
         Arguments.of(
             Named.of(
-                "out of name order",
-                ImmutableMap.of(
-                    "d", Variants.of(4), "a", Variants.of(true), "c", Variants.of(3L)))),
-        Arguments.of(
-            Named.of(
                 "container values",
                 ImmutableMap.of(
-                    "b",
-                    object(FIELDS, ImmutableMap.of("d", Variants.of(1), "a", Variants.of(2))),
                     "a",
-                    array(Variants.of(1), Variants.of("x"))))),
+                    array(Variants.of(1), Variants.of("x")),
+                    "b",
+                    object(FIELDS, ImmutableMap.of("d", Variants.of(1), "a", Variants.of(2)))))),
         Arguments.of(
             Named.of(
                 "field over 255 bytes",
@@ -162,6 +157,16 @@ class TestVariantBuilder {
     appendObject(builder, fields);
 
     assertBuilt(builder, FIELDS, object(FIELDS, fields));
+  }
+
+  @Test
+  void fieldsOutOfNameOrderReadBack() {
+    Map<String, VariantValue> fields =
+        ImmutableMap.of("d", Variants.of(4), "a", Variants.of(true), "c", Variants.of(3L));
+    VariantBuilder builder = new VariantBuilder(FIELDS);
+    appendObject(builder, fields);
+
+    assertReadsAs(builder, FIELDS, object(FIELDS, fields));
   }
 
   @Test
@@ -183,7 +188,7 @@ class TestVariantBuilder {
     VariantBuilder builder = new VariantBuilder(metadata);
     appendObject(builder, fields);
 
-    assertBuilt(builder, metadata, object(metadata, fields));
+    assertReadsAs(builder, metadata, object(metadata, fields));
     VariantObject object = builder.build().value().asObject();
     assertThat(object.fieldNames()).containsExactly(NAME_3_BYTE, NAME_4_BYTE);
   }
@@ -205,7 +210,7 @@ class TestVariantBuilder {
     VariantBuilder builder = new VariantBuilder(metadata);
     appendObject(builder, fields);
 
-    assertBuilt(builder, metadata, object(metadata, fields));
+    assertReadsAs(builder, metadata, object(metadata, fields));
   }
 
   @Test
@@ -219,7 +224,7 @@ class TestVariantBuilder {
     builder.appendInt(1);
     builder.endObject();
 
-    assertBuilt(builder, FIELDS, object(FIELDS, ImmutableMap.of("b", big, "a", Variants.of(1))));
+    assertReadsAs(builder, FIELDS, object(FIELDS, ImmutableMap.of("b", big, "a", Variants.of(1))));
   }
 
   @Test
@@ -247,7 +252,7 @@ class TestVariantBuilder {
     builder.appendNull();
     builder.endObject();
 
-    assertBuilt(builder, FIELDS, expected);
+    assertReadsAs(builder, FIELDS, expected);
   }
 
   @Test
@@ -313,7 +318,7 @@ class TestVariantBuilder {
             "a", Variants.of(1));
     appendObject(builder, fields);
 
-    assertBuilt(builder, FIELDS, object(FIELDS, fields));
+    assertReadsAs(builder, FIELDS, object(FIELDS, fields));
   }
 
   @ParameterizedTest
@@ -655,6 +660,14 @@ class TestVariantBuilder {
       VariantBuilder builder, VariantMetadata metadata, VariantValue expected) {
     assertThat(ByteBuffers.toByteArray(builder.value())).isEqualTo(serialize(expected));
     VariantTestUtil.assertEqual(expected, VariantValue.from(metadata, builder.value()));
+  }
+
+  private static void assertReadsAs(
+      VariantBuilder builder, VariantMetadata metadata, VariantValue expected) {
+    VariantValue actual = VariantValue.from(metadata, builder.value());
+    assertThat(Lists.newArrayList(actual.asObject().fieldNames()))
+        .isSortedAccordingTo(VariantMetadata.FIELD_NAME_ORDER);
+    VariantTestUtil.assertEqual(expected, actual);
   }
 
   private static byte[] serialize(VariantValue value) {
