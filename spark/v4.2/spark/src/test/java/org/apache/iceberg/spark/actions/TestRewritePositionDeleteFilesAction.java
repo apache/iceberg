@@ -710,6 +710,45 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
   }
 
   @Test
+  void partitionEvolutionAddWithNullPartitionValues() throws Exception {
+    Table table =
+        validationCatalog.createTable(
+            TableIdentifier.of("default", TABLE_NAME),
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            tableProperties());
+    int unpartitionedSpecId = table.spec().specId();
+    writeRecordsWithNullC1(table);
+    List<DataFile> unpartitionedDataFiles = TestHelpers.dataFiles(table);
+    writePosDeletesForFiles(table, 1, 1, unpartitionedDataFiles);
+
+    table.updateSpec().addField("c1").commit();
+    writeRecordsWithNullC1(table);
+    List<DataFile> partitionedDataFiles =
+        except(TestHelpers.dataFiles(table), unpartitionedDataFiles);
+    writePosDeletesForFiles(table, 1, 1, partitionedDataFiles);
+
+    List<DeleteFile> deleteFiles = deleteFiles(table);
+    assertThat(deleteFiles).hasSize(2);
+    List<Object[]> expectedRecords = records(table);
+    List<Object[]> expectedDeletes = deleteRecords(table);
+
+    Result result =
+        SparkActions.get(spark)
+            .rewritePositionDeletes(table)
+            .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+            .execute();
+
+    List<DeleteFile> newDeleteFiles = deleteFiles(table);
+    assertThat(newDeleteFiles)
+        .extracting(DeleteFile::specId)
+        .containsExactlyInAnyOrder(unpartitionedSpecId, table.spec().specId());
+    checkResult(result, deleteFiles, newDeleteFiles, 2);
+    assertEquals("Rows must match", expectedRecords, records(table));
+    assertEquals("Position deletes must match", expectedDeletes, deleteRecords(table));
+  }
+
+  @Test
   public void testSchemaEvolution() throws Exception {
     Table table = createTablePartitioned(2, 2, SCALE);
     List<DataFile> dataFiles = TestHelpers.dataFiles(table);
@@ -1021,6 +1060,20 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     spark
         .createDataFrame(records, ThreeColumnRecord.class)
         .repartition(files)
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .save(name(table));
+    table.refresh();
+  }
+
+  private void writeRecordsWithNullC1(Table table) {
+    List<ThreeColumnRecord> records =
+        ImmutableList.of(
+            new ThreeColumnRecord(null, "a", "a"), new ThreeColumnRecord(null, "b", "b"));
+    spark
+        .createDataFrame(records, ThreeColumnRecord.class)
+        .repartition(1)
         .write()
         .format("iceberg")
         .mode("append")
