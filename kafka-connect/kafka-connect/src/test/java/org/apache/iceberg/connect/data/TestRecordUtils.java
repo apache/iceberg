@@ -258,4 +258,22 @@ public class TestRecordUtils extends WriterTestBase {
     assertThat(RecordUtils.idColumnFieldIds(schema, List.of("ID"), true, tableId))
         .isEqualTo(Set.of(4));
   }
+
+  @Test
+  public void idColumnFieldIdsCaseCollisionNamesTableAndColumn() {
+    org.apache.iceberg.Schema schema =
+        new org.apache.iceberg.Schema(
+            Types.NestedField.required(1, "id", Types.LongType.get()),
+            Types.NestedField.required(2, "data", Types.StringType.get()),
+            Types.NestedField.required(3, "DATA", Types.StringType.get()));
+    TableIdentifier tableId = TableIdentifier.of("default", "events");
+
+    // no exact match for Id, and data/DATA make the case-insensitive lookup fail
+    assertThatThrownBy(() -> RecordUtils.idColumnFieldIds(schema, List.of("Id"), true, tableId))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith(
+            "Cannot resolve ID column Id case-insensitively (table: default.events)")
+        .hasMessageContaining("collide")
+        .hasCauseInstanceOf(IllegalArgumentException.class);
+  }
 }

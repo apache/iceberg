@@ -107,7 +107,15 @@ class RecordUtils {
       // case collision in the schema, even when this column is unambiguous
       NestedField field = schema.findField(colName);
       if (field == null && caseInsensitive) {
-        field = schema.caseInsensitiveFindField(colName);
+        try {
+          field = schema.caseInsensitiveFindField(colName);
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              String.format(
+                  "Cannot resolve ID column %s case-insensitively (table: %s): %s",
+                  colName, tableId, e.getMessage()),
+              e);
+        }
       }
 
       if (field == null) {
