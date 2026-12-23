@@ -76,8 +76,8 @@ public class TableScanResponseParser {
   }
 
   /**
-   * Parses file scan tasks. A task without a residual-filter takes its residual from scanFilter,
-   * the filter of the scan that was planned, as the REST spec requires of clients.
+   * Parses file scan tasks. A task without a residual-filter uses the scan's filter as its
+   * residual.
    */
   public static List<FileScanTask> parseFileScanTasks(
       JsonNode node,

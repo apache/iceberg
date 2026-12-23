@@ -108,8 +108,8 @@ public class PlanTableScanResponseParser {
   }
 
   /**
-   * Parses the response. A file scan task without a residual-filter takes its residual from
-   * scanFilter, the filter of the scan that was planned.
+   * Parses the response. A file scan task without a residual-filter uses the scan's filter as its
+   * residual.
    */
   public static PlanTableScanResponse fromJson(
       JsonNode json,
