@@ -33,7 +33,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.List;
 import org.apache.avro.generic.GenericData;
 import org.apache.iceberg.Metrics;
@@ -118,13 +117,11 @@ class TestParquetUtil {
 
   @Test
   void timestampMillisOverflowKeepsCountsWithoutBounds() throws IOException {
-    int rowCount = 32;
     InputFile input =
-        writeTimestampMillis(
-            createTempFile(temp), false, Collections.nCopies(rowCount, Long.MAX_VALUE));
+        writeTimestampMillis(createTempFile(temp), false, List.of(1L, Long.MAX_VALUE));
     Metrics metrics = ParquetUtil.fileMetrics(input, MetricsConfig.getDefault());
 
-    assertThat(metrics.valueCounts()).containsEntry(2, (long) rowCount);
+    assertThat(metrics.valueCounts()).containsEntry(2, 2L);
     assertThat(metrics.nullValueCounts()).containsEntry(2, 0L);
     assertThat(metrics.lowerBounds()).doesNotContainKey(2);
     assertThat(metrics.upperBounds()).doesNotContainKey(2);

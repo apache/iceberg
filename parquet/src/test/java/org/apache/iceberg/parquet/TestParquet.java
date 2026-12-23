@@ -801,22 +801,21 @@ public class TestParquet {
   @Test
   void timestampMillisBloomFilter() throws IOException {
     LocalDateTime timestamp = LocalDateTime.parse("1969-12-31T23:59:59.999");
-    int rowCount = 32;
     long millis = DateTimeUtil.millisFromTimestamp(timestamp);
     long micros = DateTimeUtil.microsFromTimestamp(timestamp);
     InputFile input =
         writeTimestampMillis(
             createTempFile(temp),
             false,
-            Collections.nCopies(rowCount, millis),
+            List.of(millis),
+            1,
             builder ->
                 builder
                     .withStatisticsEnabled("ts", false)
                     .withDictionaryEncoding(false)
                     .withBloomFilterEnabled("ts", true));
 
-    assertThat(readTimestampMillis(input, false, equal("ts", micros)))
-        .containsExactlyElementsOf(Collections.nCopies(rowCount, timestamp));
+    assertThat(readTimestampMillis(input, false, equal("ts", micros))).containsExactly(timestamp);
     assertThat(
             readTimestampMillis(input, false, equal("ts", micros + DateTimeUtil.MICROS_PER_SECOND)))
         .isEmpty();

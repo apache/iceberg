@@ -27,6 +27,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Bound;
+import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ExpressionVisitors;
@@ -118,8 +119,13 @@ public class ParquetDictionaryRowGroupFilter {
         }
       }
 
+      return ExpressionVisitors.visitEvaluator(expr, this);
+    }
+
+    @Override
+    public <T> Boolean predicate(BoundPredicate<T> pred) {
       try {
-        return ExpressionVisitors.visitEvaluator(expr, this);
+        return super.predicate(pred);
       } catch (ArithmeticException ignored) {
         return ROWS_MIGHT_MATCH;
       }

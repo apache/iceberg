@@ -133,13 +133,14 @@ public class ParquetWritingTestUtils {
   static InputFile writeTimestampMillis(File file, boolean adjustedToUTC, List<Long> timestamps)
       throws IOException {
     return writeTimestampMillis(
-        file, adjustedToUTC, timestamps, builder -> builder.withDictionaryEncoding(false));
+        file, adjustedToUTC, timestamps, 1, builder -> builder.withDictionaryEncoding(false));
   }
 
   static InputFile writeTimestampMillis(
       File file,
       boolean adjustedToUTC,
       List<Long> timestamps,
+      int copies,
       Consumer<ExampleParquetWriter.Builder> configure)
       throws IOException {
     MessageType schema =
@@ -158,7 +159,9 @@ public class ParquetWritingTestUtils {
           row.append("ts", timestamp);
         }
 
-        writer.write(row);
+        for (int i = 0; i < copies; i += 1) {
+          writer.write(row);
+        }
       }
     }
 

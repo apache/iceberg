@@ -56,6 +56,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -738,19 +739,22 @@ public class TestDictionaryRowGroupFilter {
   }
 
   @Test
-  public void testTimestampMillisOverflowKeepsRowGroup() throws IOException {
+  public void testTimestampMillisOverflowPrunesById() throws IOException {
     int rowCount = 32;
     InputFile input = writeTimestampMillisDictionary(Long.MAX_VALUE, rowCount);
 
     assertThat(readTimestampMillis(input, false, greaterThan("ts", 0L))).hasSize(rowCount);
+    assertThat(readTimestampMillis(input, false, and(greaterThan("ts", 0L), equal("id", 5L))))
+        .isEmpty();
   }
 
   private InputFile writeTimestampMillisDictionary(long millis, int rowCount) throws IOException {
     return writeTimestampMillis(
         temp.resolve("timestamps.parquet").toFile(),
         false,
-        Collections.nCopies(rowCount, millis),
-        builder -> builder.withWriterVersion(writerVersion).withStatisticsEnabled("ts", false));
+        List.of(millis),
+        rowCount,
+        builder -> builder.withWriterVersion(writerVersion).withStatisticsEnabled(false));
   }
 
   @Test
