@@ -22,8 +22,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestPlanTableScanRequestParser {
@@ -291,5 +294,28 @@ public class TestPlanTableScanRequestParser {
     PlanTableScanRequest request = PlanTableScanRequestParser.fromJson(json);
     assertThat(request.caseSensitive()).isTrue();
     assertThat(request.useSnapshotSchema()).isFalse();
+  }
+
+  @Test
+  public void roundTripFilterWithInfinityBindsToFloatingPointColumns() {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "f", Types.FloatType.get()),
+            Types.NestedField.required(2, "d", Types.DoubleType.get()));
+    PlanTableScanRequest request =
+        PlanTableScanRequest.builder()
+            .withSnapshotId(1L)
+            .withFilter(
+                Expressions.and(
+                    Expressions.lessThan("f", Float.POSITIVE_INFINITY),
+                    Expressions.greaterThan("d", Double.NEGATIVE_INFINITY)))
+            .build();
+
+    PlanTableScanRequest parsed =
+        PlanTableScanRequestParser.fromJson(PlanTableScanRequestParser.toJson(request));
+
+    assertThat(Binder.bind(schema.asStruct(), parsed.filter(), true))
+        .asString()
+        .isEqualTo(Binder.bind(schema.asStruct(), request.filter(), true).toString());
   }
 }

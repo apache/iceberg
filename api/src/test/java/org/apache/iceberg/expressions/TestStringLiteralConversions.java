@@ -274,4 +274,24 @@ public class TestStringLiteralConversions {
               assertThat(decimal.value()).isEqualTo(expected);
             });
   }
+
+  @Test
+  public void testInfinityStringToFloatingPointLiteral() {
+    assertThat(Literal.of("Infinity").<Float>to(Types.FloatType.get()).value())
+        .isEqualTo(Float.POSITIVE_INFINITY);
+    assertThat(Literal.of("-Infinity").<Float>to(Types.FloatType.get()).value())
+        .isEqualTo(Float.NEGATIVE_INFINITY);
+    assertThat(Literal.of("Infinity").<Double>to(Types.DoubleType.get()).value())
+        .isEqualTo(Double.POSITIVE_INFINITY);
+    assertThat(Literal.of("-Infinity").<Double>to(Types.DoubleType.get()).value())
+        .isEqualTo(Double.NEGATIVE_INFINITY);
+  }
+
+  @Test
+  public void testOtherStringsToFloatingPointLiteral() {
+    for (String value : new String[] {"NaN", "infinity", "+Infinity", "1.0"}) {
+      assertThat(Literal.of(value).to(Types.FloatType.get())).as(value).isNull();
+      assertThat(Literal.of(value).to(Types.DoubleType.get())).as(value).isNull();
+    }
+  }
 }
