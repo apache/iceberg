@@ -217,10 +217,6 @@ class StatsUtil {
     return type.typeId() != Type.TypeID.VECTOR;
   }
 
-  private static boolean isFloatingPoint(Type type) {
-    return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
-  }
-
   private static boolean isVariableLength(Type type) {
     return type.isVariantType()
         || type.typeId() == Type.TypeID.STRING
@@ -301,7 +297,7 @@ class StatsUtil {
             Types.LongType.get(),
             "Number of null values"));
 
-    if (isFloatingPoint(type)) {
+    if (TypeUtil.isFloatingPoint(type)) {
       fields.add(
           optional(
               baseId + NAN_VALUE_COUNT_OFFSET,
