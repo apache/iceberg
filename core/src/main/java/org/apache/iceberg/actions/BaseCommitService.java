@@ -59,6 +59,8 @@ abstract class BaseCommitService<T> implements Closeable {
   private final int rewritesPerCommit;
   private final AtomicBoolean running = new AtomicBoolean(false);
   private final long timeoutInMS;
+  // Separate from completedRewrites so close() timeout abort does not block on an active commit
+  private final Object commitLock = new Object();
   private int succeededCommits = 0;
 
   /**
@@ -225,9 +227,11 @@ abstract class BaseCommitService<T> implements Closeable {
       String inProgressCommitToken = UUID.randomUUID().toString();
       inProgressCommits.add(inProgressCommitToken);
       try {
-        commitOrClean(batch);
-        committedRewrites.addAll(batch);
-        succeededCommits++;
+        synchronized (commitLock) {
+          commitOrClean(batch);
+          committedRewrites.addAll(batch);
+          succeededCommits++;
+        }
       } catch (Exception e) {
         LOG.error("Failure during rewrite commit process, partial progress enabled. Ignoring", e);
       }

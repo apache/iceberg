@@ -26,9 +26,12 @@ import static org.mockito.Mockito.spy;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TestBase;
@@ -36,6 +39,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.Tasks;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 public class TestCommitService extends TestBase {
 
@@ -114,6 +118,92 @@ public class TestCommitService extends TestBase {
     }
   }
 
+  @Test
+  @Timeout(10)
+  public void testCommitsAreSerialized() throws Exception {
+    CountDownLatch firstCommitStarted = new CountDownLatch(1);
+    CountDownLatch releaseFirstCommit = new CountDownLatch(1);
+    BlockingCommitService commitService =
+        new BlockingCommitService(table, 1, 10000, firstCommitStarted, releaseFirstCommit);
+    commitService.start();
+
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread firstOffer = new Thread(() -> runOffer(commitService, 0, failure));
+    Thread secondOffer = new Thread(() -> runOffer(commitService, 1, failure));
+    firstOffer.start();
+
+    try {
+      assertThat(firstCommitStarted.await(5, TimeUnit.SECONDS))
+          .as("First commit should start")
+          .isTrue();
+
+      secondOffer.start();
+
+      Awaitility.await()
+          .atMost(5, TimeUnit.SECONDS)
+          .pollInSameThread()
+          .until(
+              () ->
+                  secondOffer.getState() == Thread.State.BLOCKED
+                      || secondOffer.getState() == Thread.State.TERMINATED
+                      || commitService.maxConcurrentCommits() > 1);
+
+      assertThat(commitService.activeCommits()).isEqualTo(1);
+      assertThat(commitService.maxConcurrentCommits()).isEqualTo(1);
+      assertThat(secondOffer.isAlive())
+          .as("Second offer should wait for active commit to finish")
+          .isTrue();
+    } finally {
+      releaseFirstCommit.countDown();
+      firstOffer.join();
+      secondOffer.join();
+      commitService.close();
+    }
+
+    assertThat(failure.get()).isNull();
+    assertThat(commitService.maxConcurrentCommits()).isEqualTo(1);
+    assertThat(commitService.succeededCommits()).isEqualTo(2);
+    assertThat(commitService.results()).containsExactlyInAnyOrder(0, 1);
+  }
+
+  @Test
+  @Timeout(10)
+  public void testTimeoutAbortsUncommittedGroupsWhileCommitInProgress() {
+    CountDownLatch firstCommitStarted = new CountDownLatch(1);
+    CountDownLatch releaseFirstCommit = new CountDownLatch(1);
+    BlockingCommitService commitService =
+        new BlockingCommitService(table, 1, 500, firstCommitStarted, releaseFirstCommit);
+    commitService.start();
+
+    BlockingCommitService spyCommitService = spy(commitService);
+    doReturn(false).when(spyCommitService).canCreateCommitGroup();
+    spyCommitService.offer(0);
+    spyCommitService.offer(1);
+
+    try {
+      assertThatThrownBy(commitService::close)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage(
+              "Timeout occurred when waiting for commits to complete. "
+                  + "0 file groups committed. 0 file groups remain uncommitted. "
+                  + "Retry this operation to attempt rewriting the failed groups.");
+
+      assertThat(firstCommitStarted.getCount())
+          .as("First commit should have started before close timed out")
+          .isZero();
+      assertThat(commitService.aborted()).containsExactly(1);
+    } finally {
+      releaseFirstCommit.countDown();
+    }
+
+    Awaitility.await()
+        .atMost(5, TimeUnit.SECONDS)
+        .pollInSameThread()
+        .untilAsserted(() -> assertThat(commitService.completedRewritesAllCommitted()).isTrue());
+    assertThat(commitService.results()).containsExactly(0);
+    assertThat(commitService.succeededCommits()).isEqualTo(1);
+  }
+
   private static class CustomCommitService extends BaseCommitService<Integer> {
     private final Set<Integer> aborted = Sets.newConcurrentHashSet();
 
@@ -134,6 +224,71 @@ public class TestCommitService extends TestBase {
     @Override
     protected void abortFileGroup(Integer group) {
       aborted.add(group);
+    }
+  }
+
+  private static void runOffer(
+      BaseCommitService<Integer> commitService, int group, AtomicReference<Throwable> failure) {
+    try {
+      commitService.offer(group);
+    } catch (Throwable t) {
+      failure.compareAndSet(null, t);
+    }
+  }
+
+  private static class BlockingCommitService extends BaseCommitService<Integer> {
+    private final CountDownLatch firstCommitStarted;
+    private final CountDownLatch releaseFirstCommit;
+    private final AtomicInteger commitAttempts = new AtomicInteger(0);
+    private final AtomicInteger activeCommits = new AtomicInteger(0);
+    private final AtomicInteger maxConcurrentCommits = new AtomicInteger(0);
+    private final Set<Integer> aborted = Sets.newConcurrentHashSet();
+
+    BlockingCommitService(
+        Table table,
+        int rewritesPerCommit,
+        long timeoutInMs,
+        CountDownLatch firstCommitStarted,
+        CountDownLatch releaseFirstCommit) {
+      super(table, rewritesPerCommit, timeoutInMs);
+      this.firstCommitStarted = firstCommitStarted;
+      this.releaseFirstCommit = releaseFirstCommit;
+    }
+
+    @Override
+    protected void commitOrClean(Set<Integer> batch) {
+      int active = activeCommits.incrementAndGet();
+      maxConcurrentCommits.accumulateAndGet(active, Math::max);
+      try {
+        if (commitAttempts.getAndIncrement() == 0) {
+          firstCommitStarted.countDown();
+          if (!releaseFirstCommit.await(5, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Timed out waiting to release first commit");
+          }
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      } finally {
+        activeCommits.decrementAndGet();
+      }
+    }
+
+    @Override
+    protected void abortFileGroup(Integer group) {
+      aborted.add(group);
+    }
+
+    int activeCommits() {
+      return activeCommits.get();
+    }
+
+    int maxConcurrentCommits() {
+      return maxConcurrentCommits.get();
+    }
+
+    Set<Integer> aborted() {
+      return aborted;
     }
   }
 }
