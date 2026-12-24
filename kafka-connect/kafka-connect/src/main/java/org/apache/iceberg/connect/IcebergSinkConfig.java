@@ -81,6 +81,8 @@ public class IcebergSinkConfig extends AbstractConfig {
       "iceberg.tables.schema-case-insensitive";
   private static final String TABLES_REPLACE_NULL_WITH_DEFAULT_PROP =
       "iceberg.tables.replace-null-with-default";
+  private static final String TABLES_FAIL_ON_DECIMAL_ROUNDING_PROP =
+      "iceberg.tables.fail-on-decimal-rounding";
   private static final String CONTROL_TOPIC_PROP = "iceberg.control.topic";
   private static final String CONTROL_GROUP_ID_PREFIX_PROP = "iceberg.control.group-id-prefix";
   private static final String COMMIT_INTERVAL_MS_PROP = "iceberg.control.commit.interval-ms";
@@ -187,6 +189,12 @@ public class IcebergSinkConfig extends AbstractConfig {
         true,
         Importance.MEDIUM,
         "Set to true to replace null struct field values with the record schema default value, false to preserve explicit nulls (default is true)");
+    configDef.define(
+        TABLES_FAIL_ON_DECIMAL_ROUNDING_PROP,
+        ConfigDef.Type.BOOLEAN,
+        false,
+        Importance.MEDIUM,
+        "Set to true to fail a record whose decimal value has more fractional digits than the column scale, false to round it half up (default is false)");
     configDef.define(
         CATALOG_NAME_PROP,
         ConfigDef.Type.STRING,
@@ -486,6 +494,10 @@ public class IcebergSinkConfig extends AbstractConfig {
 
   public boolean replaceNullWithDefault() {
     return getBoolean(TABLES_REPLACE_NULL_WITH_DEFAULT_PROP);
+  }
+
+  public boolean failOnDecimalRounding() {
+    return getBoolean(TABLES_FAIL_ON_DECIMAL_ROUNDING_PROP);
   }
 
   public JsonConverter jsonConverter() {
