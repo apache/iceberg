@@ -75,6 +75,7 @@ concurrency:
 jobs:
   hive2-tests:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       max-parallel: 15
       matrix:
