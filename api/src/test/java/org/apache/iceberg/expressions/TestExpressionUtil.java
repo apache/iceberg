@@ -38,6 +38,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.variants.Variant;
@@ -1175,6 +1176,33 @@ public class TestExpressionUtil {
                 Expressions.notIn("data", "a", "b"), Expressions.notIn("data", "a"), STRUCT, true))
         .as("Should detect different sets (notIn, string)")
         .isFalse();
+
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.in("val", 1, 2), Expressions.in("val2", 1, 2), STRUCT, true))
+        .as("Should detect different columns (in)")
+        .isFalse();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.notIn("val", 1, 2), Expressions.notIn("val2", 1, 2), STRUCT, true))
+        .as("Should detect different columns (notIn)")
+        .isFalse();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.in(Expressions.transform("val", Transforms.bucket(4)), 1, 2),
+                Expressions.in("val", 1, 2),
+                STRUCT,
+                true))
+        .as("Should detect transform vs column (in)")
+        .isFalse();
+    assertThat(
+            ExpressionUtil.equivalent(
+                Expressions.in(Expressions.transform("val", Transforms.identity()), 1, 2),
+                Expressions.in("val", 1, 2),
+                STRUCT,
+                true))
+        .as("Should detect identity transform as equivalent to column (in)")
+        .isTrue();
   }
 
   @ParameterizedTest
