@@ -22,9 +22,15 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.time.Duration;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.TableEnvironment;
+import org.apache.flink.table.connector.source.lookup.LookupOptions;
+import org.apache.flink.table.connector.source.lookup.LookupOptions.LookupCacheType;
+import org.apache.flink.table.connector.source.lookup.LookupOptions.ReloadStrategy;
+import org.apache.flink.table.connector.source.lookup.cache.trigger.PeriodicCacheReloadTrigger.ScheduleMode;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CloseableIterator;
 import org.apache.iceberg.DataFile;
@@ -37,6 +43,7 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.FlinkConfigOptions;
 import org.apache.iceberg.flink.TestFixtures;
+import org.apache.iceberg.flink.source.lookup.IcebergLookupOptions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
@@ -220,6 +227,57 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
   }
 
   @Test
+  void lookupJoinReloadsFullCacheFromFlinkConfig() throws Exception {
+    Table dimTable =
+        CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, DIM_SCHEMA);
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(dimTable, FileFormat.PARQUET, temporaryFolder);
+    helper.appendToTable(
+        helper.writeFile(
+            Lists.newArrayList(
+                dimRecord(1L, "alice", "beijing"),
+                dimRecord(2L, "bob", "shanghai"),
+                dimRecord(3L, "carol", "guangzhou"))));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv
+        .getConfig()
+        .set(IcebergLookupOptions.FULL_CACHE_RELOAD_STRATEGY_OPTION, ReloadStrategy.PERIODIC);
+    streamEnv
+        .getConfig()
+        .set(
+            IcebergLookupOptions.FULL_CACHE_PERIODIC_RELOAD_INTERVAL_OPTION,
+            Duration.ofMillis(500));
+    streamEnv
+        .getConfig()
+        .set(
+            IcebergLookupOptions.FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE_OPTION,
+            ScheduleMode.FIXED_RATE);
+    createRepeatingOrdersTable(streamEnv, "orders_reload_flink_config", 10);
+
+    String joinSql = lookupJoinSql("o.user_id, u.name", "orders_reload_flink_config");
+
+    try (CloseableIterator<Row> iter = streamEnv.executeSql(joinSql).collect()) {
+      assertThat(iter.next())
+          .as("The lookup function must emit a row before the appended commit")
+          .isNotNull();
+
+      helper.appendToTable(
+          helper.writeFile(Lists.newArrayList(dimRecord(10L, "henry", "shenzhen"))));
+
+      long deadline = System.currentTimeMillis() + RELOAD_TIMEOUT_MS;
+      boolean reloaded = false;
+      while (!reloaded && System.currentTimeMillis() < deadline) {
+        reloaded = "henry".equals(iter.next().getField(1));
+      }
+
+      assertThat(reloaded)
+          .as("Reload options from the Flink configuration must reload the cache")
+          .isTrue();
+    }
+  }
+
+  @Test
   void lookupJoinWithTimedReloadOptionsInTableDdl() throws Exception {
     createDefaultDimTable();
 
@@ -296,6 +354,79 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
   }
 
   @Test
+  void lookupJoinRejectsUnsupportedCacheTypeFromFlinkConfig() throws Exception {
+    createDimTable(dimRecord(1L, "alice", "beijing"));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv.getConfig().set(IcebergLookupOptions.CACHE_TYPE_OPTION, LookupCacheType.PARTIAL);
+    createOrdersTable(streamEnv, "orders_unsupported_cache_flink_config", 1);
+
+    String joinSql = lookupJoinSql("o.order_id, u.name", "orders_unsupported_cache_flink_config");
+
+    assertThatThrownBy(() -> SqlHelpers.sql(streamEnv, joinSql))
+        .as("The lookup.cache setting from the Flink configuration must be validated")
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Iceberg lookup join only supports lookup.cache=FULL, but it is set to 'PARTIAL'. "
+                + "NONE and PARTIAL are not supported, "
+                + "because an Iceberg table cannot be point-looked-up.");
+  }
+
+  @Test
+  void lookupJoinCacheTypeHintOverridesFlinkConfig() throws Exception {
+    createDimTable(dimRecord(1L, "alice", "beijing"));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv.getConfig().set(IcebergLookupOptions.CACHE_TYPE_OPTION, LookupCacheType.PARTIAL);
+    createOrdersTable(streamEnv, "orders_cache_type_hint_precedence", 1);
+
+    String hintJoinSql =
+        lookupJoinSql(
+            "o.order_id, u.name",
+            "orders_cache_type_hint_precedence",
+            "OPTIONS('lookup.cache'='FULL')",
+            null);
+
+    assertThat(SqlHelpers.sql(streamEnv, hintJoinSql))
+        .as("A query hint must take precedence over the Flink configuration")
+        .containsExactly(Row.of(1L, "alice"));
+  }
+
+  @Test
+  void lookupJoinReloadHintOverridesFlinkConfig() throws Exception {
+    createDimTable(dimRecord(1L, "alice", "beijing"));
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv
+        .getConfig()
+        .set(IcebergLookupOptions.FULL_CACHE_RELOAD_STRATEGY_OPTION, ReloadStrategy.TIMED);
+    createOrdersTable(streamEnv, "orders_reload_hint_precedence", 1);
+
+    assertThatThrownBy(
+            () ->
+                SqlHelpers.sql(
+                    streamEnv,
+                    lookupJoinSql("o.order_id, u.name", "orders_reload_hint_precedence")))
+        .as("The timed reload strategy from Flink configuration requires a time of day")
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(LookupOptions.FULL_CACHE_TIMED_RELOAD_ISO_TIME.key());
+
+    String hintJoinSql =
+        lookupJoinSql(
+            "o.order_id, u.name",
+            "orders_reload_hint_precedence",
+            "OPTIONS('lookup.full-cache.reload-strategy'='PERIODIC', "
+                + "'lookup.full-cache.periodic-reload.interval'='5 min')",
+            null);
+
+    assertThat(SqlHelpers.sql(streamEnv, hintJoinSql))
+        .as("A query hint must take precedence over the Flink configuration")
+        .containsExactly(Row.of(1L, "alice"));
+  }
+
+  @Test
   void lookupJoinRejectsPeriodicReloadWithoutInterval() throws Exception {
     createDimTable(dimRecord(1L, "alice", "beijing"));
 
@@ -343,6 +474,32 @@ class TestIcebergLookupJoinSql extends TestSqlBase {
                     null)))
         .as("The cache is loaded on the first lookup, and no probe row is ever looked up")
         .isEmpty();
+  }
+
+  @Test
+  void lookupJoinEagerLoadHintOverridesFlinkConfig() throws Exception {
+    String dataFileLocation = createEmptyProbeAndUnreadableDimTable();
+
+    TableEnvironment streamEnv = getStreamingTableEnv();
+    streamEnv.getConfig().set(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD_OPTION, false);
+
+    assertThat(SqlHelpers.sql(streamEnv, lookupJoinSql("o.user_id, u.name", "probe_empty")))
+        .as("The Flink configuration must disable eager loading")
+        .isEmpty();
+
+    assertThatThrownBy(
+            () ->
+                SqlHelpers.sql(
+                    streamEnv,
+                    lookupJoinSql(
+                        "o.user_id, u.name",
+                        "probe_empty",
+                        "OPTIONS('lookup.full-cache.eager-load'='true')",
+                        null)))
+        .as("A query hint must take precedence over the Flink configuration")
+        .rootCause()
+        .isInstanceOf(FileNotFoundException.class)
+        .hasMessageContaining(dataFileLocation);
   }
 
   @Test
