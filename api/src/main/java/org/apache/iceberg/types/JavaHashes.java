@@ -19,6 +19,7 @@
 package org.apache.iceberg.types;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntFunction;
 import org.apache.iceberg.StructLike;
 
@@ -48,6 +49,10 @@ public class JavaHashes {
 
   static JavaHash<List<?>> list(Types.ListType list) {
     return new ListHash(list);
+  }
+
+  static JavaHash<Map<?, ?>> map(Types.MapType map) {
+    return new MapHash(map);
   }
 
   private static class CharSequenceHash implements JavaHash<Object> {
@@ -116,6 +121,29 @@ public class JavaHashes {
       result = 37 * result + list.size();
       for (Object o : list) {
         result = 37 * result + elementHash.hash(o);
+      }
+      return result;
+    }
+  }
+
+  private static class MapHash implements JavaHash<Map<?, ?>> {
+    private final JavaHash<Object> keyHash;
+    private final JavaHash<Object> valueHash;
+
+    private MapHash(Types.MapType map) {
+      this.keyHash = JavaHash.forType(map.keyType());
+      this.valueHash = JavaHash.forType(map.valueType());
+    }
+
+    @Override
+    public int hash(Map<?, ?> map) {
+      if (map == null) {
+        return 0;
+      }
+
+      int result = 0;
+      for (Map.Entry<?, ?> entry : map.entrySet()) {
+        result += keyHash.hash(entry.getKey()) ^ valueHash.hash(entry.getValue());
       }
       return result;
     }
