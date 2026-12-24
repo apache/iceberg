@@ -103,6 +103,7 @@ import org.apache.spark.sql.connector.write.WriteSummary;
 import org.apache.spark.sql.connector.write.WriterCommitMessage;
 import org.apache.spark.sql.types.LongType$;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.sql.types.TimestampType$;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -892,6 +893,13 @@ class SparkPositionDeltaWrite extends BaseSparkWrite
         dataSparkType =
             dataSparkType.add(
                 MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name(), LongType$.MODULE$);
+      }
+
+      if (dataSchema != null
+          && dataSchema.findField(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) != null) {
+        dataSparkType =
+            dataSparkType.add(
+                MetadataColumns.LAST_UPDATED_TIMESTAMP.name(), TimestampType$.MODULE$);
       }
 
       this.dataFileFormat = writeConf.dataFileFormat();

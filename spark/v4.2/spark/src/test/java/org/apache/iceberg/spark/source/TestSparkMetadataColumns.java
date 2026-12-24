@@ -68,6 +68,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @ParameterizedClass(name = "fileFormat = {0}, vectorized = {1}, formatVersion = {2}")
@@ -320,25 +322,21 @@ public class TestSparkMetadataColumns extends TestBase {
         sql("SELECT id, _spec_id, _partition FROM %s", TABLE_NAME));
   }
 
-  @Test
-  public void testRowLineageColumnsResolvedInV3OrHigher() {
-    if (formatVersion >= 3) {
+  @ParameterizedTest
+  @CsvSource({"_row_id, 3", "_last_updated_sequence_number, 3", "_last_updated_timestamp, 4"})
+  public void testRowLineageColumnsResolvedInSupportedVersions(
+      String column, int minFormatVersion) {
+    if (formatVersion >= minFormatVersion) {
       // Test against an empty table to ensure column resolution in formats supporting row lineage
       // and so that the test doesn't have to change with inheritance
       assertEquals(
-          "Rows must match",
-          ImmutableList.of(),
-          sql("SELECT _row_id, _last_updated_sequence_number, id FROM %s", TABLE_NAME));
+          "Rows must match", ImmutableList.of(), sql("SELECT %s, id FROM %s", column, TABLE_NAME));
     } else {
-      // Should fail to resolve row lineage metadata columns in V1/V2 tables
-      assertThatThrownBy(() -> sql("SELECT _row_id FROM %s", TABLE_NAME))
+      assertThatThrownBy(() -> sql("SELECT %s FROM %s", column, TABLE_NAME))
           .isInstanceOf(AnalysisException.class)
           .hasMessageContaining(
-              "A column, variable, or function parameter with name `_row_id` cannot be resolved");
-      assertThatThrownBy(() -> sql("SELECT _last_updated_sequence_number FROM %s", TABLE_NAME))
-          .isInstanceOf(AnalysisException.class)
-          .hasMessageContaining(
-              "A column, variable, or function parameter with name `_last_updated_sequence_number` cannot be resolved");
+              "A column, variable, or function parameter with name `%s` cannot be resolved",
+              column);
     }
   }
 
