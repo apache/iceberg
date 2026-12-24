@@ -494,6 +494,10 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   public void commit() {
     // this is always set to the latest commit attempt's snapshot id.
     AtomicLong newSnapshotId = new AtomicLong(-1L);
+    // the id of the last snapshot this commit() call staged as new, as opposed to a snapshot that
+    // was already in the table (rollback or fast-forward). used to decide whether a snapshot found
+    // on the table after a failure was committed by this call.
+    AtomicLong stagedNewSnapshotId = new AtomicLong(-1L);
     try (Timed ignore = commitMetrics().totalDuration().start()) {
       try {
         Tasks.foreach(ops)
@@ -514,6 +518,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
                     // this is a rollback operation
                     update.setBranchSnapshot(newSnapshot.snapshotId(), targetBranch);
                   } else {
+                    stagedNewSnapshotId.set(newSnapshot.snapshotId());
                     if (manifestListEncryptionKeys != null) {
                       update.addEncryptionKey(manifestListEncryptionKeys.keyEncryptionKey());
                       update.addEncryptionKey(manifestListEncryptionKeys.fileKey());
@@ -546,11 +551,18 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
       } catch (CommitStateUnknownException commitStateUnknownException) {
         throw commitStateUnknownException;
       } catch (RuntimeException e) {
-        if (!strictCleanup || e instanceof CleanableFailure) {
+        if (strictCleanup && !(e instanceof CleanableFailure)) {
+          throw e;
+        }
+
+        if (!isCommitted(newSnapshotId.get(), stagedNewSnapshotId.get(), e)) {
           Exceptions.suppressAndThrow(e, this::cleanAll);
         }
 
-        throw e;
+        LOG.info(
+            "Snapshot {} is on the table despite the commit failure, cleaning up as committed",
+            newSnapshotId.get(),
+            e);
       }
 
       try {
@@ -636,6 +648,27 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     }
     rootToManifestLocations.clear();
     cleanUncommitted(EMPTY_SET);
+  }
+
+  private boolean isCommitted(
+      long attemptSnapshotId, long stagedNewSnapshotId, RuntimeException commitFailure) {
+    // Only a snapshot this commit() call staged as new can tell us the commit was applied. A
+    // snapshot that was already in the table (a rollback or fast-forward target) says nothing about
+    // whether the branch update went through, so the failure must still be reported. This can't be
+    // inferred from base, because apply() refreshes base on retry and may already see the
+    // snapshot from an earlier attempt that was applied.
+    if (attemptSnapshotId == -1L || attemptSnapshotId != stagedNewSnapshotId) {
+      return false;
+    }
+
+    try {
+      return ops.refresh().snapshot(attemptSnapshotId) != null;
+    } catch (RuntimeException refreshFailure) {
+      // the table state could not be determined. skip cleanup rather than risk deleting files
+      // referenced by a committed snapshot.
+      commitFailure.addSuppressed(refreshFailure);
+      throw commitFailure;
+    }
   }
 
   private Set<String> committedManifestPaths(Snapshot saved) {
