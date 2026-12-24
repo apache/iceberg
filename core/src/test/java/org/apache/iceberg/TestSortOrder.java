@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Set;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SortOrderUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -261,6 +262,18 @@ public class TestSortOrder {
     // orders have different ids but are logically the same
     assertThat(order2).isNotEqualTo(order1);
     assertThat(order2.fields()).isEqualTo(order1.fields());
+  }
+
+  @Test
+  public void testEqualSortOrdersHaveEqualHashCodes() {
+    SortOrder built =
+        SortOrder.builderFor(SCHEMA)
+            .asc(Expressions.transform("ts", Transforms.day()), NULLS_FIRST)
+            .build();
+    SortOrder bound = built.toUnbound().bind(SCHEMA);
+
+    assertThat(bound).isEqualTo(built);
+    assertThat(bound.hashCode()).isEqualTo(built.hashCode());
   }
 
   @Test

@@ -78,6 +78,6 @@ public class PartitionField implements Serializable {
 
   @Override
   public int hashCode() {
-    return Objects.hashCode(sourceId, fieldId, name, transform);
+    return Objects.hashCode(sourceId, fieldId, name, transform.toString());
   }
 }

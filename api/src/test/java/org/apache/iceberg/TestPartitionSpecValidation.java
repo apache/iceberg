@@ -461,4 +461,13 @@ public class TestPartitionSpecValidation {
         .hasMessage(
             "Invalid partition field parent: map<struct<1: Foo: optional int>, struct<2: Bar: optional int>>");
   }
+
+  @Test
+  public void testEqualSpecsHaveEqualHashCodes() {
+    PartitionSpec built = PartitionSpec.builderFor(SCHEMA).day("ts").build();
+    PartitionSpec bound = built.toUnbound().bind(SCHEMA);
+
+    assertThat(bound).isEqualTo(built);
+    assertThat(bound.hashCode()).isEqualTo(built.hashCode());
+  }
 }
