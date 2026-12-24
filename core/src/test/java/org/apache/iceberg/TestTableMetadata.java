@@ -1127,7 +1127,7 @@ public class TestTableMetadata {
 
   @ParameterizedTest
   @ValueSource(ints = {1, 2})
-  void testEncryptionVersionValidation(int formatVersion) {
+  void testEncryptionVersionValidation(int formatVersion) throws Exception {
     assertThatThrownBy(
             () ->
                 TableMetadata.newTableMetadata(
@@ -1141,6 +1141,35 @@ public class TestTableMetadata {
         .hasMessage(
             "Invalid properties for v%s: [encryption.key-id, encryption.data-key-length]",
             formatVersion);
+
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA,
+            PartitionSpec.unpartitioned(),
+            SortOrder.unsorted(),
+            TEST_LOCATION,
+            ImmutableMap.of(),
+            formatVersion);
+    assertThatThrownBy(() -> base.replaceProperties(ImmutableMap.of("encryption.key-id", "test")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid properties for v%s: [encryption.key-id]", formatVersion);
+
+    // the check uses the format version after this commit's upgrade
+    assertThat(
+            base.replaceProperties(
+                    ImmutableMap.of("format-version", "3", "encryption.key-id", "test"))
+                .formatVersion())
+        .isEqualTo(3);
+
+    // an older table that already carries the property can still commit other changes
+    ObjectNode json = (ObjectNode) JsonUtil.mapper().readTree(TableMetadataParser.toJson(base));
+    ((ObjectNode) json.get("properties")).put("encryption.key-id", "test");
+    assertThat(
+            TableMetadata.buildFrom(TableMetadataParser.fromJson(json))
+                .setProperties(ImmutableMap.of("other", "value"))
+                .build()
+                .properties())
+        .containsEntry("encryption.key-id", "test");
   }
 
   @Test
