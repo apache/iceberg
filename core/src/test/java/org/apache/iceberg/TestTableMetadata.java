@@ -2141,6 +2141,38 @@ public class TestTableMetadata {
   }
 
   @Test
+  public void testParentlessSnapshotKeepsLastSequenceNumberOfBaseMetadata() {
+    TableMetadata base =
+        TableMetadata.newTableMetadata(
+            TEST_SCHEMA, PartitionSpec.unpartitioned(), "location", ImmutableMap.of());
+
+    Snapshot s1 =
+        new BaseSnapshot(
+            1L, 1L, null, 1000L, null, null, null, "file:/s1.avro", null, null, null, null);
+    Snapshot s2 =
+        new BaseSnapshot(
+            2L, 2L, 1L, 2000L, null, null, null, "file:/s2.avro", null, null, null, null);
+    Snapshot s3 =
+        new BaseSnapshot(
+            3L, 3L, 2L, 3000L, null, null, null, "file:/s3.avro", null, null, null, null);
+
+    TableMetadata withSnapshots =
+        TableMetadata.buildFrom(base).addSnapshot(s1).addSnapshot(s2).addSnapshot(s3).build();
+
+    // roll back to s2 and expire s3, which leaves last-sequence-number at 3
+    TableMetadata rolledBack =
+        TableMetadata.buildFrom(withSnapshots).removeSnapshots(Sets.newHashSet(3L)).build();
+    assertThat(rolledBack.lastSequenceNumber()).isEqualTo(3L);
+
+    Snapshot parentless =
+        new BaseSnapshot(
+            1L, 4L, null, 4000L, null, null, null, "file:/s4.avro", null, null, null, null);
+    TableMetadata replaced = TableMetadata.buildFrom(rolledBack).addSnapshot(parentless).build();
+
+    assertThat(replaced.lastSequenceNumber()).isEqualTo(3L);
+  }
+
+  @Test
   public void testAddSnapshotWithStaleFirstRowIdIsRetryable() {
     TableMetadata base =
         TableMetadata.newTableMetadata(
