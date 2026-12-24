@@ -703,6 +703,20 @@ To leave the original table intact while testing, use [`snapshot`](#snapshot) to
 
 By default, the original table is retained with the name `table_BACKUP_`.
 
+On Spark 4.0, enable Hive support and configure `SparkSessionCatalog` with
+`spark.sql.catalog.spark_catalog.type=hive` to use `in_place => true`. The source table
+remains available under its original name while Iceberg imports the files. This mode writes
+metadata under `_iceberg_metadata` in the table directory and updates the existing Hive
+Metastore entry without creating a backup table. It does not support transactional Hive
+tables, enabling Iceberg encryption or overriding `location`, `provider` or `write.metadata.path`.
+
+Pause writes, DDL and other migrations on the source table for the entire operation.
+Changes to files or partitions during the import can be missed. If the metastore update
+has an unknown outcome, check the table's `metadata_location` before retrying.
+If you need the option to revert, save the original Hive table definition before migration.
+Only restore it before any subsequent Iceberg commits. Refresh cached table definitions
+after restoring the table.
+
 #### Usage
 
 | Argument Name | Required? | Type | Description |
@@ -713,6 +727,7 @@ By default, the original table is retained with the name `table_BACKUP_`.
 | `backup_table_name` |  | string | Name of the table that will be retained as backup (defaults to `table_BACKUP_`) |
 | `parallelism` |   | int | Number of threads to use for file reading (defaults to 1) |
 | `ignore_missing_files` |  | boolean | When true, skip source data files that cannot be found instead of failing (defaults to false) |
+| `in_place` | | boolean | Update the source table in place (Spark 4.0 only, defaults to false). Cannot be combined with `drop_backup => true` or `backup_table_name`. |
 
 #### Output
 
@@ -731,6 +746,12 @@ CALL catalog_name.system.migrate('spark_catalog.db.sample', map('foo', 'bar'));
 Migrate `db.sample` in the current catalog to an Iceberg table without adding any additional properties:
 ```sql
 CALL catalog_name.system.migrate('db.sample');
+```
+
+Migrate a Hive table in place with four threads for reading file metadata.
+
+```sql
+CALL spark_catalog.system.migrate('db.sample', in_place => true, parallelism => 4);
 ```
 
 ### `add_files`
