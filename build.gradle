@@ -126,6 +126,9 @@ allprojects {
         url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
       }
     }
+    maven {
+      url = uri("https://repository.apache.org/content/groups/staging/")
+    }
     mavenCentral()
     mavenLocal()
   }
