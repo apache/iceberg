@@ -433,9 +433,7 @@ public class SparkCatalog extends BaseCatalog {
     // reported as EXTERNAL (see BaseSparkTable#properties), and views are reported as VIEW.
     List<TableSummary> summaries = Lists.newArrayList();
 
-    // Collect views first. Most catalogs return only tables from listTables, but HiveCatalog with
-    // list-all-tables=true returns every metastore entry, including views. De-duplicate against the
-    // view identifiers so a view is never also reported as a table.
+    // If the underlying catalog includes views in listTables, report them only as views.
     Set<Identifier> viewIdents = Sets.newHashSet(listViews(namespace));
 
     for (Identifier ident : listTables(namespace)) {

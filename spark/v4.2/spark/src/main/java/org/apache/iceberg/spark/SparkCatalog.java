@@ -551,9 +551,8 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
     // reported as EXTERNAL (see BaseSparkTable#properties).
     List<TableSummary> summaries = Lists.newArrayList();
 
-    // Most catalogs return only tables from listTables, but HiveCatalog with list-all-tables=true
-    // returns every metastore entry, including views. RelationCatalog requires this method to
-    // return tables only; listRelationSummaries adds views to this result.
+    // RelationCatalog requires this method to return only tables, even if the underlying catalog
+    // includes views in listTables. listRelationSummaries adds the views separately.
     Set<Identifier> viewIdents = Sets.newHashSet(listViews(namespace));
 
     for (Identifier ident : listTables(namespace)) {
