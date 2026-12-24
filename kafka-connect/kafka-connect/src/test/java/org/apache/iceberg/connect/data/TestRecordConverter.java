@@ -1524,6 +1524,72 @@ public class TestRecordConverter {
     assertThat(updateMap.get("st.ff").type()).isInstanceOf(DoubleType.class);
   }
 
+  @Test
+  public void testEvolveTypeDetectionDecimalWiderPrecision() {
+    org.apache.iceberg.Schema tableSchema =
+        new org.apache.iceberg.Schema(
+            NestedField.required(1, "wider", DecimalType.of(10, 2)),
+            NestedField.required(2, "rescaled", DecimalType.of(10, 2)));
+
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(tableSchema);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    Schema valueSchema =
+        SchemaBuilder.struct()
+            .field("wider", decimalSchema(14, 2))
+            .field("rescaled", decimalSchema(14, 3));
+    Struct data =
+        new Struct(valueSchema)
+            .put("wider", new BigDecimal("123456789012.34"))
+            .put("rescaled", new BigDecimal("12345678901.234"));
+
+    SchemaUpdate.Consumer consumer = new SchemaUpdate.Consumer();
+    converter.convert(data, consumer);
+    Collection<UpdateType> updates = consumer.updateTypes();
+
+    assertThat(updates).hasSize(1);
+    UpdateType update = updates.iterator().next();
+    assertThat(update.name()).isEqualTo("wider");
+    assertThat(update.type()).isEqualTo(DecimalType.of(14, 2));
+  }
+
+  @Test
+  public void testEvolveTypeDetectionDecimalWiderPrecisionNested() {
+    org.apache.iceberg.Schema structColSchema =
+        new org.apache.iceberg.Schema(NestedField.required(1, "dec", DecimalType.of(10, 2)));
+
+    org.apache.iceberg.Schema tableSchema =
+        new org.apache.iceberg.Schema(
+            NestedField.required(2, "i", IntegerType.get()),
+            NestedField.required(3, "st", structColSchema.asStruct()));
+
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(tableSchema);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    Schema structSchema = SchemaBuilder.struct().field("dec", decimalSchema(14, 2));
+    Schema schema =
+        SchemaBuilder.struct().field("i", Schema.INT32_SCHEMA).field("st", structSchema);
+    Struct structValue = new Struct(structSchema).put("dec", new BigDecimal("123456789012.34"));
+    Struct data = new Struct(schema).put("i", 1).put("st", structValue);
+
+    SchemaUpdate.Consumer consumer = new SchemaUpdate.Consumer();
+    converter.convert(data, consumer);
+    Collection<UpdateType> updates = consumer.updateTypes();
+
+    assertThat(updates).hasSize(1);
+    UpdateType update = updates.iterator().next();
+    assertThat(update.name()).isEqualTo("st.dec");
+    assertThat(update.type()).isEqualTo(DecimalType.of(14, 2));
+  }
+
+  private static Schema decimalSchema(int precision, int scale) {
+    return Decimal.builder(scale)
+        .parameter("connect.decimal.precision", String.valueOf(precision))
+        .build();
+  }
+
   private RecordConverter variantConverter() {
     Table table = mock(Table.class);
     when(table.schema()).thenReturn(VARIANT_SCHEMA);

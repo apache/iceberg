@@ -33,19 +33,25 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.TableSinkConfig;
 import org.apache.iceberg.connect.events.TableReference;
+import org.apache.iceberg.data.IcebergGenerics;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.record.TimestampType;
+import org.apache.kafka.connect.data.Decimal;
 import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
 import org.apache.kafka.connect.sink.SinkRecord;
@@ -186,6 +192,57 @@ public class TestSinkWriter {
       // an explicitly-null route field is skipped like any other null route value
       assertThat(result.writerResults()).isEmpty();
     }
+  }
+
+  @Test
+  public void testEvolveSchemaWidensDecimalPrecision() throws IOException {
+    TableIdentifier decimalTable = TableIdentifier.of(NAMESPACE, "decimal_tbl");
+    catalog.createTable(
+        decimalTable, new Schema(optional(1, "amount", Types.DecimalType.of(10, 2))));
+
+    IcebergSinkConfig config = mock(IcebergSinkConfig.class);
+    when(config.tables()).thenReturn(ImmutableList.of(decimalTable.toString()));
+    when(config.tableConfig(any())).thenReturn(mock(TableSinkConfig.class));
+    when(config.evolveSchemaEnabled()).thenReturn(true);
+
+    org.apache.kafka.connect.data.Schema valueSchema =
+        SchemaBuilder.struct().field("amount", decimalSchema(14, 2)).build();
+    BigDecimal amount = new BigDecimal("123456789012.34");
+    Struct value = new Struct(valueSchema).put("amount", amount);
+
+    SinkWriter sinkWriter = new SinkWriter(catalog, config);
+    sinkWriter.save(
+        ImmutableList.of(
+            new SinkRecord(
+                "topic",
+                1,
+                null,
+                "key",
+                valueSchema,
+                value,
+                100L,
+                Instant.now().toEpochMilli(),
+                TimestampType.LOG_APPEND_TIME)));
+    SinkWriterResult result = sinkWriter.completeWrite();
+
+    Table table = catalog.loadTable(decimalTable);
+    assertThat(table.schema().findType("amount")).isEqualTo(Types.DecimalType.of(14, 2));
+
+    AppendFiles append = table.newAppend();
+    result
+        .writerResults()
+        .forEach(writerResult -> writerResult.dataFiles().forEach(append::appendFile));
+    append.commit();
+
+    try (CloseableIterable<Record> rows = IcebergGenerics.read(table).build()) {
+      assertThat(rows).extracting(row -> row.getField("amount")).containsExactly(amount);
+    }
+  }
+
+  private static org.apache.kafka.connect.data.Schema decimalSchema(int precision, int scale) {
+    return Decimal.builder(scale)
+        .parameter("connect.decimal.precision", String.valueOf(precision))
+        .build();
   }
 
   @Test
