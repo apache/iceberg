@@ -199,7 +199,7 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
               filtered[index] = manifest;
             });
 
-    deleteFiles.addAll(deletedFiles(filtered));
+    deleteFiles.addAll(deletedFiles(Arrays.asList(filtered)));
 
     return Arrays.asList(filtered);
   }
@@ -222,10 +222,6 @@ abstract class ManifestFilterManager<F extends ContentFile<F>> {
         .filter(Objects::nonNull)
         .mapToInt(Pair::second)
         .sum();
-  }
-
-  private Set<F> deletedFiles(ManifestFile[] manifests) {
-    return deletedFiles(Arrays.asList(manifests));
   }
 
   Set<F> deletedFiles(List<ManifestFile> manifests) {
