@@ -211,14 +211,13 @@ public abstract class DeleteFilter<T> {
       Iterable<DeleteFile> deletes = entry.getValue();
 
       Schema deleteSchema = TypeUtil.selectInIdOrder(requiredSchema, ids);
-
-      // a projection to select and reorder fields of the file schema to match the delete rows
-      StructProjection projectRow = StructProjection.create(requiredSchema, deleteSchema);
-
       StructLikeSet deleteSet = deleteLoader().loadEqualityDeletes(deletes, deleteSchema);
-      Predicate<T> isInDeleteSet =
-          record -> deleteSet.contains(projectRow.wrap(asStructLike(record)));
-      isInDeleteSets.add(isInDeleteSet);
+      if (ids.stream().anyMatch(id -> deleteSchema.asStruct().field(id) == null)) {
+        isInDeleteSets.add(nestedEqualityDeletes(ids, deleteSchema, deleteSet));
+      } else {
+        StructProjection projectRow = StructProjection.create(requiredSchema, deleteSchema);
+        isInDeleteSets.add(record -> deleteSet.contains(projectRow.wrap(asStructLike(record))));
+      }
     }
 
     return isInDeleteSets;
@@ -277,6 +276,36 @@ public abstract class DeleteFilter<T> {
     return hasIsDeletedColumn
         ? Deletes.markDeleted(records, isDeleted, this::markRowDeleted)
         : Deletes.filterDeleted(records, isDeleted, counter);
+  }
+
+  private Predicate<T> nestedEqualityDeletes(
+      Set<Integer> ids, Schema deleteSchema, StructLikeSet deletes) {
+    // A null parent makes every equality field below it null, even a required field.
+    List<Types.NestedField> fields =
+        ids.stream().map(deleteSchema::findField).map(Types.NestedField::asOptional).toList();
+    Types.StructType keyType = Types.StructType.of(fields);
+    StructLikeSet keys = StructLikeSet.create(keyType);
+    Function<StructLike, Record> deleteKey = keyProjection(deleteSchema, keyType);
+    for (StructLike delete : deletes) {
+      keys.add(deleteKey.apply(delete).copy());
+    }
+
+    Function<StructLike, Record> rowKey = keyProjection(requiredSchema, keyType);
+    return record -> keys.contains(rowKey.apply(asStructLike(record)));
+  }
+
+  private static Function<StructLike, Record> keyProjection(
+      Schema schema, Types.StructType keyType) {
+    List<Accessor<StructLike>> accessors =
+        keyType.fields().stream().map(field -> schema.accessorForField(field.fieldId())).toList();
+    Record key = GenericRecord.create(keyType);
+    return row -> {
+      for (int pos = 0; pos < accessors.size(); pos += 1) {
+        key.set(pos, accessors.get(pos).get(row));
+      }
+
+      return key;
+    };
   }
 
   private static Schema fileProjection(
