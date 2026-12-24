@@ -20,6 +20,7 @@ package org.apache.iceberg.flink.sink;
 
 import java.io.IOException;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.FileFormat;
@@ -38,6 +39,7 @@ import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.io.PartitioningDVWriter;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
+import org.apache.iceberg.types.Types;
 
 abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
 
@@ -47,6 +49,7 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
   private final RowDataWrapper keyWrapper;
   private final RowDataProjection keyProjection;
   private final boolean upsert;
+  private final BiFunction<StructLike, Types.StructType, InsertedRowTracker> insertedRowTrackers;
 
   BaseDeltaTaskWriter(
       PartitionSpec spec,
@@ -59,7 +62,8 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
       RowType flinkSchema,
       Set<Integer> equalityFieldIds,
       boolean upsert,
-      boolean useDv) {
+      boolean useDv,
+      BiFunction<StructLike, Types.StructType, InsertedRowTracker> insertedRowTrackers) {
     super(spec, format, fileWriterFactory, fileFactory, io, targetFileSize, useDv);
     this.schema = schema;
     this.deleteSchema = TypeUtil.select(schema, Sets.newHashSet(equalityFieldIds));
@@ -69,6 +73,7 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
     this.keyProjection =
         RowDataProjection.create(flinkSchema, schema.asStruct(), deleteSchema.asStruct());
     this.upsert = upsert;
+    this.insertedRowTrackers = insertedRowTrackers;
   }
 
   abstract RowDataDeltaWriter route(RowData row);
@@ -110,9 +115,21 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
     }
   }
 
+  private InsertedRowTracker sharedInsertedRows(StructLike partition) {
+    return insertedRowTrackers != null
+        ? insertedRowTrackers.apply(partition, deleteSchema.asStruct())
+        : null;
+  }
+
   protected class RowDataDeltaWriter extends BaseEqualityDeltaWriter {
     RowDataDeltaWriter(PartitionKey partition, PartitioningDVWriter<RowData> dvFileWriter) {
-      super(partition, schema, deleteSchema, DeleteGranularity.FILE, dvFileWriter);
+      super(
+          partition,
+          schema,
+          deleteSchema,
+          DeleteGranularity.FILE,
+          dvFileWriter,
+          sharedInsertedRows(partition));
     }
 
     @Override
