@@ -72,7 +72,7 @@ for exactly-once semantics. This requires Kafka 2.5 or later.
 | iceberg.tables.default-id-columns          | Default comma-separated list of columns that identify a row in tables (primary key)                              |
 | iceberg.tables.default-partition-by        | Default comma-separated list of partition field names to use when creating tables                                |
 | iceberg.tables.auto-create-enabled         | Set to `true` to automatically create destination tables, default is `false`                                     |
-| iceberg.tables.evolve-schema-enabled       | Set to `true` to add any missing record fields to the table schema, default is `false`                           |
+| iceberg.tables.evolve-schema-enabled       | Set to `true` to add any missing record fields to the table schema, default is `false`. Also promotes column types: int to long, float to double, and decimal to a wider precision at the same scale |
 | iceberg.tables.schema-force-optional       | Set to `true` to set columns as optional during table create and evolution, default is `false` to respect schema |
 | iceberg.tables.schema-case-insensitive     | Set to `true` to look up table columns, including ID columns, by case-insensitive name, default is `false` for case-sensitive |
 | iceberg.tables.replace-null-with-default   | Set to `true` to replace null struct field values with the record schema default value, `false` to preserve explicit nulls, default is `true` |

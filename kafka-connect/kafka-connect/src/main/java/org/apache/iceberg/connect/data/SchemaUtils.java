@@ -74,12 +74,38 @@ class SchemaUtils {
 
   private static final int MAX_DECIMAL_PRECISION = 38;
 
+  private static final String DECIMAL_PRECISION_PARAM = "connect.decimal.precision";
+
   static PrimitiveType needsDataTypeUpdate(Type currentIcebergType, Schema valueSchema) {
     if (currentIcebergType.typeId() == TypeID.FLOAT && valueSchema.type() == Schema.Type.FLOAT64) {
       return DoubleType.get();
     }
     if (currentIcebergType.typeId() == TypeID.INTEGER && valueSchema.type() == Schema.Type.INT64) {
       return LongType.get();
+    }
+    if (currentIcebergType.typeId() == TypeID.DECIMAL
+        && Decimal.LOGICAL_NAME.equals(valueSchema.name())) {
+      return widerDecimalType((DecimalType) currentIcebergType, valueSchema);
+    }
+    return null;
+  }
+
+  private static DecimalType widerDecimalType(DecimalType currentType, Schema valueSchema) {
+    Map<String, String> params = valueSchema.parameters();
+    if (params == null || params.get(DECIMAL_PRECISION_PARAM) == null) {
+      return null;
+    }
+    int scale;
+    int precision;
+    try {
+      scale = Integer.parseInt(params.get(Decimal.SCALE_FIELD));
+      precision =
+          Math.min(Integer.parseInt(params.get(DECIMAL_PRECISION_PARAM)), MAX_DECIMAL_PRECISION);
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    if (scale == currentType.scale() && precision > currentType.precision()) {
+      return DecimalType.of(precision, scale);
     }
     return null;
   }
@@ -141,6 +167,9 @@ class SchemaUtils {
     Type type = schema.findType(update.name());
     if (type == null) {
       throw new IllegalArgumentException("Invalid column: " + update.name());
+    }
+    if (type.typeId() == TypeID.DECIMAL && update.type().typeId() == TypeID.DECIMAL) {
+      return ((DecimalType) type).precision() >= ((DecimalType) update.type()).precision();
     }
     return type.typeId() == update.type().typeId();
   }
