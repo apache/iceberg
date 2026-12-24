@@ -29,6 +29,8 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileStatus;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.maintenance.api.DeleteOrphanFiles;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
@@ -37,6 +39,7 @@ import org.apache.iceberg.io.FileInfo;
 import org.apache.iceberg.io.SupportsPrefixOperations;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.FileSystemWalker;
+import org.apache.iceberg.util.PropertyUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -59,6 +62,7 @@ public class ListFileSystemFiles extends ProcessFunction<Trigger, String> {
   private final TableLoader tableLoader;
   private final boolean usePrefixListing;
   private transient Configuration configuration;
+  private transient Table table;
 
   public ListFileSystemFiles(
       String taskName,
@@ -82,7 +86,7 @@ public class ListFileSystemFiles extends ProcessFunction<Trigger, String> {
   public void open(OpenContext openContext) throws Exception {
     super.open(openContext);
     tableLoader.open();
-    Table table = tableLoader.loadTable();
+    this.table = tableLoader.loadTable();
     this.io = table.io();
     this.location = location != null ? location : table.location();
     this.specs = table.specs();
@@ -97,6 +101,12 @@ public class ListFileSystemFiles extends ProcessFunction<Trigger, String> {
   public void processElement(Trigger trigger, Context ctx, Collector<String> out) throws Exception {
     long olderThanTimestamp = trigger.timestamp() - minAgeMs;
     try {
+      table.refresh();
+      ValidationException.check(
+          PropertyUtil.propertyAsBoolean(
+              table.properties(), TableProperties.GC_ENABLED, TableProperties.GC_ENABLED_DEFAULT),
+          "Cannot delete orphan files: GC is disabled (deleting files may corrupt other tables)");
+
       if (usePrefixListing) {
         Predicate<FileInfo> predicate = fileInfo -> fileInfo.createdAtMillis() < olderThanTimestamp;
         Preconditions.checkArgument(

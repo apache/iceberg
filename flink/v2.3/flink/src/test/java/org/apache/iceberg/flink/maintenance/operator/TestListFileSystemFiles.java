@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.flink.maintenance.api.DeleteOrphanFiles;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
 import org.junit.jupiter.api.Test;
@@ -104,6 +105,30 @@ class TestListFileSystemFiles extends OperatorTestBase {
 
       assertThat(testHarness.extractOutputValues()).hasSize(2);
       assertThat(testHarness.getSideOutput(DeleteOrphanFiles.ERROR_STREAM)).isNull();
+    }
+  }
+
+  @Test
+  void testNoFilesListedWithGcDisabled() throws Exception {
+    Table table = createTable();
+    try (OneInputStreamOperatorTestHarness<Trigger, String> testHarness =
+        ProcessFunctionTestHarnesses.forProcessFunction(
+            new ListFileSystemFiles(
+                OperatorTestBase.DUMMY_TABLE_NAME,
+                0,
+                tableLoader(),
+                table.location(),
+                0,
+                usePrefixListing))) {
+      testHarness.open();
+      table.updateProperties().set(TableProperties.GC_ENABLED, "false").commit();
+      OperatorTestBase.trigger(testHarness);
+
+      assertThat(testHarness.extractOutputValues()).isEmpty();
+      assertThat(testHarness.getSideOutput(DeleteOrphanFiles.ERROR_STREAM))
+          .extracting(record -> record.getValue().getMessage())
+          .containsExactly(
+              "Cannot delete orphan files: GC is disabled (deleting files may corrupt other tables)");
     }
   }
 }
