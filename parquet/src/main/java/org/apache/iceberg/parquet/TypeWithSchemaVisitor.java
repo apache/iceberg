@@ -57,8 +57,10 @@ public class TypeWithSchemaVisitor<T> {
       // if not a primitive, the typeId must be a group
       GroupType group = type.asGroupType();
       LogicalTypeAnnotation annotation = group.getLogicalTypeAnnotation();
-      if (annotation instanceof LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation) {
-        // FINITE_VECTOR is a subtype of LIST, so it must be matched first
+      if (annotation instanceof LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation
+          && (iType == null || iType.typeId() == org.apache.iceberg.types.Type.TypeID.VECTOR)) {
+        // FINITE_VECTOR is a subtype of LIST, so it must be matched first. A FINITE_VECTOR file
+        // read with a list schema, for example one written by another writer, is read as a list.
         return visitor.vector(iType != null ? (Types.VectorType) iType : null, group);
       } else if (annotation instanceof ListLogicalTypeAnnotation) {
         return visitList(iType, group, visitor);

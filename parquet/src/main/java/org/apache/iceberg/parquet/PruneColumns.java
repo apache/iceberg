@@ -125,7 +125,8 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
     Type originalElement = ParquetSchemaUtil.determineListElementType(list);
     Integer elementId = getId(originalElement);
 
-    if (elementId != null && selectedIds.contains(elementId)) {
+    if ((elementId != null && selectedIds.contains(elementId))
+        || isSelectedVectorReadAsList(expected, list, elementId)) {
       return list;
     } else if (element != null) {
       if (!Objects.equal(element, originalElement)) {
@@ -139,6 +140,18 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
     }
 
     return null;
+  }
+
+  /**
+   * A FINITE_VECTOR group read with a list schema has an element without a field id, so it is
+   * selected through the expected list's element id.
+   */
+  private boolean isSelectedVectorReadAsList(ListType expected, GroupType list, Integer elementId) {
+    return elementId == null
+        && expected != null
+        && list.getLogicalTypeAnnotation()
+            instanceof LogicalTypeAnnotation.FiniteVectorLogicalTypeAnnotation
+        && selectedIds.contains(expected.elementId());
   }
 
   @Override
@@ -269,8 +282,9 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
     } else {
       GroupType groupType = field.asGroupType();
       LogicalTypeAnnotation logicalTypeAnnotation = groupType.getLogicalTypeAnnotation();
+      // FINITE_VECTOR is a subtype of LIST, so a vector group read with a list schema is a list
       return !LogicalTypeAnnotation.mapType().equals(logicalTypeAnnotation)
-          && !LogicalTypeAnnotation.listType().equals(logicalTypeAnnotation);
+          && !(logicalTypeAnnotation instanceof LogicalTypeAnnotation.ListLogicalTypeAnnotation);
     }
   }
 }

@@ -35,6 +35,8 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -98,9 +100,15 @@ public class TestParquetVectorValues {
   }
 
   private static List<Record> read(Schema projection, File file) throws IOException {
+    return read(projection, file, Expressions.alwaysTrue());
+  }
+
+  private static List<Record> read(Schema projection, File file, Expression filter)
+      throws IOException {
     try (CloseableIterable<Record> reader =
         Parquet.read(Files.localInput(file))
             .project(projection)
+            .filter(filter)
             .createReaderFunc(
                 fileSchema -> GenericParquetReaders.buildReader(projection, fileSchema))
             .build()) {
@@ -183,6 +191,46 @@ public class TestParquetVectorValues {
     assertThat(metrics.recordCount()).isEqualTo(1L);
     assertThat(metrics.lowerBounds()).containsKey(1).doesNotContainKeys(2, 3);
     assertThat(metrics.upperBounds()).containsKey(1).doesNotContainKeys(2, 3);
+  }
+
+  @Test
+  public void testNullFiltersDoNotSkipRowGroups() throws IOException {
+    // the vector's only leaf column has no field id, so there are no row group stats for it and
+    // null filters must not treat the column as missing
+    Schema schema = schemaOf(ElementType.FLOAT32);
+    File file =
+        write(
+            schema,
+            Lists.newArrayList(
+                record(schema, 1L, values(ElementType.FLOAT32, 1), values(ElementType.FLOAT32, 2)),
+                record(schema, 2L, null, values(ElementType.FLOAT32, 3))));
+
+    // row group filters only skip whole row groups, so both rows come back from the one row group
+    assertThat(read(schema, file, Expressions.notNull("embedding"))).hasSize(2);
+    assertThat(read(schema, file, Expressions.isNull("embedding"))).hasSize(2);
+    assertThat(read(schema, file, Expressions.notNull("required_embedding"))).hasSize(2);
+  }
+
+  @Test
+  public void testReadVectorFileWithListSchema() throws IOException {
+    // other writers can write FINITE_VECTOR, a LIST subtype, for a list column; it reads as a list
+    Schema schema = schemaOf(ElementType.FLOAT32);
+    File file =
+        write(
+            schema,
+            Lists.newArrayList(
+                record(schema, 1L, values(ElementType.FLOAT32, 1), values(ElementType.FLOAT32, 2)),
+                record(schema, 2L, null, values(ElementType.FLOAT32, 3))));
+
+    Schema listSchema =
+        new Schema(
+            required(1, "id", Types.LongType.get()),
+            optional(2, "embedding", Types.ListType.ofRequired(4, Types.FloatType.get())));
+    List<Record> actual = read(listSchema, file);
+
+    assertThat(actual).hasSize(2);
+    assertThat(actual.get(0).getField("embedding")).isEqualTo(values(ElementType.FLOAT32, 1));
+    assertThat(actual.get(1).getField("embedding")).isNull();
   }
 
   @Test
