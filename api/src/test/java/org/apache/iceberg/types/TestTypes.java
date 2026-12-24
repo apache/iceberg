@@ -323,6 +323,63 @@ public class TestTypes {
   }
 
   @Test
+  public void testNestedFieldRejectsOutOfRangeDefaults() {
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("i")
+                    .withId(1)
+                    .ofType(Types.IntegerType.get())
+                    .withInitialDefault(Literal.of(3_000_000_000L))
+                    .build())
+        .withMessage("Invalid default value for int: 3000000000 (out of range)");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("i")
+                    .withId(1)
+                    .ofType(Types.IntegerType.get())
+                    .withWriteDefault(Literal.of(-3_000_000_000L))
+                    .build())
+        .withMessage("Invalid default value for int: -3000000000 (out of range)");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("d")
+                    .withId(1)
+                    .ofType(Types.DateType.get())
+                    .withInitialDefault(Literal.of(3_000_000_000L))
+                    .build())
+        .withMessage("Invalid default value for date: 3000000000 (out of range)");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () ->
+                optional("f")
+                    .withId(1)
+                    .ofType(Types.FloatType.get())
+                    .withWriteDefault(Literal.of(1.0e300D))
+                    .build())
+        .withMessage("Invalid default value for float: 1.0E300 (out of range)");
+  }
+
+  @Test
+  public void testNestedFieldCastsInRangeDefaults() {
+    Types.NestedField field =
+        optional("i")
+            .withId(1)
+            .ofType(Types.IntegerType.get())
+            .withInitialDefault(Literal.of(34L))
+            .withWriteDefault(Literal.of((long) Integer.MAX_VALUE))
+            .build();
+
+    assertThat(field.initialDefault()).isEqualTo(34);
+    assertThat(field.writeDefault()).isEqualTo(Integer.MAX_VALUE);
+  }
+
+  @Test
   public void testNestedFieldBuilderIdCheck() {
     assertThatExceptionOfType(NullPointerException.class)
         .isThrownBy(() -> optional("field").ofType(Types.StringType.get()).build())
