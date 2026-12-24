@@ -24,6 +24,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkTableProperties;
@@ -377,5 +381,277 @@ public class TestDataFrameWriterV2 extends TestBaseWithCatalog {
     assertThat(idFieldType.typeId()).isEqualTo(Type.TypeID.DECIMAL);
     Types.DecimalType decimalType = (Types.DecimalType) idFieldType;
     assertThat(decimalType.precision()).isEqualTo(6);
+  }
+
+  @Test
+  public void testMergeSchemaWritesCurrentWriteDefaultForOmittedColumns() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (item INT, region INT) USING iceberg PARTITIONED BY (region) "
+            + "TBLPROPERTIES ('format-version'='3', 'write.format.default'='parquet', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    spark
+        .sql("SELECT 1 AS item, 1 AS region")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table.updateSchema().addColumn("label", Types.StringType.get(), Literal.of("seed")).commit();
+    table.updateSchema().updateColumnDefault("label", Literal.of("current")).commit();
+    spark.catalog().refreshTable(tableName);
+
+    Set<String> beforeFiles =
+        sql("SELECT file_path FROM %s.data_files", tableName).stream()
+            .map(row -> (String) row[0])
+            .collect(Collectors.toSet());
+
+    spark
+        .sql("SELECT 2 AS item, 2 AS region")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    Set<String> afterFiles =
+        sql("SELECT file_path FROM %s.data_files", tableName).stream()
+            .map(row -> (String) row[0])
+            .collect(Collectors.toSet());
+    afterFiles.removeAll(beforeFiles);
+    assertThat(afterFiles).hasSize(1);
+    String newFilePath = afterFiles.iterator().next();
+    assertThat(spark.read().parquet(newFilePath).columns())
+        .containsExactly("item", "region", "label");
+
+    spark
+        .sql("SELECT 3 AS item, 1 AS region, CAST(NULL AS STRING) AS label")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+    spark
+        .sql("SELECT 4 AS item, 2 AS region, 'given' AS label, 'added' AS note")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    assertEquals(
+        "Should materialize write default for omitted columns while preserving initial default, explicit null, and supplied values",
+        ImmutableList.of(
+            row(1, 1, "seed", null),
+            row(2, 2, "current", null),
+            row(3, 1, null, null),
+            row(4, 2, "given", "added")),
+        sql("SELECT * FROM %s ORDER BY item", tableName));
+  }
+
+  @Test
+  public void testMergeSchemaWritesDefaultsForVariousTypesAndUnpartitioned() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (id INT) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3', 'write.format.default'='parquet', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    spark.sql("SELECT 1 AS id").writeTo(tableName).option("mergeSchema", "true").append();
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table
+        .updateSchema()
+        .addColumn("int_col", Types.IntegerType.get(), Literal.of(10))
+        .addColumn("long_col", Types.LongType.get(), Literal.of(100L))
+        .addColumn("bool_col", Types.BooleanType.get(), Literal.of(false))
+        .addColumn("double_col", Types.DoubleType.get(), Literal.of(1.5d))
+        .addColumn("dec_col", Types.DecimalType.of(10, 2), Literal.of(new BigDecimal("12.34")))
+        .addColumn(
+            "date_col", Types.DateType.get(), Literal.of("2024-01-01").to(Types.DateType.get()))
+        .addColumn("no_default_col", Types.IntegerType.get())
+        .commit();
+
+    table
+        .updateSchema()
+        .updateColumnDefault("int_col", Literal.of(20))
+        .updateColumnDefault("long_col", Literal.of(200L))
+        .updateColumnDefault("bool_col", Literal.of(true))
+        .updateColumnDefault("double_col", Literal.of(2.5d))
+        .updateColumnDefault("dec_col", Literal.of(new BigDecimal("56.78")))
+        .updateColumnDefault("date_col", Literal.of("2025-06-15").to(Types.DateType.get()))
+        .commit();
+    spark.catalog().refreshTable(tableName);
+
+    Set<String> beforeFiles =
+        sql("SELECT file_path FROM %s.data_files", tableName).stream()
+            .map(row -> (String) row[0])
+            .collect(Collectors.toSet());
+
+    spark.sql("SELECT 2 AS id").writeTo(tableName).option("mergeSchema", "true").append();
+
+    Set<String> afterFiles =
+        sql("SELECT file_path FROM %s.data_files", tableName).stream()
+            .map(row -> (String) row[0])
+            .collect(Collectors.toSet());
+    afterFiles.removeAll(beforeFiles);
+    assertThat(afterFiles).hasSize(1);
+    assertThat(spark.read().parquet(afterFiles.iterator().next()).columns())
+        .containsExactly(
+            "id",
+            "int_col",
+            "long_col",
+            "bool_col",
+            "double_col",
+            "dec_col",
+            "date_col",
+            "no_default_col");
+
+    assertEquals(
+        "Should preserve initial defaults for row 1 and write current defaults for row 2",
+        ImmutableList.of(
+            row(
+                1,
+                10,
+                100L,
+                false,
+                1.5d,
+                new BigDecimal("12.34"),
+                java.sql.Date.valueOf("2024-01-01"),
+                null),
+            row(
+                2,
+                20,
+                200L,
+                true,
+                2.5d,
+                new BigDecimal("56.78"),
+                java.sql.Date.valueOf("2025-06-15"),
+                null)),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testMergeSchemaWritesDefaultsForNestedStructFields() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (id INT, point STRUCT<x: INT>) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3', 'write.format.default'='parquet', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    spark
+        .sql("SELECT 1 AS id, named_struct('x', 1) AS point")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table.updateSchema().addColumn("point", "y", Types.IntegerType.get(), Literal.of(10)).commit();
+    table.updateSchema().updateColumnDefault("point.y", Literal.of(20)).commit();
+    spark.catalog().refreshTable(tableName);
+
+    spark
+        .sql(
+            "SELECT 2 AS id, named_struct('x', 2) AS point "
+                + "UNION ALL "
+                + "SELECT 3 AS id, CAST(NULL AS STRUCT<x: INT>) AS point")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    assertEquals(
+        "Should materialize nested struct write default while keeping null parent struct null",
+        ImmutableList.of(row(1, row(1, 10)), row(2, row(2, 20)), row(3, null)),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testMergeSchemaWithRequiredColumnDefaultAndFanoutWriter() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (id INT, region INT) USING iceberg PARTITIONED BY (region) "
+            + "TBLPROPERTIES ('format-version'='3', 'write.format.default'='parquet', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    spark
+        .sql("SELECT 1 AS id, 1 AS region")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .append();
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table
+        .updateSchema()
+        .addRequiredColumn("status", Types.StringType.get(), Literal.of("init"))
+        .commit();
+    table.updateSchema().updateColumnDefault("status", Literal.of("active")).commit();
+    spark.catalog().refreshTable(tableName);
+
+    spark
+        .sql("SELECT 2 AS id, 2 AS region UNION ALL SELECT 3 AS id, 1 AS region")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .option("fanout-enabled", "true")
+        .append();
+
+    assertEquals(
+        "Should materialize required column write default with fanout writer",
+        ImmutableList.of(row(1, 1, "init"), row(2, 2, "active"), row(3, 1, "active")),
+        sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testAcceptAnySchemaRejectsMissingRequiredColumnWithoutDefault() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (id INT NOT NULL, req_col STRING NOT NULL) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    assertThatThrownBy(
+            () ->
+                spark
+                    .sql("SELECT 1 AS id")
+                    .writeTo(tableName)
+                    .option("mergeSchema", "true")
+                    .append())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("req_col is required, but is missing");
+  }
+
+  @Test
+  public void testMergeSchemaWritesDefaultsWithOutOfOrderColumns() throws Exception {
+    removeTables();
+    sql(
+        "CREATE TABLE %s (a INT, c INT) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3', 'write.format.default'='parquet', '%s'='true')",
+        tableName, SparkTableProperties.WRITE_ACCEPT_ANY_SCHEMA);
+
+    spark.sql("SELECT 1 AS a, 10 AS c").writeTo(tableName).option("mergeSchema", "true").append();
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table.updateSchema().addColumn("b", Types.StringType.get(), Literal.of("old")).commit();
+    table.updateSchema().updateColumnDefault("b", Literal.of("new")).commit();
+    spark.catalog().refreshTable(tableName);
+
+    // check-ordering=true should still reject out-of-order supplied columns
+    assertThatThrownBy(
+            () ->
+                spark
+                    .sql("SELECT 20 AS c, 2 AS a")
+                    .writeTo(tableName)
+                    .option("mergeSchema", "true")
+                    .option("check-ordering", "true")
+                    .append())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("is out of order");
+
+    // check-ordering=false should succeed and materialize write default for omitted column
+    spark
+        .sql("SELECT 20 AS c, 2 AS a")
+        .writeTo(tableName)
+        .option("mergeSchema", "true")
+        .option("check-ordering", "false")
+        .append();
+
+    assertEquals(
+        "Should materialize write default when supplied columns are out of order with check-ordering=false",
+        ImmutableList.of(row(1, 10, "old"), row(2, 20, "new")),
+        sql("SELECT * FROM %s ORDER BY a", tableName));
   }
 }
