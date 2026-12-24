@@ -408,7 +408,10 @@ public class IcebergSinkConfig extends AbstractConfig {
       return ImmutableList.of();
     }
 
-    return Arrays.stream(value.split(regex)).map(String::trim).collect(Collectors.toList());
+    return Arrays.stream(value.split(regex))
+        .map(String::trim)
+        .filter(item -> !item.isEmpty())
+        .collect(Collectors.toList());
   }
 
   public String controlTopic() {
