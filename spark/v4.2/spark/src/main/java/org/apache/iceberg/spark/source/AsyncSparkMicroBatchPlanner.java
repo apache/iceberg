@@ -175,6 +175,13 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
           long filesInPlan = 0;
           long rowsInPlan = 0;
 
+          // an end offset on a skipped snapshot is never queued, so plan up to the last snapshot
+          // that is read
+          StreamingOffset lastReadOffset = lastReadOffset(startOffset, endOffset);
+          if (!isAfter(lastReadOffset, startOffset)) {
+            return result;
+          }
+
           do {
             try {
               elem = queue.pollFirst(QUEUE_POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -198,12 +205,12 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               Pair<StreamingOffset, FileScanTask> nextElem = queue.peekFirst();
               boolean endOffsetPeek = false;
               if (nextElem != null) {
-                endOffsetPeek = endOffset.equals(nextElem.first());
+                endOffsetPeek = lastReadOffset.equals(nextElem.first());
               }
               // end offset may be synthetic and not exist in the queue
               boolean endOffsetSynthetic =
-                  currentOffset.snapshotId() == endOffset.snapshotId()
-                      && (currentOffset.position() + 1) == endOffset.position();
+                  currentOffset.snapshotId() == lastReadOffset.snapshotId()
+                      && (currentOffset.position() + 1) == lastReadOffset.position();
               shouldTerminate = endOffsetPeek || endOffsetSynthetic;
             } else {
               LOG.trace("planFiles hasn't reached {}, waiting", endOffset);
@@ -229,6 +236,46 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
               rowsInPlan);
           return result;
         });
+  }
+
+  private static boolean isAfter(StreamingOffset offset, StreamingOffset other) {
+    return offset.snapshotId() != other.snapshotId() || offset.position() > other.position();
+  }
+
+  // from == null means from the start of the table history
+  private boolean onlySkippedSnapshotsBetween(Snapshot from, Snapshot to) {
+    Snapshot current = to;
+    while (current != null && (from == null || current.snapshotId() != from.snapshotId())) {
+      if (shouldProcess(current)) {
+        return false;
+      }
+
+      current = current.parentId() != null ? table().snapshot(current.parentId()) : null;
+    }
+
+    return from == null || current != null;
+  }
+
+  private StreamingOffset lastReadOffset(StreamingOffset startOffset, StreamingOffset endOffset) {
+    Snapshot endSnapshot = table().snapshot(endOffset.snapshotId());
+    if (endSnapshot == null || shouldProcess(endSnapshot)) {
+      return endOffset;
+    }
+
+    Snapshot current = endSnapshot;
+    while (current != null && current.parentId() != null) {
+      current = table().snapshot(current.parentId());
+      if (current == null) {
+        break;
+      }
+
+      if (current.snapshotId() == startOffset.snapshotId() || shouldProcess(current)) {
+        return new StreamingOffset(
+            current.snapshotId(), MicroBatchUtils.addedFilesCount(table(), current), false);
+      }
+    }
+
+    return startOffset;
   }
 
   /**
@@ -281,10 +328,18 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
           lastValidSnapshot = nextValidSnapshot;
         }
       } while (nextValidSnapshot != null);
+      // the remaining snapshots, if any, are skipped. Return the end of the current snapshot so
+      // the checkpoint does not keep pointing at lastValidSnapshot until it is expired.
+      Snapshot endSnapshot = table().currentSnapshot();
+      if (!onlySkippedSnapshotsBetween(lastValidSnapshot, endSnapshot)) {
+        // a refresh added a snapshot to read after the loop; the next trigger picks it up
+        if (lastValidSnapshot == null) {
+          return StreamingOffset.START_OFFSET;
+        }
+        endSnapshot = lastValidSnapshot;
+      }
       return new StreamingOffset(
-          lastValidSnapshot.snapshotId(),
-          MicroBatchUtils.addedFilesCount(table(), lastValidSnapshot),
-          false);
+          endSnapshot.snapshotId(), MicroBatchUtils.addedFilesCount(table(), endSnapshot), false);
     }
 
     return computeLimitedOffset(limit);
