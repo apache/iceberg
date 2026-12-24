@@ -502,7 +502,8 @@ public class TestAggregatePushDown extends CatalogTestBase {
             + " (2, 33),"
             + " (2, 44),"
             + " (3, 55),"
-            + " (3, 66) ",
+            + " (3, 66),"
+            + " (NULL, 0) ",
         tableName);
 
     String select = "SELECT MIN(data) FROM %s WHERE id > 1";
@@ -530,6 +531,13 @@ public class TestAggregatePushDown extends CatalogTestBase {
     List<Object[]> expected = Lists.newArrayList();
     expected.add(new Object[] {33});
     assertEquals("expected and actual should equal", expected, actual);
+
+    String disjunction = "SELECT MIN(data) FROM %s WHERE id <> 1 OR id = 2";
+    String disjunctionPlan = sql("EXPLAIN " + disjunction, tableName).get(0)[0].toString();
+    assertThat(disjunctionPlan.toLowerCase(Locale.ROOT).contains("min(data)"))
+        .as("Aggregate pushdown with a nullable partition predicate")
+        .isEqualTo(partitionFilerOnly);
+    assertEquals("NULL must not affect the minimum", expected, sql(disjunction, tableName));
   }
 
   @Test

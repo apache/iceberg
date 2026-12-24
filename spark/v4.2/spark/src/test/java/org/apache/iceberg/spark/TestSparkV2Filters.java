@@ -262,6 +262,78 @@ public class TestSparkV2Filters {
   }
 
   @Test
+  public void testExactNegation() {
+    NamedReference ref = FieldReference.apply("intCol");
+    LiteralValue<Integer> one = new LiteralValue<>(1, DataTypes.IntegerType);
+    Predicate eq = new Predicate("=", expressions(ref, one));
+    Predicate nullSafe = new Predicate("<=>", expressions(ref, one));
+
+    assertEquals(
+        Expressions.and(Expressions.notNull("intCol"), Expressions.notEqual("intCol", 1)),
+        SparkV2Filters.convertExact(new Not(eq)));
+    assertEquals(Expressions.notEqual("intCol", 1), SparkV2Filters.convertExact(new Not(nullSafe)));
+    assertEquals(Expressions.equal("intCol", 1), SparkV2Filters.convertExact(new Not(new Not(eq))));
+    assertEquals(
+        Expressions.equal("intCol", 1),
+        SparkV2Filters.convertExact(new Not(new Predicate("<>", expressions(ref, one)))));
+    assertEquals(
+        Expressions.notNull("intCol"),
+        SparkV2Filters.convertExact(
+            new Predicate(
+                "<", expressions(ref, new LiteralValue<>(Long.MAX_VALUE, DataTypes.LongType)))));
+  }
+
+  @Test
+  public void testExactNullLiterals() {
+    NamedReference ref = FieldReference.apply("intCol");
+    LiteralValue<Integer> nullValue = new LiteralValue<>(null, DataTypes.IntegerType);
+    Predicate eqNull = new Predicate("=", expressions(ref, nullValue));
+
+    assertEquals(Expressions.alwaysFalse(), SparkV2Filters.convertExact(eqNull));
+    assertEquals(Expressions.alwaysFalse(), SparkV2Filters.convertExact(new Not(eqNull)));
+    assertEquals(
+        Expressions.alwaysFalse(),
+        SparkV2Filters.convertExact(new Not(new Predicate("=", expressions(nullValue, ref)))));
+    assertEquals(
+        Expressions.notNull("intCol"),
+        SparkV2Filters.convertExact(new Not(new Predicate("<=>", expressions(ref, nullValue)))));
+  }
+
+  @Test
+  public void testExactInWithNull() {
+    NamedReference ref = FieldReference.apply("intCol");
+    LiteralValue<Integer> one = new LiteralValue<>(1, DataTypes.IntegerType);
+    LiteralValue<Integer> nullValue = new LiteralValue<>(null, DataTypes.IntegerType);
+    Predicate eq = new Predicate("=", expressions(ref, one));
+    Predicate inWithNull = new Predicate("IN", expressions(ref, one, nullValue));
+
+    assertEquals(Expressions.equal("intCol", 1), SparkV2Filters.convertExact(inWithNull));
+    assertEquals(Expressions.alwaysFalse(), SparkV2Filters.convertExact(new Not(inWithNull)));
+    assertEquals(
+        Expressions.alwaysFalse(), SparkV2Filters.convertExact(new Not(new Or(inWithNull, eq))));
+  }
+
+  @Test
+  public void testUnsupportedExactConversions() {
+    NamedReference ref = FieldReference.apply("intCol");
+    Predicate eq =
+        new Predicate("=", expressions(ref, new LiteralValue<>(1, DataTypes.IntegerType)));
+
+    assertThat(SparkV2Filters.convertExact(new Not(new Predicate("IN", expressions(ref)))))
+        .isNull();
+    assertThat(
+            SparkV2Filters.convertExact(new Or(eq, new Predicate("UNSUPPORTED", expressions(ref)))))
+        .isNull();
+    Predicate zero =
+        new Predicate(
+            "=",
+            expressions(
+                FieldReference.apply("doubleCol"), new LiteralValue<>(0.0, DataTypes.DoubleType)));
+    assertThat(SparkV2Filters.convertExact(zero)).isNull();
+    assertThat(SparkV2Filters.convertForPruning(zero)).isNotNull();
+  }
+
+  @Test
   public void testEqualToNull() {
     String col = "col";
     NamedReference namedReference = FieldReference.apply(col);
