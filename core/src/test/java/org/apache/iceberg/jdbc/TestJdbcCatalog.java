@@ -986,6 +986,22 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
   }
 
   @Test
+  void createNamespaceLosingConcurrentCreate() {
+    Namespace testNamespace = Namespace.of("testDb", "ns1");
+    catalog.createNamespace(testNamespace, ImmutableMap.of("owner", "winner"));
+
+    // the first existence check misses the winner
+    JdbcCatalog loser = Mockito.spy(catalog);
+    Mockito.doReturn(false).doCallRealMethod().when(loser).namespaceExists(testNamespace);
+
+    assertThatThrownBy(
+            () -> loser.createNamespace(testNamespace, ImmutableMap.of("owner", "loser")))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Namespace already exists: %s", testNamespace);
+    assertThat(catalog.loadNamespaceMetadata(testNamespace)).containsEntry("owner", "winner");
+  }
+
+  @Test
   public void testNamespaceLocation() {
     Namespace testNamespace = Namespace.of("testDb", "ns1", "ns2");
 

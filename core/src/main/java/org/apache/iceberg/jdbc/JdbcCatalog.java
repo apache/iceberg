@@ -474,7 +474,16 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
               .buildOrThrow();
     }
 
-    insertProperties(namespace, createMetadata);
+    try {
+      insertProperties(namespace, createMetadata);
+    } catch (UncheckedSQLException e) {
+      // A concurrent create inserted first
+      if (namespaceExists(namespace)) {
+        throw new AlreadyExistsException(e, "Namespace already exists: %s", namespace);
+      }
+
+      throw e;
+    }
   }
 
   @Override
