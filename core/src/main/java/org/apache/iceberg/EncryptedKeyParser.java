@@ -28,7 +28,9 @@ import org.apache.iceberg.encryption.BaseEncryptedKey;
 import org.apache.iceberg.encryption.EncryptedKey;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.util.ByteBuffers;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class EncryptedKeyParser {
   private EncryptedKeyParser() {}
@@ -43,10 +45,15 @@ public class EncryptedKeyParser {
   }
 
   public static String toJson(EncryptedKey key, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(key, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(key, gen), pretty);
   }
 
+  @Deprecated
   static void toJson(EncryptedKey key, JsonGenerator generator) throws IOException {
+    toJson(key, JsonUtil.newJsonWriter(generator));
+  }
+
+  static void toJson(EncryptedKey key, JsonWriter generator) throws IOException {
     generator.writeStartObject();
 
     generator.writeStringField(KEY_ID, key.keyId());
@@ -64,10 +71,15 @@ public class EncryptedKeyParser {
   }
 
   public static EncryptedKey fromJson(String json) {
-    return JsonUtil.parse(json, EncryptedKeyParser::fromJson);
+    return EncryptedKeyParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  @Deprecated
   static EncryptedKey fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  static EncryptedKey fromJson(JsonTree node) {
     String keyId = JsonUtil.getString(KEY_ID, node);
     ByteBuffer keyMetadata =
         ByteBuffer.wrap(Base64.getDecoder().decode(JsonUtil.getString(KEY_METADATA, node)));

@@ -26,7 +26,9 @@ import java.io.IOException;
 import java.util.Iterator;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 import org.apache.iceberg.util.Pair;
 
 public class PartitionSpecParser {
@@ -39,7 +41,16 @@ public class PartitionSpecParser {
   private static final String TRANSFORM = "transform";
   private static final String NAME = "name";
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(PartitionSpec,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(PartitionSpec spec, JsonGenerator generator) throws IOException {
+    toJson(spec, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(PartitionSpec spec, JsonWriter generator) throws IOException {
     toJson(spec.toUnbound(), generator);
   }
 
@@ -51,7 +62,16 @@ public class PartitionSpecParser {
     return toJson(spec.toUnbound(), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(UnboundPartitionSpec,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(UnboundPartitionSpec spec, JsonGenerator generator) throws IOException {
+    toJson(spec, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(UnboundPartitionSpec spec, JsonWriter generator) throws IOException {
     generator.writeStartObject();
     generator.writeNumberField(SPEC_ID, spec.specId());
     generator.writeFieldName(FIELDS);
@@ -64,14 +84,31 @@ public class PartitionSpecParser {
   }
 
   public static String toJson(UnboundPartitionSpec spec, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(spec, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(spec, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(Schema, JsonTree)}
+   *     instead.
+   */
+  @Deprecated
   public static PartitionSpec fromJson(Schema schema, JsonNode json) {
+    return fromJson(schema, JsonUtil.wrap(json));
+  }
+
+  public static PartitionSpec fromJson(Schema schema, JsonTree json) {
     return fromJson(json).bind(schema, true);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static UnboundPartitionSpec fromJson(JsonNode json) {
+    return fromJson(JsonUtil.wrap(json));
+  }
+
+  public static UnboundPartitionSpec fromJson(JsonTree json) {
     Preconditions.checkArgument(json.isObject(), "Cannot parse spec from non-object: %s", json);
     int specId = JsonUtil.getInt(SPEC_ID, json);
     UnboundPartitionSpec.Builder builder = UnboundPartitionSpec.builder().withSpecId(specId);
@@ -85,14 +122,14 @@ public class PartitionSpecParser {
   public static PartitionSpec fromJson(Schema schema, String json) {
     return SPEC_CACHE.get(
         Pair.of(schema.asStruct(), json),
-        schemaJsonPair -> JsonUtil.parse(json, node -> PartitionSpecParser.fromJson(schema, node)));
+        schemaJsonPair -> PartitionSpecParser.fromJson(schema, JsonUtil.parseJson(json)));
   }
 
-  static void toJsonFields(PartitionSpec spec, JsonGenerator generator) throws IOException {
+  static void toJsonFields(PartitionSpec spec, JsonWriter generator) throws IOException {
     toJsonFields(spec.toUnbound(), generator);
   }
 
-  static void toJsonFields(UnboundPartitionSpec spec, JsonGenerator generator) throws IOException {
+  static void toJsonFields(UnboundPartitionSpec spec, JsonWriter generator) throws IOException {
     generator.writeStartArray();
     for (UnboundPartitionSpec.UnboundPartitionField field : spec.fields()) {
       generator.writeStartObject();
@@ -106,27 +143,27 @@ public class PartitionSpecParser {
   }
 
   static String toJsonFields(PartitionSpec spec) {
-    return JsonUtil.generate(gen -> toJsonFields(spec, gen), false);
+    return JsonUtil.generateJson(gen -> toJsonFields(spec, gen), false);
   }
 
-  static PartitionSpec fromJsonFields(Schema schema, int specId, JsonNode json) {
+  static PartitionSpec fromJsonFields(Schema schema, int specId, JsonTree json) {
     UnboundPartitionSpec.Builder builder = UnboundPartitionSpec.builder().withSpecId(specId);
     buildFromJsonFields(builder, json);
     return builder.build().bind(schema);
   }
 
   static PartitionSpec fromJsonFields(Schema schema, int specId, String json) {
-    return JsonUtil.parse(json, node -> PartitionSpecParser.fromJsonFields(schema, specId, node));
+    return PartitionSpecParser.fromJsonFields(schema, specId, JsonUtil.parseJson(json));
   }
 
-  private static void buildFromJsonFields(UnboundPartitionSpec.Builder builder, JsonNode json) {
+  private static void buildFromJsonFields(UnboundPartitionSpec.Builder builder, JsonTree json) {
     Preconditions.checkArgument(
         json.isArray(), "Cannot parse partition spec fields, not an array: %s", json);
 
-    Iterator<JsonNode> elements = json.elements();
+    Iterator<JsonTree> elements = json.elements();
     int fieldIdCount = 0;
     while (elements.hasNext()) {
-      JsonNode element = elements.next();
+      JsonTree element = elements.next();
       Preconditions.checkArgument(
           element.isObject(), "Cannot parse partition field, not an object: %s", element);
 

@@ -22,7 +22,9 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class LabelsParser {
   private static final String OBJECT_LABELS = "object-labels";
@@ -35,10 +37,19 @@ public class LabelsParser {
   }
 
   public static String toJson(Labels labels, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(labels, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(labels, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(Labels, JsonWriter)}
+   *     instead.
+   */
+  @Deprecated
   public static void toJson(Labels labels, JsonGenerator gen) throws IOException {
+    toJson(labels, JsonUtil.newJsonWriter(gen));
+  }
+
+  public static void toJson(Labels labels, JsonWriter gen) throws IOException {
     Preconditions.checkArgument(null != labels, "Invalid labels: null");
 
     gen.writeStartObject();
@@ -60,10 +71,18 @@ public class LabelsParser {
   }
 
   public static Labels fromJson(String json) {
-    return JsonUtil.parse(json, LabelsParser::fromJson);
+    return LabelsParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static Labels fromJson(JsonNode json) {
+    return fromJson(JsonUtil.wrap(json));
+  }
+
+  public static Labels fromJson(JsonTree json) {
     Preconditions.checkArgument(null != json, "Cannot parse labels from null object");
 
     ImmutableLabels.Builder builder = ImmutableLabels.builder();
