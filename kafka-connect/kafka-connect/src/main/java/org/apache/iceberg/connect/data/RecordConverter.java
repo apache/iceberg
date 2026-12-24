@@ -68,6 +68,7 @@ import org.apache.iceberg.types.Types.ListType;
 import org.apache.iceberg.types.Types.MapType;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
+import org.apache.iceberg.types.Types.TimestampNanoType;
 import org.apache.iceberg.types.Types.TimestampType;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.DateTimeUtil;
@@ -163,6 +164,8 @@ class RecordConverter {
         return convertTimeValue(value);
       case TIMESTAMP:
         return convertTimestampValue(value, (TimestampType) type);
+      case TIMESTAMP_NANO:
+        return convertTimestampNanoValue(value, (TimestampNanoType) type);
       case VARIANT:
         return convertVariantValue(value);
     }
@@ -596,6 +599,16 @@ class RecordConverter {
       return convertOffsetDateTime(value);
     }
     return convertLocalDateTime(value);
+  }
+
+  /**
+   * Converts a value for a nanosecond timestamp column.
+   *
+   * <p>Numbers and {@link Date} values are read as epoch milliseconds, the same as for timestamp
+   * columns. Only strings and {@code java.time} values carry nanosecond precision.
+   */
+  protected Temporal convertTimestampNanoValue(Object value, TimestampNanoType type) {
+    return type.shouldAdjustToUTC() ? convertOffsetDateTime(value) : convertLocalDateTime(value);
   }
 
   protected Variant convertVariantValue(Object value) {
