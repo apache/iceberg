@@ -32,8 +32,13 @@ import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.kafka.connect.errors.DataException;
 import org.apache.kafka.connect.sink.SinkRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 class IcebergWriter implements RecordWriter {
+
+  private static final Logger LOG = LoggerFactory.getLogger(IcebergWriter.class);
+
   private final Table table;
   private final TableReference tableReference;
   private final IcebergSinkConfig config;
@@ -129,6 +134,16 @@ class IcebergWriter implements RecordWriter {
       writer.close();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+
+    try {
+      // the files were never reported, so no snapshot can reference them
+      writer.abort();
+    } catch (Exception e) {
+      LOG.warn(
+          "Failed to delete uncommitted files for table {}, they may be left behind",
+          table.name(),
+          e);
     }
   }
 }
