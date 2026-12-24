@@ -87,8 +87,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
             Boolean.toString(USE_NULLABLE_QUERY_SCHEMA)),
       },
       {
-        // HiveCatalog with list-all-tables=true returns views from listTables, exercising the
-        // de-duplication guard in SparkCatalog.listTableSummaries.
+        // With list-all-tables=true, listTableSummaries should still report each view once as VIEW.
         "testhive_list_all",
         SparkCatalog.class.getName(),
         ImmutableMap.of(

@@ -95,8 +95,7 @@ public class TestSparkCatalogOperations extends CatalogTestBase {
             Boolean.toString(USE_NULLABLE_QUERY_SCHEMA)),
       },
       {
-        // HiveCatalog with list-all-tables=true returns views from listTables, exercising the
-        // tables-only guard in SparkCatalog.listTableSummaries.
+        // With list-all-tables=true, views should appear only in listRelationSummaries.
         "testhive_list_all",
         SparkCatalog.class.getName(),
         ImmutableMap.of(
