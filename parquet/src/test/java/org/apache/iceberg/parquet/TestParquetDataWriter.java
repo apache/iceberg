@@ -21,6 +21,7 @@ package org.apache.iceberg.parquet;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.createTempFile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -105,6 +106,29 @@ public class TestParquetDataWriter {
     builder.add(record.copy(ImmutableMap.of("id", 5L, "data", "e")));
 
     this.records = builder.build();
+  }
+
+  /** Flink closes the writer after a bad first row. Cleanup must not mask the original error. */
+  @Test
+  void failedFirstRowDoesNotCreateFile() throws IOException {
+    Path path = temp.resolve("failed.parquet");
+    DataWriter<Record> writer =
+        Parquet.writeData(Files.localOutput(path.toFile()))
+            .schema(SCHEMA)
+            .createWriterFunc(GenericParquetWriter::create)
+            .withSpec(PartitionSpec.unpartitioned())
+            .build();
+    assertThat(catchThrowable(() -> writer.write(GenericRecord.create(SCHEMA))))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> writer.write(records.get(0)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("failed");
+    writer.close();
+    writer.close();
+    assertThat(path).doesNotExist();
+    assertThatThrownBy(writer::toDataFile)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("failed");
   }
 
   @Test

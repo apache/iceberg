@@ -27,6 +27,7 @@ import java.util.function.BiFunction;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.io.AbortableOutputStream;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -44,6 +45,13 @@ import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.schema.MessageType;
 
 class ParquetWriter<T> implements FileAppender<T>, Closeable {
+
+  /** Distinguishes failed writes requiring cleanup from open and already closed writers. */
+  private enum State {
+    OPEN,
+    FAILED,
+    CLOSED
+  }
 
   private static final Metrics EMPTY_METRICS = new Metrics(0L, null, null, null, null);
 
@@ -68,7 +76,9 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
   private long recordCount = 0;
   private long nextCheckRecordCount = 10;
   private long rowGroupUncompressedSize = 0;
-  private boolean closed;
+
+  private State state = State.OPEN;
+  private AbortableOutputStream pendingOutput;
   private ParquetFileWriter writer;
   private int rowGroupOrdinal;
 
@@ -117,7 +127,7 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
       try {
         this.writer =
             new ParquetFileWriter(
-                ParquetIO.file(output, conf),
+                ParquetIO.file(output, conf, stream -> this.pendingOutput = stream),
                 parquetSchema,
                 writeMode,
                 targetRowGroupSize,
@@ -140,6 +150,16 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
 
   @Override
   public void add(T value) {
+    Preconditions.checkState(state == State.OPEN, "Cannot add to writer in state %s", state);
+    try {
+      addRecord(value);
+    } catch (RuntimeException | Error e) {
+      this.state = State.FAILED;
+      throw e;
+    }
+  }
+
+  private void addRecord(T value) {
     recordCount += 1;
     if (trackUncompressedSize) {
       writeTracked(value);
@@ -158,7 +178,7 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
 
   @Override
   public Metrics metrics() {
-    Preconditions.checkState(closed, "Cannot return metrics for unclosed writer");
+    Preconditions.checkState(state == State.CLOSED, "Cannot return metrics for unclosed writer");
     if (writer != null) {
       return ParquetMetrics.metrics(
           schema, parquetSchema, metricsConfig, writer.getFooter(), model.metrics());
@@ -184,7 +204,7 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
         length += writer.getPos();
       }
 
-      if (!closed && recordCount > 0) {
+      if (state != State.CLOSED && recordCount > 0) {
         // recordCount > 0 when there are records in the write store that have not been flushed to
         // the Parquet file
         length += writeStore.getBufferedSize();
@@ -252,7 +272,7 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
   }
 
   private void startRowGroup() {
-    Preconditions.checkState(!closed, "Writer is closed");
+    Preconditions.checkState(state != State.CLOSED, "Writer is closed");
 
     this.nextCheckRecordCount =
         Math.min(
@@ -292,14 +312,41 @@ class ParquetWriter<T> implements FileAppender<T>, Closeable {
 
   @Override
   public void close() throws IOException {
-    if (!closed) {
-      this.closed = true;
-      flushRowGroup(true);
-      writeStore.close();
+    if (state == State.CLOSED) {
+      return;
+    }
+
+    boolean failed = state == State.FAILED;
+    this.state = State.CLOSED;
+    try (Closeable release = codecFactory::release;
+        Closeable cleanup = this::abortPendingOutput) {
+      try (ColumnWriteStore store = writeStore) {
+        if (failed) {
+          // add already reported the failure. Only release resources and discard staged output.
+          return;
+        }
+
+        flushRowGroup(true);
+      }
+
       if (writer != null) {
         writer.end(metadata);
       }
-      codecFactory.release();
+
+      if (pendingOutput != null) {
+        pendingOutput.close();
+        this.pendingOutput = null;
+      }
+    }
+  }
+
+  private void abortPendingOutput() throws IOException {
+    if (pendingOutput != null) {
+      try (Closeable abort = pendingOutput::abort) {
+        if (writer != null) {
+          writer.close();
+        }
+      }
     }
   }
 }
