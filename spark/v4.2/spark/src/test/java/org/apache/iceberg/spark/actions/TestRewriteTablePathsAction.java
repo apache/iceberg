@@ -1907,34 +1907,42 @@ public class TestRewriteTablePathsAction extends TestBase {
   @Test
   public void testFullTableRewritePathWithDeletedVersionFiles() throws Exception {
     String location = newTableLocation();
-    Table sourceTable = createTableWithSnapshots(location, 2);
-    // expire the first snapshot
-    Table staticTable = newStaticTable(location + "metadata/v2.metadata.json", table.io());
+    int initialSnapshots = 2;
+    Table sourceTable = createTableWithSnapshots(location, initialSnapshots);
+    long firstSnapshotId =
+        newStaticTable(location + "metadata/v2.metadata.json", table.io())
+            .currentSnapshot()
+            .snapshotId();
     int expiredManifestListCount = 1;
     ExpireSnapshots.Result expireResult =
-        actions()
-            .expireSnapshots(sourceTable)
-            .expireSnapshotId(staticTable.currentSnapshot().snapshotId())
-            .execute();
+        actions().expireSnapshots(sourceTable).expireSnapshotId(firstSnapshotId).execute();
     assertThat(expireResult.deletedManifestListsCount()).isEqualTo(expiredManifestListCount);
 
-    // create 100 more snapshots
+    int previousVersionsMax = 2;
+    sourceTable
+        .updateProperties()
+        .set(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, String.valueOf(previousVersionsMax))
+        .commit();
+
+    int appendCount = 3;
     List<ThreeColumnRecord> records =
         Lists.newArrayList(new ThreeColumnRecord(1, "AAAAAAAAAA", "AAAA"));
     Dataset<Row> df = spark.createDataFrame(records, ThreeColumnRecord.class).coalesce(1);
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < appendCount; i++) {
       df.select("c1", "c2", "c3").write().format("iceberg").mode("append").save(location);
     }
     sourceTable.refresh();
 
-    // each iteration generate 1 version file, 1 manifest list, 1 manifest and 1 data file
-    int totalIteration = 102;
-    // v1/v2/v3.metadata.json has been deleted in v104.metadata.json, and there is no way to find
-    // the first snapshot
-    // from the version file history
-    int missingVersionFile = 1;
-    // the first snapshot cannot be found, but its data file is still live and is copied
-    int missingDataFile = 0;
+    assertThat(((HasTableOperations) sourceTable).operations().current().previousFiles())
+        .as("No version file in the metadata log should contain the first snapshot")
+        .hasSize(previousVersionsMax)
+        .allSatisfy(
+            entry ->
+                assertThat(newStaticTable(entry.file(), sourceTable.io()).snapshot(firstSnapshotId))
+                    .isNull());
+
+    // each snapshot adds 1 manifest list, 1 manifest and 1 data file with 1 row
+    int totalSnapshots = initialSnapshots + appendCount;
     RewriteTablePath.Result result =
         actions()
             .rewriteTablePath(sourceTable)
@@ -1943,11 +1951,15 @@ public class TestRewriteTablePathsAction extends TestBase {
             .execute();
 
     assertThat(result)
-        .hasVersionFiles(totalIteration - missingVersionFile)
-        .hasManifestLists(totalIteration - expiredManifestListCount)
-        .hasManifests(totalIteration)
-        .hasContentFiles(totalIteration - missingDataFile)
+        .hasVersionFiles(previousVersionsMax + 1)
+        .hasManifestLists(totalSnapshots - expiredManifestListCount)
+        .hasManifests(totalSnapshots)
+        .hasContentFiles(totalSnapshots)
         .hasNoOtherFiles();
+
+    copyTableFiles(result);
+    assertThat(spark.read().format("iceberg").load(targetTableLocation()).collectAsList())
+        .hasSize(totalSnapshots);
   }
 
   @Test
