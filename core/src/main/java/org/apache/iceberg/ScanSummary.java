@@ -27,6 +27,7 @@ import java.util.NavigableMap;
 import java.util.Set;
 import java.util.function.Function;
 import org.apache.iceberg.exceptions.RuntimeIOException;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.And;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expression.Operation;
@@ -93,8 +94,7 @@ public class ScanSummary {
     }
 
     public Builder after(String timestamp) {
-      Literal<Long> tsLiteral = Literal.of(timestamp).to(Types.TimestampType.withoutZone());
-      return after(tsLiteral.value() / 1000);
+      return after(timestampMicros(Literal.of(timestamp)) / 1000);
     }
 
     public Builder after(long timestampMillis) {
@@ -103,8 +103,7 @@ public class ScanSummary {
     }
 
     public Builder before(String timestamp) {
-      Literal<Long> tsLiteral = Literal.of(timestamp).to(Types.TimestampType.withoutZone());
-      return before(tsLiteral.value() / 1000);
+      return before(timestampMicros(Literal.of(timestamp)) / 1000);
     }
 
     public Builder before(long timestampMillis) {
@@ -122,6 +121,12 @@ public class ScanSummary {
       return this;
     }
 
+    private static long timestampMicros(Literal<?> literal) {
+      Literal<Long> timestamp = literal.to(Types.TimestampType.withoutZone());
+      ValidationException.check(timestamp != null, "Invalid timestamp: %s", literal.value());
+      return timestamp.value();
+    }
+
     private void removeTimeFilters(List<Expression> expressions, Expression expression) {
       if (expression.op() == Operation.AND) {
         And and = (And) expression;
@@ -135,8 +140,7 @@ public class ScanSummary {
           NamedReference<?> ref = (NamedReference<?>) pred.term();
           Literal<?> lit = pred.literal();
           if (TIMESTAMP_NAMES.contains(ref.name())) {
-            Literal<Long> tsLiteral = lit.to(Types.TimestampType.withoutZone());
-            long millis = toMillis(tsLiteral.value());
+            long millis = toMillis(timestampMicros(lit));
             addTimestampFilter(Expressions.predicate(pred.op(), "timestamp_ms", millis));
             return;
           }

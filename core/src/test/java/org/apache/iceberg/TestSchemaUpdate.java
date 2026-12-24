@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Set;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -612,6 +613,17 @@ public class TestSchemaUpdate {
             .apply();
 
     assertThat(result.asStruct()).isEqualTo(expected.asStruct());
+  }
+
+  @Test
+  public void rejectsInexactTimestampDefault() {
+    SchemaUpdate update = new SchemaUpdate(SCHEMA, SCHEMA_LAST_COLUMN_ID);
+
+    assertThatThrownBy(
+            () ->
+                update.addColumn("ts", Types.TimestampType.withoutZone(), Expressions.nanos(1500L)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot cast default value to timestamp: 1500");
   }
 
   @Test

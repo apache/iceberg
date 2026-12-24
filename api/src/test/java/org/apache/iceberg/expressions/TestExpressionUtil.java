@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -638,11 +639,14 @@ public class TestExpressionUtil {
         .isEqualTo("ts = (timestamp)");
   }
 
+  private static OffsetDateTime nowInMicros() {
+    return OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
+  }
+
   @Test
   public void testSanitizeTimestampAboutNow() {
     // this string is the current UTC time, without a zone offset
-    String nowLocal =
-        OffsetDateTime.now().atZoneSameInstant(ZoneOffset.UTC).toLocalDateTime().toString();
+    String nowLocal = nowInMicros().atZoneSameInstant(ZoneOffset.UTC).toLocalDateTime().toString();
 
     assertEquals(
         Expressions.equal("test", "(timestamp-about-now)"),
@@ -671,7 +675,7 @@ public class TestExpressionUtil {
   @Test
   public void testSanitizeTimestampPast() {
     String ninetyMinutesAgoLocal =
-        OffsetDateTime.now()
+        nowInMicros()
             .minusMinutes(90)
             .atZoneSameInstant(ZoneOffset.UTC)
             .toLocalDateTime()
@@ -704,7 +708,7 @@ public class TestExpressionUtil {
   @Test
   public void testSanitizeTimestampLastWeek() {
     String lastWeekLocal =
-        OffsetDateTime.now()
+        nowInMicros()
             .minusHours(180)
             .atZoneSameInstant(ZoneOffset.UTC)
             .toLocalDateTime()
@@ -737,7 +741,7 @@ public class TestExpressionUtil {
   @Test
   public void testSanitizeTimestampFuture() {
     String ninetyMinutesFromNowLocal =
-        OffsetDateTime.now()
+        nowInMicros()
             .plusMinutes(90)
             .atZoneSameInstant(ZoneOffset.UTC)
             .toLocalDateTime()
@@ -771,7 +775,7 @@ public class TestExpressionUtil {
   @Test
   public void testSanitizeTimestamptzAboutNow() {
     // this string is the current time with the local zone offset
-    String nowUtc = OffsetDateTime.now().toString();
+    String nowUtc = nowInMicros().toString();
 
     assertEquals(
         Expressions.equal("test", "(timestamp-about-now)"),
@@ -799,7 +803,7 @@ public class TestExpressionUtil {
 
   @Test
   public void testSanitizeTimestamptzPast() {
-    String ninetyMinutesAgoUtc = OffsetDateTime.now().minusMinutes(90).toString();
+    String ninetyMinutesAgoUtc = nowInMicros().minusMinutes(90).toString();
 
     assertEquals(
         Expressions.equal("test", "(timestamp-1-hours-ago)"),
@@ -827,7 +831,7 @@ public class TestExpressionUtil {
 
   @Test
   public void testSanitizeTimestamptzLastWeek() {
-    String lastWeekUtc = OffsetDateTime.now().minusHours(180).toString();
+    String lastWeekUtc = nowInMicros().minusHours(180).toString();
 
     assertEquals(
         Expressions.equal("test", "(timestamp-7-days-ago)"),
@@ -855,7 +859,7 @@ public class TestExpressionUtil {
 
   @Test
   public void testSanitizeTimestamptzFuture() {
-    String ninetyMinutesFromNowUtc = OffsetDateTime.now().plusMinutes(90).toString();
+    String ninetyMinutesFromNowUtc = nowInMicros().plusMinutes(90).toString();
 
     assertEquals(
         Expressions.equal("test", "(timestamp-1-hours-from-now)"),

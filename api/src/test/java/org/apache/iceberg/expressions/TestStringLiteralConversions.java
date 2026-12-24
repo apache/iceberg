@@ -28,6 +28,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
@@ -133,23 +134,26 @@ public class TestStringLiteralConversions {
   }
 
   @Test
-  public void testStringToTimestampLiteralWithMicrosecondPrecisionFromNanoseconds() {
-    // use Avro's timestamp conversion to validate the result
-    Schema avroSchema = LogicalTypes.timestampMicros().addToSchema(Schema.create(Schema.Type.LONG));
-    TimeConversions.TimestampMicrosConversion avroConversion =
-        new TimeConversions.TimestampMicrosConversion();
+  public void rejectsSubMicrosecondTimestampStrings() {
+    assertThat(Literal.of("2017-08-18T14:21:01.123456789").to(Types.TimestampType.withoutZone()))
+        .isNull();
+    assertThat(Literal.of("1969-12-31T23:59:59.999999999+00:00").to(Types.TimestampType.withZone()))
+        .isNull();
+  }
 
-    Literal<CharSequence> timestampStr = Literal.of("2017-08-18T14:21:01.123456789");
-    Literal<Long> timestamp = timestampStr.to(Types.TimestampType.withoutZone());
-    long avroValue =
-        avroConversion.toLong(
-            LocalDateTime.of(2017, 8, 18, 14, 21, 1, 123456000).toInstant(ZoneOffset.UTC),
-            avroSchema,
-            avroSchema.getLogicalType());
-
-    assertThat((long) timestamp.value())
-        .as("Timestamp without zone should match UTC")
-        .isEqualTo(avroValue);
+  @Test
+  public void acceptsExactMicrosecondsOutsideNanosecondRange() {
+    long expected = TimeUnit.DAYS.toMicros(LocalDate.of(2500, 1, 1).toEpochDay()) + 1L;
+    assertThat(
+            Literal.of("2500-01-01T00:00:00.000001000")
+                .to(Types.TimestampType.withoutZone())
+                .value())
+        .isEqualTo(expected);
+    assertThat(
+            Literal.of("2500-01-01T01:00:00.000001000+01:00")
+                .to(Types.TimestampType.withZone())
+                .value())
+        .isEqualTo(expected);
   }
 
   @Test
