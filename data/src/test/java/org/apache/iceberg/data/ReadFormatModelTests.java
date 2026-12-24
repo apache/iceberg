@@ -2423,9 +2423,6 @@ public abstract class ReadFormatModelTests<T> {
   @FieldSource("FILE_FORMATS")
   void readMetadataColumnLastUpdatedTimestampWithoutFileTimestamp(FileFormat fileFormat)
       throws IOException {
-    assumeThat(fileFormat == FileFormat.ORC && supportsBatchReads())
-        .as("Vectorized ORC cannot read a metadata column absent from the file without a constant")
-        .isFalse();
     DataGenerator dataGenerator = new DataGenerators.DefaultSchema();
     List<Record> genericRecords = dataGenerator.generateRecords();
     writeGenericRecords(fileFormat, dataGenerator.schema(), genericRecords);
