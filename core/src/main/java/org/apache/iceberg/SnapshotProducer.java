@@ -398,6 +398,10 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
 
   protected abstract Map<String, String> summary();
 
+  protected boolean fileSizeSummaryKnown() {
+    return true;
+  }
+
   /** Returns the snapshot summary from the implementation and updates totals. */
   private Map<String, String> summary(TableMetadata previous) {
     Map<String, String> summary = summary();
@@ -440,13 +444,15 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         summary,
         SnapshotSummary.ADDED_RECORDS_PROP,
         SnapshotSummary.DELETED_RECORDS_PROP);
-    updateTotal(
-        builder,
-        previousSummary,
-        SnapshotSummary.TOTAL_FILE_SIZE_PROP,
-        summary,
-        SnapshotSummary.ADDED_FILE_SIZE_PROP,
-        SnapshotSummary.REMOVED_FILE_SIZE_PROP);
+    if (fileSizeSummaryKnown()) {
+      updateTotal(
+          builder,
+          previousSummary,
+          SnapshotSummary.TOTAL_FILE_SIZE_PROP,
+          summary,
+          SnapshotSummary.ADDED_FILE_SIZE_PROP,
+          SnapshotSummary.REMOVED_FILE_SIZE_PROP);
+    }
     updateTotal(
         builder,
         previousSummary,

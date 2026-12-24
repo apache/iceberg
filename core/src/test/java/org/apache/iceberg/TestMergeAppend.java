@@ -291,6 +291,18 @@ public class TestMergeAppend extends TestBase {
         .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
         .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0")
         .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
+
+    if (formatVersion == 1) {
+      // the manifest is copied, so per-file sizes are known
+      assertThat(committedSnapshot.summary())
+          .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "20")
+          .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "20");
+    } else {
+      // the manifest is inherited without reading it, so file sizes are unknown
+      assertThat(committedSnapshot.summary())
+          .doesNotContainKeys(
+              SnapshotSummary.ADDED_FILE_SIZE_PROP, SnapshotSummary.TOTAL_FILE_SIZE_PROP);
+    }
   }
 
   @Test
@@ -341,6 +353,17 @@ public class TestMergeAppend extends TestBase {
         ids(snapshotId, snapshotId),
         files(FILE_A, FILE_B),
         statuses(Status.ADDED, Status.ADDED));
+
+    assertThat(committedSnapshot.summary()).containsEntry(SnapshotSummary.ADDED_FILES_PROP, "4");
+    if (formatVersion == 1) {
+      assertThat(committedSnapshot.summary())
+          .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "40")
+          .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "40");
+    } else {
+      assertThat(committedSnapshot.summary())
+          .doesNotContainKeys(
+              SnapshotSummary.ADDED_FILE_SIZE_PROP, SnapshotSummary.TOTAL_FILE_SIZE_PROP);
+    }
   }
 
   @Test
