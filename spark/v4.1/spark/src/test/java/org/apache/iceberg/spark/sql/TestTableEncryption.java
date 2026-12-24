@@ -37,6 +37,7 @@ import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
@@ -45,8 +46,10 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.Transaction;
 import org.apache.iceberg.actions.RewriteManifests;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.encryption.Ciphers;
 import org.apache.iceberg.encryption.UnitestKMS;
 import org.apache.iceberg.io.InputFile;
@@ -69,6 +72,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.internal.util.collections.Iterables;
 
 public class TestTableEncryption extends CatalogTestBase {
+  private static final String UNENCRYPTED_TABLE = "unencrypted_table";
+
   private static Map<String, String> appendCatalogEncryptionProperties(Map<String, String> props) {
     Map<String, String> newProps = Maps.newHashMap();
     newProps.putAll(props);
@@ -109,6 +114,7 @@ public class TestTableEncryption extends CatalogTestBase {
   @AfterEach
   public void removeTables() {
     sql("DROP TABLE IF EXISTS %s", tableName);
+    sql("DROP TABLE IF EXISTS %s", tableName(UNENCRYPTED_TABLE));
   }
 
   @Test
@@ -361,6 +367,67 @@ public class TestTableEncryption extends CatalogTestBase {
                     tableName, UnitestKMS.MASTER_KEY_NAME1))
         .isInstanceOf(SparkException.class)
         .hasMessage("Unsupported table change: Cannot add key ID to an existing table");
+  }
+
+  @Test
+  void tableRemainsReadableAfterRejectedKeyIdChange() {
+    String unencryptedTableName = tableName(UNENCRYPTED_TABLE);
+    sql(
+        "CREATE TABLE %s (id bigint) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        unencryptedTableName);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "ALTER TABLE %s SET TBLPROPERTIES ('encryption.key-id'='%s')",
+                    unencryptedTableName, UnitestKMS.MASTER_KEY_NAME1))
+        .isInstanceOf(SparkException.class)
+        .hasMessage("Unsupported table change: Cannot add key ID to an existing table");
+
+    // Write with the state left by the rejected change before reloading the table.
+    sql("INSERT INTO %s VALUES (1)", unencryptedTableName);
+    sql("REFRESH TABLE %s", unencryptedTableName);
+
+    assertThat(sql("SELECT id FROM %s", unencryptedTableName)).containsExactly(row(1L));
+  }
+
+  @Test
+  void tableRemainsReadableAfterRejectedKeyIdChangeInTransaction() {
+    validationCatalog.initialize(catalogName, catalogConfig);
+    TableIdentifier identifier = TableIdentifier.of("default", UNENCRYPTED_TABLE);
+    Table table =
+        validationCatalog
+            .buildTable(identifier, new Schema(optional(1, "id", Types.LongType.get())))
+            .withProperty(TableProperties.FORMAT_VERSION, "3")
+            .create();
+
+    // The data file need not exist because this test only reads metadata.
+    DataFile dataFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/data-a.parquet")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+
+    Transaction transaction = table.newTransaction();
+    transaction
+        .updateProperties()
+        .set(TableProperties.ENCRYPTION_TABLE_KEY, UnitestKMS.MASTER_KEY_NAME1)
+        .commit();
+
+    // Write a manifest list while the key change is still staged.
+    transaction.newFastAppend().appendFile(dataFile).commit();
+    assertThatThrownBy(transaction::commitTransaction)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add key ID to an existing table");
+
+    // A later write through the same table must not inherit the rejected key.
+    table.newFastAppend().appendFile(dataFile).commit();
+
+    Table reloadedTable = validationCatalog.loadTable(identifier);
+    assertThat(SnapshotChanges.builderFor(reloadedTable).build().addedDataFiles())
+        .extracting(DataFile::location)
+        .containsExactly(dataFile.location());
   }
 
   @Test
