@@ -1190,10 +1190,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC cannot read a struct without projected fields, see #19137")
-        .isNotEqualTo(FileFormat.ORC);
-
     Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
     Types.StructType writeStruct =
         Types.StructType.of(Types.NestedField.optional(3, "inner", Types.IntegerType.get()));
@@ -1244,10 +1240,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testArrayElementStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC cannot read a struct without projected fields, see #19137")
-        .isNotEqualTo(FileFormat.ORC);
-
     Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
     Types.StructType writeElement =
         Types.StructType.of(Types.NestedField.optional(4, "inner", Types.IntegerType.get()));
@@ -1315,10 +1307,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testMapValueStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC cannot read a struct without projected fields, see #19137")
-        .isNotEqualTo(FileFormat.ORC);
-
     Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
     Types.StructType writeValue =
         Types.StructType.of(Types.NestedField.optional(5, "inner", Types.IntegerType.get()));
@@ -1377,10 +1365,6 @@ public abstract class ReadFormatModelTests<T> {
   @ParameterizedTest
   @FieldSource("FILE_FORMATS")
   void testNestedStructWithoutProjectedFields(FileFormat fileFormat) throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC cannot read a struct without projected fields, see #19137")
-        .isNotEqualTo(FileFormat.ORC);
-
     Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
     Types.StructType writeInner =
         Types.StructType.of(Types.NestedField.optional(5, "a", Types.IntegerType.get()));
@@ -1451,10 +1435,6 @@ public abstract class ReadFormatModelTests<T> {
   @FieldSource("FILE_FORMATS")
   void testStructWithOnlyRepeatedLeafWithoutProjectedFields(FileFormat fileFormat)
       throws IOException {
-    assumeThat(fileFormat)
-        .as("ORC cannot read a struct without projected fields, see #19137")
-        .isNotEqualTo(FileFormat.ORC);
-
     Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
     Types.StructType writeStruct =
         Types.StructType.of(
