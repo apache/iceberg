@@ -49,6 +49,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.requests.UpdateTableRequest;
 import org.apache.iceberg.rest.responses.ErrorResponse;
+import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
@@ -190,6 +191,20 @@ class RESTTableOperations implements TableOperations {
       this.encryptionManager = newEncryptionManager();
       this.encryptingFileIO = EncryptingFileIO.combine(io, encryptionManager);
     }
+  }
+
+  LoadCredentialsResponse loadStorageCredentials(String endpoint, Map<String, String> queryParams) {
+    if (endpoint == null) {
+      Endpoint.check(endpoints, Endpoint.V1_TABLE_CREDENTIALS);
+    }
+
+    return client.get(
+        endpoint != null ? endpoint : path + "/credentials",
+        queryParams,
+        LoadCredentialsResponse.class,
+        RESTUtil.merge(
+            readHeaders.get(), Map.of("X-Iceberg-Access-Delegation", "vended-credentials")),
+        ErrorHandlers.tableErrorHandler());
   }
 
   @Override

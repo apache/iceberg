@@ -28,8 +28,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.CredentialRefresh;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.HttpMethod;
@@ -74,6 +76,41 @@ public class TestVendedCredentialsProvider {
   @BeforeEach
   public void before() {
     mockServer.reset();
+  }
+
+  @Test
+  public void delegatedRefreshCanRunWithoutCatalogProperties() {
+    AwsClientProperties properties =
+        new AwsClientProperties(
+            Map.of(CredentialRefresh.IMPL, TestCredentialRefresh.class.getName()));
+    try (VendedCredentialsProvider provider =
+        (VendedCredentialsProvider) properties.credentialsProvider(null, null, null)) {
+      assertThat(provider.resolveCredentials().accessKeyId()).isEqualTo("delegated-key");
+    }
+  }
+
+  public static class TestCredentialRefresh implements CredentialRefresh {
+    public TestCredentialRefresh(Map<String, String> properties) {}
+
+    @Override
+    public LoadCredentialsResponse fetch() {
+      return ImmutableLoadCredentialsResponse.builder()
+          .addCredentials(
+              ImmutableCredential.builder()
+                  .prefix("s3://warehouse/table/")
+                  .config(
+                      Map.of(
+                          S3FileIOProperties.ACCESS_KEY_ID,
+                          "delegated-key",
+                          S3FileIOProperties.SECRET_ACCESS_KEY,
+                          "delegated-secret",
+                          S3FileIOProperties.SESSION_TOKEN,
+                          "delegated-token",
+                          S3FileIOProperties.SESSION_TOKEN_EXPIRES_AT_MS,
+                          Long.toString(Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli())))
+                  .build())
+          .build();
+    }
   }
 
   @Test

@@ -74,6 +74,7 @@ Both catalogs are configured using properties nested under the catalog name. Com
 | spark.sql.catalog._catalog-name_.uri               | thrift://host:port            | Hive metastore URL for hive typed catalog, REST URL for REST typed catalog |
 | spark.sql.catalog._catalog-name_.warehouse         | hdfs://nn:8020/warehouse/path | Base path for the warehouse directory |
 | spark.sql.catalog._catalog-name_.cache-enabled     | `true` or `false`             | Whether to enable catalog cache, default value is `true` |
+| spark.sql.catalog._catalog-name_.credential-refresh-mode | `executor` | Set to `driver` to share vended S3 credential refreshes for Spark 4.1 batch reads. Requires the driver credential plugin and secure Spark RPC. |
 | spark.sql.catalog._catalog-name_.cache.expiration-interval-ms | `30000` (30 seconds) | Duration after which cached catalog entries are expired; Only effective if `cache-enabled` is `true`. `-1` disables cache expiration and `0` disables caching entirely, irrespective of `cache-enabled`. Default is `30000` (30 seconds) |
 | spark.sql.catalog._catalog-name_.table-default._propertyKey_  |                               | Default Iceberg table property value for property key _propertyKey_, which will be set on tables created by this catalog if not overridden                                                                                               |
 | spark.sql.catalog._catalog-name_.table-override._propertyKey_ |                               | Enforced Iceberg table property value for property key _propertyKey_, which cannot be overridden on table creation by user                                                                                                               |
@@ -140,6 +141,29 @@ spark.sql.catalog.custom_prod = org.apache.iceberg.spark.SparkCatalog
 spark.sql.catalog.custom_prod.catalog-impl = com.my.custom.CatalogImpl
 spark.sql.catalog.custom_prod.my-additional-catalog-config = my-value
 ```
+
+### Driver-mediated S3 credential refresh
+
+A REST catalog can opt into driver-mediated refresh for Spark 4.1 batch reads.
+Add the plugin at application startup and select `driver` for the catalog.
+
+```properties
+spark.plugins=org.apache.iceberg.spark.source.SparkDriverCredentials
+spark.sql.catalog.rest_prod.credential-refresh-mode=driver
+spark.authenticate=true
+spark.network.crypto.enabled=true
+```
+
+Configure Spark authentication credentials using the cluster manager's supported
+mechanism. RPC TLS can be used in place of Spark network encryption. Use this
+mode only within an application whose executors share the same trust boundary.
+
+The driver reuses fresh credentials from the table load and coalesces refresh
+requests for the same authenticated table and scan plan. Executors access S3 directly using the returned storage credentials.
+Batch reads using the default S3 client and one vended S3 credential per
+scope are supported. Write-side FileIO and streaming continue to use executor refresh.
+An unavailable driver plugin or a failed refresh fails the read in driver mode.
+Set the mode to `executor` to use direct catalog refresh.
 
 ## SQL Extensions
 
