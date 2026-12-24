@@ -45,6 +45,8 @@ import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.types.Types.TimestampNanoType;
 import org.apache.iceberg.types.Types.TimestampType;
+import org.apache.iceberg.types.Types.VectorType;
+import org.apache.iceberg.types.Types.VectorType.ElementType;
 import org.apache.iceberg.variants.Variant;
 import org.apache.parquet.column.schema.EdgeInterpolationAlgorithm;
 import org.apache.parquet.schema.GroupType;
@@ -119,6 +121,10 @@ public class TypeToMessageType {
 
     if (field.type().typeId() == TypeID.UNKNOWN) {
       return null;
+
+    } else if (field.type().typeId() == TypeID.VECTOR) {
+      // vector is a primitive type in Iceberg but a FINITE_VECTOR group in Parquet
+      return vector((VectorType) field.type(), repetition, id, name);
 
     } else if (field.type().isPrimitiveType()) {
       return primitive(field.type().asPrimitiveType(), repetition, id, name);
@@ -205,6 +211,39 @@ public class TypeToMessageType {
           .required(BINARY)
           .named(VALUE)
           .named(name);
+    }
+  }
+
+  public GroupType vector(VectorType vector, Type.Repetition repetition, int id, String name) {
+    // FINITE_VECTOR requires the canonical 3-level structure with a required, id-less element
+    return Types.buildGroup(repetition)
+        .as(LogicalTypeAnnotation.finiteVectorType(vector.dimension()))
+        .addField(Types.repeatedGroup().addField(vectorElement(vector.elementType())).named("list"))
+        .id(id)
+        .named(AvroSchemaUtil.makeCompatibleName(name));
+  }
+
+  private static Type vectorElement(ElementType elementType) {
+    switch (elementType) {
+      case INT8:
+        return Types.required(INT32).as(LogicalTypeAnnotation.intType(8, true)).named("element");
+      case INT16:
+        return Types.required(INT32).as(LogicalTypeAnnotation.intType(16, true)).named("element");
+      case INT32:
+        return Types.required(INT32).named("element");
+      case INT64:
+        return Types.required(INT64).named("element");
+      case FLOAT16:
+        return Types.required(FIXED_LEN_BYTE_ARRAY)
+            .length(2)
+            .as(LogicalTypeAnnotation.float16Type())
+            .named("element");
+      case FLOAT32:
+        return Types.required(FLOAT).named("element");
+      case FLOAT64:
+        return Types.required(DOUBLE).named("element");
+      default:
+        throw new UnsupportedOperationException("Unsupported vector element type: " + elementType);
     }
   }
 

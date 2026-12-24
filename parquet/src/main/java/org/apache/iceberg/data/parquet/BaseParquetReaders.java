@@ -29,6 +29,7 @@ import org.apache.iceberg.parquet.ParquetValueReaders;
 import org.apache.iceberg.parquet.ParquetVariantVisitor;
 import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
 import org.apache.iceberg.parquet.VariantReaderBuilder;
+import org.apache.iceberg.parquet.VectorReaders;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -289,6 +290,24 @@ abstract class BaseParquetReaders<T> {
 
       return new ParquetValueReaders.ListReader<>(
           repeatedD, repeatedR, ParquetValueReaders.option(elementType, elementD, elementReader));
+    }
+
+    @Override
+    public ParquetValueReader<?> vector(Types.VectorType expected, GroupType vector) {
+      if (expected == null) {
+        return null;
+      }
+
+      String[] repeatedPath = path("list");
+      String[] elementPath = Arrays.copyOf(repeatedPath, repeatedPath.length + 1);
+      elementPath[repeatedPath.length] = "element";
+
+      return VectorReaders.vector(
+          expected,
+          vector,
+          type.getColumnDescription(elementPath),
+          type.getMaxDefinitionLevel(repeatedPath) - 1,
+          type.getMaxRepetitionLevel(repeatedPath) - 1);
     }
 
     @Override
