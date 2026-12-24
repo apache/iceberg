@@ -504,6 +504,31 @@ public class TestFlinkTableSource extends TableSourceTestBase {
   }
 
   @Test
+  public void testFilterPushDownLikeWithUnderscore() {
+    sql("INSERT INTO %s VALUES (4, 'ice', 40)", TABLE_NAME);
+
+    List<Row> result = sql("SELECT * FROM %s WHERE data LIKE 'ice_%%'", TABLE_NAME);
+    assertThat(result).containsExactly(Row.of(1, "iceberg", 10.0));
+    assertThat(scanEventCount).isEqualTo(1);
+    assertThat(lastScanEvent.filter())
+        .as("Should push down the prefix and keep the LIKE in Flink")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"ice\"\"");
+  }
+
+  @Test
+  public void testFilterNotPushDownNotLikeWithUnderscore() {
+    sql("INSERT INTO %s VALUES (4, 'ice', 40)", TABLE_NAME);
+
+    List<Row> result = sql("SELECT * FROM %s WHERE data NOT LIKE 'ice_%%'", TABLE_NAME);
+    assertThat(result).containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(4, "ice", 40.0));
+    assertThat(scanEventCount).isEqualTo(1);
+    assertThat(lastScanEvent.filter())
+        .as("Should not push down a negated prefix wider than the LIKE")
+        .isEqualTo(Expressions.alwaysTrue());
+  }
+
+  @Test
   public void testFilterNotPushDownLike() {
     Row expectRecord = Row.of(1, "iceberg", 10.0);
     String sqlNoPushDown = "SELECT * FROM " + TABLE_NAME + " WHERE data LIKE '%%i' ";
