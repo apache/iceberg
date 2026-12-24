@@ -37,6 +37,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.stream.StreamSupport;
 import org.apache.flink.streaming.api.graph.StreamGraphGenerator;
+import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.Table;
@@ -200,6 +201,23 @@ class TestDeleteOrphanFiles extends MaintenanceTaskTestBase {
                     DELETE_FILE_SUCCEEDED_COUNTER),
                 2L)
             .build());
+  }
+
+  @Test
+  void testDeleteOrphanFilesEmptyTable() throws Exception {
+    Table table = createTable();
+    String metadataFile =
+        ((HasTableOperations) table).operations().current().metadataFileLocation();
+
+    Path orphan = relative(table, "metadata/orphan");
+    createFiles(orphan);
+
+    appendDeleteOrphanFiles();
+
+    runAndWaitForSuccess(
+        infra.env(), infra.source(), infra.sink(), () -> checkDeleteFinished(table.name(), 1L));
+    assertThat(orphan).doesNotExist();
+    assertThat(table.io().newInputFile(metadataFile).exists()).isTrue();
   }
 
   @Test
