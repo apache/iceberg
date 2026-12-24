@@ -210,7 +210,9 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     List<Integer> groupByFieldIds = Lists.newArrayList();
     for (int pos = 0; pos < aggregation.groupByExpressions().length; pos += 1) {
       if (!(aggregation.groupByExpressions()[pos] instanceof NamedReference)) {
-        LOG.info("Skipping grouped aggregate pushdown: unsupported group by expression");
+        LOG.info(
+            "Skipping grouped aggregate pushdown: unsupported group by expression {}",
+            aggregation.groupByExpressions()[pos]);
         return false;
       }
 
@@ -220,7 +222,9 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
             Expressions.ref(SparkUtil.toColumnName(ref)).bind(schema().asStruct(), caseSensitive());
         if (!Transforms.identity().canTransform(bound.type())) {
           LOG.info(
-              "Skipping grouped aggregate pushdown: unsupported group by type {}", bound.type());
+              "Skipping grouped aggregate pushdown: unsupported group by type {} for {}",
+              bound.type(),
+              ref);
           return false;
         }
 
