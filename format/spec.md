@@ -457,7 +457,7 @@ Type promotion is not allowed for a field that is referenced by `source-id` or `
 
 * `date` to `timestamp` or `timestamp_ns`
 
-The fields referenced by a [constraint](#constraints) are the field IDs in the `expression` of a `check` constraint, or the `field-ids` of a `unique` or `primary-key` constraint. Every referenced field must exist in the table's current schema. A schema change that removes a constraint-referenced field must be rejected unless the constraint is removed in the same change. A constraint-referenced field may apply type promotion. For a `unique` or `primary-key` constraint, the promotion must preserve distinctness.
+The fields referenced by a [constraint](#constraints) are the field IDs in the `expression` of a `check` constraint, the `field-ids` of a `unique` or `primary-key` constraint, or the `source-field-id` and `target-field-id` of a `functional-dependency` constraint. Every referenced field must exist in the table's current schema. A schema change that removes a constraint-referenced field must be rejected unless the constraint is removed in the same change. A constraint-referenced field may apply type promotion. For a `unique`, `primary-key`, or `functional-dependency` constraint, the promotion must preserve distinctness. For a `functional-dependency` constraint with `direction` set, the promotion must also preserve ordering.
 
 Any struct, including a top-level schema, can evolve through deleting fields, adding new fields, renaming existing fields, reordering existing fields, or promoting a primitive using the valid type promotions. Adding a new field assigns a new ID for that field and for any nested fields. Renaming an existing field must change the name, but not the field ID. Deleting a field removes it from the current schema. Field deletion cannot be rolled back unless the field was nullable or if the current snapshot has not changed.
 
@@ -769,11 +769,12 @@ Constraints are added in v4 and are not supported in v3 or earlier.
 
 A **constraint** declares a condition that a table's live rows are expected to satisfy. Its definition is stored in table metadata. Each snapshot contains the writer-reported status of each constraint that existed when the snapshot was created; see [Constraint Status](#constraint-status).
 
-Three constraint types are defined:
+Four constraint types are defined:
 
 * `check` -- every row must satisfy a predicate
 * `unique` -- the values of a set of fields must be distinct across the rows in which every field in the set is non-null; a row in which any field in the set is null is not compared, so more than one such row may exist
 * `primary-key` -- the values of a set of fields must be distinct across all rows and must not be null
+* `functional-dependency` -- rows with equal values for a source field must have equal values for a target field, and optionally ordering rows by the source field also orders them by the target field in a specified direction
 
 A constraint is stored separately from the table schema and must refer to fields by field ID. Constraints may evolve independently from the schema, being added, modified, or removed.
 
@@ -784,14 +785,17 @@ A constraint consists of the following fields:
 | Requirement | Field name                | Type      | Description |
 |-------------|---------------------------|-----------|-------------|
 | _required_ | **`constraint-id`**       | `int`     | ID of the constraint; unique within the table |
-| _required_ | **`type`**                | `string`  | The constraint type: `check`, `unique`, or `primary-key` |
+| _required_ | **`type`**                | `string`  | The constraint type: `check`, `unique`, `primary-key`, or `functional-dependency` |
 | _required_ | **`name`**                | `string`  | A name for the constraint that is unique within the table. Names are for human consumption and must not be used to identify a constraint in metadata |
 | _required_ | **`enforced`**            | `boolean` | Whether writers must only add or modify rows so that they satisfy the constraint |
 | _required_ | **`timestamp-ms`**        | `long`    | Timestamp in milliseconds from the unix epoch when the constraint was created or last modified. The timestamp is informational and must not be used to determine whether a constraint applies to a snapshot or whether the constraint holds for the snapshot |
 | _optional_ | **`expression`**          | `expression` | The predicate that every row must satisfy, using ID references, see [Check Constraint Expressions](#check-constraint-expressions). Required for a `check` constraint and must not be set for other types |
-| _optional_ | **`field-ids`**           | `list<int>`  | The set of field IDs that the constraint applies to. Must contain at least one field ID and no duplicates. Required for a `unique` or `primary-key` constraint and must not be set for a `check` constraint |
+| _optional_ | **`field-ids`**           | `list<int>`  | The set of field IDs that the constraint applies to. Must contain at least one field ID and no duplicates. Required for a `unique` or `primary-key` constraint and must not be set for other types |
+| _optional_ | **`source-field-id`**     | `int`     | The determining field ID. Required for a `functional-dependency` constraint and must not be set for other types |
+| _optional_ | **`target-field-id`**     | `int`     | The determined field ID. Required for a `functional-dependency` constraint and must not be set for other types |
+| _optional_ | **`direction`**           | `string`  | Optional ordering direction of the target field relative to the source field: `asc` or `desc`. Only valid for a `functional-dependency` constraint; if omitted, no ordering relationship is declared |
 
-The `field-ids` of a `unique` or `primary-key` constraint:
+The `field-ids` of a `unique` or `primary-key` constraint, and the `source-field-id` and `target-field-id` of a `functional-dependency` constraint:
 
 * Must only reference primitive fields
 * Must not reference fields within a `list` or a `map`
@@ -819,9 +823,23 @@ A `check` expression must be pure. Its result must depend only on the values of 
 
 A [user-defined function](udf-spec.md) used in a `check` expression must declare `deterministic` as true and is expected to preserve its behavior across definition versions. Readers and writers are not required to detect behavioral changes or recompute `constraint-statuses` if such a change occurs.
 
+#### Functional Dependency Constraints
+
+For a `functional-dependency` constraint:
+
+* `source-field-id` and `target-field-id` must not be equal
+* `enforced` must be `false`
+
+Comparisons for a `functional-dependency` constraint are null-safe (`null` equals `null`).
+
+* The constraint holds when, for any two live rows, equal `source-field-id` values imply equal `target-field-id` values.
+* When `direction` is set, for any two live rows ordered ascending by `source-field-id` with nulls first:
+  * When `direction` is `asc`, a smaller `source-field-id` value implies a smaller or equal `target-field-id` value (ordered ascending with nulls first).
+  * When `direction` is `desc`, a smaller `source-field-id` value implies a greater or equal `target-field-id` value (ordered descending with nulls last).
+
 #### Constraint Evolution
 
-Once a constraint is created, its `expression` must always produce the same validation result for table rows, and its `field-ids` must not change. A change to the meaning of a constraint must be made by removing the constraint and adding a new one with a new `constraint-id`, so that statuses recorded for the old definition are not applied to the new one. `timestamp-ms` must be updated when a constraint is updated.
+Once a constraint is created, its `expression` must always produce the same validation result for table rows, and its `field-ids`, `source-field-id`, `target-field-id`, and `direction` must not change. A change to the meaning of a constraint must be made by removing the constraint and adding a new one with a new `constraint-id`, so that statuses recorded for the old definition are not applied to the new one. `timestamp-ms` must be updated when a constraint is updated.
 
 #### Constraint Status
 
@@ -2306,8 +2324,8 @@ A metadata JSON file may be compressed with [GZIP](https://datatracker.ietf.org/
 |**`refs`**|`JSON map with string key and object value:`<br />`{`<br />&nbsp;&nbsp;`"<name>": {`<br />&nbsp;&nbsp;`"snapshot-id": <id>,`<br />&nbsp;&nbsp;`"type": <type>,`<br />&nbsp;&nbsp;`"max-ref-age-ms": <long>,`<br />&nbsp;&nbsp;`...`<br />&nbsp;&nbsp;`}`<br />&nbsp;&nbsp;`...`<br />`}`|`{`<br />&nbsp;&nbsp;`"test": {`<br />&nbsp;&nbsp;`"snapshot-id": 123456789000,`<br />&nbsp;&nbsp;`"type": "tag",`<br />&nbsp;&nbsp;`"max-ref-age-ms": 10000000`<br />&nbsp;&nbsp;`}`<br />`}`|
 |**`encryption-keys`**|`JSON list of encryption key objects`|`[ {"key-id": "5f819b", "key-metadata": "aWNlYmVyZwo="} ]`|
 |**`stats-fields`**|`JSON list of stats-only field objects`|`[ {"field-id": 102, "type": "partition-value", "partition-field-id": 1001} ]`|
-|**`last-constraint-id`**|`JSON int`|`2`|
-|**`constraints`**|`JSON list of objects: [ {`<br />&nbsp;&nbsp;`"constraint-id": <id>,`<br />&nbsp;&nbsp;`"type": "check",`<br />&nbsp;&nbsp;`"name": "<name>",`<br />&nbsp;&nbsp;`"enforced": <boolean>,`<br />&nbsp;&nbsp;`"timestamp-ms": <timestamp-in-ms>,`<br />&nbsp;&nbsp;`"expression": { ... }`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": <id>,`<br />&nbsp;&nbsp;`"type": "primary-key",`<br />&nbsp;&nbsp;`"name": "<name>",`<br />&nbsp;&nbsp;`"enforced": <boolean>,`<br />&nbsp;&nbsp;`"timestamp-ms": <timestamp-in-ms>,`<br />&nbsp;&nbsp;`"field-ids": [ ... ]`<br />`},`<br />&nbsp;&nbsp;`...`<br />`]`|`[ {`<br />&nbsp;&nbsp;`"constraint-id": 1,`<br />&nbsp;&nbsp;`"type": "check",`<br />&nbsp;&nbsp;`"name": "chk_amount",`<br />&nbsp;&nbsp;`"enforced": true,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"expression": { ... }`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": 2,`<br />&nbsp;&nbsp;`"type": "primary-key",`<br />&nbsp;&nbsp;`"name": "pk_sales",`<br />&nbsp;&nbsp;`"enforced": false,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"field-ids": [1]`<br />`} ]`|
+|**`last-constraint-id`**|`JSON int`|`4`|
+|**`constraints`**|`JSON list of objects: [ {`<br />&nbsp;&nbsp;`"constraint-id": <id>,`<br />&nbsp;&nbsp;`"type": "check",`<br />&nbsp;&nbsp;`"name": "<name>",`<br />&nbsp;&nbsp;`"enforced": <boolean>,`<br />&nbsp;&nbsp;`"timestamp-ms": <timestamp-in-ms>,`<br />&nbsp;&nbsp;`"expression": { ... }`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": <id>,`<br />&nbsp;&nbsp;`"type": "primary-key",`<br />&nbsp;&nbsp;`"name": "<name>",`<br />&nbsp;&nbsp;`"enforced": <boolean>,`<br />&nbsp;&nbsp;`"timestamp-ms": <timestamp-in-ms>,`<br />&nbsp;&nbsp;`"field-ids": [ ... ]`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": <id>,`<br />&nbsp;&nbsp;`"type": "functional-dependency",`<br />&nbsp;&nbsp;`"name": "<name>",`<br />&nbsp;&nbsp;`"enforced": false,`<br />&nbsp;&nbsp;`"timestamp-ms": <timestamp-in-ms>,`<br />&nbsp;&nbsp;`"source-field-id": <id>,`<br />&nbsp;&nbsp;`"target-field-id": <id>,`<br />&nbsp;&nbsp;`"direction": "asc"`<br />`},`<br />&nbsp;&nbsp;`...`<br />`]`|`[ {`<br />&nbsp;&nbsp;`"constraint-id": 1,`<br />&nbsp;&nbsp;`"type": "check",`<br />&nbsp;&nbsp;`"name": "chk_amount",`<br />&nbsp;&nbsp;`"enforced": true,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"expression": { ... }`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": 2,`<br />&nbsp;&nbsp;`"type": "primary-key",`<br />&nbsp;&nbsp;`"name": "pk_sales",`<br />&nbsp;&nbsp;`"enforced": false,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"field-ids": [1]`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": 3,`<br />&nbsp;&nbsp;`"type": "functional-dependency",`<br />&nbsp;&nbsp;`"name": "fd_post_author",`<br />&nbsp;&nbsp;`"enforced": false,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"source-field-id": 1,`<br />&nbsp;&nbsp;`"target-field-id": 2`<br />`}, {`<br />&nbsp;&nbsp;`"constraint-id": 4,`<br />&nbsp;&nbsp;`"type": "functional-dependency",`<br />&nbsp;&nbsp;`"name": "fd_ts_date",`<br />&nbsp;&nbsp;`"enforced": false,`<br />&nbsp;&nbsp;`"timestamp-ms": 1515100955770,`<br />&nbsp;&nbsp;`"source-field-id": 3,`<br />&nbsp;&nbsp;`"target-field-id": 4,`<br />&nbsp;&nbsp;`"direction": "asc"`<br />`} ]`|
 
 ### Name Mapping Serialization
 
