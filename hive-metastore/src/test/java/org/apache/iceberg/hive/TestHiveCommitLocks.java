@@ -419,11 +419,16 @@ public class TestHiveCommitLocks {
     doNothing().when(spyClient).unlock(eq(dummyLockId));
     doNothing().when(spyClient).heartbeat(eq(0L), eq(dummyLockId));
 
-    assertThatThrownBy(() -> spyOps.doCommit(metadataV2, metadataV1))
-        .isInstanceOf(RuntimeException.class)
-        .hasMessage(
-            "org.apache.iceberg.hive.LockException: "
-                + "Could not acquire the lock on hivedb.tbl, lock request ended in state WAITING");
+    try {
+      assertThatThrownBy(() -> spyOps.doCommit(metadataV2, metadataV1))
+          .isInstanceOf(RuntimeException.class)
+          .hasMessage(
+              "org.apache.iceberg.hive.LockException: "
+                  + "Interrupted while waiting for lock on table hivedb.tbl");
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      Thread.interrupted();
+    }
 
     verify(spyClient, times(1)).unlock(eq(dummyLockId));
     // Make sure that we exit the checkLock loop on InterruptedException
@@ -580,11 +585,15 @@ public class TestHiveCommitLocks {
         .when(spyClient)
         .checkLock(eq(dummyLockId));
 
-    assertThatThrownBy(() -> spyOps.doCommit(metadataV2, metadataV1))
-        .isInstanceOf(CommitFailedException.class)
-        .hasMessage(
-            "org.apache.iceberg.hive.LockException: "
-                + "Could not acquire the lock on hivedb.tbl, lock request ended in state WAITING");
+    try {
+      assertThatThrownBy(() -> spyOps.doCommit(metadataV2, metadataV1))
+          .isInstanceOf(CommitFailedException.class)
+          .hasMessage(
+              "org.apache.iceberg.hive.LockException: "
+                  + "Interrupted while waiting for lock on table hivedb.tbl");
+    } finally {
+      Thread.interrupted();
+    }
   }
 
   @Test
