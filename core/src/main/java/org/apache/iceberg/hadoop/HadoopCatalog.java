@@ -57,6 +57,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.LockManagers;
 import org.slf4j.Logger;
@@ -117,13 +118,18 @@ public class HadoopCatalog extends BaseMetastoreCatalog
 
     this.fileIO = CatalogUtil.loadFileIO(fileIOImpl, properties, conf);
 
-    this.lockManager = LockManagers.from(properties);
-
     this.closeableGroup = new CloseableGroup();
-    closeableGroup.addCloseable(lockManager);
     closeableGroup.addCloseable(fileIO);
-    closeableGroup.addCloseable(metricsReporter());
     closeableGroup.setSuppressCloseFailure(true);
+
+    try {
+      this.lockManager = LockManagers.from(properties);
+      closeableGroup.addCloseable(lockManager);
+      closeableGroup.addCloseable(metricsReporter());
+    } catch (RuntimeException | Error e) {
+      Exceptions.close(closeableGroup, true);
+      throw e;
+    }
 
     this.suppressPermissionError =
         Boolean.parseBoolean(properties.get(HADOOP_SUPPRESS_PERMISSION_ERROR));
