@@ -49,6 +49,7 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.ValidationException;
@@ -242,6 +243,27 @@ public class TestBigQueryTableOperations {
     assertThat(loadedTable).isNotNull();
     assertThat(loadedTable.name()).isEqualTo(catalog.name() + "." + IDENTIFIER);
     assertThat(loadedTable.schema().asStruct()).isEqualTo(SCHEMA.asStruct());
+  }
+
+  @Test
+  public void registerTableFailurePreservesMetadataFile() throws Exception {
+    Table existingTable = createTestTable();
+    String metadataLocation =
+        existingTable.getExternalCatalogTableOptions().getParameters().get(METADATA_LOCATION_PROP);
+    File metadataFile = new File(metadataLocation);
+    assertThat(metadataFile).exists();
+
+    reset(client);
+    when(client.load(TABLE_REFERENCE))
+        .thenThrow(new NoSuchTableException("error message getTable"));
+    when(client.create(any(Table.class)))
+        .thenThrow(new AlreadyExistsException("Table already exists"));
+
+    assertThatThrownBy(() -> catalog.registerTable(IDENTIFIER, metadataLocation))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Table already exists");
+
+    assertThat(metadataFile).exists();
   }
 
   /** Creates a test table to have Iceberg metadata files in place. */

@@ -469,8 +469,11 @@ public class TestHiveViewCommits {
         .when(spyOps)
         .persistTable(any(), anyBoolean(), any());
 
+    ViewMetadata newMetadata =
+        ViewMetadata.buildFrom(metadataV2).setProperties(ImmutableMap.of("k2", "v2")).build();
+
     // Should throw a CommitFailedException so the commit could be retried
-    assertThatThrownBy(() -> spyOps.commit(metadataV2, metadataV1))
+    assertThatThrownBy(() -> spyOps.commit(metadataV2, newMetadata))
         .isInstanceOf(CommitFailedException.class)
         .hasMessageContaining("The view hivedb.test_iceberg_view has been modified concurrently");
 
@@ -480,7 +483,7 @@ public class TestHiveViewCommits {
     assertThat(metadataFileExists(metadataV2)).as("Current metadata should still exist").isTrue();
     assertThat(metadataFileCount(metadataV2))
         .as("New metadata files should not exist")
-        .isEqualTo(1);
+        .isEqualTo(2);
   }
 
   @Test
@@ -628,6 +631,25 @@ public class TestHiveViewCommits {
     assertThatThrownBy(() -> spyOps.commit(ops.current(), metadataV1))
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("null\nCannot determine whether the commit was successful or not");
+  }
+
+  @Test
+  public void testRegisterViewFailurePreservesMetadataFile() {
+    HiveViewOperations ops = (HiveViewOperations) ((BaseView) view).operations();
+    ViewMetadata metadata = ops.current();
+    String metadataLocation = metadata.metadataFileLocation();
+    assertThat(metadataFileExists(metadata))
+        .as("Metadata file should exist before registerView")
+        .isTrue();
+
+    TableIdentifier invalidIdentifier = TableIdentifier.of(DB_NAME, "`invalid_view`");
+    assertThatThrownBy(() -> catalog.registerView(invalidIdentifier, metadataLocation))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid Hive object for %s.%s", DB_NAME, "`invalid_view`");
+
+    assertThat(metadataFileExists(metadata))
+        .as("Registered metadata file should still exist after failed commit")
+        .isTrue();
   }
 
   private void commitAndThrowException(

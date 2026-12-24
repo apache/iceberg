@@ -52,6 +52,7 @@ import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -671,6 +672,22 @@ public class TestNessieTable extends BaseTestIceberg {
                 .map(TableMetadata.MetadataLogEntry::file)
                 .collect(Collectors.toSet());
     assertThat(tableMetadataFiles).hasSize(1).doesNotContain(metadataFileLocation);
+  }
+
+  @Test
+  public void testRegisterTableFailurePreservesMetadataFile() {
+    List<String> metadataVersionFiles = metadataVersionFiles(tableLocation);
+    assertThat(metadataVersionFiles).hasSize(1);
+    Path metadataFile = Paths.get(metadataVersionFiles.get(0));
+    assertThat(metadataFile).exists();
+
+    TableIdentifier missingNamespaceId = TableIdentifier.of("nonexistent_ns", "tbl");
+    assertThatThrownBy(
+            () -> catalog.registerTable(missingNamespaceId, "file:" + metadataVersionFiles.get(0)))
+        .isInstanceOf(NoSuchNamespaceException.class)
+        .hasMessage("Namespace does not exist: nonexistent_ns");
+
+    assertThat(metadataFile).exists();
   }
 
   private String getTableBasePath(String tableName) {

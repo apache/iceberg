@@ -152,7 +152,8 @@ class DynamoDbTableOperations extends BaseMetastoreTableOperations {
       }
     } finally {
       try {
-        if (commitStatus == CommitStatus.FAILURE) {
+        if (commitStatus == CommitStatus.FAILURE
+            && !Objects.equals(newMetadataLocation, metadata.metadataFileLocation())) {
           // if anything went wrong, clean up the uncommitted metadata file
           io().deleteFile(newMetadataLocation);
         }

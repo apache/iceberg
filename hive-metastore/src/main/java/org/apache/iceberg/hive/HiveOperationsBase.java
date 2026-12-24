@@ -20,6 +20,7 @@ package org.apache.iceberg.hive;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Objects;
 import org.apache.hadoop.hive.metastore.IMetaStoreClient;
 import org.apache.hadoop.hive.metastore.TableType;
 import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
@@ -196,9 +197,12 @@ interface HiveOperationsBase {
       FileIO io,
       BaseMetastoreOperations.CommitStatus commitStatus,
       String metadataLocation,
+      String existingMetadataLocation,
       HiveLock lock) {
     try {
-      cleanupMetadata(io, commitStatus.name(), metadataLocation);
+      if (!Objects.equals(metadataLocation, existingMetadataLocation)) {
+        cleanupMetadata(io, commitStatus.name(), metadataLocation);
+      }
     } finally {
       lock.unlock();
     }

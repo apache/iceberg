@@ -711,6 +711,25 @@ public class TestHiveCommits extends HiveTableTestBase {
     }
   }
 
+  @Test
+  public void testRegisterTableFailurePreservesMetadataFile() {
+    Table table = catalog.loadTable(TABLE_IDENTIFIER);
+    TableMetadata metadata = ((HasTableOperations) table).operations().current();
+    String metadataLocation = metadata.metadataFileLocation();
+    assertThat(metadataFileExists(metadata))
+        .as("Metadata file should exist before registerTable")
+        .isTrue();
+
+    TableIdentifier invalidIdentifier = TableIdentifier.of(DB_NAME, "`invalid_table`");
+    assertThatThrownBy(() -> catalog.registerTable(invalidIdentifier, metadataLocation))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid Hive object for %s.%s", DB_NAME, "`invalid_table`");
+
+    assertThat(metadataFileExists(metadata))
+        .as("Registered metadata file should still exist after failed commit")
+        .isTrue();
+  }
+
   private void commitAndThrowException(
       HiveTableOperations realOperations, HiveTableOperations spyOperations)
       throws TException, InterruptedException {

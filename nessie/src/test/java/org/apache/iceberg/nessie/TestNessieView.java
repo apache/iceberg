@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.view.SQLViewRepresentation;
 import org.apache.iceberg.view.View;
@@ -331,6 +332,22 @@ public class TestNessieView extends BaseTestIceberg {
     assertThat(viewIdents).contains(VIEW_IDENTIFIER, newIdentifier);
     assertThat(catalog.viewExists(VIEW_IDENTIFIER)).isTrue();
     assertThat(catalog.viewExists(newIdentifier)).isTrue();
+  }
+
+  @Test
+  public void testRegisterViewFailurePreservesMetadataFile() {
+    List<String> metadataVersionFiles = metadataVersionFiles(viewLocation);
+    assertThat(metadataVersionFiles).hasSize(1);
+    Path metadataFile = Paths.get(metadataVersionFiles.get(0));
+    assertThat(metadataFile).exists();
+
+    TableIdentifier missingNamespaceId = TableIdentifier.of("nonexistent_ns", "view");
+    assertThatThrownBy(
+            () -> catalog.registerView(missingNamespaceId, "file:" + metadataVersionFiles.get(0)))
+        .isInstanceOf(NoSuchNamespaceException.class)
+        .hasMessage("Namespace does not exist: nonexistent_ns");
+
+    assertThat(metadataFile).exists();
   }
 
   private String getViewBasePath(String viewName) {
