@@ -37,6 +37,7 @@ public class PlanTableScanRequestParser {
   private static final String END_SNAPSHOT_ID = "end-snapshot-id";
   private static final String STATS_FIELDS = "stats-fields";
   private static final String MIN_ROWS_REQUESTED = "min-rows-requested";
+  private static final String IGNORE_RESIDUALS = "ignore-residuals";
 
   private PlanTableScanRequestParser() {}
 
@@ -94,6 +95,10 @@ public class PlanTableScanRequestParser {
       gen.writeNumberField(MIN_ROWS_REQUESTED, request.minRowsRequested());
     }
 
+    if (request.ignoreResiduals()) {
+      gen.writeBooleanField(IGNORE_RESIDUALS, true);
+    }
+
     gen.writeEndObject();
   }
 
@@ -130,6 +135,9 @@ public class PlanTableScanRequestParser {
 
     List<String> statsFields = JsonUtil.getStringListOrNull(STATS_FIELDS, json);
 
+    boolean ignoreResiduals =
+        json.hasNonNull(IGNORE_RESIDUALS) && JsonUtil.getBool(IGNORE_RESIDUALS, json);
+
     return PlanTableScanRequest.builder()
         .withSnapshotId(snapshotId)
         .withSelect(select)
@@ -140,6 +148,7 @@ public class PlanTableScanRequestParser {
         .withEndSnapshotId(endSnapshotId)
         .withStatsFields(statsFields)
         .withMinRowsRequested(minRowsRequested)
+        .withIgnoreResiduals(ignoreResiduals)
         .build();
   }
 }

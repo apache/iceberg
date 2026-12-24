@@ -50,9 +50,11 @@ import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
+import org.apache.iceberg.Metrics;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Scan;
 import org.apache.iceberg.ScanTask;
@@ -78,6 +80,7 @@ import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.FetchPlanningResultResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponse;
+import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -1929,6 +1932,97 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
       assertThat(table).isNotInstanceOf(RESTTable.class).isInstanceOf(BaseTable.class);
     } else {
       assertThat(table).isInstanceOf(RESTTable.class);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void equalityDeletesWithFilteredWholeFileScan(boolean ignoreResiduals) throws IOException {
+    configurePlanningBehavior(TestPlanningBehavior.Builder::synchronous);
+
+    TableIdentifier identifier = TableIdentifier.of(NS, "whole_file_equality_deletes");
+
+    restCatalog.createNamespace(NS);
+
+    Table table =
+        restCatalog
+            .buildTable(identifier, SCHEMA)
+            .withPartitionSpec(PartitionSpec.unpartitioned())
+            .withProperty("format-version", "2")
+            .create();
+
+    int id = table.schema().findField("id").fieldId();
+
+    DataFile dataFile =
+        DataFiles.builder(table.spec())
+            .withPath("/path/to/whole-file.parquet")
+            .withFileSizeInBytes(100)
+            .withMetrics(
+                new Metrics(
+                    100L,
+                    null,
+                    Map.of(id, 100L),
+                    Map.of(id, 0L),
+                    null,
+                    Map.of(id, Conversions.toByteBuffer(Types.IntegerType.get(), 1)),
+                    Map.of(id, Conversions.toByteBuffer(Types.IntegerType.get(), 100))))
+            .build();
+
+    DeleteFile deleteFile =
+        FileMetadata.deleteFileBuilder(table.spec())
+            .ofEqualityDeletes(id)
+            .withPath("/path/to/equality-delete.parquet")
+            .withFileSizeInBytes(10)
+            .withMetrics(
+                new Metrics(
+                    1L,
+                    null,
+                    Map.of(id, 1L),
+                    Map.of(id, 0L),
+                    null,
+                    Map.of(id, Conversions.toByteBuffer(Types.IntegerType.get(), 50)),
+                    Map.of(id, Conversions.toByteBuffer(Types.IntegerType.get(), 50))))
+            .build();
+
+    table.newAppend().appendFile(dataFile).commit();
+    table.newRowDelta().addDeletes(deleteFile).commit();
+
+    setParserContext(table);
+
+    TableScan localScan =
+        backendCatalog.loadTable(identifier).newScan().filter(Expressions.equal("id", 5));
+
+    TableScan remoteScan = table.newScan().filter(Expressions.equal("id", 5));
+
+    if (ignoreResiduals) {
+      localScan = localScan.ignoreResiduals();
+      remoteScan = remoteScan.ignoreResiduals();
+    }
+
+    List<String> expectedDeletes = ignoreResiduals ? List.of(deleteFile.location()) : List.of();
+
+    try (CloseableIterable<FileScanTask> localTasks = localScan.planFiles()) {
+      assertThat(Lists.newArrayList(localTasks))
+          .singleElement()
+          .satisfies(
+              task -> {
+                assertThat(task.file().location()).isEqualTo(dataFile.location());
+                assertThat(task.deletes())
+                    .extracting(DeleteFile::location)
+                    .containsExactlyElementsOf(expectedDeletes);
+              });
+    }
+
+    try (CloseableIterable<FileScanTask> remoteTasks = remoteScan.planFiles()) {
+      assertThat(Lists.newArrayList(remoteTasks))
+          .singleElement()
+          .satisfies(
+              task -> {
+                assertThat(task.file().location()).isEqualTo(dataFile.location());
+                assertThat(task.deletes())
+                    .extracting(DeleteFile::location)
+                    .containsExactlyElementsOf(expectedDeletes);
+              });
     }
   }
 }
