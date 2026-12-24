@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,12 +36,22 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.DataWriter;
 import org.apache.iceberg.data.avro.PlannedDataReader;
+import org.apache.iceberg.deletes.BaseDVFileWriter;
+import org.apache.iceberg.deletes.DVFileWriter;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.OutputFileFactory;
+import org.apache.iceberg.io.PositionOutputStream;
+import org.apache.iceberg.io.SeekableInputStream;
+import org.apache.iceberg.puffin.BlobMetadata;
+import org.apache.iceberg.puffin.Puffin;
+import org.apache.iceberg.puffin.PuffinReader;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
@@ -1111,6 +1123,208 @@ public class TestRewriteTablePathUtil extends TestBase {
     Record record = records.get(0);
     assertThat(record.get(0)).asString().startsWith(targetPrefix).endsWith("data/file.parquet");
     assertThat(record.get(1)).isEqualTo(0L);
+  }
+
+  private List<DeleteFile> writeTwoDVs(String sourcePrefix) throws IOException {
+    OutputFileFactory fileFactory =
+        OutputFileFactory.builderFor(table, 1, 1).format(FileFormat.PUFFIN).build();
+    DVFileWriter dvWriter = new BaseDVFileWriter(fileFactory, p -> null);
+    try (DVFileWriter closeableWriter = dvWriter) {
+      closeableWriter.delete(
+          sourcePrefix + "/data/file1.parquet", 0L, table.spec(), TestHelpers.Row.of(0));
+      closeableWriter.delete(
+          sourcePrefix + "/data/file1.parquet", 5L, table.spec(), TestHelpers.Row.of(0));
+      closeableWriter.delete(
+          sourcePrefix + "/data/file2.parquet", 2L, table.spec(), TestHelpers.Row.of(0));
+    }
+    return dvWriter.result().deleteFiles();
+  }
+
+  @Test
+  public void testRewriteDVFileMultipleBlobs() throws IOException {
+    assumeThat(formatVersion).as("Deletion vectors are supported in format version 3").isEqualTo(3);
+
+    String sourcePrefix = tableDir.getAbsolutePath();
+    String targetPrefix = temp.resolve("target").toString();
+    List<DeleteFile> dvFiles = writeTwoDVs(sourcePrefix);
+    assertThat(dvFiles).hasSize(2);
+    DeleteFile firstDv = dvFiles.get(0);
+    assertThat(dvFiles.get(1).location()).isEqualTo(firstDv.location());
+
+    List<Pair<BlobMetadata, ByteBuffer>> sourceBlobs;
+    try (PuffinReader reader = Puffin.read(table.io().newInputFile(firstDv.location())).build()) {
+      sourceBlobs = Lists.newArrayList(reader.readAll(reader.fileMetadata().blobs()));
+    }
+    assertThat(sourceBlobs).hasSize(2);
+
+    OutputFile targetPuffin = Files.localOutput(temp.resolve("target/data/dv.puffin").toString());
+    long rewrittenLength =
+        RewriteTablePathUtil.rewritePositionDelete(
+            firstDv, targetPuffin, table.io(), table.spec(), sourcePrefix, targetPrefix, null);
+
+    assertThat(rewrittenLength).isGreaterThan(0L).isEqualTo(targetPuffin.toInputFile().getLength());
+
+    try (PuffinReader reader = Puffin.read(targetPuffin.toInputFile()).build()) {
+      List<Pair<BlobMetadata, ByteBuffer>> targetBlobs =
+          Lists.newArrayList(reader.readAll(reader.fileMetadata().blobs()));
+      assertThat(targetBlobs).hasSize(2);
+
+      for (int i = 0; i < sourceBlobs.size(); i++) {
+        BlobMetadata srcMeta = sourceBlobs.get(i).first();
+        BlobMetadata dstMeta = targetBlobs.get(i).first();
+        String expectedRef =
+            srcMeta.properties().get("referenced-data-file").replace(sourcePrefix, targetPrefix);
+
+        assertThat(dstMeta.type()).isEqualTo(srcMeta.type());
+        assertThat(dstMeta.inputFields()).isEqualTo(srcMeta.inputFields());
+        assertThat(dstMeta.snapshotId()).isEqualTo(srcMeta.snapshotId());
+        assertThat(dstMeta.sequenceNumber()).isEqualTo(srcMeta.sequenceNumber());
+        assertThat(dstMeta.offset()).isEqualTo(srcMeta.offset());
+        assertThat(dstMeta.length()).isEqualTo(srcMeta.length());
+        assertThat(dstMeta.compressionCodec()).isEqualTo(srcMeta.compressionCodec());
+        assertThat(dstMeta.properties())
+            .containsEntry("referenced-data-file", expectedRef)
+            .containsEntry("cardinality", srcMeta.properties().get("cardinality"));
+        assertThat(targetBlobs.get(i).second()).isEqualTo(sourceBlobs.get(i).second());
+      }
+    }
+  }
+
+  @Test
+  public void testRewriteDVFileDeletesPartialOutputOnReadFailure() throws IOException {
+    assumeThat(formatVersion).as("Deletion vectors are supported in format version 3").isEqualTo(3);
+
+    String sourcePrefix = tableDir.getAbsolutePath();
+    String targetPrefix = temp.resolve("target").toString();
+    DeleteFile dvFile = writeTwoDVs(sourcePrefix).get(0);
+    OutputFile targetPuffin =
+        Files.localOutput(temp.resolve("target/data/dv-failed.puffin").toString());
+
+    FileIO failingReadIo =
+        new FileIO() {
+          @Override
+          public InputFile newInputFile(String path) {
+            InputFile delegate = table.io().newInputFile(path);
+            return new InputFile() {
+              @Override
+              public long getLength() {
+                return delegate.getLength();
+              }
+
+              @Override
+              public SeekableInputStream newStream() {
+                SeekableInputStream delegateStream = delegate.newStream();
+                return new SeekableInputStream() {
+                  private void failIfWriterOpened() {
+                    // Fail once the writer has created the target Puffin file, simulating a
+                    // mid-stream blob read error after metadata has already been read.
+                    if (targetPuffin.toInputFile().exists()) {
+                      throw new RuntimeException("Simulated blob read failure");
+                    }
+                  }
+
+                  @Override
+                  public long getPos() throws IOException {
+                    return delegateStream.getPos();
+                  }
+
+                  @Override
+                  public void seek(long newPos) throws IOException {
+                    delegateStream.seek(newPos);
+                  }
+
+                  @Override
+                  public int read() throws IOException {
+                    failIfWriterOpened();
+                    return delegateStream.read();
+                  }
+
+                  @Override
+                  public int read(byte[] b, int off, int len) throws IOException {
+                    failIfWriterOpened();
+                    return delegateStream.read(b, off, len);
+                  }
+
+                  @Override
+                  public void close() throws IOException {
+                    delegateStream.close();
+                  }
+                };
+              }
+
+              @Override
+              public String location() {
+                return delegate.location();
+              }
+
+              @Override
+              public boolean exists() {
+                return delegate.exists();
+              }
+            };
+          }
+
+          @Override
+          public OutputFile newOutputFile(String path) {
+            return table.io().newOutputFile(path);
+          }
+
+          @Override
+          public void deleteFile(String path) {
+            table.io().deleteFile(path);
+          }
+        };
+
+    assertThatThrownBy(
+            () ->
+                RewriteTablePathUtil.rewritePositionDelete(
+                    dvFile,
+                    targetPuffin,
+                    failingReadIo,
+                    table.spec(),
+                    sourcePrefix,
+                    targetPrefix,
+                    null))
+        .isInstanceOf(RuntimeException.class)
+        .hasMessage("Simulated blob read failure");
+
+    assertThat(targetPuffin.toInputFile().exists()).isFalse();
+  }
+
+  @Test
+  public void testRewriteDVFilePreservesPreExistingOutput() throws IOException {
+    assumeThat(formatVersion).as("Deletion vectors are supported in format version 3").isEqualTo(3);
+
+    String sourcePrefix = tableDir.getAbsolutePath();
+    String targetPrefix = temp.resolve("target").toString();
+    DeleteFile dvFile = writeTwoDVs(sourcePrefix).get(0);
+    OutputFile targetPuffin =
+        Files.localOutput(temp.resolve("target/data/dv-existing.puffin").toString());
+
+    byte[] sentinel = "pre-existing-content".getBytes(StandardCharsets.UTF_8);
+    try (PositionOutputStream out = targetPuffin.create()) {
+      out.write(sentinel);
+    }
+
+    assertThatThrownBy(
+            () ->
+                RewriteTablePathUtil.rewritePositionDelete(
+                    dvFile,
+                    targetPuffin,
+                    table.io(),
+                    table.spec(),
+                    sourcePrefix,
+                    targetPrefix,
+                    null))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessageContaining("already exists");
+
+    assertThat(targetPuffin.toInputFile().exists()).isTrue();
+    byte[] actual = new byte[sentinel.length];
+    try (SeekableInputStream in = targetPuffin.toInputFile().newStream()) {
+      assertThat(in.read(actual)).isEqualTo(sentinel.length);
+    }
+    assertThat(actual).isEqualTo(sentinel);
   }
 
   /** Returns one position delete record that carries row data, as 1.11 and earlier could write. */

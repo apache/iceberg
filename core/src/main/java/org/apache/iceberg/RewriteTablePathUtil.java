@@ -932,40 +932,51 @@ public class RewriteTablePathUtil {
       String sourcePrefix,
       String targetPrefix)
       throws IOException {
-    List<Blob> rewrittenBlobs = Lists.newArrayList();
     try (PuffinReader reader = Puffin.read(io.newInputFile(deleteFile.location())).build()) {
-      // Read all blobs and rewrite them with updated referenced data file paths
-      for (Pair<org.apache.iceberg.puffin.BlobMetadata, ByteBuffer> blobPair :
-          reader.readAll(reader.fileMetadata().blobs())) {
-        org.apache.iceberg.puffin.BlobMetadata blobMetadata = blobPair.first();
-        ByteBuffer blobData = blobPair.second();
+      List<org.apache.iceberg.puffin.BlobMetadata> sourceBlobs = reader.fileMetadata().blobs();
+      // Create the output writer outside the cleanup catch so AlreadyExistsException or any
+      // pre-creation failure does not delete a pre-existing file at the output path.
+      PuffinWriter writer = Puffin.write(outputFile).createdBy(IcebergBuild.fullVersion()).build();
+      try (PuffinWriter closeableWriter = writer) {
+        // Stream blobs directly from reader to writer to avoid buffering all blobs in memory
+        for (Pair<org.apache.iceberg.puffin.BlobMetadata, ByteBuffer> blobPair :
+            reader.readAll(sourceBlobs)) {
+          org.apache.iceberg.puffin.BlobMetadata blobMetadata = blobPair.first();
+          ByteBuffer blobData = blobPair.second();
 
-        // Get the original properties and update the referenced data file path
-        Map<String, String> properties = Maps.newHashMap(blobMetadata.properties());
-        String referencedDataFile = properties.get("referenced-data-file");
-        if (referencedDataFile != null && referencedDataFile.startsWith(sourcePrefix)) {
-          String newReferencedDataFile = newPath(referencedDataFile, sourcePrefix, targetPrefix);
-          properties.put("referenced-data-file", newReferencedDataFile);
+          // Get the original properties and update the referenced data file path
+          Map<String, String> properties = Maps.newHashMap(blobMetadata.properties());
+          String referencedDataFile = properties.get("referenced-data-file");
+          if (referencedDataFile != null && referencedDataFile.startsWith(sourcePrefix)) {
+            String newReferencedDataFile = newPath(referencedDataFile, sourcePrefix, targetPrefix);
+            properties.put("referenced-data-file", newReferencedDataFile);
+          }
+
+          closeableWriter.write(
+              new Blob(
+                  blobMetadata.type(),
+                  blobMetadata.inputFields(),
+                  blobMetadata.snapshotId(),
+                  blobMetadata.sequenceNumber(),
+                  blobData,
+                  PuffinCompressionCodec.forName(blobMetadata.compressionCodec()),
+                  properties));
         }
 
-        // Create a new blob with updated properties
-        rewrittenBlobs.add(
-            new Blob(
-                blobMetadata.type(),
-                blobMetadata.inputFields(),
-                blobMetadata.snapshotId(),
-                blobMetadata.sequenceNumber(),
-                blobData,
-                PuffinCompressionCodec.forName(blobMetadata.compressionCodec()),
-                properties));
+        closeableWriter.finish();
+        return closeableWriter.length();
+      } catch (Throwable t) {
+        deleteOutputFileQuietly(io, outputFile, t);
+        throw t;
       }
     }
+  }
 
-    try (PuffinWriter writer =
-        Puffin.write(outputFile).createdBy(IcebergBuild.fullVersion()).build()) {
-      rewrittenBlobs.forEach(writer::write);
-      writer.close();
-      return writer.length();
+  private static void deleteOutputFileQuietly(FileIO io, OutputFile outputFile, Throwable cause) {
+    try {
+      io.deleteFile(outputFile.location());
+    } catch (Throwable deleteErr) {
+      cause.addSuppressed(deleteErr);
     }
   }
 
