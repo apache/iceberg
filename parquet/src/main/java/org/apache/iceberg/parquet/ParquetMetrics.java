@@ -299,6 +299,8 @@ class ParquetMetrics {
           || (icebergType != null && isGeospatial(icebergType.typeId()))) {
         // Parquet lexicographic min/max is not meaningful for spatial WKB.
         return counts(fieldId);
+      } else if (icebergType == null) {
+        return null;
       } else {
         return bounds(fieldId, icebergType, primitive, truncateLength);
       }
@@ -331,14 +333,11 @@ class ParquetMetrics {
         org.apache.iceberg.types.Type.PrimitiveType icebergType,
         PrimitiveType primitive,
         int truncateLength) {
-      if (icebergType == null) {
-        return null;
-      }
-
       ColumnPath path = ColumnPath.get(currentPath());
       Comparator<T> comparator = Comparators.forType(icebergType);
       long valueCount = 0;
       long nullCount = 0;
+      boolean boundsComplete = true;
       T lowerBound = null;
       T upperBound = null;
 
@@ -363,10 +362,12 @@ class ParquetMetrics {
           if (upperBound == null || comparator.compare(chunkMax, upperBound) > 0) {
             upperBound = chunkMax;
           }
+        } else {
+          boundsComplete &= ParquetMetricsRowGroupFilter.allNulls(stats, column.getValueCount());
         }
       }
 
-      if (NaNUtil.isNaN(lowerBound) || NaNUtil.isNaN(upperBound)) {
+      if (!boundsComplete || NaNUtil.isNaN(lowerBound) || NaNUtil.isNaN(upperBound)) {
         return new FieldMetrics<>(fieldId, valueCount, nullCount);
       }
 
@@ -607,6 +608,7 @@ class ParquetMetrics {
         int scale = ParquetVariantUtil.scale(primitive);
         long valueCount = 0;
         long nullCount = 0;
+        boolean boundsComplete = true;
         T lowerBound = null;
         T upperBound = null;
 
@@ -629,6 +631,8 @@ class ParquetMetrics {
             if (upperBound == null || comparator.compare(chunkMax, upperBound) > 0) {
               upperBound = chunkMax;
             }
+          } else {
+            boundsComplete &= ParquetMetricsRowGroupFilter.allNulls(stats, column.getValueCount());
           }
         }
 
@@ -636,7 +640,7 @@ class ParquetMetrics {
           return null;
         }
 
-        if (lowerBound != null && upperBound != null && truncateLength > 0) {
+        if (boundsComplete && lowerBound != null && upperBound != null && truncateLength > 0) {
           VariantValue lower = Variants.of(variantType, lowerBound);
           VariantValue upper = Variants.of(variantType, upperBound);
           return new ParquetVariantUtil.VariantMetrics(
