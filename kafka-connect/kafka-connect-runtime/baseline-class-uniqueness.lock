@@ -1,0 +1,7 @@
+# Danger! Multiple jars contain identically named classes. This may cause different behaviour depending on classpath ordering.
+# Run ./gradlew checkClassUniqueness --fix to update this file
+
+## runtimeClasspath
+[com.google.cloud.opentelemetry:shared-resourcemapping, io.opentelemetry:opentelemetry-common]
+  - io.opentelemetry.common.ComponentLoader
+  - io.opentelemetry.common.ServiceLoaderComponentLoader
