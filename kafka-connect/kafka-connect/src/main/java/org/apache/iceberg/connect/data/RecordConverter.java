@@ -100,6 +100,7 @@ class RecordConverter {
   private final NameMapping nameMapping;
   private final IcebergSinkConfig config;
   private final boolean replaceNullWithDefault;
+  private final boolean failOnDecimalRounding;
   private final Map<Integer, Map<String, NestedField>> structNameMap = Maps.newHashMap();
 
   RecordConverter(Table table, IcebergSinkConfig config) {
@@ -107,6 +108,7 @@ class RecordConverter {
     this.nameMapping = createNameMapping(table);
     this.config = config;
     this.replaceNullWithDefault = config.replaceNullWithDefault();
+    this.failOnDecimalRounding = config.failOnDecimalRounding();
   }
 
   Record convert(Object data) {
@@ -146,7 +148,7 @@ class RecordConverter {
       case DOUBLE:
         return convertDouble(value);
       case DECIMAL:
-        return convertDecimal(value, (DecimalType) type);
+        return convertDecimal(value, (DecimalType) type, fieldId);
       case BOOLEAN:
         return convertBoolean(value);
       case STRING:
@@ -480,9 +482,31 @@ class RecordConverter {
   }
 
   protected BigDecimal convertDecimal(Object value, DecimalType type) {
+    BigDecimal bigDecimal = toBigDecimal(value);
+    if (failOnDecimalRounding) {
+      return bigDecimal.setScale(type.scale(), RoundingMode.UNNECESSARY);
+    }
+    return bigDecimal.setScale(type.scale(), RoundingMode.HALF_UP);
+  }
+
+  private BigDecimal convertDecimal(Object value, DecimalType type, int fieldId) {
+    try {
+      return convertDecimal(value, type);
+    } catch (ArithmeticException e) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Cannot convert field %s to %s without rounding: value has scale %s",
+              tableSchema.findColumnName(fieldId), type, toBigDecimal(value).scale()),
+          e);
+    }
+  }
+
+  private BigDecimal toBigDecimal(Object value) {
     BigDecimal bigDecimal;
     if (value instanceof BigDecimal) {
       bigDecimal = (BigDecimal) value;
+    } else if (failOnDecimalRounding && value instanceof Float) {
+      bigDecimal = new BigDecimal(value.toString());
     } else if (value instanceof Number) {
       Number num = (Number) value;
       Double dbl = num.doubleValue();
@@ -497,7 +521,7 @@ class RecordConverter {
       throw new IllegalArgumentException(
           "Cannot convert to BigDecimal: " + value.getClass().getName());
     }
-    return bigDecimal.setScale(type.scale(), RoundingMode.HALF_UP);
+    return bigDecimal;
   }
 
   protected boolean convertBoolean(Object value) {
