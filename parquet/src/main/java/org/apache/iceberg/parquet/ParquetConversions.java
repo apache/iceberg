@@ -29,6 +29,8 @@ import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimestampLogicalTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
 
 class ParquetConversions {
@@ -40,13 +42,13 @@ class ParquetConversions {
       case BOOLEAN:
       case INTEGER:
       case DATE:
-      case TIMESTAMP:
       case TIMESTAMP_NANO:
       case LONG:
       case FLOAT:
       case DOUBLE:
         return (T) value;
       case TIME:
+      case TIMESTAMP:
         return (T) converterFromParquet(parquetType).apply(value);
       case STRING:
         return (T) ((Binary) value).toStringUsingUTF8();
@@ -97,6 +99,8 @@ class ParquetConversions {
       switch (type.getOriginalType()) {
         case TIME_MILLIS:
           return value -> (Integer) value * DateTimeUtil.MICROS_PER_MILLIS;
+        case TIMESTAMP_MILLIS:
+          return value -> Math.multiplyExact((Long) value, DateTimeUtil.MICROS_PER_MILLIS);
         case UTF8:
         case ENUM:
         case JSON:
@@ -133,5 +137,10 @@ class ParquetConversions {
     }
 
     return obj -> obj;
+  }
+
+  static boolean isTimestampMillis(PrimitiveType type) {
+    return type.getLogicalTypeAnnotation() instanceof TimestampLogicalTypeAnnotation timestamp
+        && timestamp.getUnit() == TimeUnit.MILLIS;
   }
 }

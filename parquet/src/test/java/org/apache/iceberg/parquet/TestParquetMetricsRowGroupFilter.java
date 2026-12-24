@@ -19,17 +19,25 @@
 package org.apache.iceberg.parquet;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static org.apache.iceberg.expressions.Expressions.and;
 import static org.apache.iceberg.expressions.Expressions.equal;
+import static org.apache.iceberg.expressions.Expressions.greaterThan;
+import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.readTimestampMillis;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimestampMillis;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.stream.Stream;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.types.Types.StringType;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.parquet.example.data.Group;
 import org.apache.parquet.example.data.simple.SimpleGroupFactory;
 import org.apache.parquet.hadoop.ParquetFileReader;
@@ -114,5 +122,34 @@ class TestParquetMetricsRowGroupFilter {
           .as("Should skip: time below lower bound")
           .isFalse();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void timestampMillisBoundsInMicros(boolean adjustedToUTC) throws IOException {
+    long millis = -1L;
+    long micros = MILLISECONDS.toMicros(millis);
+    InputFile input =
+        writeTimestampMillis(new File(temp, "timestamps.parquet"), adjustedToUTC, List.of(millis));
+    Object expected =
+        adjustedToUTC
+            ? DateTimeUtil.timestamptzFromMillis(millis)
+            : DateTimeUtil.timestampFromMillis(millis);
+
+    assertThat(readTimestampMillis(input, adjustedToUTC, lessThan("ts", micros + 1)))
+        .containsExactly(expected);
+    assertThat(readTimestampMillis(input, adjustedToUTC, greaterThan("ts", micros))).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {Long.MAX_VALUE, -Long.MAX_VALUE})
+  void timestampMillisOverflowDisablesBothBounds(long millis) throws IOException {
+    InputFile input =
+        writeTimestampMillis(new File(temp, "timestamps.parquet"), false, List.of(0L, millis));
+
+    assertThat(readTimestampMillis(input, false, greaterThan("ts", 0L))).hasSize(2);
+    assertThat(readTimestampMillis(input, false, lessThan("ts", 0L))).hasSize(2);
+    assertThat(readTimestampMillis(input, false, and(greaterThan("ts", 0L), equal("id", 5L))))
+        .isEmpty();
   }
 }

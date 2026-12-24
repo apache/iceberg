@@ -300,7 +300,12 @@ class ParquetMetrics {
         // Parquet lexicographic min/max is not meaningful for spatial WKB.
         return counts(fieldId);
       } else {
-        return bounds(fieldId, icebergType, primitive, truncateLength);
+        try {
+          return bounds(fieldId, icebergType, primitive, truncateLength);
+        } catch (ArithmeticException ignored) {
+          // File bounds must account for every row group.
+          return counts(fieldId);
+        }
       }
     }
 
