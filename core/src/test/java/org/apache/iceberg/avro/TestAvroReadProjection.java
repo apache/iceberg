@@ -80,4 +80,46 @@ public class TestAvroReadProjection extends TestReadProjection {
         .as("Should contain correct value list")
         .isEqualTo(values2);
   }
+
+  @Test
+  void fileSubfieldProjection() throws IOException {
+    Schema writeSchema =
+        new Schema(
+            Types.NestedField.required(0, "id", Types.LongType.get()),
+            Types.NestedField.optional(2, "photo", Types.FileType.of(2)));
+
+    GenericData.Record record =
+        new GenericData.Record(AvroSchemaUtil.convert(writeSchema, "table"));
+    record.put("id", 34L);
+    GenericData.Record photo =
+        new GenericData.Record(
+            AvroSchemaUtil.fromOption(record.getSchema().getField("photo").schema()));
+    photo.put("uri", "s3://bucket/photo.png");
+    photo.put("offset", 128L);
+    photo.put("size", 1024L);
+    photo.put("content_type", "image/png");
+    record.put("photo", photo);
+
+    GenericData.Record projected =
+        writeAndRead(
+            "file_subfields", writeSchema, writeSchema.select("photo.uri", "photo.size"), record);
+    GenericData.Record projectedPhoto = (GenericData.Record) projected.get("photo");
+
+    assertThat(projectedPhoto.getSchema().getFields())
+        .extracting(field -> field.name())
+        .containsExactly("uri", "size");
+    assertThat(projectedPhoto.get("uri")).hasToString("s3://bucket/photo.png");
+    assertThat(projectedPhoto.get("size")).isEqualTo(1024L);
+
+    projected = writeAndRead("file_only", writeSchema, writeSchema.select("photo"), record);
+    projectedPhoto = (GenericData.Record) projected.get("photo");
+
+    assertThat(projectedPhoto.getSchema().getFields())
+        .extracting(field -> field.name())
+        .containsExactly("uri", "offset", "size", "content_type", "checksum", "inline");
+    assertThat(projectedPhoto.get("uri")).hasToString("s3://bucket/photo.png");
+    assertThat(projectedPhoto.get("offset")).isEqualTo(128L);
+    assertThat(projectedPhoto.get("size")).isEqualTo(1024L);
+    assertThat(projectedPhoto.get("content_type")).hasToString("image/png");
+  }
 }
