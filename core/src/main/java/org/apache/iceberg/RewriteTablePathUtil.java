@@ -934,9 +934,10 @@ public class RewriteTablePathUtil {
       throws IOException {
     try (PuffinReader reader = Puffin.read(io.newInputFile(deleteFile.location())).build()) {
       List<org.apache.iceberg.puffin.BlobMetadata> sourceBlobs = reader.fileMetadata().blobs();
-      boolean completed = false;
-      try (PuffinWriter writer =
-          Puffin.write(outputFile).createdBy(IcebergBuild.fullVersion()).build()) {
+      // Create the output writer outside the cleanup catch so AlreadyExistsException or any
+      // pre-creation failure does not delete a pre-existing file at the output path.
+      PuffinWriter writer = Puffin.write(outputFile).createdBy(IcebergBuild.fullVersion()).build();
+      try (PuffinWriter closeableWriter = writer) {
         // Stream blobs directly from reader to writer to avoid buffering all blobs in memory
         for (Pair<org.apache.iceberg.puffin.BlobMetadata, ByteBuffer> blobPair :
             reader.readAll(sourceBlobs)) {
@@ -951,7 +952,7 @@ public class RewriteTablePathUtil {
             properties.put("referenced-data-file", newReferencedDataFile);
           }
 
-          writer.write(
+          closeableWriter.write(
               new Blob(
                   blobMetadata.type(),
                   blobMetadata.inputFields(),
@@ -962,13 +963,10 @@ public class RewriteTablePathUtil {
                   properties));
         }
 
-        writer.finish();
-        completed = true;
-        return writer.length();
+        closeableWriter.finish();
+        return closeableWriter.length();
       } catch (Throwable t) {
-        if (!completed) {
-          deleteOutputFileQuietly(io, outputFile, t);
-        }
+        deleteOutputFileQuietly(io, outputFile, t);
         throw t;
       }
     }
