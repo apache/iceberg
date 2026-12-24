@@ -899,6 +899,33 @@ public class TestAddFilesProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  public void addFilesFromMissingPath() {
+    String missingPath = fileTableDir.getAbsolutePath() + "/missing";
+
+    createIcebergTable("id Integer, name String, dept String, subdept String");
+    assertMissingPathRejected(missingPath);
+
+    sql("DROP TABLE %s", tableName);
+    createIcebergTable(
+        "id Integer, name String, dept String, subdept String", "PARTITIONED BY (dept)");
+    assertMissingPathRejected(missingPath);
+  }
+
+  private void assertMissingPathRejected(String missingPath) {
+    assertThatThrownBy(
+            () ->
+                scalarSql(
+                    "CALL %s.system.add_files('%s', '`parquet`.`%s`')",
+                    catalogName, tableName, missingPath))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot add files from a path that does not exist: %s", missingPath);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot()).isNull();
+    assertThat(table.properties()).doesNotContainKey(TableProperties.DEFAULT_NAME_MAPPING);
+  }
+
+  @Test
   public void partitionColumnCountMismatchInFilter() {
     createPartitionedHiveTable();
 
