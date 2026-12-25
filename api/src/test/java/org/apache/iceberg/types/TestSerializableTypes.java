@@ -114,6 +114,23 @@ public class TestSerializableTypes {
 
   @ParameterizedTest
   @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  public void structHashCodeAfterSerialization(TestHelpers.RoundTripSerializer<Type> serializer)
+      throws Exception {
+    Types.StructType struct =
+        Types.StructType.of(
+            Types.NestedField.required(34, "Name!", Types.StringType.get()),
+            Types.NestedField.optional(35, "col", Types.DecimalType.of(38, 2)));
+    int hashCode = struct.hashCode();
+
+    Type copy = serializer.apply(struct);
+
+    assertThat(copy.hashCode())
+        .as("Struct serialization should preserve the hash code")
+        .isEqualTo(hashCode);
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
   public void testFiles(TestHelpers.RoundTripSerializer<Type> serializer) throws Exception {
     Types.FileType file = Types.FileType.of(5);
 
