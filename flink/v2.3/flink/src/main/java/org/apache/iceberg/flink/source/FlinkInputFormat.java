@@ -30,6 +30,7 @@ import org.apache.flink.core.io.InputSplitAssigner;
 import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.flink.TableLoader;
@@ -69,6 +70,7 @@ public class FlinkInputFormat extends RichInputFormat<RowData, FlinkInputSplit> 
     } else {
       this.rowDataReader =
           new RowDataFileScanTaskReader(
+              SerializableTable.copyOf(table),
               tableSchema,
               context.project(),
               context.nameMapping(),

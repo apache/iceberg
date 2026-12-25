@@ -22,6 +22,8 @@ import java.util.List;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SerializableTable;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.flink.FlinkSchemaUtil;
@@ -32,6 +34,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
 public class RowDataReaderFunction extends DataIteratorReaderFunction<RowData> {
+  private final Table table;
   private final Schema tableSchema;
   private final Schema readSchema;
   private final String nameMapping;
@@ -74,11 +77,61 @@ public class RowDataReaderFunction extends DataIteratorReaderFunction<RowData> {
       EncryptionManager encryption,
       List<Expression> filters,
       long limit) {
+    this(
+        config,
+        null,
+        tableSchema,
+        projectedSchema,
+        nameMapping,
+        caseSensitive,
+        io,
+        encryption,
+        filters,
+        limit);
+  }
+
+  /**
+   * Creates a reader function that can also read equality deletes on columns that were dropped from
+   * the table, using the older schemas of the given table.
+   */
+  public RowDataReaderFunction(
+      ReadableConfig config,
+      Table table,
+      Schema projectedSchema,
+      String nameMapping,
+      boolean caseSensitive,
+      List<Expression> filters,
+      long limit) {
+    this(
+        config,
+        SerializableTable.copyOf(table),
+        table.schema(),
+        projectedSchema,
+        nameMapping,
+        caseSensitive,
+        table.io(),
+        table.encryption(),
+        filters,
+        limit);
+  }
+
+  private RowDataReaderFunction(
+      ReadableConfig config,
+      Table table,
+      Schema tableSchema,
+      Schema projectedSchema,
+      String nameMapping,
+      boolean caseSensitive,
+      FileIO io,
+      EncryptionManager encryption,
+      List<Expression> filters,
+      long limit) {
     super(
         new ArrayPoolDataIteratorBatcher<>(
             config,
             new RowDataRecordFactory(
                 FlinkSchemaUtil.convert(readSchema(tableSchema, projectedSchema)))));
+    this.table = table;
     this.tableSchema = tableSchema;
     this.readSchema = readSchema(tableSchema, projectedSchema);
     this.nameMapping = nameMapping;
@@ -92,7 +145,8 @@ public class RowDataReaderFunction extends DataIteratorReaderFunction<RowData> {
   @Override
   public DataIterator<RowData> createDataIterator(IcebergSourceSplit split) {
     return new LimitableDataIterator<>(
-        new RowDataFileScanTaskReader(tableSchema, readSchema, nameMapping, caseSensitive, filters),
+        new RowDataFileScanTaskReader(
+            table, tableSchema, readSchema, nameMapping, caseSensitive, filters),
         split.task(),
         io,
         encryption,

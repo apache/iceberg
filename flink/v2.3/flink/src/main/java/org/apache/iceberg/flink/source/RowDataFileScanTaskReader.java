@@ -20,13 +20,16 @@ package org.apache.iceberg.flink.source;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.data.DeleteFilter;
+import org.apache.iceberg.deletes.DeleteCounter;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -41,11 +44,13 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.mapping.NameMappingParser;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PartitionUtil;
 
 @Internal
 public class RowDataFileScanTaskReader implements FileScanTaskReader<RowData> {
 
+  private final Table table;
   private final Schema tableSchema;
   private final Schema projectedSchema;
   private final String nameMapping;
@@ -58,6 +63,21 @@ public class RowDataFileScanTaskReader implements FileScanTaskReader<RowData> {
       String nameMapping,
       boolean caseSensitive,
       List<Expression> filters) {
+    this(null, tableSchema, projectedSchema, nameMapping, caseSensitive, filters);
+  }
+
+  /**
+   * Creates a reader that can also resolve equality delete fields that are no longer part of the
+   * table schema, using the older schemas of the given table.
+   */
+  public RowDataFileScanTaskReader(
+      Table table,
+      Schema tableSchema,
+      Schema projectedSchema,
+      String nameMapping,
+      boolean caseSensitive,
+      List<Expression> filters) {
+    this.table = table;
     this.tableSchema = tableSchema;
     this.projectedSchema = projectedSchema;
     this.nameMapping = nameMapping;
@@ -77,7 +97,8 @@ public class RowDataFileScanTaskReader implements FileScanTaskReader<RowData> {
       FileScanTask task, InputFilesDecryptor inputFilesDecryptor) {
     Map<Integer, ?> idToConstant = PartitionUtil.constantsMap(task, RowDataUtil::convertConstant);
     FlinkDeleteFilter deletes =
-        new FlinkDeleteFilter(task, tableSchema, projectedSchema, inputFilesDecryptor);
+        new FlinkDeleteFilter(
+            task, fieldLookup(tableSchema, table), projectedSchema, inputFilesDecryptor);
     CloseableIterable<RowData> iterable =
         deletes.filter(
             newIterable(task, deletes.requiredSchema(), idToConstant, inputFilesDecryptor));
@@ -131,6 +152,17 @@ public class RowDataFileScanTaskReader implements FileScanTaskReader<RowData> {
     return iter;
   }
 
+  private static Function<Integer, Types.NestedField> fieldLookup(Schema tableSchema, Table table) {
+    if (table == null) {
+      return tableSchema::findField;
+    }
+
+    return id -> {
+      Types.NestedField field = tableSchema.findField(id);
+      return field != null ? field : Schema.indexFields(table.schemas().values()).get(id);
+    };
+  }
+
   private static class FlinkDeleteFilter extends DeleteFilter<RowData> {
     private final RowType requiredRowType;
     private final RowDataWrapper asStructLike;
@@ -138,10 +170,16 @@ public class RowDataFileScanTaskReader implements FileScanTaskReader<RowData> {
 
     FlinkDeleteFilter(
         FileScanTask task,
-        Schema tableSchema,
+        Function<Integer, Types.NestedField> fieldLookup,
         Schema requestedSchema,
         InputFilesDecryptor inputFilesDecryptor) {
-      super(task.file().location(), task.deletes(), tableSchema, requestedSchema);
+      super(
+          task.file().location(),
+          task.deletes(),
+          fieldLookup,
+          requestedSchema,
+          new DeleteCounter(),
+          true);
       this.requiredRowType = FlinkSchemaUtil.convert(requiredSchema());
       this.asStructLike = new RowDataWrapper(requiredRowType, requiredSchema().asStruct());
       this.inputFilesDecryptor = inputFilesDecryptor;

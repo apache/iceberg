@@ -39,6 +39,7 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.Files;
 import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -816,5 +817,27 @@ class TestIcebergLookup {
     CompletableFuture<Void> triggerReload() {
       return context.triggerReload();
     }
+  }
+
+  @Test
+  void lookupReaderAppliesEqualityDeletesOnDroppedColumn() throws Exception {
+    Table table = createTableWithRecords();
+
+    Schema deleteSchema = table.schema().select("category");
+    Record delete = GenericRecord.create(deleteSchema).copy("category", "A");
+    DeleteFile eqDelete =
+        FileHelpers.writeDeleteFile(
+            table,
+            Files.localOutput(temporaryFolder.resolve("eq-delete").toFile()),
+            ImmutableList.of(delete),
+            deleteSchema);
+    table.newRowDelta().addDeletes(eqDelete).commit();
+
+    table.updateSchema().deleteColumn("category").commit();
+
+    IcebergLookupReader reader =
+        new IcebergLookupReader(table, table.schema(), ImmutableList.of(), false, null);
+
+    assertThat(readIds(reader, IcebergLookupReader.NO_SNAPSHOT_ID)).containsExactly(2L);
   }
 }
