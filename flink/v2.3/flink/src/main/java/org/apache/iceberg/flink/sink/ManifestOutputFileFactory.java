@@ -28,15 +28,20 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableOperations;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
 
 @Internal
 public class ManifestOutputFileFactory {
   // Users could define their own flink manifests directory by setting this value in table
   // properties.
-  public static final String FLINK_MANIFEST_LOCATION = "flink.manifests.location";
-  private final Supplier<Table> tableSupplier;
+  @VisibleForTesting static final String FLINK_MANIFEST_LOCATION = "flink.manifests.location";
+  @Nullable private final Supplier<Table> tableSupplier;
+  @Nullable private final FileIO io;
+  @Nullable private final String metadataLocation;
   private final Map<String, String> props;
   private final String flinkJobId;
   private final String operatorUniqueId;
@@ -53,7 +58,30 @@ public class ManifestOutputFileFactory {
       int subTaskId,
       long attemptNumber,
       @Nullable String suffix) {
-    this.tableSupplier = tableSupplier;
+    this.tableSupplier = Preconditions.checkNotNull(tableSupplier, "Table supplier is null");
+    this.io = null;
+    this.metadataLocation = null;
+    this.props = props;
+    this.flinkJobId = flinkJobId;
+    this.operatorUniqueId = operatorUniqueId;
+    this.subTaskId = subTaskId;
+    this.attemptNumber = attemptNumber;
+    this.suffix = suffix;
+  }
+
+  ManifestOutputFileFactory(
+      FileIO io,
+      String metadataLocation,
+      Map<String, String> props,
+      String flinkJobId,
+      String operatorUniqueId,
+      int subTaskId,
+      long attemptNumber,
+      @Nullable String suffix) {
+    this.tableSupplier = null;
+    this.io = Preconditions.checkNotNull(io, "FileIO is null");
+    this.metadataLocation =
+        Preconditions.checkNotNull(metadataLocation, "Metadata location is null");
     this.props = props;
     this.flinkJobId = flinkJobId;
     this.operatorUniqueId = operatorUniqueId;
@@ -78,18 +106,21 @@ public class ManifestOutputFileFactory {
 
   public OutputFile create(long checkpointId) {
     String flinkManifestDir = props.get(FLINK_MANIFEST_LOCATION);
+    String path = generatePath(checkpointId);
 
     String newManifestFullPath;
-    if (Strings.isNullOrEmpty(flinkManifestDir)) {
+    if (!Strings.isNullOrEmpty(flinkManifestDir)) {
+      newManifestFullPath = String.format("%s/%s", stripTrailingSlash(flinkManifestDir), path);
+    } else if (metadataLocation != null) {
+      newManifestFullPath = String.format("%s/%s", stripTrailingSlash(metadataLocation), path);
+    } else {
       // User don't specify any flink manifest directory, so just use the default metadata path.
       TableOperations ops = ((HasTableOperations) tableSupplier.get()).operations();
-      newManifestFullPath = ops.metadataFileLocation(generatePath(checkpointId));
-    } else {
-      newManifestFullPath =
-          String.format("%s/%s", stripTrailingSlash(flinkManifestDir), generatePath(checkpointId));
+      newManifestFullPath = ops.metadataFileLocation(path);
     }
 
-    return tableSupplier.get().io().newOutputFile(newManifestFullPath);
+    FileIO fileIO = io != null ? io : tableSupplier.get().io();
+    return fileIO.newOutputFile(newManifestFullPath);
   }
 
   private static String stripTrailingSlash(String path) {

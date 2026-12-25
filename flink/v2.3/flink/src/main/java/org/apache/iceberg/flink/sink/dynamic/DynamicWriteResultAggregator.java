@@ -33,10 +33,9 @@ import org.apache.flink.streaming.api.connector.sink2.CommittableWithLineage;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperator;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
-import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.PartitionSpec;
-import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -46,9 +45,11 @@ import org.apache.iceberg.flink.sink.DeltaManifestsSerializer;
 import org.apache.iceberg.flink.sink.FlinkManifestUtil;
 import org.apache.iceberg.flink.sink.ManifestOutputFileFactory;
 import org.apache.iceberg.io.WriteResult;
+import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.util.LocationUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -222,19 +223,17 @@ class DynamicWriteResultAggregator
           // Make sure to append an identifier to avoid file clashes in case the factory was to get
           // re-created during a checkpoint, i.e. due to cache eviction.
           String fileSuffix = UUID.randomUUID().toString();
-          // Resolve the manifest dir now, so the cached factory can hold a table without snapshots.
-          Map<String, String> props = Maps.newHashMap(table.properties());
-          // some TableOperation reject an empty file name, derive the dir from a probe path
-          String probePath =
-              ((HasTableOperations) table).operations().metadataFileLocation("probe");
-          props.putIfAbsent(
-              ManifestOutputFileFactory.FLINK_MANIFEST_LOCATION,
-              probePath.substring(0, probePath.lastIndexOf('/')));
-          Table manifestTable = SerializableTable.copyOf(table);
+          String writeMetadataLocation =
+              table.properties().get(TableProperties.WRITE_METADATA_LOCATION);
+          String metadataLocation =
+              Strings.isNullOrEmpty(writeMetadataLocation)
+                  ? LocationUtil.stripTrailingSlash(table.location()) + "/metadata"
+                  : writeMetadataLocation;
           ManifestOutputFileFactory outputFileFactory =
               FlinkManifestUtil.createOutputFileFactory(
-                  () -> manifestTable,
-                  props,
+                  table.io(),
+                  metadataLocation,
+                  table.properties(),
                   flinkJobId,
                   operatorId,
                   subTaskId,

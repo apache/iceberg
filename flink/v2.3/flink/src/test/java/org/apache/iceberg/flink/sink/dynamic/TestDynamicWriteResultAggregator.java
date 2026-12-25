@@ -21,6 +21,8 @@ package org.apache.iceberg.flink.sink.dynamic;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +40,6 @@ import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
-import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.common.DynFields;
@@ -47,10 +48,12 @@ import org.apache.iceberg.flink.sink.DeltaManifests;
 import org.apache.iceberg.flink.sink.DeltaManifestsSerializer;
 import org.apache.iceberg.flink.sink.ManifestOutputFileFactory;
 import org.apache.iceberg.io.WriteResult;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 
 class TestDynamicWriteResultAggregator {
 
@@ -224,7 +227,7 @@ class TestDynamicWriteResultAggregator {
   }
 
   @Test
-  void testCachedOutputFileFactoryDoesNotRetainTableMetadata() throws Exception {
+  void cachedOutputFileFactoryDoesNotRetainTableMetadata() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TableIdentifier.of("table"), new Schema());
 
@@ -252,8 +255,8 @@ class TestDynamicWriteResultAggregator {
               .<Supplier<Table>>build(factories.get("table").f0)
               .get();
 
-      // A cached factory holding the loaded table would keep all of its snapshots in memory.
-      assertThat(tableSupplier.get()).isInstanceOf(SerializableTable.class);
+      // A cached factory holding a Table or TableOperations would keep all snapshots in memory.
+      assertThat(tableSupplier).isNull();
 
       // Manifests still land where the table's own metadata location would put them.
       Set<String> manifestPaths =
@@ -263,6 +266,35 @@ class TestDynamicWriteResultAggregator {
       String manifestName = manifestPath.substring(manifestPath.lastIndexOf('/') + 1);
       assertThat(manifestPath)
           .isEqualTo(((HasTableOperations) table).operations().metadataFileLocation(manifestName));
+    }
+  }
+
+  @Test
+  void respectsConfiguredFlinkManifestLocation(@TempDir Path customManifestDir) throws Exception {
+    CATALOG_EXTENSION
+        .catalog()
+        .createTable(
+            TableIdentifier.of("table"),
+            new Schema(),
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of("flink.manifests.location", customManifestDir.toString()));
+
+    DynamicWriteResultAggregator aggregator =
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
+    try (OneInputStreamOperatorTestHarness<
+            CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
+        testHarness = new OneInputStreamOperatorTestHarness<>(aggregator)) {
+      testHarness.open();
+
+      TableKey tableKey = new TableKey("table", "branch");
+      testHarness.processElement(createRecord(tableKey, 1L, DATA_FILE.specId(), DATA_FILE));
+      testHarness.prepareSnapshotPreBarrier(1L);
+
+      Set<String> manifestPaths =
+          getManifestPaths(Lists.newArrayList(testHarness.getRecordOutput().iterator()));
+      assertThat(manifestPaths).hasSize(1);
+      assertThat(Paths.get(manifestPaths.iterator().next())).hasParent(customManifestDir);
     }
   }
 
