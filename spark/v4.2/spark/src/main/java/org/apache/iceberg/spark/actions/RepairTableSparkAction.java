@@ -345,7 +345,7 @@ public class RepairTableSparkAction extends BaseSnapshotUpdateSparkAction<Repair
   private void replaceManifests(
       List<ManifestFile> deletedManifests, List<ManifestFile> addedManifests) {
     try {
-      RewriteManifests rewriteManifests = table.rewriteManifests();
+      RewriteManifests rewriteManifests = table.rewriteManifests().adjustTotals(true);
       deletedManifests.forEach(rewriteManifests::deleteManifest);
       addedManifests.forEach(rewriteManifests::addManifest);
       commit(rewriteManifests);

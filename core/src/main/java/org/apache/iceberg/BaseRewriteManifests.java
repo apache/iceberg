@@ -36,14 +36,17 @@ import org.apache.iceberg.encryption.EncryptedOutputFile;
 import org.apache.iceberg.events.CreateSnapshotEvent;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.Pair;
+import org.apache.iceberg.util.ScanTaskUtil;
 import org.apache.iceberg.util.Tasks;
 
 public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
@@ -68,6 +71,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   private Predicate<ManifestFile> predicate;
 
   private final SnapshotSummary.Builder summaryBuilder = SnapshotSummary.builder();
+  private boolean adjustTotals = false;
+  private Map<String, Long> totalDeltas = null;
 
   BaseRewriteManifests(String tableName, TableOperations ops) {
     super(ops);
@@ -114,6 +119,70 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   @Override
+  public RewriteManifests adjustTotals(boolean newAdjustTotals) {
+    this.adjustTotals = newAdjustTotals;
+    return this;
+  }
+
+  @Override
+  protected Map<String, Long> totalDeltas() {
+    if (!adjustTotals) {
+      return ImmutableMap.of();
+    }
+
+    // computed once, since a retried commit has the same deleted and added manifests
+    if (totalDeltas == null) {
+      Map<String, Long> deltas = Maps.newConcurrentMap();
+      Tasks.foreach(deletedManifests)
+          .executeWith(workerPool())
+          .run(manifest -> addTotals(deltas, manifest, -1));
+      Tasks.foreach(Iterables.concat(addedManifests, rewrittenAddedManifests))
+          .executeWith(workerPool())
+          .run(manifest -> addTotals(deltas, manifest, 1));
+      this.totalDeltas = ImmutableMap.copyOf(deltas);
+    }
+
+    return totalDeltas;
+  }
+
+  private void addTotals(Map<String, Long> totals, ManifestFile manifest, int sign) {
+    // a manifest added with snapshot ID inheritance gets its snapshot ID at commit, and reading
+    // requires one
+    ManifestFile readable =
+        manifest.snapshotId() != null
+            ? manifest
+            : GenericManifestFile.copyOf(manifest).withSnapshotId(snapshotId()).build();
+    try (CloseableIterable<? extends ContentFile<?>> files = liveFiles(readable)) {
+      for (ContentFile<?> file : files) {
+        totals.merge(recordsTotal(file.content()), sign * file.recordCount(), Long::sum);
+        totals.merge(
+            SnapshotSummary.TOTAL_FILE_SIZE_PROP,
+            sign * ScanTaskUtil.contentSizeInBytes(file),
+            Long::sum);
+      }
+    } catch (IOException e) {
+      throw new RuntimeIOException(e, "Failed to read manifest: %s", manifest.path());
+    }
+  }
+
+  private CloseableIterable<? extends ContentFile<?>> liveFiles(ManifestFile manifest) {
+    return switch (manifest.content()) {
+      case DATA -> ManifestFiles.read(manifest, ops().io(), specsById);
+      case DELETES -> ManifestFiles.readDeleteManifest(manifest, ops().io(), specsById);
+    };
+  }
+
+  private static String recordsTotal(FileContent content) {
+    return switch (content) {
+      case DATA -> SnapshotSummary.TOTAL_RECORDS_PROP;
+      case POSITION_DELETES -> SnapshotSummary.TOTAL_POS_DELETES_PROP;
+      case EQUALITY_DELETES -> SnapshotSummary.TOTAL_EQ_DELETES_PROP;
+      default ->
+          throw new UnsupportedOperationException("Unsupported file content type: " + content);
+    };
+  }
+
+  @Override
   public RewriteManifests clusterBy(Function<DataFile, Object> func) {
     this.clusterByFunc = func;
     return this;
@@ -128,6 +197,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   @Override
   public RewriteManifests deleteManifest(ManifestFile manifest) {
     deletedManifests.add(manifest);
+    this.totalDeltas = null;
     return this;
   }
 
@@ -150,6 +220,7 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
       rewrittenAddedManifests.add(copiedManifest);
     }
 
+    this.totalDeltas = null;
     return this;
   }
 

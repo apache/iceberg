@@ -86,4 +86,23 @@ public interface RewriteManifests extends SnapshotUpdate<RewriteManifests> {
    * @return this for method chaining
    */
   RewriteManifests addManifest(ManifestFile manifest);
+
+  /**
+   * Sets whether the table totals in the snapshot summary are adjusted for stats that differ
+   * between the manifests passed to {@link #deleteManifest(ManifestFile)} and {@link
+   * #addManifest(ManifestFile)}.
+   *
+   * <p>By default, the totals carry over from the parent snapshot, which is correct when the added
+   * manifests hold the same files with the same stats as the deleted ones. Enable this when the
+   * added manifests correct the stats of their files, such as record counts or file sizes. The
+   * record count and file size totals are then adjusted by the difference, which requires reading
+   * every deleted and added manifest.
+   *
+   * @param adjustTotals whether to adjust the totals
+   * @return this for method chaining
+   */
+  default RewriteManifests adjustTotals(boolean adjustTotals) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not implement adjustTotals");
+  }
 }
