@@ -32,8 +32,8 @@ import java.net.URI;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.annotation.Nonnull;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
@@ -355,6 +355,9 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     // A cached factory holding the loaded table would keep all of its snapshots in memory.
     assertThat(tableSupplier.get().get()).isInstanceOf(SerializableTable.class);
     assertThat(dynamicWriter.prepareCommit()).hasSize(1);
+  }
+
+  @Test
   void closesCatalogOnClose() throws Exception {
     CloseCountingCatalog catalog = new CloseCountingCatalog();
 

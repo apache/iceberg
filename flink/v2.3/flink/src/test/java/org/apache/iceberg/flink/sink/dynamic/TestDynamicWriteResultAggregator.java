@@ -296,6 +296,9 @@ class TestDynamicWriteResultAggregator {
       assertThat(manifestPaths).hasSize(1);
       assertThat(Paths.get(manifestPaths.iterator().next())).hasParent(customManifestDir);
     }
+  }
+
+  @Test
   void closesCatalogOnClose() throws Exception {
     CloseCountingCatalog catalog = new CloseCountingCatalog();
     OneInputStreamOperatorTestHarness<
