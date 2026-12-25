@@ -2097,6 +2097,72 @@ public class TestTableMetadata {
   }
 
   @Test
+  public void testRemoveSchemasThenAddSchemaWithReusedId() {
+    TableMetadata meta =
+        TableMetadata.newTableMetadata(
+            TestBase.SCHEMA, PartitionSpec.unpartitioned(), TEST_LOCATION, ImmutableMap.of());
+
+    int lastColumnId = meta.lastColumnId();
+    Schema schema1 =
+        new Schema(
+            ImmutableList.<Types.NestedField>builder()
+                .addAll(meta.schema().columns())
+                .add(Types.NestedField.optional(lastColumnId + 1, "extra", Types.LongType.get()))
+                .build());
+    meta = TableMetadata.buildFrom(meta).addSchema(schema1).build();
+    assertThat(meta.schemas()).hasSize(2);
+    assertThat(meta.schema().schemaId()).isEqualTo(0);
+
+    Schema newSchema =
+        new Schema(
+            ImmutableList.<Types.NestedField>builder()
+                .addAll(meta.schema().columns())
+                .add(Types.NestedField.optional(lastColumnId + 2, "new_col", Types.LongType.get()))
+                .build());
+
+    meta =
+        TableMetadata.buildFrom(meta)
+            .removeSchemas(Sets.newHashSet(1))
+            .addSchema(newSchema)
+            .setCurrentSchema(-1)
+            .build();
+
+    assertThat(meta.schema().schemaId()).isEqualTo(1);
+    assertThat(meta.schema().findField("new_col")).isNotNull();
+    assertThat(meta.schemas()).hasSize(2);
+  }
+
+  @Test
+  public void testRemoveSpecsThenAddSpecWithReusedId() {
+    TableMetadata meta =
+        TableMetadata.newTableMetadata(
+            TestBase.SCHEMA, PartitionSpec.unpartitioned(), TEST_LOCATION, ImmutableMap.of());
+
+    PartitionSpec spec1 =
+        PartitionSpec.builderFor(meta.schema()).identity("data").withSpecId(1).build();
+    meta =
+        TableMetadata.buildFrom(meta).addPartitionSpec(spec1).setDefaultPartitionSpec(-1).build();
+    meta =
+        TableMetadata.buildFrom(meta)
+            .addPartitionSpec(PartitionSpec.unpartitioned())
+            .setDefaultPartitionSpec(0)
+            .build();
+    assertThat(meta.defaultSpecId()).isEqualTo(0);
+
+    PartitionSpec newSpec = PartitionSpec.builderFor(meta.schema()).bucket("data", 16).build();
+    meta =
+        TableMetadata.buildFrom(meta)
+            .removeSpecs(Sets.newHashSet(1))
+            .addPartitionSpec(newSpec)
+            .setDefaultPartitionSpec(-1)
+            .build();
+
+    assertThat(meta.defaultSpecId()).isEqualTo(1);
+    assertThat(meta.spec().fields()).hasSize(1);
+    assertThat(meta.spec().fields().get(0).transform().toString()).isEqualTo("bucket[16]");
+  }
+
+  @Test
   public void testAddSnapshotWithStaleSequenceNumberIsRetryable() {
     TableMetadata base =
         TableMetadata.newTableMetadata(
