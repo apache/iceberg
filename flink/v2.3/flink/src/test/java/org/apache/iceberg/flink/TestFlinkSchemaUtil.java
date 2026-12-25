@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.ValidationException;
 import org.apache.flink.table.catalog.Column;
@@ -40,6 +41,7 @@ import org.apache.flink.table.types.logical.TimestampType;
 import org.apache.flink.table.types.logical.VarBinaryType;
 import org.apache.flink.table.types.logical.VarCharType;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
@@ -422,6 +424,64 @@ public class TestFlinkSchemaUtil {
 
     assertThat(convertedSchema.asStruct()).isEqualTo(baseSchema.asStruct());
     assertThat(convertedSchema.identifierFieldIds()).containsExactly(101);
+  }
+
+  @Test
+  void preservesDefaultsAfterFixingNestedUuidType() {
+    Types.NestedField uuid =
+        Types.NestedField.optional("uuid")
+            .withId(102)
+            .ofType(Types.UUIDType.get())
+            .withDoc("Record identifier")
+            .withInitialDefault(Literal.of(new UUID(0, 1)))
+            .withWriteDefault(Literal.of(new UUID(0, 2)))
+            .build();
+    Schema baseSchema =
+        new Schema(Types.NestedField.required(101, "record", Types.StructType.of(uuid)));
+
+    ResolvedSchema projected =
+        ResolvedSchema.of(
+            Column.physical(
+                "record", DataTypes.ROW(DataTypes.FIELD("uuid", DataTypes.BINARY(16))).notNull()));
+    Schema converted =
+        isTableSchema
+            ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
+            : FlinkSchemaUtil.convert(baseSchema, projected);
+
+    assertThat(converted.findField("record.uuid"))
+        .extracting(
+            Types.NestedField::type,
+            Types.NestedField::doc,
+            Types.NestedField::initialDefault,
+            Types.NestedField::writeDefault)
+        .containsExactly(uuid.type(), uuid.doc(), uuid.initialDefault(), uuid.writeDefault());
+  }
+
+  @Test
+  void promotesDefaultsWithProjectedType() {
+    int initialDefault = 7;
+    int writeDefault = 11;
+    Types.NestedField field =
+        Types.NestedField.required("value")
+            .withId(101)
+            .ofType(Types.IntegerType.get())
+            .withInitialDefault(Literal.of(initialDefault))
+            .withWriteDefault(Literal.of(writeDefault))
+            .build();
+    Schema baseSchema = new Schema(field);
+    ResolvedSchema projected = ResolvedSchema.of(Column.physical("value", DataTypes.BIGINT()));
+    Schema converted =
+        isTableSchema
+            ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
+            : FlinkSchemaUtil.convert(baseSchema, projected);
+
+    assertThat(converted.findField("value"))
+        .extracting(
+            Types.NestedField::isOptional,
+            Types.NestedField::type,
+            Types.NestedField::initialDefault,
+            Types.NestedField::writeDefault)
+        .containsExactly(true, Types.LongType.get(), (long) initialDefault, (long) writeDefault);
   }
 
   @Test
