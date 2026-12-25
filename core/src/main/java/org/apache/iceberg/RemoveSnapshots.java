@@ -49,6 +49,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.util.concurrent.MoreExecutors;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SnapshotUtil;
@@ -269,6 +270,15 @@ class RemoveSnapshots implements ExpireSnapshots {
               .collect(Collectors.toSet());
       updatedMetaBuilder.removeSpecs(specsToRemove);
 
+      // the type of a dropped partition source field is only known from an older schema
+      for (PartitionSpec spec : base.specs()) {
+        if (!specsToRemove.contains(spec.specId())) {
+          spec.droppedSourceTypes()
+              .forEach(
+                  (sourceId, type) -> retainSchemaWithType(base, sourceId, type, reachableSchemas));
+        }
+      }
+
       Set<Integer> schemasToRemove =
           base.schemas().stream()
               .map(Schema::schemaId)
@@ -481,5 +491,22 @@ class RemoveSnapshots implements ExpireSnapshots {
   private static boolean hasRootManifestSnapshot(TableMetadata metadata) {
     return metadata.snapshots().stream()
         .anyMatch(snapshot -> snapshot.rootManifestLocation() != null);
+  }
+
+  private static void retainSchemaWithType(
+      TableMetadata base, int fieldId, Type type, Set<Integer> schemaIds) {
+    for (int schemaId : schemaIds) {
+      Schema schema = base.schemasById().get(schemaId);
+      if (schema != null && type.equals(schema.findType(fieldId))) {
+        return;
+      }
+    }
+
+    for (Schema schema : base.schemas()) {
+      if (type.equals(schema.findType(fieldId))) {
+        schemaIds.add(schema.schemaId());
+        return;
+      }
+    }
   }
 }
