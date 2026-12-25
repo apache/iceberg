@@ -87,8 +87,10 @@ class RESTFileScanTaskParser {
     if (jsonNode.hasNonNull(DELETE_FILE_REFERENCES)) {
       List<Integer> indices = JsonUtil.getIntegerList(DELETE_FILE_REFERENCES, jsonNode);
       Preconditions.checkArgument(
-          indices.isEmpty() || Collections.max(indices) < allDeleteFiles.size(),
-          "Invalid delete file references: %s, expected indices < %s",
+          indices.isEmpty()
+              || (Collections.min(indices) >= 0
+                  && Collections.max(indices) < allDeleteFiles.size()),
+          "Invalid delete file references: %s, expected 0 <= indices < %s",
           indices,
           allDeleteFiles.size());
       deleteFiles = indices.stream().map(allDeleteFiles::get).toArray(DeleteFile[]::new);
