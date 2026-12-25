@@ -44,6 +44,14 @@ The Iceberg community prefers to receive contributions as [Github pull requests]
 * If a PR is related to an issue, adding `Closes #1234` in the PR description will automatically close the issue and helps keep the project clean
 * If a PR is posted for visibility and isn't necessarily ready for review or merging, be sure to convert the PR to a draft
 
+### Fork Branch Cleanup
+
+GitHub deletes the branch of a merged PR from a fork only if the person merging can write to that fork, which is rarely
+the case. The `fork-branch-cleanup.yml` workflow runs only in forks and deletes these branches when `main` is synced. To
+use it, enable Actions in your fork and turn on "Automatically delete head branches" in the fork's settings. Branches
+with new commits, protected branches and branches used by an open PR are kept. To stop it, turn that setting off or
+disable the workflow.
+
 ### Merging Pull Requests
 
 Most pull requests can be merged once a single [committer](https://www.apache.org/foundation/how-it-works/#committers) other than the author is satisfied with the code in the PR (exceptions that require additional input from the community are detailed below). [Committers are trusted](https://infra.apache.org/new-committers-guide.html#the-committers-way) to act in the best [interest of the project](https://community.apache.org/projectIndependence.html#apache-projects-are-managed-independently), and are expected to merge changes only in [areas and Iceberg implementations where they are knowledgeable](community.md#what-are-the-responsibilities-of-a-committer).
