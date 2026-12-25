@@ -180,8 +180,8 @@ public class TestLocationProvider extends TestBase {
     assertThatThrownBy(() -> table.locationProvider())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            "Provided implementation for dynamic instantiation should implement %s.",
-            LocationProvider.class);
+            "Implementation class %s does not implement %s",
+            invalidImpl, LocationProvider.class.getName());
   }
 
   @Test
