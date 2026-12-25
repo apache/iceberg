@@ -114,7 +114,7 @@ final class HiveViewOperations extends BaseViewOperations implements HiveOperati
     refreshFromMetadataLocation(metadataLocation);
   }
 
-  @SuppressWarnings("checkstyle:CyclomaticComplexity")
+  @SuppressWarnings({"checkstyle:CyclomaticComplexity", "MethodLength"})
   @Override
   public void doCommit(ViewMetadata base, ViewMetadata metadata) {
     boolean newView = base == null;
@@ -177,7 +177,23 @@ final class HiveViewOperations extends BaseViewOperations implements HiveOperati
                 + "iceberg.hive.lock-heartbeat-interval-ms.",
             le);
       } catch (org.apache.hadoop.hive.metastore.api.AlreadyExistsException e) {
-        throw new AlreadyExistsException(e, "View already exists: %s.%s", database, viewName);
+        // The HMS client can incorrectly retry a successful create_table and trigger this
+        // exception, so double-check whether the existing view is the one this commit created
+        commitStatus = CommitStatus.UNKNOWN;
+        commitStatus =
+            checkCommitStatusStrict(
+                viewName,
+                newMetadataLocation,
+                metadata.properties(),
+                () -> checkCurrentViewUuid(metadata.uuid()));
+        switch (commitStatus) {
+          case SUCCESS:
+            break;
+          case FAILURE:
+            throw new AlreadyExistsException(e, "View already exists: %s.%s", database, viewName);
+          case UNKNOWN:
+            throw new CommitStateUnknownException(e);
+        }
 
       } catch (InvalidObjectException e) {
         throw new ValidationException(e, "Invalid Hive object for %s.%s", database, viewName);
@@ -297,6 +313,16 @@ final class HiveViewOperations extends BaseViewOperations implements HiveOperati
     }
 
     return newMetadataLocation.equals(metadata.metadataFileLocation());
+  }
+
+  private boolean checkCurrentViewUuid(String uuid) {
+    try {
+      ViewMetadata refreshed = refresh();
+      return refreshed != null && uuid.equals(refreshed.uuid());
+    } catch (NoSuchViewException e) {
+      // A table or a view that is not an Iceberg view holds the name
+      return false;
+    }
   }
 
   private static boolean hiveLockEnabled(Configuration conf) {
