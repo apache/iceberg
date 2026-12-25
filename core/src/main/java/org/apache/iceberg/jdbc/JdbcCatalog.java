@@ -30,6 +30,7 @@ import java.sql.SQLTimeoutException;
 import java.sql.SQLTransientConnectionException;
 import java.util.AbstractMap;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -174,25 +175,18 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
     connections.run(
         conn -> {
           DatabaseMetaData dbMeta = conn.getMetaData();
+          String catalog = safeGetCatalog(conn);
+          List<String> schemas = candidateSchemas(conn, dbMeta);
 
-          // check the existence of a table name
-          Predicate<String> tableTest =
-              name -> {
-                try (ResultSet result =
-                    dbMeta.getTables(
-                        null /* catalog name */,
-                        null /* schemaPattern */,
-                        name /* tableNamePattern */,
-                        null /* types */)) {
-                  return result.next();
-                } catch (SQLException e) {
-                  return false;
-                }
-              };
-
-          // some databases force table name to upper case -- check that last.
           Predicate<String> tableExists =
-              name -> tableTest.test(name) || tableTest.test(name.toUpperCase(Locale.ROOT));
+              name -> {
+                for (String schema : schemas) {
+                  if (tableExistsInSchema(dbMeta, catalog, schema, name)) {
+                    return true;
+                  }
+                }
+                return false;
+              };
 
           if (tableExists.test(tableName)) {
             return true;
@@ -241,10 +235,26 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
       connections.run(
           conn -> {
             DatabaseMetaData dbMeta = conn.getMetaData();
+            String catalog = safeGetCatalog(conn);
+            List<String> schemas = candidateSchemas(conn, dbMeta);
+            String targetSchema = null;
+            for (String schema : schemas) {
+              if (tableExistsInSchema(dbMeta, catalog, schema, JdbcUtil.CATALOG_TABLE_VIEW_NAME)) {
+                targetSchema = schema;
+                break;
+              }
+            }
+            if (targetSchema == null && !schemas.isEmpty()) {
+              targetSchema = schemas.get(0);
+            }
+            String schemaPattern = escapeSearchPattern(dbMeta, targetSchema);
             try (ResultSet typeColumn =
                 dbMeta.getColumns(
-                    null, null, JdbcUtil.CATALOG_TABLE_VIEW_NAME, JdbcUtil.RECORD_TYPE)) {
-              if (typeColumn.next()) {
+                    catalog,
+                    schemaPattern,
+                    escapeSearchPattern(dbMeta, JdbcUtil.CATALOG_TABLE_VIEW_NAME),
+                    JdbcUtil.RECORD_TYPE)) {
+              if (matchesSchema(typeColumn, targetSchema)) {
                 LOG.debug("{} already supports views", JdbcUtil.CATALOG_TABLE_VIEW_NAME);
                 schemaVersion = JdbcUtil.SchemaVersion.V1;
                 return true;
@@ -280,6 +290,103 @@ public class JdbcCatalog extends BaseMetastoreViewCatalog
   private static boolean executeV1CatalogUpdate(Connection conn) throws SQLException {
     try (PreparedStatement stmt = conn.prepareStatement(JdbcUtil.V1_UPDATE_CATALOG_SQL)) {
       return stmt.execute();
+    }
+  }
+
+  private static String safeGetCatalog(Connection conn) {
+    try {
+      return conn.getCatalog();
+    } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+      return null;
+    }
+  }
+
+  private static String safeGetSchema(Connection conn) {
+    try {
+      return conn.getSchema();
+    } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+      return null;
+    }
+  }
+
+  private static List<String> candidateSchemas(Connection conn, DatabaseMetaData dbMeta) {
+    if (isPostgres(dbMeta)) {
+      List<String> searchPathSchemas = searchPathSchemas(conn);
+      if (!searchPathSchemas.isEmpty()) {
+        return searchPathSchemas;
+      }
+    }
+    return Collections.singletonList(safeGetSchema(conn));
+  }
+
+  private static boolean isPostgres(DatabaseMetaData dbMeta) {
+    try {
+      return "PostgreSQL".equalsIgnoreCase(dbMeta.getDatabaseProductName());
+    } catch (SQLException e) {
+      return false;
+    }
+  }
+
+  private static List<String> searchPathSchemas(Connection conn) {
+    List<String> schemas = Lists.newArrayList();
+    try (PreparedStatement stmt =
+            conn.prepareStatement(
+                "SELECT schema_name FROM unnest(current_schemas(false)) AS s(schema_name)");
+        ResultSet result = stmt.executeQuery()) {
+      while (result.next()) {
+        String schema = result.getString(1);
+        if (schema != null && !schema.isEmpty()) {
+          schemas.add(schema);
+        }
+      }
+    } catch (SQLException e) {
+      return Collections.emptyList();
+    }
+    return schemas;
+  }
+
+  private static boolean tableExistsInSchema(
+      DatabaseMetaData dbMeta, String catalog, String schema, String tableName) {
+    String schemaPattern = escapeSearchPattern(dbMeta, schema);
+    for (String candidate : Arrays.asList(tableName, tableName.toUpperCase(Locale.ROOT))) {
+      try (ResultSet result =
+          dbMeta.getTables(
+              catalog, schemaPattern, escapeSearchPattern(dbMeta, candidate), null /* types */)) {
+        if (matchesSchema(result, schema)) {
+          return true;
+        }
+      } catch (SQLException e) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private static boolean matchesSchema(ResultSet result, String expectedSchema)
+      throws SQLException {
+    while (result.next()) {
+      if (expectedSchema == null || expectedSchema.equals(result.getString("TABLE_SCHEM"))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String escapeSearchPattern(DatabaseMetaData dbMeta, String value) {
+    if (value == null) {
+      return null;
+    }
+    try {
+      String escape = dbMeta.getSearchStringEscape();
+      if (escape == null || escape.isEmpty()) {
+        return value;
+      }
+      return value
+          .replace(escape, escape + escape)
+          .replace("%", escape + "%")
+          .replace("_", escape + "_");
+    } catch (SQLException e) {
+      return value;
     }
   }
 
