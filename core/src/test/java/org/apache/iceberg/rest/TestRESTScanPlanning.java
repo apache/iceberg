@@ -43,6 +43,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.ContentFileParser;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -71,6 +72,7 @@ import org.apache.iceberg.rest.responses.FetchPlanningResultResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponse;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -704,6 +706,40 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
         assertThat(tasks).as("Tasks for %s requested rows", requestedRows).hasSize(expectedTasks);
       }
     }
+  }
+
+  @Test
+  void minRowsRequestedDoesNotCountFilesWithOmittedResidual() {
+    FileScanTask omitted = unpartitionedScanTask("omitted.parquet", false);
+    FileScanTask matching = unpartitionedScanTask("matching.parquet", true);
+    FileScanTask extra = unpartitionedScanTask("extra.parquet", true);
+
+    assertThat(omitted.residual()).isNull();
+    assertThat(matching.residual()).isEqualTo(Expressions.alwaysTrue());
+    assertThat(CatalogHandlers.limitToRows(List.of(omitted, matching, extra), 5L))
+        .containsExactly(omitted, matching);
+  }
+
+  private static FileScanTask unpartitionedScanTask(String path, boolean includeResidual) {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).build();
+    DataFile file =
+        DataFiles.builder(spec).withPath(path).withFileSizeInBytes(10).withRecordCount(10).build();
+    String json =
+        JsonUtil.generate(
+            generator -> {
+              generator.writeStartObject();
+              generator.writeFieldName("data-file");
+              ContentFileParser.toJson(file, spec, generator);
+              if (includeResidual) {
+                generator.writeBooleanField("residual-filter", true);
+              }
+              generator.writeEndObject();
+            },
+            false);
+    return JsonUtil.parse(
+        json,
+        node ->
+            RESTFileScanTaskParser.fromJson(node, List.of(), Map.of(spec.specId(), spec), true));
   }
 
   @ParameterizedTest

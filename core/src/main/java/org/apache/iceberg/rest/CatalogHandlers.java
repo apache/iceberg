@@ -1040,7 +1040,8 @@ public class CatalogHandlers {
     }
   }
 
-  private static Iterable<FileScanTask> limitToRows(Iterable<FileScanTask> tasks, long minRows) {
+  @VisibleForTesting
+  static Iterable<FileScanTask> limitToRows(Iterable<FileScanTask> tasks, long minRows) {
     return () ->
         new Iterator<>() {
           private final Iterator<FileScanTask> delegate = tasks.iterator();
@@ -1059,8 +1060,11 @@ public class CatalogHandlers {
 
             FileScanTask task = delegate.next();
             // only files whose rows are all returned have an exact row count
-            if (task.deletes().isEmpty() && task.residual().op() == Expression.Operation.TRUE) {
-              remainingRows -= Math.min(remainingRows, Math.max(0L, task.file().recordCount()));
+            if (task.deletes().isEmpty()) {
+              Expression residual = task.residual();
+              if (residual != null && residual.op() == Expression.Operation.TRUE) {
+                remainingRows -= Math.min(remainingRows, Math.max(0L, task.file().recordCount()));
+              }
             }
 
             return task;
