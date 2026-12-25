@@ -41,6 +41,15 @@ class GeoBoundStruct extends SupportsIndexProjection implements GeoBound {
     super(coordinatePositions(projection));
   }
 
+  @SuppressWarnings("ParameterName")
+  GeoBoundStruct(Types.StructType projection, double x, double y, Double z, Double m) {
+    this(projection);
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.m = m;
+  }
+
   private GeoBoundStruct(GeoBoundStruct toCopy) {
     super(toCopy);
     this.x = toCopy.x;
