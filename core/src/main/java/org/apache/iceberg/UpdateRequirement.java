@@ -60,9 +60,15 @@ public interface UpdateRequirement {
 
     @Override
     public void validate(TableMetadata base) {
-      if (!uuid.equalsIgnoreCase(base.uuid())) {
+      String currentUuid = base.uuid();
+      // An empty assertion denotes an unassigned UUID on a legacy v1 table.
+      if (uuid.isEmpty() && currentUuid == null && base.formatVersion() == 1) {
+        return;
+      }
+
+      if (!uuid.equalsIgnoreCase(currentUuid)) {
         throw new CommitFailedException(
-            "Requirement failed: UUID does not match: expected %s != %s", base.uuid(), uuid);
+            "Requirement failed: UUID does not match: expected %s != %s", currentUuid, uuid);
       }
     }
   }
