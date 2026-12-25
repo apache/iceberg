@@ -152,7 +152,7 @@ interface DataConverter {
             fieldGetter = row -> null;
             dataConverter = value -> null;
           } else {
-            throw new IllegalArgumentException(
+            throw new DynamicRecordException(
                 String.format(
                     "Field %s in target schema %s is non-nullable but does not exist in source schema.",
                     i + 1, targetType));
