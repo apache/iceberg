@@ -101,6 +101,14 @@ public class TestIdentity {
   }
 
   @Test
+  public void cannotFormatOverflowingTimeAsMidnight() {
+    Transform<Long, Long> identity = Transforms.identity();
+    assertThatThrownBy(() -> identity.toHumanString(Types.TimeType.get(), Long.MIN_VALUE))
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
+  }
+
+  @Test
   public void testTimestampWithZoneHumanString() {
     Types.TimestampType timestamptz = Types.TimestampType.withZone();
     Transform<Long, Long> identity = Transforms.identity();
