@@ -56,8 +56,8 @@ public class ByteBuffers {
     Preconditions.checkArgument(
         reuse.capacity() == length,
         "Cannot use a buffer whose capacity (%s) is not equal to the requested length (%s)",
-        length,
-        reuse.capacity());
+        reuse.capacity(),
+        length);
     reuse.position(0);
     reuse.limit(length);
     return reuse;
