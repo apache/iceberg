@@ -135,7 +135,7 @@ public class TestMetricsEvaluatorsNaNHandling {
       BiFunction<String, Number, Expression> func) {
     boolean shouldRead =
         new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan", 1D)).eval(FILE);
-    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
+    assertThat(shouldRead).as("Should match: NaN sorts after all other values").isTrue();
 
     shouldRead = new InclusiveMetricsEvaluator(SCHEMA, func.apply("max_nan", 1D)).eval(FILE);
     assertThat(shouldRead).as("Should match: upper bound is larger than 1").isTrue();
@@ -148,7 +148,7 @@ public class TestMetricsEvaluatorsNaNHandling {
 
     shouldRead =
         new InclusiveMetricsEvaluator(SCHEMA, func.apply("all_nan_null_bounds", 1D)).eval(FILE);
-    assertThat(shouldRead).as("Should not match: all nan column doesn't contain number").isFalse();
+    assertThat(shouldRead).as("Should match: NaN sorts after all other values").isTrue();
 
     shouldRead =
         new InclusiveMetricsEvaluator(SCHEMA, func.apply("some_nan_correct_bounds", 1F)).eval(FILE);
