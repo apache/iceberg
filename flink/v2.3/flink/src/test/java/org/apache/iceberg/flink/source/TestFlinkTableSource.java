@@ -21,14 +21,22 @@ package org.apache.iceberg.flink.source;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.math.BigDecimal;
 import java.util.List;
 import org.apache.flink.table.api.SqlParserException;
 import org.apache.flink.types.Row;
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.flink.FlinkCatalog;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestFlinkTableSource extends TableSourceTestBase {
+  private static final Schema DECIMAL_SCHEMA =
+      new Schema(Types.NestedField.optional(1, "x", Types.DecimalType.of(10, 2)));
 
   @Test
   public void testLimitPushDown() {
@@ -57,6 +65,87 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     String sqlMixed = String.format("SELECT * FROM %s WHERE id = 1 LIMIT 2", TABLE_NAME);
     List<Row> mixedResult = sql(sqlMixed);
     assertThat(mixedResult).hasSize(1).first().isEqualTo(Row.of(1, "iceberg", 10.0));
+  }
+
+  @Test
+  public void testFloatColumnDoubleLiteralFilter() {
+    String table = "numeric_filter_regression";
+
+    sql("CREATE TABLE %s (i INT, f FLOAT)", table);
+
+    try {
+      sql("INSERT INTO %s VALUES (7, CAST(0.1 AS FLOAT)), (6, CAST(0.0 AS FLOAT))", table);
+
+      assertThat(sql("SELECT * FROM %s WHERE f > CAST(0.1 AS DOUBLE)", table))
+          .containsExactlyInAnyOrder(Row.of(7, 0.1f));
+    } finally {
+      sql("DROP TABLE IF EXISTS %s", table);
+    }
+  }
+
+  @Test
+  public void testIntegerColumnDecimalLiteralFilter() {
+    assertThat(sql("SELECT * FROM %s WHERE id > 1.5", TABLE_NAME))
+        .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+  }
+
+  @Test
+  public void testDoubleColumnDecimalLiteralFilter() {
+    assertThat(sql("SELECT * FROM %s WHERE d > 15.5", TABLE_NAME))
+        .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+  }
+
+  @Test
+  public void testTinyIntLiteralFilter() {
+    assertThat(sql("SELECT * FROM %s WHERE id > CAST(1 AS TINYINT)", TABLE_NAME))
+        .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+  }
+
+  @Test
+  public void testSmallIntLiteralFilter() {
+    assertThat(sql("SELECT * FROM %s WHERE id > CAST(1 AS SMALLINT)", TABLE_NAME))
+        .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+  }
+
+  @Test
+  public void testBucketPartitionedDecimalScaleFilter() {
+    assertDecimalScaleFilter(PartitionSpec.builderFor(DECIMAL_SCHEMA).bucket("x", 16).build());
+  }
+
+  @Test
+  public void testTruncatePartitionedDecimalScaleFilter() {
+    assertDecimalScaleFilter(PartitionSpec.builderFor(DECIMAL_SCHEMA).truncate("x", 10).build());
+  }
+
+  private void assertDecimalScaleFilter(PartitionSpec spec) {
+    String table = "decimal_filter_regression";
+    FlinkCatalog flinkCatalog = (FlinkCatalog) getTableEnv().getCatalog(CATALOG_NAME).orElseThrow();
+    flinkCatalog
+        .catalog()
+        .createTable(TableIdentifier.of(DATABASE_NAME, table), DECIMAL_SCHEMA, spec);
+
+    try {
+      sql(
+          "INSERT INTO %s VALUES (CAST(1.50 AS DECIMAL(10, 2))), (CAST(2.50 AS DECIMAL(10, 2)))",
+          table);
+
+      assertThat(sql("SELECT * FROM %s", table))
+          .containsExactlyInAnyOrder(
+              Row.of(new BigDecimal("1.50")), Row.of(new BigDecimal("2.50")));
+
+      List<Row> result = sql("SELECT * FROM %s WHERE x = 1.5", table);
+      assertThat(result)
+          .as(
+              "Query result with pushed filter: %s",
+              lastScanEvent == null ? "none" : lastScanEvent.filter())
+          .containsExactly(Row.of(new BigDecimal("1.50")));
+      assertThat(sql("SELECT * FROM %s WHERE x = 1.50", table))
+          .containsExactly(Row.of(new BigDecimal("1.50")));
+      assertThat(sql("SELECT * FROM %s WHERE x <> 1.5", table))
+          .containsExactly(Row.of(new BigDecimal("2.50")));
+    } finally {
+      sql("DROP TABLE IF EXISTS %s", table);
+    }
   }
 
   @Test
