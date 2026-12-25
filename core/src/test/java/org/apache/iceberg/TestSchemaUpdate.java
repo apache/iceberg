@@ -2964,4 +2964,14 @@ public class TestSchemaUpdate {
 
     assertThat(updated.asStruct()).isEqualTo(expected.asStruct());
   }
+
+  void unknownTypePromotion() {
+    Schema schema = new Schema(optional(1, "unknown_col", Types.UnknownType.get()));
+
+    // Verify promotion from UnknownType to primitive types succeeds
+    Schema updatedSchema =
+        new SchemaUpdate(schema, 1).updateColumn("unknown_col", Types.StringType.get()).apply();
+
+    assertThat(updatedSchema.findField("unknown_col").type()).isEqualTo(Types.StringType.get());
+  }
 }
