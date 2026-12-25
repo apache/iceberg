@@ -18,21 +18,29 @@
  */
 package org.apache.iceberg.expressions;
 
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.NaNUtil;
 
-public class BoundUnaryPredicate<T> extends BoundPredicate<T> {
-  BoundUnaryPredicate(Operation op, BoundTerm<T> term) {
-    super(op, term);
+public class BoundUnaryPredicate<T> extends BoundPredicate<T>
+    implements UnaryExpression<ValueExpression> {
+  BoundUnaryPredicate(Operation op, BoundValueExpression<T> child) {
+    super(op, child);
+    Preconditions.checkNotNull(child, "Child expression cannot be null");
   }
 
   @Override
-  public Expression negate() {
-    return new BoundUnaryPredicate<>(op().negate(), term());
+  public BooleanExpression negate() {
+    return new BoundUnaryPredicate<>(op().negate(), child());
   }
 
   @Override
   public boolean isUnaryPredicate() {
     return true;
+  }
+
+  @Override
+  public BoundValueExpression<T> child() {
+    return super.child();
   }
 
   @Override
@@ -59,7 +67,7 @@ public class BoundUnaryPredicate<T> extends BoundPredicate<T> {
   @Override
   public boolean isEquivalentTo(Expression other) {
     if (op() == other.op()) {
-      return term().isEquivalentTo(((BoundUnaryPredicate<?>) other).term());
+      return child().isEquivalentTo(((BoundUnaryPredicate<?>) other).child());
     }
 
     return false;
@@ -69,13 +77,13 @@ public class BoundUnaryPredicate<T> extends BoundPredicate<T> {
   public String toString() {
     switch (op()) {
       case IS_NULL:
-        return "is_null(" + term() + ")";
+        return "is_null(" + child() + ")";
       case NOT_NULL:
-        return "not_null(" + term() + ")";
+        return "not_null(" + child() + ")";
       case IS_NAN:
-        return "is_nan(" + term() + ")";
+        return "is_nan(" + child() + ")";
       case NOT_NAN:
-        return "not_nan(" + term() + ")";
+        return "not_nan(" + child() + ")";
       default:
         return "Invalid unary predicate: operation = " + op();
     }

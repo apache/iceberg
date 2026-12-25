@@ -42,13 +42,16 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestPredicateBinding {
   private static final List<Expression.Operation> COMPARISONS =
@@ -694,5 +697,73 @@ public class TestPredicateBinding {
     assertThat(expr)
         .as("Should change NOT_IN to alwaysTrue expression")
         .isEqualTo(Expressions.alwaysTrue());
+  }
+
+  @ParameterizedTest
+  @MethodSource("outOfRangeEqualityCases")
+  void outOfRangeEqualitySimplifiesOnOptionalField(
+      Expression.Operation op, long literal, Expression expected) {
+    StructType struct = StructType.of(optional(14, "x", Types.IntegerType.get()));
+    assertThat(Expressions.predicate(op, "x", literal).bind(struct)).isSameAs(expected);
+  }
+
+  private static Stream<Arguments> outOfRangeEqualityCases() {
+    long above = (long) Integer.MAX_VALUE + 1;
+    long below = (long) Integer.MIN_VALUE - 1;
+    return Stream.of(
+        Arguments.of(EQ, above, Expressions.alwaysFalse()),
+        Arguments.of(NOT_EQ, above, Expressions.alwaysTrue()),
+        Arguments.of(EQ, below, Expressions.alwaysFalse()),
+        Arguments.of(NOT_EQ, below, Expressions.alwaysTrue()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Expression.Operation.class,
+      names = {"IS_NULL", "NOT_NULL"})
+  void nullTestOfUnknownTypeIsConstant(Expression.Operation op) {
+    StructType struct = StructType.of(optional(14, "x", Types.UnknownType.get()));
+    Expression expected = op == IS_NULL ? Expressions.alwaysTrue() : Expressions.alwaysFalse();
+    assertThat(Expressions.predicate(op, "x").bind(struct)).isSameAs(expected);
+  }
+
+  @Test
+  void isNullOfRequiredFieldInOptionalStructIsNotSimplified() {
+    StructType struct =
+        StructType.of(
+            optional(14, "parent", StructType.of(required(15, "x", Types.IntegerType.get()))));
+    BoundPredicate<?> bound = assertAndUnwrap(Expressions.isNull("parent.x").bind(struct));
+    assertThat(bound.op()).isEqualTo(IS_NULL);
+    assertThat(bound.ref().fieldId()).isEqualTo(15);
+  }
+
+  @ParameterizedTest
+  @MethodSource("roundingConversions")
+  void literalConversionRoundsValues(Types.NestedField field, Object literal, Object converted) {
+    StructType struct = StructType.of(field);
+    BoundPredicate<?> bound =
+        assertAndUnwrap(Expressions.equal(field.name(), literal).bind(struct));
+    assertThat(bound.asLiteralPredicate().literal().value()).isEqualTo(converted);
+  }
+
+  private static Stream<Arguments> roundingConversions() {
+    return Stream.of(
+        Arguments.of(optional(14, "f", Types.FloatType.get()), 16_777_217, (float) 16_777_217),
+        Arguments.of(
+            optional(14, "d", Types.DoubleType.get()),
+            9_007_199_254_740_993L,
+            (double) 9_007_199_254_740_993L),
+        Arguments.of(
+            optional(14, "dec", Types.DecimalType.of(9, 2)), 0.125d, new BigDecimal("0.13")));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Expression.Operation.class,
+      names = {"IN", "NOT_IN"})
+  void emptySetIsConstant(Expression.Operation op) {
+    StructType struct = StructType.of(optional(14, "x", Types.IntegerType.get()));
+    Expression expected = op == IN ? Expressions.alwaysFalse() : Expressions.alwaysTrue();
+    assertThat(Expressions.predicate(op, "x", List.of()).bind(struct)).isSameAs(expected);
   }
 }

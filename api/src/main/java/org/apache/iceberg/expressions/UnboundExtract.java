@@ -18,26 +18,39 @@
  */
 package org.apache.iceberg.expressions;
 
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 
 public class UnboundExtract<T> implements UnboundTerm<T> {
-  private final NamedReference<?> ref;
+  private final UnboundReference<?> ref;
   private final String path;
   private final Type.PrimitiveType type;
 
-  public UnboundExtract(NamedReference<?> ref, String path, String type) {
+  public UnboundExtract(UnboundReference<?> ref, String path, String type) {
+    // verify that the path is well-formed
+    PathUtil.parse(path);
     this.ref = ref;
     this.path = path;
     this.type = Types.fromPrimitiveString(type);
-    // verify that the path is well-formed
-    PathUtil.parse(path);
   }
 
   @Override
+  public Operation op() {
+    return Operation.APPLY;
+  }
+
+  /** Needed to avoid breaking binary compatibility. */
+  @Override
   public BoundTerm<T> bind(Types.StructType struct, boolean caseSensitive) {
-    BoundReference<?> boundRef = ref.bind(struct, caseSensitive);
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  @Override
+  public BoundTerm<T> bind(Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
+    BoundReference<?> boundRef =
+        (BoundReference<?>) ref.bind(schema, caseSensitive, functionBinder);
     ValidationException.check(
         Types.VariantType.get().equals(boundRef.type()),
         "Cannot bind extract, not a variant: %s",
@@ -49,6 +62,14 @@ public class UnboundExtract<T> implements UnboundTerm<T> {
 
   @Override
   public NamedReference<?> ref() {
+    if (ref instanceof NamedReference<?> named) {
+      return named;
+    }
+
+    throw new UnsupportedOperationException("Extract source is not a named reference: " + this);
+  }
+
+  UnboundReference<?> source() {
     return ref;
   }
 
