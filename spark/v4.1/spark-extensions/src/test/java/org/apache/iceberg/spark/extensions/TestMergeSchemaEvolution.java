@@ -23,16 +23,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkTableProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -46,7 +43,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
     sql("DROP TABLE IF EXISTS source");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionSourceHasMoreColumns() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -81,7 +78,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, dep, salary FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionSourceHasFewerColumns() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -116,7 +113,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, dep, salary FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionUsingDataFrameApi() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -152,7 +149,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, dep, salary FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionNestedStructSourceHasMoreFields() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -188,7 +185,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, s FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionNestedStructSourceHasFewerFields() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -227,7 +224,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionTypeWidening() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 
@@ -262,7 +259,7 @@ public class TestMergeSchemaEvolution extends SparkRowLevelOperationsTestBase {
         sql("SELECT id, value FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithSchemaEvolutionDisabledByTableProperty() {
     assumeThat(branch).as("Schema evolution does not work for branches currently").isNull();
 

@@ -21,11 +21,15 @@ package org.apache.iceberg.rest;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -55,6 +59,8 @@ import org.apache.iceberg.catalog.LoadContext;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableCommit;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.encryption.EncryptionUtil;
+import org.apache.iceberg.encryption.KeyManagementClient;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
@@ -75,6 +81,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.util.concurrent.ThreadFactoryBuilder;
 import org.apache.iceberg.rest.RESTCatalogProperties.ScanPlanningMode;
 import org.apache.iceberg.rest.RESTCatalogProperties.SnapshotMode;
 import org.apache.iceberg.rest.RESTTableCache.TableWithETag;
@@ -105,7 +112,6 @@ import org.apache.iceberg.rest.responses.UnregisterTableResponse;
 import org.apache.iceberg.rest.responses.UpdateNamespacePropertiesResponse;
 import org.apache.iceberg.util.EnvironmentUtil;
 import org.apache.iceberg.util.PropertyUtil;
-import org.apache.iceberg.util.ThreadPools;
 import org.apache.iceberg.view.BaseView;
 import org.apache.iceberg.view.ImmutableSQLViewRepresentation;
 import org.apache.iceberg.view.ImmutableViewVersion;
@@ -172,6 +178,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   private CloseableGroup closeables = null;
   private Set<Endpoint> endpoints;
   private Supplier<Map<String, String>> mutationHeaders = Map::of;
+  private KeyManagementClient keyManagementClient = null;
   private String namespaceSeparator = null;
   private ScanPlanningMode clientScanPlanningMode = null;
 
@@ -187,6 +194,14 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         null);
   }
 
+  /**
+   * Creates a catalog with the given REST client and {@link FileIO} builders.
+   *
+   * <p>Closing the catalog closes each {@link FileIO} that {@code ioBuilder} returned for the
+   * catalog or its tables. A {@link FileIO} built for a table or scan is also closed once that
+   * table or scan is no longer in use. {@code ioBuilder} should return a new instance for each
+   * call.
+   */
   public RESTSessionCatalog(
       Function<Map<String, String>, RESTClient> clientBuilder,
       BiFunction<SessionContext, Map<String, String>, FileIO> ioBuilder) {
@@ -228,6 +243,20 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     }
 
     Map<String, String> mergedProps = mergedPropsBuilder.buildKeepingLast();
+
+    if (mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_TYPE)
+        || mergedProps.containsKey(CatalogProperties.ENCRYPTION_KMS_IMPL)) {
+      // REST can't delegate KMS access, so storage access must also come from the client unless
+      // access delegation is explicitly allowed
+      if (!PropertyUtil.propertyAsBoolean(
+          mergedProps,
+          RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED,
+          RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED_DEFAULT)) {
+        RESTUtil.checkNoAccessDelegation(RESTUtil.configHeaders(mergedProps));
+      }
+      this.keyManagementClient = EncryptionUtil.createKmsClient(mergedProps);
+      this.closeables.addCloseable(this.keyManagementClient);
+    }
 
     if (config.endpoints().isEmpty()) {
       this.endpoints =
@@ -286,7 +315,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
             RESTCatalogProperties.METRICS_REPORTING_ENABLED_DEFAULT);
 
     if (reportingViaRestEnabled) {
-      this.metricsExecutor = ThreadPools.newFixedThreadPool("rest-metrics-reporter", 1);
+      this.metricsExecutor = newMetricsExecutor(Duration.ofSeconds(60));
       this.closeables.addCloseable(metricsExecutor::shutdown);
     }
 
@@ -641,7 +670,16 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
       trackFileIO(ops);
 
-      RESTTable table = restTableForScanPlanning(ops, identifier, tableClient, tableConf, labels);
+      RESTTable table =
+          restTableForScanPlanning(
+              ops,
+              identifier,
+              context,
+              tableClient,
+              tableConf,
+              loadContext,
+              remoteSigningConfig,
+              labels);
       if (table != null) {
         return table;
       }
@@ -657,8 +695,11 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   private RESTTable restTableForScanPlanning(
       TableOperations ops,
       TableIdentifier finalIdentifier,
+      SessionContext context,
       RESTClient restClient,
       Map<String, String> tableConf,
+      LoadContext loadContext,
+      RemoteSigningConfig remoteSigningConfig,
       Labels labels) {
     String planningModeServerConfig = tableConf.get(RESTCatalogProperties.SCAN_PLANNING_MODE);
     ScanPlanningMode serverScanPlanningMode =
@@ -694,6 +735,8 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
           finalIdentifier,
           Endpoint.V1_SUBMIT_TABLE_SCAN_PLAN);
 
+      Map<String, String> fileIOProperties =
+          tableFileIOProperties(finalIdentifier, tableConf, loadContext, remoteSigningConfig);
       return new RESTTable(
           ops,
           fullTableName(finalIdentifier),
@@ -704,7 +747,9 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
           paths,
           endpoints,
           properties(),
-          conf,
+          (storageCredentials, planId) ->
+              newFileIO(
+                  context, scanFileIOProperties(fileIOProperties, planId), storageCredentials),
           labels);
     }
 
@@ -713,9 +758,16 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
   }
 
   private void trackFileIO(RESTTableOperations ops) {
-    if (io != ops.io()) {
+    // The catalog closes its own FileIO. Compare the underlying FileIO because ops.io() wraps it
+    // for encrypted tables.
+    if (io != ops.underlyingIO()) {
       fileIOTracker.track(ops);
     }
+  }
+
+  @VisibleForTesting
+  FileIOTracker fileIOTracker() {
+    return fileIOTracker;
   }
 
   private MetricsReporter metricsReporter(String metricsEndpoint, RESTClient restClient) {
@@ -800,7 +852,15 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     trackFileIO(ops);
 
     RESTTable restTable =
-        restTableForScanPlanning(ops, ident, tableClient, tableConf, response.labels());
+        restTableForScanPlanning(
+            ops,
+            ident,
+            context,
+            tableClient,
+            tableConf,
+            LoadContext.empty(),
+            response.remoteSigningConfig(),
+            response.labels());
     if (restTable != null) {
       return restTable;
     }
@@ -1114,7 +1174,15 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       trackFileIO(ops);
 
       RESTTable restTable =
-          restTableForScanPlanning(ops, ident, tableClient, tableConf, response.labels());
+          restTableForScanPlanning(
+              ops,
+              ident,
+              context,
+              tableClient,
+              tableConf,
+              LoadContext.empty(),
+              response.remoteSigningConfig(),
+              response.labels());
       if (restTable != null) {
         return restTable;
       }
@@ -1365,6 +1433,17 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       return io;
     }
 
+    return newFileIO(
+        context,
+        tableFileIOProperties(tableIdentifier, tableConf, loadContext, remoteSigningConfig),
+        storageCredentials);
+  }
+
+  private Map<String, String> tableFileIOProperties(
+      TableIdentifier tableIdentifier,
+      Map<String, String> tableConf,
+      LoadContext loadContext,
+      RemoteSigningConfig remoteSigningConfig) {
     ImmutableMap.Builder<String, String> fullConf =
         ImmutableMap.<String, String>builder()
             .putAll(properties())
@@ -1378,7 +1457,19 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
           RemoteSigningConfigParser.toJson(remoteSigningConfig));
     }
 
-    return newFileIO(context, fullConf.buildKeepingLast(), storageCredentials);
+    return fullConf.buildKeepingLast();
+  }
+
+  private static Map<String, String> scanFileIOProperties(
+      Map<String, String> tableFileIOProperties, String planId) {
+    if (null == planId) {
+      return tableFileIOProperties;
+    }
+
+    return ImmutableMap.<String, String>builder()
+        .putAll(tableFileIOProperties)
+        .put(RESTCatalogProperties.REST_SCAN_PLAN_ID, planId)
+        .buildKeepingLast();
   }
 
   /**
@@ -1415,6 +1506,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         readHeaders,
         mutationHeaderSupplier,
         fileIO,
+        keyManagementClient,
         current,
         supportedEndpoints,
         readQueryParams);
@@ -1456,6 +1548,7 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         readHeaders,
         mutationHeaderSupplier,
         fileIO,
+        keyManagementClient,
         updateType,
         createChanges,
         current,
@@ -1978,5 +2071,35 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
 
       return new BaseView(ops, ViewUtil.fullViewName(name(), identifier));
     }
+  }
+
+  /**
+   * Creates the single-threaded executor used to send metrics reports. Its thread exits after being
+   * idle for the given duration and does not inherit thread-locals or the context class loader of
+   * the thread that creates it, so a catalog that is never closed does not keep its users
+   * reachable.
+   */
+  @VisibleForTesting
+  static ExecutorService newMetricsExecutor(Duration idleTimeout) {
+    ThreadPoolExecutor executor =
+        new ThreadPoolExecutor(
+            1,
+            1,
+            idleTimeout.toNanos(),
+            TimeUnit.NANOSECONDS,
+            new LinkedBlockingQueue<>(),
+            new ThreadFactoryBuilder()
+                .setThreadFactory(RESTSessionCatalog::newNonInheritingThread)
+                .setDaemon(true)
+                .setNameFormat("rest-metrics-reporter-%d")
+                .build());
+    executor.allowCoreThreadTimeOut(true);
+    return executor;
+  }
+
+  private static Thread newNonInheritingThread(Runnable runnable) {
+    Thread thread = new Thread(null, runnable, "", 0, false /* inheritThreadLocals */);
+    thread.setContextClassLoader(RESTSessionCatalog.class.getClassLoader());
+    return thread;
   }
 }

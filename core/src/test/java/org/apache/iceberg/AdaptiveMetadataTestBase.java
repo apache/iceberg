@@ -50,8 +50,7 @@ public class AdaptiveMetadataTestBase {
   protected static final int BUCKETS_NUMBER = 16;
 
   // Partition spec used to create tables
-  public static final PartitionSpec SPEC =
-      PartitionSpec.builderFor(SCHEMA).bucket("data", BUCKETS_NUMBER).build();
+  public static final PartitionSpec SPEC = PartitionSpec.builderFor(SCHEMA).identity("id").build();
 
   public static final DataFile FILE_A =
       DataFiles.builder(SPEC)
@@ -89,6 +88,14 @@ public class AdaptiveMetadataTestBase {
           .withPartition(TestHelpers.Row.of(1))
           .withRecordCount(1)
           .withSplitOffsets(ImmutableList.of(1L))
+          .build();
+
+  static final DataFile FILE_C =
+      DataFiles.builder(SPEC)
+          .withPath("file:/warehouse/table/data/data_bucket=2/data-c.parquet")
+          .withFileSizeInBytes(10)
+          .withPartition(TestHelpers.Row.of(2))
+          .withRecordCount(1)
           .build();
 
   private static final Iterator<FileContent> ALL_DATA_FILES = Iterators.cycle(FileContent.DATA);
@@ -176,7 +183,8 @@ public class AdaptiveMetadataTestBase {
       throws IOException {
     Types.StructType contentStatsType =
         StatsUtil.statsWriteSchema(table.schema(), MetricsConfig.forTable(table));
-    TrackedFileAdapters.DataTrackedFile wrapper = TrackedFileAdapters.forDataFile(table.schema());
+    TrackedFileAdapters.DataTrackedFile wrapper =
+        TrackedFileAdapters.forDataFile(table.schema(), table.specs());
 
     V4ManifestWriter writer =
         V4ManifestWriter.createLeaf(
@@ -209,6 +217,10 @@ public class AdaptiveMetadataTestBase {
 
   protected static Iterator<Long> ids(Long... ids) {
     return Iterators.forArray(ids);
+  }
+
+  protected static Iterator<Long> timestamps(Long... timestamps) {
+    return Iterators.forArray(timestamps);
   }
 
   protected static Iterator<String> locations(String... locations) {
@@ -263,6 +275,18 @@ public class AdaptiveMetadataTestBase {
       Iterator<Long> ids,
       Iterator<String> locations,
       Iterator<EntryStatus> statuses) {
+    validateFiles(files, contents, dataSeqs, fileSeqs, ids, locations, statuses, null);
+  }
+
+  protected void validateFiles(
+      List<TrackedFile> files,
+      Iterator<FileContent> contents,
+      Iterator<Long> dataSeqs,
+      Iterator<Long> fileSeqs,
+      Iterator<Long> ids,
+      Iterator<String> locations,
+      Iterator<EntryStatus> statuses,
+      Iterator<Long> timestamps) {
     for (TrackedFile file : files) {
       assertThat(file.contentType()).as("Content type").isEqualTo(contents.next());
       assertThat(file.location()).as("Location").isEqualTo(locations.next());
@@ -277,6 +301,12 @@ public class AdaptiveMetadataTestBase {
 
       if (statuses != null) {
         assertThat(file.tracking().status()).as("Status").isEqualTo(statuses.next());
+      }
+
+      if (timestamps != null) {
+        assertThat(file.tracking().timestampMicros())
+            .as("Snapshot timestamp")
+            .isEqualTo(timestamps.next());
       }
     }
 

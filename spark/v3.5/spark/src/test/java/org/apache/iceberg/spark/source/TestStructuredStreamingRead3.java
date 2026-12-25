@@ -40,9 +40,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -80,13 +77,13 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, implementation = {1}, config = {2}, async = {3}")
 public final class TestStructuredStreamingRead3 extends CatalogTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, async = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -114,7 +111,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   private final List<SimpleRecord> recordsReadByStream =
       Collections.synchronizedList(Lists.newArrayList());
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private Boolean async;
 
   /**
@@ -173,18 +170,19 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @AfterEach
-  public void stopStreams() throws TimeoutException {
+  public void stopStreamsAndRemoveTables() throws TimeoutException {
+    // stop streams first, or the async planner's metastore polling can block DROP TABLE
+    stopStreams();
+    sql("DROP TABLE IF EXISTS %s", tableName);
+  }
+
+  private void stopStreams() throws TimeoutException {
     for (StreamingQuery query : spark.streams().active()) {
       query.stop();
     }
   }
 
-  @AfterEach
-  public void removeTables() {
-    sql("DROP TABLE IF EXISTS %s", tableName);
-  }
-
-  @TestTemplate
+  @Test
   public void testReadStreamOnIcebergTableWithMultipleSnapshots() throws Exception {
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
     appendDataAsMultipleSnapshots(expected);
@@ -195,7 +193,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithMaxFiles1() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -208,7 +206,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         Trigger.AvailableNow());
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithMaxFiles2() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -221,7 +219,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         Trigger.AvailableNow());
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithMaxRows1() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -241,7 +239,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .containsExactlyInAnyOrderElementsOf(Iterables.concat(TEST_DATA_MULTIPLE_SNAPSHOTS));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithMaxRows2() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -261,7 +259,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .containsExactlyInAnyOrderElementsOf(Iterables.concat(TEST_DATA_MULTIPLE_SNAPSHOTS));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithMaxRows4() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -273,7 +271,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         Trigger.AvailableNow());
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithCompositeReadLimit() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     assertMicroBatchRecordSizes(
@@ -290,7 +288,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         Trigger.AvailableNow());
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithLowAsyncQueuePreload() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
     // Set low preload limits to test async queue behavior - background thread should load
@@ -309,7 +307,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .containsExactlyInAnyOrderElementsOf(Iterables.concat(TEST_DATA_MULTIPLE_SNAPSHOTS));
   }
 
-  @TestTemplate
+  @Test
   public void testAvailableNowStreamReadShouldNotHangOrReprocessData() throws Exception {
     File writerCheckpointFolder = temp.resolve("writer-checkpoint-folder").toFile();
     File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
@@ -368,7 +366,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTriggerAvailableNowDoesNotProcessNewDataWhileRunning() throws Exception {
     List<List<SimpleRecord>> expectedData = TEST_DATA_MULTIPLE_SNAPSHOTS;
     appendDataAsMultipleSnapshots(expectedData);
@@ -431,7 +429,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actualResults).containsExactlyInAnyOrderElementsOf(Iterables.concat(expectedData));
   }
 
-  @TestTemplate
+  @Test
   public void testTriggerAvailableNowCapsAsyncPreloadAfterPrepare() {
     List<List<SimpleRecord>> initialData =
         List.of(List.of(new SimpleRecord(1, "one")), List.of(new SimpleRecord(2, "two")));
@@ -483,7 +481,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testLatestOffsetReturnsNullAfterFinalBatchIsConsumed() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
 
@@ -517,7 +515,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPlanInputPartitionsIsIdempotentForSameOffsets() {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
 
@@ -567,7 +565,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void latestOffsetIgnoresStreamFromTimestampWhenResuming() {
     appendData(List.of(new SimpleRecord(1, "one")));
     table.refresh();
@@ -598,7 +596,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void availableNowResumeStopsAtSnapshotsAvailableAtStart() {
     appendData(List.of(new SimpleRecord(1, "one")));
     table.refresh();
@@ -630,7 +628,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void availableNowResumeStopsAtLatestAppendSnapshot() {
     appendData(List.of(new SimpleRecord(1, "one")));
     table.refresh();
@@ -666,7 +664,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void availableNowIgnoresSnapshotsCommittedAfterStart() {
     appendData(List.of(new SimpleRecord(1, "one")));
     SparkMicroBatchStream stream =
@@ -687,7 +685,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void availableNowReadsNothingFromEmptyTable() {
     SparkMicroBatchStream stream =
         newMicroBatchStream(ImmutableMap.of(), "available-now-empty-table-checkpoint");
@@ -702,7 +700,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void availableNowCapRejectsDeleteSnapshotWithoutSkipOption() {
     table.updateSpec().removeField("id_bucket").addField(ref("id")).commit();
     appendData(List.of(new SimpleRecord(1, "one")));
@@ -724,7 +722,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamOnIcebergThenAddData() throws Exception {
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
 
@@ -736,7 +734,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadingStreamFromTimestamp() throws Exception {
     List<SimpleRecord> dataBeforeTimestamp =
         Lists.newArrayList(
@@ -763,7 +761,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadingStreamFromFutureTimestamp() throws Exception {
     long futureTimestamp = System.currentTimeMillis() + 10000;
 
@@ -799,7 +797,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
             () -> assertThat(rowsAvailable(query)).containsExactlyInAnyOrderElementsOf(data));
   }
 
-  @TestTemplate
+  @Test
   public void testReadingStreamFromTimestampFutureWithExistingSnapshots() throws Exception {
     List<SimpleRecord> dataBeforeTimestamp =
         Lists.newArrayList(
@@ -822,7 +820,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadingStreamFromTimestampOfExistingSnapshot() throws Exception {
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
 
@@ -844,7 +842,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadingStreamWithExpiredSnapshotFromTimestamp() throws TimeoutException {
     List<SimpleRecord> firstSnapshotRecordList = Lists.newArrayList(new SimpleRecord(1, "one"));
 
@@ -873,7 +871,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expectedRecordList);
   }
 
-  @TestTemplate
+  @Test
   void resumeIgnoresLaterStreamFromTimestamp() throws Exception {
     File checkpoint = temp.resolve("checkpoint").toFile();
     appendData(List.of(new SimpleRecord(1, "one")));
@@ -893,7 +891,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     awaitRecordsReadByStream(restarted, expected);
   }
 
-  @TestTemplate
+  @Test
   void availableNowResumeIgnoresLaterStreamFromTimestamp() throws Exception {
     File checkpoint = temp.resolve("checkpoint").toFile();
     appendData(List.of(new SimpleRecord(1, "one")));
@@ -915,7 +913,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(recordsReadByStream).containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testResumingStreamReadFromCheckpoint() throws Exception {
     File writerCheckpointFolder = temp.resolve("writer-checkpoint-folder").toFile();
     File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
@@ -955,7 +953,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testFailReadingCheckpointInvalidSnapshot() throws IOException, TimeoutException {
     File writerCheckpointFolder = temp.resolve("writer-checkpoint-folder").toFile();
     File writerCheckpoint = new File(writerCheckpointFolder, "writer-checkpoint");
@@ -990,12 +988,11 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThatThrownBy(restartedQuery::processAllAvailable)
         .hasCauseInstanceOf(IllegalStateException.class)
         .hasMessageContaining(
-            String.format(
-                "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
-                firstSnapshotid));
+            "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
+            firstSnapshotid);
   }
 
-  @TestTemplate
+  @Test
   public void testParquetOrcAvroDataInOneTable() throws Exception {
     List<SimpleRecord> parquetFileRecords =
         Lists.newArrayList(
@@ -1017,14 +1014,14 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
             Iterables.concat(parquetFileRecords, orcFileRecords, avroFileRecords));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamFromEmptyTable() throws Exception {
     StreamingQuery stream = startStream();
     List<SimpleRecord> actual = rowsAvailable(stream);
     assertThat(actual).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeOverwriteErrorsOut() throws Exception {
     // upgrade table to version 2 - to facilitate creation of Snapshot of type OVERWRITE.
     TableOperations ops = ((BaseTable) table).operations();
@@ -1072,7 +1069,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .hasMessageStartingWith("Cannot process overwrite snapshot");
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeRewriteDataFilesIgnoresReplace() throws Exception {
     // fill table with some data
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
@@ -1084,7 +1081,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         List.of(1L, 2L, 1L, 1L, 1L, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeRewriteDataFilesIgnoresReplaceMaxRows()
       throws Exception {
     // fill table with some data
@@ -1096,7 +1093,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         ImmutableMap.of(SparkReadOptions.STREAMING_MAX_ROWS_PER_MICRO_BATCH, "4"), List.of(4L, 3L));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeRewriteDataFilesIgnoresReplaceMaxFilesAndRows()
       throws Exception {
     // fill table with some data
@@ -1113,7 +1110,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         List.of(1L, 2L, 1L, 1L, 1L, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotType2RewriteDataFilesIgnoresReplace() throws Exception {
     // fill table with some data
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
@@ -1126,7 +1123,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         List.of(1L, 2L, 1L, 1L, 1L, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeRewriteDataFilesIgnoresReplaceFollowedByAppend()
       throws Exception {
     // fill table with some data
@@ -1141,7 +1138,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         List.of(1L, 2L, 1L, 1L, 1L, 1L, 1L, 2L, 1L, 1L, 1L, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeReplaceIgnoresReplace() throws Exception {
     // fill table with some data
     List<List<SimpleRecord>> expected = TEST_DATA_MULTIPLE_SNAPSHOTS;
@@ -1158,7 +1155,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThat(actual).containsExactlyInAnyOrderElementsOf(Iterables.concat(expected));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeDeleteErrorsOut() throws Exception {
     table.updateSpec().removeField("id_bucket").addField(ref("id")).commit();
 
@@ -1181,7 +1178,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .hasMessageStartingWith("Cannot process delete snapshot");
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeDeleteAndSkipDeleteOption() throws Exception {
     table.updateSpec().removeField("id_bucket").addField(ref("id")).commit();
 
@@ -1201,7 +1198,7 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
         .containsExactlyInAnyOrderElementsOf(Iterables.concat(dataAcrossSnapshots));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStreamWithSnapshotTypeDeleteAndSkipOverwriteOption() throws Exception {
     table.updateSpec().removeField("id_bucket").addField(ref("id")).commit();
 

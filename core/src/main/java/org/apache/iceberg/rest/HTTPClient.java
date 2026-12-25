@@ -289,7 +289,7 @@ public class HTTPClient extends BaseHTTPClient {
             .body(body)
             .queryParameters(queryParams == null ? Map.of() : queryParams);
 
-    Map<String, String> allHeaders = Maps.newLinkedHashMap();
+    Map<String, String> allHeaders = Maps.newTreeMap(String.CASE_INSENSITIVE_ORDER);
     if (headers != null) {
       allHeaders.putAll(headers);
     }

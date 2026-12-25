@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.annotation.Nullable;
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.streaming.api.environment.CheckpointConfig;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotAncestryValidator;
@@ -58,6 +59,16 @@ public class SinkUtil {
   private SinkUtil() {}
 
   private static final Logger LOG = LoggerFactory.getLogger(SinkUtil.class);
+
+  /** Rejects unsupported checkpointing settings when checkpointing is enabled. */
+  public static void validateCheckpointing(CheckpointConfig checkpointConfig) {
+    if (checkpointConfig.isCheckpointingEnabled()
+        && checkpointConfig.isUnalignedCheckpointsEnabled()) {
+      throw new UnsupportedOperationException(
+          "Cannot use unaligned checkpoints with an Iceberg sink: "
+              + "set execution.checkpointing.unaligned.enabled to false");
+    }
+  }
 
   static Set<Integer> checkAndGetEqualityFieldIds(Table table, List<String> equalityFieldColumns) {
     Set<Integer> equalityFieldIds = Sets.newHashSet(table.schema().identifierFieldIds());

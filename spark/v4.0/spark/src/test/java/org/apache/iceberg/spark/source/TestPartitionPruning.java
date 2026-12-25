@@ -43,9 +43,6 @@ import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.Path;
 import org.apache.hadoop.fs.RawLocalFileSystem;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -74,17 +71,19 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}, planningMode = {2}")
+@MethodSource("parameters")
 public class TestPartitionPruning {
 
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
 
-  @Parameters(name = "format = {0}, vectorized = {1}, planningMode = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, false, DISTRIBUTED},
@@ -95,13 +94,13 @@ public class TestPartitionPruning {
     };
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode planningMode;
 
   private static SparkSession spark = null;
@@ -188,7 +187,7 @@ public class TestPartitionPruning {
           .hour("timestamp")
           .build();
 
-  @TestTemplate
+  @Test
   public void testPartitionPruningIdentityString() {
     String filterCond = "date >= '2020-02-03' AND level = 'DEBUG'";
     Predicate<Row> partCondition =
@@ -201,7 +200,7 @@ public class TestPartitionPruning {
     runTest(filterCond, partCondition);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionPruningBucketingInteger() {
     final int[] ids = new int[] {LOGS.get(3).getId(), LOGS.get(7).getId()};
     String condForIds =
@@ -218,7 +217,7 @@ public class TestPartitionPruning {
     runTest(filterCond, partCondition);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionPruningTruncatedString() {
     String filterCond = "message like 'info event%'";
     Predicate<Row> partCondition =
@@ -230,7 +229,7 @@ public class TestPartitionPruning {
     runTest(filterCond, partCondition);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionPruningTruncatedStringComparingValueShorterThanPartitionValue() {
     String filterCond = "message like 'inf%'";
     Predicate<Row> partCondition =
@@ -242,7 +241,7 @@ public class TestPartitionPruning {
     runTest(filterCond, partCondition);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionPruningHourlyPartition() {
     String filterCond = "timestamp >= '2020-02-03T01:00:00'";
     Predicate<Row> partCondition =

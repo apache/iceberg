@@ -44,8 +44,6 @@ import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -69,19 +67,22 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}, format={2}, formatVersion={3}")
 public class TestRewriteDataFilesAction extends CatalogTestBase {
 
   private static final String TABLE_NAME_UNPARTITIONED = "test_table_unpartitioned";
   private static final String TABLE_NAME_PARTITIONED = "test_table_partitioned";
   private static final String TABLE_NAME_WITH_PK = "test_table_with_pk";
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private FileFormat format;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   private Table icebergTableUnPartitioned;
@@ -94,7 +95,6 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
     return super.getTableEnv();
   }
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}, format={2}, formatVersion={3}")
   public static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (FileFormat format :
@@ -149,7 +149,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testFailureOnV3Table() {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
@@ -161,7 +161,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesEmptyTable() throws Exception {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -171,7 +171,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
     assertThat(icebergTableUnPartitioned.currentSnapshot()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesUnpartitionedTable() throws Exception {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -204,7 +204,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
             SimpleDataUtil.createRecord(1, "hello"), SimpleDataUtil.createRecord(2, "world")));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesPartitionedTable() throws Exception {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -249,7 +249,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
             record.copy("id", 4, "data", "world", "spec", "b")));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithFilter() throws Exception {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -299,7 +299,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
             record.copy("id", 5, "data", "world", "spec", "b")));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteLargeTableHasResiduals() throws IOException {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -364,7 +364,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
    *
    * @throws IOException IOException
    */
-  @TestTemplate
+  @Test
   public void testRewriteAvoidRepeateCompress() throws IOException {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
@@ -435,7 +435,7 @@ public class TestRewriteDataFilesAction extends CatalogTestBase {
     SimpleDataUtil.assertTableRecords(icebergTableUnPartitioned, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteNoConflictWithEqualityDeletes() throws IOException {
     // Flink does not support compaction on row lineage enabled tables (V3+)
     assumeThat(formatVersion).isLessThan(3);
