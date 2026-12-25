@@ -31,11 +31,14 @@ import org.apache.iceberg.exceptions.BadRequestException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.rest.ErrorHandlers;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.HttpMethod;
 import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.credentials.ImmutableCredential;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
+import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -137,6 +140,36 @@ public class TestOAuth2RefreshCredentialsHandler {
     assertThatThrownBy(handler::refreshAccessToken)
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Invalid GCS Credentials: empty");
+  }
+
+  @Test
+  public void closeClosesRootHttpClient() {
+    mockServer
+        .when(HttpRequest.request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            HttpResponse.response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder().build()))
+                .withStatusCode(200));
+
+    OAuth2RefreshCredentialsHandler provider = OAuth2RefreshCredentialsHandler.create(PROPERTIES);
+    provider.fetchCredentials();
+
+    HTTPClient client = (HTTPClient) assertThat(provider).extracting("client").actual();
+
+    provider.close();
+
+    // the child client shares the root client's connection pool, which close must shut down
+    assertThatThrownBy(
+            () ->
+                client.get(
+                    CREDENTIALS_URI,
+                    Map.of(),
+                    LoadCredentialsResponse.class,
+                    Map.of(),
+                    ErrorHandlers.defaultErrorHandler()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Connection pool shut down");
   }
 
   @Test
@@ -315,5 +348,67 @@ public class TestOAuth2RefreshCredentialsHandler {
     assertThat(refreshedToken).isNotSameAs(accessToken);
 
     mockServer.verify(mockRequest, VerificationTimes.exactly(2));
+  }
+
+  @Test
+  void multipleGcsCredentialsUseLongestPrefix() {
+    respondWithCredentials(
+        gcsCredential("gs", "rootToken"),
+        gcsCredential("gs://bucket/warehouse", "warehouseToken"),
+        gcsCredential("gs://bucket/warehouse/table/data", "dataToken"));
+
+    OAuth2RefreshCredentialsHandler handler =
+        OAuth2RefreshCredentialsHandler.create(PROPERTIES, "gs://bucket/warehouse/table");
+
+    assertThat(handler.refreshAccessToken().getTokenValue()).isEqualTo("warehouseToken");
+  }
+
+  @Test
+  void multipleGcsCredentialsWithoutMatchingPrefix() {
+    respondWithCredentials(
+        gcsCredential("gs://bucket/table1", "token1"),
+        gcsCredential("gs://bucket/table2", "token2"));
+
+    OAuth2RefreshCredentialsHandler handler =
+        OAuth2RefreshCredentialsHandler.create(PROPERTIES, "gs://other-bucket/table");
+
+    assertThatThrownBy(handler::refreshAccessToken)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(
+            "Invalid GCS Credentials: no GCS credential for storage prefix gs://other-bucket/table");
+  }
+
+  @Test
+  void singleGcsCredentialIgnoresStoragePrefix() {
+    respondWithCredentials(gcsCredential("gs://bucket/table", "tableToken"));
+
+    OAuth2RefreshCredentialsHandler handler =
+        OAuth2RefreshCredentialsHandler.create(PROPERTIES, "gs");
+
+    assertThat(handler.refreshAccessToken().getTokenValue()).isEqualTo("tableToken");
+  }
+
+  private static void respondWithCredentials(Credential... credentials) {
+    mockServer
+        .when(HttpRequest.request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+        .respond(
+            HttpResponse.response(
+                    LoadCredentialsResponseParser.toJson(
+                        ImmutableLoadCredentialsResponse.builder()
+                            .addCredentials(credentials)
+                            .build()))
+                .withStatusCode(200));
+  }
+
+  static Credential gcsCredential(String prefix, String token) {
+    return ImmutableCredential.builder()
+        .prefix(prefix)
+        .config(
+            ImmutableMap.of(
+                GCPProperties.GCS_OAUTH2_TOKEN,
+                token,
+                GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT,
+                Long.toString(Instant.now().plus(5, ChronoUnit.MINUTES).toEpochMilli())))
+        .build();
   }
 }

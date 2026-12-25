@@ -46,7 +46,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-class TestTriggerManagerOperator extends OperatorTestBase {
+class TestTriggerManagerOperator extends MiniClusterTestBase {
   private static final long DELAY = 10L;
   private static final String OPERATOR_NAME = "TestCoordinator";
   private static final OperatorID TEST_OPERATOR_ID = new OperatorID(1234L, 5678L);
@@ -401,6 +401,82 @@ class TestTriggerManagerOperator extends OperatorTestBase {
       // Check that the trigger fired after the delay
       testHarness.setProcessingTime(currentTime + DELAY);
       assertThat(testHarness.extractOutputValues()).hasSize(2);
+    }
+  }
+
+  @Test
+  void triggerTimestampIncreasesWhenProcessingTimeGoesBackwards() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().commitCount(2).build(), new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.create(EVENT_TIME_2, 0), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
+    }
+  }
+
+  @Test
+  void releaseOfPreviousTriggerKeepsLockWhenProcessingTimeGoesBackwards() throws Exception {
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().commitCount(2).build(), new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(operator)) {
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      assertThat(operator.lockTime()).isNotNull();
+    }
+  }
+
+  @Test
+  void triggerTimestampIncreasesAfterRecoveryWhenProcessingTimeGoesBackwards() throws Exception {
+    OperatorSubtaskState state;
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        createHarness(
+            createOperator(
+                new TriggerEvaluator.Builder().commitCount(2).build(),
+                new MockOperatorEventGateway()))) {
+      state = testHarness.snapshot(1, EVENT_TIME);
+    }
+
+    TriggerManagerOperator operator =
+        createOperator(
+            new TriggerEvaluator.Builder().commitCount(2).build(), new MockOperatorEventGateway());
+    try (OneInputStreamOperatorTestHarness<TableChange, Trigger> testHarness =
+        new OneInputStreamOperatorTestHarness<>(operator)) {
+      // The recovery trigger is emitted on initializeState
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.initializeState(state);
+      testHarness.open();
+      operator.handleLockRelease(new LockReleaseEvent(tableName, EVENT_TIME_2));
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.recovery(EVENT_TIME_2), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
     }
   }
 

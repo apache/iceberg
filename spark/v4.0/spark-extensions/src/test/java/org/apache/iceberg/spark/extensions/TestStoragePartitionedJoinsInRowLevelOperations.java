@@ -24,8 +24,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -35,10 +33,8 @@ import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestStoragePartitionedJoinsInRowLevelOperations extends ExtensionsTestBase {
 
   private static final String OTHER_TABLE_NAME = "other_table";
@@ -70,7 +66,6 @@ public class TestStoragePartitionedJoinsInRowLevelOperations extends ExtensionsT
           SparkSQLProperties.PRESERVE_DATA_GROUPING,
           "true");
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -87,12 +82,12 @@ public class TestStoragePartitionedJoinsInRowLevelOperations extends ExtensionsT
     sql("DROP TABLE IF EXISTS %s", tableName(OTHER_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteDeleteWithoutShuffles() {
     checkDelete(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadDeleteWithoutShuffles() {
     checkDelete(MERGE_ON_READ);
   }
@@ -155,12 +150,12 @@ public class TestStoragePartitionedJoinsInRowLevelOperations extends ExtensionsT
         sql("SELECT * FROM %s ORDER BY id, salary", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteUpdateWithoutShuffles() {
     checkUpdate(COPY_ON_WRITE);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdateWithoutShuffles() {
     checkUpdate(MERGE_ON_READ);
   }
@@ -224,22 +219,22 @@ public class TestStoragePartitionedJoinsInRowLevelOperations extends ExtensionsT
         sql("SELECT * FROM %s ORDER BY id, salary", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeWithoutShuffles() {
     checkMerge(COPY_ON_WRITE, false /* with ON predicate */);
   }
 
-  @TestTemplate
+  @Test
   public void testCopyOnWriteMergeWithoutShufflesWithPredicate() {
     checkMerge(COPY_ON_WRITE, true /* with ON predicate */);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeWithoutShuffles() {
     checkMerge(MERGE_ON_READ, false /* with ON predicate */);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadMergeWithoutShufflesWithPredicate() {
     checkMerge(MERGE_ON_READ, true /* with ON predicate */);
   }

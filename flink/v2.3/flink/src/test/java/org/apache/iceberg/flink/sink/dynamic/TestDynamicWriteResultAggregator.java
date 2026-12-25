@@ -296,6 +296,18 @@ class TestDynamicWriteResultAggregator {
       assertThat(manifestPaths).hasSize(1);
       assertThat(Paths.get(manifestPaths.iterator().next())).hasParent(customManifestDir);
     }
+  void closesCatalogOnClose() throws Exception {
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    OneInputStreamOperatorTestHarness<
+            CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
+        testHarness =
+            new OneInputStreamOperatorTestHarness<>(
+                new DynamicWriteResultAggregator(catalog.loader(), cacheMaximumSize, "sinkId"));
+    testHarness.open();
+
+    testHarness.close();
+
+    assertThat(catalog.closeCount()).isEqualTo(1);
   }
 
   private static Set<String> getManifestPaths(

@@ -32,4 +32,4 @@ org.eclipse.jetty:jetty-util:12.1
 org.roaringbitmap:RoaringBitmap:1.6
 org.slf4j:slf4j-api:2.0
 org.slf4j:slf4j-simple:2.0
-org.xerial:sqlite-jdbc:3.54
+org.xerial:sqlite-jdbc:3.55

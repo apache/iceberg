@@ -37,9 +37,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -58,27 +55,29 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format={0}, parallelism={1}, partitioned={2}, isTableSchema={3}")
+@MethodSource("parameters")
 public class TestIcebergSink extends TestFlinkIcebergSinkBase {
 
   private TableLoader tableLoader;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private int parallelism;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean partitioned;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean isTableSchema;
 
-  @Parameters(name = "format={0}, parallelism={1}, partitioned={2}, isTableSchema={3}")
   public static Object[][] parameters() {
     return new Object[][] {
       // Remove after the deprecation of TableSchema - BEGIN
@@ -134,7 +133,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   void testWriteRowData() throws Exception {
     List<Row> rows = Lists.newArrayList(Row.of(1, "hello"), Row.of(2, "world"), Row.of(3, "foo"));
     DataStream<RowData> dataStream =
@@ -154,7 +153,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     SimpleDataUtil.assertTableRows(table, convertToRowData(rows));
   }
 
-  @TestTemplate
+  @Test
   void testCommittedSnapshotContainsSinkId() throws Exception {
     List<Row> rows = createRows("");
     DataStream<Row> dataStream =
@@ -184,17 +183,17 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThat(summary.get(SinkUtil.SINK_ID)).isNotEqualTo(summary.get(SinkUtil.FLINK_JOB_ID));
   }
 
-  @TestTemplate
+  @Test
   void testWriteRow() throws Exception {
     testWriteRow(null, DistributionMode.NONE);
   }
 
-  @TestTemplate
+  @Test
   void testWriteRowWithTableSchema() throws Exception {
     testWriteRow(SimpleDataUtil.FLINK_SCHEMA, DistributionMode.NONE);
   }
 
-  @TestTemplate
+  @Test
   void testPartitionWriteMode() throws Exception {
     testWriteRow(null, DistributionMode.HASH);
     if (partitioned) {
@@ -210,7 +209,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void testShuffleByPartitionWithSchema() throws Exception {
     testWriteRow(SimpleDataUtil.FLINK_SCHEMA, DistributionMode.HASH);
     if (partitioned) {
@@ -226,7 +225,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void testTwoSinksInDisjointedDAG() throws Exception {
     Map<String, String> props = ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format.name());
 
@@ -334,7 +333,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThat(rightTable.currentSnapshot().summary().get("direction")).isEqualTo("rightTable");
   }
 
-  @TestTemplate
+  @Test
   void testOverrideWriteConfigWithUnknownFileFormat() {
     Map<String, String> newProps = Maps.newHashMap();
     newProps.put(FlinkWriteOptions.WRITE_FORMAT.key(), "UNRECOGNIZED");
@@ -361,7 +360,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
         .hasMessage("Invalid file format: UNRECOGNIZED");
   }
 
-  @TestTemplate
+  @Test
   void testWriteRowWithTableRefreshInterval() throws Exception {
     List<Row> rows = Lists.newArrayList(Row.of(1, "hello"), Row.of(2, "world"), Row.of(3, "foo"));
     DataStream<RowData> dataStream =
@@ -385,7 +384,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     SimpleDataUtil.assertTableRows(table, convertToRowData(rows));
   }
 
-  @TestTemplate
+  @Test
   void testOperatorsUidNameNoUidSuffix() {
     List<Row> rows = createRows("");
     DataStream<Row> dataStream =
@@ -417,7 +416,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThat(secondTransformation.getName()).isEqualTo("hadoop.default.t");
   }
 
-  @TestTemplate
+  @Test
   void testOperatorsUidNameWitUidSuffix() {
     List<Row> rows = createRows("");
     DataStream<Row> dataStream =
@@ -451,7 +450,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThat(secondTransformation.getName()).isEqualTo("data-ingestion");
   }
 
-  @TestTemplate
+  @Test
   void testErrorOnNullForRequiredField() {
     assumeThat(format)
         .as("ORC file format supports null values even for required fields.")
@@ -500,7 +499,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThatThrownBy(() -> env.execute()).hasRootCauseInstanceOf(NullPointerException.class);
   }
 
-  @TestTemplate
+  @Test
   void testDefaultWriteParallelism() {
     List<Row> rows = createRows("");
     DataStream<Row> dataStream =
@@ -528,7 +527,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
     assertThat(sink.getTransformation().getParallelism()).isEqualTo(dataStream.getParallelism());
   }
 
-  @TestTemplate
+  @Test
   void testWriteParallelism() {
     List<Row> rows = createRows("");
 
@@ -554,7 +553,7 @@ public class TestIcebergSink extends TestFlinkIcebergSinkBase {
                 .append();
 
     // The parallelism has been properly specified when creating the IcebergSink, so this asserts
-    // that its value is the same as the parallelism TestTemplate parameter
+    // that its value is the same as the parallelism parameter
     // sink.getTransformation is referring to the SinkV2 Writer Operator associated to the
     // IcebergSink
     assertThat(sink.getTransformation().getParallelism()).isEqualTo(parallelism);

@@ -24,10 +24,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotManager extends TestBase {
 
   // replacement for FILE_A
@@ -48,7 +46,7 @@ public class TestSnapshotManager extends TestBase {
           .withRecordCount(1)
           .build();
 
-  @TestTemplate
+  @Test
   public void testCherryPickDynamicOverwrite() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -72,7 +70,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_B, REPLACEMENT_FILE_A);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickDynamicOverwriteWithoutParent() {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -96,7 +94,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_B, REPLACEMENT_FILE_A);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickDynamicOverwriteConflict() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -123,7 +121,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_A, CONFLICT_FILE_A);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickDynamicOverwriteDeleteConflict() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -153,7 +151,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickFromBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     long branchSnapshotId = table.currentSnapshot().snapshotId();
@@ -182,7 +180,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_A);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickOverwrite() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -209,7 +207,7 @@ public class TestSnapshotManager extends TestBase {
     validateTableFiles(table, FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -219,7 +217,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(expectedBranch).isNotNull().isEqualTo(SnapshotRef.branchBuilder(snapshotId).build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchWithoutSnapshotId() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -229,7 +227,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(actualBranch).isNotNull().isEqualTo(SnapshotRef.branchBuilder(snapshotId).build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchOnEmptyTable() {
     table.manageSnapshots().createBranch("branch1").commit();
 
@@ -251,7 +249,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(changes.removedDeleteFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchOnEmptyTableFailsWhenRefAlreadyExists() {
     table.manageSnapshots().createBranch("branch1").commit();
 
@@ -267,7 +265,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Ref branch2 already exists");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchFailsWhenRefAlreadyExists() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -289,7 +287,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Ref branch2 already exists");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTag() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -300,7 +298,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(expectedTag).isNotNull().isEqualTo(SnapshotRef.tagBuilder(snapshotId).build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagFailsWhenRefAlreadyExists() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -323,7 +321,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Ref tag2 already exists");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTagNamedMainFails() {
     // stage a snapshot so that the table has a snapshot but no main branch ref yet
     table.newAppend().appendFile(FILE_A).stageOnly().commit();
@@ -342,7 +340,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(table.ops().refresh().ref(SnapshotRef.MAIN_BRANCH)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -360,21 +358,21 @@ public class TestSnapshotManager extends TestBase {
     assertThat(updated.ref("branch2")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRemovingNonExistingBranchFails() {
     assertThatThrownBy(() -> table.manageSnapshots().removeBranch("non-existing").commit())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Branch does not exist: non-existing");
   }
 
-  @TestTemplate
+  @Test
   public void testRemovingMainBranchFails() {
     assertThatThrownBy(() -> table.manageSnapshots().removeBranch(SnapshotRef.MAIN_BRANCH).commit())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot remove main branch");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveTag() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -391,14 +389,14 @@ public class TestSnapshotManager extends TestBase {
     assertThat(updated.ref("tag2")).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRemovingNonExistingTagFails() {
     assertThatThrownBy(() -> table.manageSnapshots().removeTag("non-existing").commit())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Tag does not exist: non-existing");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranch() {
     table.newAppend().appendFile(FILE_A).set("wap.id", "123").stageOnly().commit();
     Snapshot firstSnapshot = Iterables.getOnlyElement(table.snapshots());
@@ -411,7 +409,7 @@ public class TestSnapshotManager extends TestBase {
         .isEqualTo(table.ops().refresh().ref("branch1").snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchNonExistingToBranchFails() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -422,7 +420,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Ref does not exist: non-existing");
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardBranchNonExistingFromBranchCreatesTheBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -433,7 +431,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(table.ops().current().ref("new-branch").snapshotId()).isEqualTo(snapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchNonExistingFromBranchCreatesTheBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -444,7 +442,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(table.ops().current().ref("new-branch").snapshotId()).isEqualTo(snapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardBranchNonExistingToFails() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -455,7 +453,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Ref does not exist: non-existing");
   }
 
-  @TestTemplate
+  @Test
   public void testFastForward() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -472,7 +470,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(table.currentSnapshot().snapshotId()).isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardWhenFromIsNotAncestorFails() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -497,7 +495,7 @@ public class TestSnapshotManager extends TestBase {
             "Cannot fast-forward: main is not an ancestor of new-branch-at-staged-snapshot");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTag() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -509,7 +507,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(currentSnapshot).isEqualTo(table.ops().refresh().ref("tag1").snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void testUpdatingBranchRetention() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -535,7 +533,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(updated.ref("branch2").minSnapshotsToKeep()).isEqualTo(10);
   }
 
-  @TestTemplate
+  @Test
   public void testSettingBranchRetentionOnTagFails() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -561,7 +559,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Tags do not support setting maxSnapshotAgeMs");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdatingBranchMaxRefAge() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -574,7 +572,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(updated.ref("branch1").maxRefAgeMs()).isEqualTo(maxRefAgeMs);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdatingTagMaxRefAge() {
     table.newAppend().appendFile(FILE_A).commit();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -597,7 +595,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(updated.ref("tag2").maxRefAgeMs()).isEqualTo(maxRefAgeMs);
   }
 
-  @TestTemplate
+  @Test
   public void testRenameBranch() {
     table.newAppend().appendFile(FILE_A).commit();
     table.newAppend().appendFile(FILE_A).commit();
@@ -621,7 +619,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(SnapshotRef.branchBuilder(snapshotId).build()).isEqualTo(updated.ref("branch4"));
   }
 
-  @TestTemplate
+  @Test
   public void testFailRenamingMainBranch() {
     assertThatThrownBy(
             () ->
@@ -633,7 +631,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Cannot rename main branch");
   }
 
-  @TestTemplate
+  @Test
   public void testRenamingNonExistingBranchFails() {
     assertThatThrownBy(
             () ->
@@ -642,7 +640,7 @@ public class TestSnapshotManager extends TestBase {
         .hasMessage("Branch does not exist: some-missing-branch");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateReferencesAndRollback() {
     table.newAppend().appendFile(FILE_A).commit();
     table.newAppend().appendFile(FILE_A).commit();
@@ -664,7 +662,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(actualTag).isEqualTo(SnapshotRef.tagBuilder(snapshotPriorToRollback).build());
   }
 
-  @TestTemplate
+  @Test
   public void testCreateReferencesAndCherrypick() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -689,7 +687,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(actualTag).isEqualTo(SnapshotRef.tagBuilder(1).build());
   }
 
-  @TestTemplate
+  @Test
   public void testAttemptToRollbackToCurrentSnapshot() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -700,7 +698,7 @@ public class TestSnapshotManager extends TestBase {
     table.manageSnapshots().rollbackTo(currentSnapshotId).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotManagerThroughTransaction() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snapshotAfterFirstAppend = readMetadata().currentSnapshot();
@@ -744,7 +742,7 @@ public class TestSnapshotManager extends TestBase {
     assertThat(version()).as("Table should be on version 3 after invoking rollbackTo").isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotManagerThroughTransactionMultiOperation() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snapshotAfterFirstAppend = readMetadata().currentSnapshot();
@@ -772,14 +770,14 @@ public class TestSnapshotManager extends TestBase {
     assertThat(version()).as("Table should be on version 3 after invoking rollbackTo").isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotManagerInvalidParameters() {
     assertThatThrownBy(() -> new SnapshotManager(null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid input transaction: null");
   }
 
-  @TestTemplate
+  @Test
   public void testMetricsReportingInSnapshotManager() {
     String tableName = "table-with-custom-reporter";
     AtomicInteger reportCounter = new AtomicInteger(0);

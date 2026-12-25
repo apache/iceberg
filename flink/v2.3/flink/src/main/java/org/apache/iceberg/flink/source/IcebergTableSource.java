@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -41,6 +42,7 @@ import org.apache.flink.table.connector.source.abilities.SupportsProjectionPushD
 import org.apache.flink.table.connector.source.abilities.SupportsSourceWatermark;
 import org.apache.flink.table.connector.source.lookup.LookupFunctionProvider;
 import org.apache.flink.table.connector.source.lookup.LookupOptions;
+import org.apache.flink.table.connector.source.lookup.cache.trigger.CacheReloadTrigger;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.expressions.ResolvedExpression;
 import org.apache.flink.table.factories.FactoryUtil;
@@ -55,6 +57,7 @@ import org.apache.iceberg.flink.FlinkFilters;
 import org.apache.iceberg.flink.FlinkReadOptions;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.source.assigner.SplitAssignerType;
+import org.apache.iceberg.flink.source.lookup.FullCacheReloadTriggerFactory;
 import org.apache.iceberg.flink.source.lookup.IcebergFullCachingLookupFunction;
 import org.apache.iceberg.flink.source.lookup.IcebergLookupOptions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -198,9 +201,17 @@ public class IcebergTableSource
         readableConfig.get(FlinkConfigOptions.TABLE_EXEC_ICEBERG_USE_FLIP27_SOURCE),
         "Source watermarks are supported only in flip-27 iceberg source implementation");
 
-    Preconditions.checkNotNull(
-        properties.get(FlinkReadOptions.WATERMARK_COLUMN),
-        "watermark-column needs to be configured to use source watermark.");
+    String watermarkColumn =
+        flinkConfParser
+            .stringConf()
+            .option(FlinkReadOptions.WATERMARK_COLUMN)
+            .flinkConfig(FlinkReadOptions.WATERMARK_COLUMN_OPTION)
+            .parseOptional();
+    Preconditions.checkArgument(
+        watermarkColumn != null,
+        "Cannot use source watermarks: neither table option '%s' nor session option '%s' is set",
+        FlinkReadOptions.WATERMARK_COLUMN,
+        FlinkReadOptions.WATERMARK_COLUMN_OPTION.key());
   }
 
   @Override
@@ -290,9 +301,18 @@ public class IcebergTableSource
             .defaultValue(FlinkReadOptions.CASE_SENSITIVE_OPTION.defaultValue())
             .parse();
 
+    CacheReloadTrigger reloadTrigger =
+        FullCacheReloadTriggerFactory.create(Configuration.fromMap(properties));
+
     LookupFunction lookupFn =
         new IcebergFullCachingLookupFunction(
-            loader, projectedRowType, lookupKeyIndexes, filters, caseSensitive, eagerLoad);
+            loader,
+            projectedRowType,
+            lookupKeyIndexes,
+            filters,
+            caseSensitive,
+            eagerLoad,
+            reloadTrigger);
     return LookupFunctionProvider.of(lookupFn);
   }
 }

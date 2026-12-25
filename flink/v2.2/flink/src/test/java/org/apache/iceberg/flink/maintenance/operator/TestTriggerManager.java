@@ -49,7 +49,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-class TestTriggerManager extends OperatorTestBase {
+class TestTriggerManager extends MiniClusterTestBase {
   private static final long DELAY = 10L;
   private static final String[] TASKS = new String[] {"task0", "task1"};
   private long processingTime = 0L;
@@ -351,6 +351,58 @@ class TestTriggerManager extends OperatorTestBase {
       // Check that the trigger fired after the delay
       testHarness.setProcessingTime(currentTime + DELAY);
       assertThat(testHarness.extractOutputValues()).hasSize(2);
+    }
+  }
+
+  @Test
+  void triggerTimestampIncreasesWhenProcessingTimeGoesBackwards() throws Exception {
+    TriggerManager manager = manager(tableLoader());
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager)) {
+      testHarness.open();
+
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME_2);
+      lock.unlock();
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(2).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.create(EVENT_TIME_2, 0), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
+    }
+  }
+
+  @Test
+  void triggerTimestampIncreasesAfterRecoveryWhenProcessingTimeGoesBackwards() throws Exception {
+    TableLoader tableLoader = tableLoader();
+    OperatorSubtaskState state;
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager(tableLoader))) {
+      testHarness.open();
+      state = testHarness.snapshot(1, EVENT_TIME);
+    }
+
+    try (KeyedOneInputStreamOperatorTestHarness<Boolean, TableChange, Trigger> testHarness =
+        harness(manager(tableLoader))) {
+      testHarness.initializeState(state);
+      testHarness.open();
+
+      testHarness.setProcessingTime(EVENT_TIME_2);
+      testHarness.processElement(TableChange.builder().commitCount(1).build(), EVENT_TIME_2);
+      recoveringLock.unlock();
+
+      testHarness.setProcessingTime(EVENT_TIME_2 + DELAY);
+
+      testHarness.setProcessingTime(EVENT_TIME);
+      testHarness.processElement(TableChange.builder().commitCount(1).build(), EVENT_TIME);
+
+      assertTriggers(
+          Lists.newArrayList(Trigger.recovery(EVENT_TIME_2), Trigger.create(EVENT_TIME_2 + 1, 0)),
+          testHarness.extractOutputValues());
     }
   }
 

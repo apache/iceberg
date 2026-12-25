@@ -30,9 +30,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -49,16 +46,18 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.TableIdentifier;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}, properties = {2}")
+@MethodSource("parameters")
 public class TestIdentityPartitionData extends TestBase {
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
 
-  @Parameters(name = "format = {0}, vectorized = {1}, properties = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -104,13 +103,13 @@ public class TestIdentityPartitionData extends TestBase {
     };
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private Map<String, String> properties;
 
   private static final Schema LOG_SCHEMA =
@@ -192,7 +191,7 @@ public class TestIdentityPartitionData extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testFullProjection() {
     List<Row> expected = logs.orderBy("id").collectAsList();
     List<Row> actual =
@@ -207,7 +206,7 @@ public class TestIdentityPartitionData extends TestBase {
     assertThat(actual).as("Rows should match").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testProjections() {
     String[][] cases =
         new String[][] {

@@ -74,7 +74,7 @@ for exactly-once semantics. This requires Kafka 2.5 or later.
 | iceberg.tables.auto-create-enabled         | Set to `true` to automatically create destination tables, default is `false`                                     |
 | iceberg.tables.evolve-schema-enabled       | Set to `true` to add any missing record fields to the table schema, default is `false`                           |
 | iceberg.tables.schema-force-optional       | Set to `true` to set columns as optional during table create and evolution, default is `false` to respect schema |
-| iceberg.tables.schema-case-insensitive     | Set to `true` to look up table columns by case-insensitive name, default is `false` for case-sensitive           |
+| iceberg.tables.schema-case-insensitive     | Set to `true` to look up table columns, including ID columns, by case-insensitive name, default is `false` for case-sensitive |
 | iceberg.tables.replace-null-with-default   | Set to `true` to replace null struct field values with the record schema default value, `false` to preserve explicit nulls, default is `true` |
 | iceberg.tables.auto-create-props.*         | Properties set on new tables during auto-create                                                                  |
 | iceberg.tables.write-props.*               | Properties passed through to Iceberg writer initialization, these take precedence                                |
@@ -415,9 +415,10 @@ The `CopyValue` SMT copies a value from one field to a new field.
 ### DmsTransform
 _(Experimental)_
 
-The `DmsTransform` SMT transforms an AWS DMS formatted message for use by the sink's CDC feature.
+The `DmsTransform` SMT transforms an AWS DMS formatted message.
 It will promote the `data` element fields to top level and add the following metadata fields:
 `_cdc.op`, `_cdc.ts`, and `_cdc.source`.
+The sink does not apply CDC operations, so every record is appended.
 
 ##### Configuration
 
@@ -426,9 +427,10 @@ The SMT currently has no configuration.
 ### DebeziumTransform
 _(Experimental)_
 
-The `DebeziumTransform` SMT transforms a Debezium formatted message for use by the sink's CDC feature.
+The `DebeziumTransform` SMT transforms a Debezium formatted message.
 It will promote the `before` or `after` element fields to top level and add the following metadata fields:
 `_cdc.op`, `_cdc.ts`, `_cdc.offset`, `_cdc.source`, `_cdc.target`, and `_cdc.key`.
+The sink does not apply CDC operations, so every record is appended.
 
 ##### Configuration
 

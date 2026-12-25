@@ -25,9 +25,6 @@ import java.util.Map;
 import org.apache.flink.util.ArrayUtils;
 import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.SupportsNamespaces;
@@ -42,11 +39,14 @@ import org.apache.iceberg.rest.RESTServerExtension;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}")
+@MethodSource("parameters")
 public abstract class CatalogTestBase extends TestBase {
 
   /** Catalog implementations that SQL test suites can run against. */
@@ -87,10 +87,10 @@ public abstract class CatalogTestBase extends TestBase {
 
   protected static RESTCatalog restCatalog;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected CatalogType catalogType;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected Namespace baseNamespace;
 
   protected Catalog validationCatalog;
@@ -103,7 +103,6 @@ public abstract class CatalogTestBase extends TestBase {
   protected boolean isHadoopCatalog;
   protected boolean isRestCatalog;
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     return Arrays.asList(
         new Object[] {CatalogType.HIVE, Namespace.empty()},
