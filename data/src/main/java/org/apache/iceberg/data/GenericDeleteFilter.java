@@ -22,9 +22,11 @@ import java.util.function.Function;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.deletes.DeleteCounter;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.types.Types;
 
 public class GenericDeleteFilter extends DeleteFilter<Record> {
   private final Function<String, InputFile> inputFileProvider;
@@ -46,6 +48,33 @@ public class GenericDeleteFilter extends DeleteFilter<Record> {
       Schema tableSchema,
       Schema requestedSchema) {
     this(decryptor::getInputFile, task, tableSchema, requestedSchema);
+  }
+
+  /**
+   * Creates a filter that resolves equality delete field IDs with the given lookup.
+   *
+   * <p>Use this when equality deletes may reference fields that were dropped from the table schema,
+   * so that the lookup can fall back to older schemas.
+   *
+   * @param decryptor a decryptor to open delete files
+   * @param task a task for the data file to filter
+   * @param fieldLookup a function that returns the field for a field ID, or null if unknown
+   * @param requestedSchema the schema requested by the reader
+   */
+  public GenericDeleteFilter(
+      InputFilesDecryptor decryptor,
+      FileScanTask task,
+      Function<Integer, Types.NestedField> fieldLookup,
+      Schema requestedSchema) {
+    super(
+        task.file().location(),
+        task.deletes(),
+        fieldLookup,
+        requestedSchema,
+        new DeleteCounter(),
+        true);
+    this.inputFileProvider = decryptor::getInputFile;
+    this.asStructLike = new InternalRecordWrapper(requiredSchema().asStruct());
   }
 
   private GenericDeleteFilter(
