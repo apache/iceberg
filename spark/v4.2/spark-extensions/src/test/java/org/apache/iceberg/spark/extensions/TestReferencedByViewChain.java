@@ -42,6 +42,7 @@ import org.apache.iceberg.catalog.SupportsNamespaces;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.catalog.ViewCatalog;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.SparkSQLProperties;
@@ -51,6 +52,7 @@ import org.apache.iceberg.spark.SparkTestHelperBase;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.source.HasIcebergCatalog;
 import org.apache.iceberg.spark.source.SimpleRecord;
+import org.apache.iceberg.spark.source.SparkMaterializedView;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.view.View;
 import org.apache.spark.SparkThrowable;
@@ -60,6 +62,7 @@ import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.CatalogPlugin;
+import org.apache.spark.sql.execution.datasources.v2.DataSourceV2Relation;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -69,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import scala.collection.JavaConverters;
 
 public class TestReferencedByViewChain extends SparkTestHelperBase {
 
@@ -205,6 +209,8 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
     spark.conf().unset(SparkSQLProperties.REFERENCED_BY_ENABLED);
     spark.sql(String.format("USE %s.%s", CATALOG_NAME, NAMESPACE));
     spark.sql("DROP VIEW IF EXISTS simple_view");
+    spark.sql("DROP VIEW IF EXISTS view_over_mv");
+    spark.sql("DROP VIEW IF EXISTS simple_mv");
     spark.sql("DROP VIEW IF EXISTS view_a");
     spark.sql("DROP VIEW IF EXISTS view_b");
     spark.sql("DROP VIEW IF EXISTS view_c");
@@ -239,6 +245,57 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
         .allSatisfy(captured -> assertThat(captured.referencedBy).isEmpty());
     assertThat(ContextTrackingCatalog.CAPTURED_VIEWS)
         .allSatisfy(captured -> assertThat(captured.referencedBy).isEmpty());
+  }
+
+  @Test
+  void freshMaterializedViewIsReadFromItsStorageTable() {
+    setReferencedByEnabled(true);
+    createSimpleMaterializedView(true);
+    clearCapturedAndEvictStorageTable();
+
+    Dataset<Row> query = spark.sql("SELECT * FROM simple_mv");
+    assertThat(readsStorageTable(query)).isTrue();
+    assertThat(query.collectAsList()).hasSize(5);
+    assertMaterializedViewChains(Collections.emptyList());
+  }
+
+  @Test
+  void staleMaterializedViewIsExpandedWithTheViewInTheChain() {
+    setReferencedByEnabled(true);
+    // The materialized view is never refreshed, so it is stale and reads its source.
+    createSimpleMaterializedView(false);
+    clearCapturedAndEvictStorageTable();
+
+    Dataset<Row> query = spark.sql("SELECT * FROM simple_mv");
+    assertThat(readsStorageTable(query)).isFalse();
+    assertThat(query.collectAsList()).hasSize(5);
+    assertMaterializedViewChains(Collections.emptyList());
+  }
+
+  @Test
+  void freshMaterializedViewInAViewIsReadFromItsStorageTable() {
+    setReferencedByEnabled(true);
+    createSimpleMaterializedView(true);
+    createView("view_over_mv", "SELECT id FROM simple_mv");
+    clearCapturedAndEvictStorageTable();
+
+    Dataset<Row> query = spark.sql("SELECT * FROM view_over_mv");
+    assertThat(readsStorageTable(query)).isTrue();
+    assertThat(query.collectAsList()).hasSize(5);
+    assertMaterializedViewChains(ImmutableList.of(TableIdentifier.of(NAMESPACE, "view_over_mv")));
+  }
+
+  @Test
+  void staleMaterializedViewInAViewIsExpandedWithBothViewsInTheChain() {
+    setReferencedByEnabled(true);
+    createSimpleMaterializedView(false);
+    createView("view_over_mv", "SELECT id FROM simple_mv");
+    clearCapturedAndEvictStorageTable();
+
+    Dataset<Row> query = spark.sql("SELECT * FROM view_over_mv");
+    assertThat(readsStorageTable(query)).isFalse();
+    assertThat(query.collectAsList()).hasSize(5);
+    assertMaterializedViewChains(ImmutableList.of(TableIdentifier.of(NAMESPACE, "view_over_mv")));
   }
 
   @Test
@@ -692,6 +749,50 @@ public class TestReferencedByViewChain extends SparkTestHelperBase {
 
   private long currentSnapshotMillis() throws Exception {
     return Spark3Util.loadIcebergTable(spark, TABLE_NAME).currentSnapshot().timestampMillis();
+  }
+
+  private void createSimpleMaterializedView(boolean refresh) {
+    spark.sql(String.format("CREATE MATERIALIZED VIEW simple_mv AS SELECT id FROM %s", TABLE_NAME));
+    if (refresh) {
+      spark.sql("REFRESH MATERIALIZED VIEW simple_mv");
+    }
+  }
+
+  private void clearCapturedAndEvictStorageTable() {
+    // The catalog cache serves a load with an empty chain without reaching ContextTrackingCatalog,
+    // so the storage table is evicted to make its next load observable.
+    spark.sql("REFRESH TABLE simple_mv__storage");
+    ContextTrackingCatalog.clearCaptured();
+  }
+
+  /** Returns whether the query reads the precomputed rows of a materialized view. */
+  private static boolean readsStorageTable(Dataset<Row> query) {
+    return JavaConverters.asJavaCollection(query.queryExecution().analyzed().collectLeaves())
+        .stream()
+        .anyMatch(
+            leaf ->
+                leaf instanceof DataSourceV2Relation
+                    && ((DataSourceV2Relation) leaf).table() instanceof SparkMaterializedView);
+  }
+
+  /**
+   * Asserts the chains of a read of simple_mv that was reached through the given views. The view
+   * and its storage table get that chain, and the view's source gets the chain followed by the
+   * view, both in the freshness check and when the view is expanded.
+   */
+  private void assertMaterializedViewChains(List<TableIdentifier> outerViews) {
+    TableIdentifier mv = TableIdentifier.of(NAMESPACE, "simple_mv");
+    List<TableIdentifier> sourceChain =
+        ImmutableList.<TableIdentifier>builder().addAll(outerViews).add(mv).build();
+    assertThat(capturedLoadsOf(ContextTrackingCatalog.CAPTURED_VIEWS, mv))
+        .isNotEmpty()
+        .allSatisfy(captured -> assertThat(captured.referencedBy).isEqualTo(outerViews));
+    assertThat(capturedLoadsOf(TableIdentifier.of(NAMESPACE, "simple_mv__storage")))
+        .isNotEmpty()
+        .allSatisfy(captured -> assertThat(captured.referencedBy).isEqualTo(outerViews));
+    assertThat(capturedLoadsOf(TableIdentifier.of(NAMESPACE, TABLE_NAME)))
+        .isNotEmpty()
+        .allSatisfy(captured -> assertThat(captured.referencedBy).isEqualTo(sourceChain));
   }
 
   private List<ContextTrackingCatalog.CapturedContext> capturedLoadsOf(TableIdentifier ident) {
