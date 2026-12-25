@@ -90,6 +90,30 @@ public class FlinkManifestUtil {
   }
 
   /**
+   * Creates a {@link ManifestOutputFileFactory} backed directly by a {@link FileIO} and metadata
+   * directory path without retaining a {@link Table} reference.
+   */
+  public static ManifestOutputFileFactory createOutputFileFactory(
+      FileIO io,
+      String metadataLocation,
+      Map<String, String> tableProps,
+      String flinkJobId,
+      String operatorUniqueId,
+      int subTaskId,
+      long attemptNumber,
+      String suffix) {
+    return new ManifestOutputFileFactory(
+        io,
+        metadataLocation,
+        tableProps,
+        flinkJobId,
+        operatorUniqueId,
+        subTaskId,
+        attemptNumber,
+        suffix);
+  }
+
+  /**
    * Write the {@link WriteResult} to temporary manifest files.
    *
    * @param result all those DataFiles/DeleteFiles in this WriteResult should be written with same
