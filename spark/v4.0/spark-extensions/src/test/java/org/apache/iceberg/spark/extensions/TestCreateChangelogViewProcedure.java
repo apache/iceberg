@@ -627,6 +627,48 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
   }
 
   @Test
+  public void testUpdateWithBinaryMapValues() {
+    sql(
+        "CREATE TABLE %s (id INT, v STRING, m MAP<STRING, BINARY>) USING iceberg "
+            + "TBLPROPERTIES ('write.update.mode'='copy-on-write')",
+        tableName);
+    sql(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM VALUES "
+            + "(1, 'a', map('k', X'01')), (2, 'b', map('k', X'02')) AS t(id, v, m)",
+        tableName);
+
+    sql("UPDATE %s SET v = 'bb' WHERE id = 2", tableName);
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', identifier_columns => array('id'))",
+            catalogName, tableName);
+    String viewName = (String) result.get(0)[0];
+
+    assertEquals(
+        "Only the changed row should produce update events",
+        ImmutableList.of(row(2, "bb", UPDATE_AFTER), row(2, "b", UPDATE_BEFORE)),
+        sql(
+            "SELECT id, v, _change_type FROM %s WHERE _change_ordinal = 1 "
+                + "ORDER BY id, _change_type",
+            viewName));
+
+    sql("UPDATE %s SET m = map('k', X'03') WHERE id = 2", tableName);
+    result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', "
+                + "identifier_columns => array('id'), changelog_view => 'binary_map_updates')",
+            catalogName, tableName);
+
+    assertEquals(
+        "A real binary map change must not be suppressed",
+        ImmutableList.of(row(2, "03", UPDATE_AFTER), row(2, "02", UPDATE_BEFORE)),
+        sql(
+            "SELECT id, hex(m['k']), _change_type FROM %s WHERE _change_ordinal = 2 "
+                + "ORDER BY id, _change_type",
+            result.get(0)[0]));
+  }
+
+  @Test
   public void testNetChangesWithBinaryValues() {
     sql("CREATE TABLE %s (id INT, data BINARY) USING iceberg", tableName);
     assertBinaryNetChanges("X'01'", "X'02'", "hex(data)");
