@@ -22,18 +22,26 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.base.Suppliers;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ChangelogIterator;
+import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.iceberg.util.ArrayUtil;
+import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
@@ -50,6 +58,7 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.sql.types.Metadata;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.apache.spark.unsafe.types.UTF8String;
 
 /**
@@ -151,10 +160,12 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
 
     // load insert and deletes from the changelog table
     Identifier changelogTableIdent = changelogTableIdent(tableIdent);
-    Dataset<Row> df = loadRows(changelogTableIdent, options(input));
+    CaseInsensitiveStringMap options = new CaseInsensitiveStringMap(options(input));
+    Dataset<Row> df = loadRows(changelogTableIdent, options);
 
     boolean netChanges = input.asBoolean(NET_CHANGES, false);
-    String[] identifierColumns = identifierColumns(input, tableIdent);
+    Supplier<Table> table = Suppliers.memoize(() -> loadSparkTable(tableIdent).table());
+    String[] identifierColumns = identifierColumns(input, table);
     Set<String> unorderableColumnNames =
         Arrays.stream(df.schema().fields())
             .filter(field -> !OrderUtils.isOrderable(field.dataType()))
@@ -166,11 +177,18 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
         "Identifier field is required as table contains unorderable columns: %s",
         unorderableColumnNames);
 
-    if (shouldComputeUpdateImages(input)) {
+    boolean computeUpdates = shouldComputeUpdateImages(input);
+    boolean skipShuffleAndSort =
+        !netChanges
+            && unorderableColumnNames.isEmpty()
+            && (!computeUpdates || hasExactIdentifiers(df.schema(), identifierColumns))
+            && snapshotsAllowSkippingShuffle(table, options, computeUpdates);
+
+    if (computeUpdates) {
       Preconditions.checkArgument(!netChanges, "Not support net changes with update images");
-      df = computeUpdateImages(identifierColumns, df);
+      df = computeUpdateImages(identifierColumns, df, skipShuffleAndSort);
     } else {
-      df = removeCarryoverRows(df, netChanges);
+      df = removeCarryoverRows(df, netChanges, skipShuffleAndSort);
     }
 
     String viewName = viewName(input, tableIdent.name());
@@ -180,7 +198,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return asScanIterator(OUTPUT_TYPE, toOutputRows(viewName));
   }
 
-  private Dataset<Row> computeUpdateImages(String[] identifierColumns, Dataset<Row> df) {
+  private Dataset<Row> computeUpdateImages(
+      String[] identifierColumns, Dataset<Row> df, boolean skipShuffleAndSort) {
     Preconditions.checkArgument(
         identifierColumns.length > 0,
         "Cannot compute the update images because identifier columns are not set");
@@ -192,7 +211,7 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(CreateChangelogViewProcedure::delimitedName)
             .map(df::col)
             .toArray(Column[]::new);
-    return applyChangelogIterator(df, repartitionSpec, identifierFields);
+    return applyChangelogIterator(df, repartitionSpec, identifierFields, skipShuffleAndSort);
   }
 
   private boolean shouldComputeUpdateImages(ProcedureInput input) {
@@ -201,7 +220,8 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
     return input.asBoolean(COMPUTE_UPDATES_PARAM, defaultValue);
   }
 
-  private Dataset<Row> removeCarryoverRows(Dataset<Row> df, boolean netChanges) {
+  private Dataset<Row> removeCarryoverRows(
+      Dataset<Row> df, boolean netChanges, boolean skipShuffleAndSort) {
     Predicate<String> columnsToKeep;
     if (netChanges) {
       Set<String> metadataColumn =
@@ -222,15 +242,14 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
             .map(df::col)
             .toArray(Column[]::new);
 
-    return applyCarryoverRemoveIterator(df, repartitionSpec, netChanges);
+    return applyCarryoverRemoveIterator(df, repartitionSpec, netChanges, skipShuffleAndSort);
   }
 
-  private String[] identifierColumns(ProcedureInput input, Identifier tableIdent) {
+  private String[] identifierColumns(ProcedureInput input, Supplier<Table> table) {
     if (input.isProvided(IDENTIFIER_COLUMNS_PARAM)) {
       return input.asStringArray(IDENTIFIER_COLUMNS_PARAM);
     } else {
-      Table table = loadSparkTable(tableIdent).table();
-      return table.schema().identifierFieldNames().stream().toArray(String[]::new);
+      return table.get().schema().identifierFieldNames().toArray(new String[0]);
     }
   }
 
@@ -251,12 +270,14 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   }
 
   private Dataset<Row> applyChangelogIterator(
-      Dataset<Row> df, Column[] repartitionSpec, String[] identifierFields) {
-    Column[] sortSpec = sortSpec(df, repartitionSpec, false);
+      Dataset<Row> df,
+      Column[] repartitionSpec,
+      String[] identifierFields,
+      boolean skipShuffleAndSort) {
+
     StructType schema = df.schema();
 
-    return df.repartition(repartitionSpec)
-        .sortWithinPartitions(sortSpec)
+    return prepareInput(df, repartitionSpec, false, skipShuffleAndSort)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)
                 rowIterator ->
@@ -265,12 +286,10 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   }
 
   private Dataset<Row> applyCarryoverRemoveIterator(
-      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges) {
-    Column[] sortSpec = sortSpec(df, repartitionSpec, netChanges);
+      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges, boolean skipShuffleAndSort) {
     StructType schema = df.schema();
 
-    return df.repartition(repartitionSpec)
-        .sortWithinPartitions(sortSpec)
+    return prepareInput(df, repartitionSpec, netChanges, skipShuffleAndSort)
         .mapPartitions(
             (MapPartitionsFunction<Row, Row>)
                 rowIterator ->
@@ -325,5 +344,65 @@ public class CreateChangelogViewProcedure extends BaseProcedure {
   @Override
   public String description() {
     return "CreateChangelogViewProcedure";
+  }
+
+  private static Dataset<Row> prepareInput(
+      Dataset<Row> df, Column[] repartitionSpec, boolean netChanges, boolean skipShuffleAndSort) {
+    // Ambiguous metadata columns must fail before an existing view is replaced.
+    Column[] sortSpec = sortSpec(df, repartitionSpec, netChanges);
+    if (skipShuffleAndSort) {
+      return df;
+    }
+
+    return df.repartition(repartitionSpec).sortWithinPartitions(sortSpec);
+  }
+
+  private static boolean hasExactIdentifiers(StructType schema, String[] identifierColumns) {
+    // An empty scan may have no partitions where ComputeUpdateIterator can validate field names.
+    return Arrays.stream(identifierColumns)
+        .allMatch(name -> schema.getFieldIndex(name).isDefined());
+  }
+
+  private boolean snapshotsAllowSkippingShuffle(
+      Supplier<Table> tableSupplier, CaseInsensitiveStringMap options, boolean computeUpdates) {
+    if (!hasEndSnapshotId(options)) {
+      return false;
+    }
+
+    Table table = tableSupplier.get();
+    SparkReadConf readConf = new SparkReadConf(spark(), table, options);
+    Long endSnapshotId = readConf.endSnapshotId();
+    if (endSnapshotId == null
+        || readConf.startTimestamp() != null
+        || readConf.endTimestamp() != null
+        || table.snapshot(endSnapshotId) == null) {
+      return false;
+    }
+
+    Long startSnapshotId = readConf.startSnapshotId();
+    for (Snapshot snapshot : SnapshotUtil.ancestorsBetween(table, endSnapshotId, startSnapshotId)) {
+      // Only changes within one snapshot can form carryovers. Updates must detect duplicate
+      // deletes.
+      String operation = snapshot.operation();
+      boolean canSkip =
+          DataOperations.APPEND.equals(operation)
+              || DataOperations.REPLACE.equals(operation)
+              || (DataOperations.DELETE.equals(operation) && !computeUpdates);
+      if (!canSkip) {
+        return false;
+      }
+
+      if (Objects.equals(snapshot.parentId(), startSnapshotId)) {
+        return true;
+      }
+    }
+
+    // Expired snapshots may have truncated the history before the requested start.
+    return false;
+  }
+
+  private static boolean hasEndSnapshotId(CaseInsensitiveStringMap options) {
+    return options.containsKey(SparkReadOptions.END_SNAPSHOT_ID)
+        || options.containsKey("endSnapshotId");
   }
 }

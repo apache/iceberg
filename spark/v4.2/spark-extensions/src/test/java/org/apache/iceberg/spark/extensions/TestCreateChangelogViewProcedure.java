@@ -23,12 +23,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ChangelogOperation;
+import org.apache.iceberg.DataOperations;
+import org.apache.iceberg.ExpireSnapshots.CleanupLevel;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.spark.sql.AnalysisException;
+import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructField;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -227,11 +233,12 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
             "CALL %s.system.create_changelog_view(table => '%s'," + "options => map('%s', '%s'))",
             catalogName, tableName, SparkReadOptions.END_SNAPSHOT_ID, snap1.snapshotId());
 
-    assertEquals(
-        "Rows should match",
-        ImmutableList.of(
-            row(1, "a", INSERT, 0, snap0.snapshotId()), row(2, "b", INSERT, 1, snap1.snapshotId())),
-        sql("select * from %s order by _change_ordinal, id", returns.get(0)[0]));
+    String plan =
+        changelogPlan(
+            (String) returns.get(0)[0],
+            row(1, "a", INSERT, 0, snap0.snapshotId()),
+            row(2, "b", INSERT, 1, snap1.snapshotId()));
+    assertThat(plan).doesNotContain("Exchange", "Sort [");
   }
 
   @Test
@@ -715,5 +722,277 @@ public class TestCreateChangelogViewProcedure extends ExtensionsTestBase {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining(
             "Identifier field is required as table contains unorderable columns: [data]");
+  }
+
+  @Test
+  void appendOnlyUpdatesAvoidShuffleAndSortWithAqe() {
+    sql(
+        "CREATE TABLE %s (id INT, data STRING) USING iceberg PARTITIONED BY (bucket(8, id))",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'a'), (1, 'a')", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+
+    withSQLConf(
+        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "true"),
+        () -> {
+          String view = boundedView(append, "identifier_columns => array('id')");
+          String plan =
+              changelogPlan(
+                  view,
+                  row(1, "a", INSERT, 0, append.snapshotId()),
+                  row(1, "a", INSERT, 0, append.snapshotId()));
+          assertThat(plan).doesNotContain("Exchange", "Sort [");
+        });
+  }
+
+  @Test
+  void deleteOnlyAvoidsShuffleAndSort() {
+    Snapshot delete = deleteDuplicateRows();
+    String view = deleteOnlyView(delete, "compute_updates => false");
+
+    String plan =
+        changelogPlan(
+            view,
+            row(1, "a", DELETE, 0, delete.snapshotId()),
+            row(1, "a", DELETE, 0, delete.snapshotId()));
+    assertThat(plan).doesNotContain("Exchange", "Sort [");
+  }
+
+  @Test
+  void separateAppendsAndDeletesAvoidShuffleAndSort() {
+    createTableWithTwoColumns();
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("DELETE FROM %s WHERE data = 'a'", tableName);
+    Snapshot delete = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    String view = boundedView(delete, "compute_updates => false");
+
+    String plan =
+        changelogPlan(
+            view,
+            row(1, "a", INSERT, 0, delete.parentId()),
+            row(1, "a", DELETE, 1, delete.snapshotId()));
+    assertThat(plan).doesNotContain("Exchange", "Sort [");
+  }
+
+  @Test
+  void deleteOnlyUpdatesRejectDuplicateIdentifiers() {
+    Snapshot delete = deleteDuplicateRows();
+    String view = deleteOnlyView(delete, "identifier_columns => array('id')");
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", view))
+        .rootCause()
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Cannot compute updates because there are multiple rows");
+  }
+
+  @Test
+  void unboundedViewRemovesCarryoversFromLaterOverwrite() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    List<Object[]> result =
+        sql("CALL %s.system.create_changelog_view(table => '%s')", catalogName, tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    long snapshotId = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
+    sql("INSERT OVERWRITE %s VALUES (1, 'a')", tableName);
+
+    assertEquals(
+        "Only the original insert should remain after the overwrite",
+        ImmutableList.of(row(1, "a", INSERT, 0, snapshotId)),
+        sql("SELECT * FROM %s", result.get(0)[0]));
+  }
+
+  @Test
+  void netChangesPreserveDuplicateMetadata() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    String view = boundedView(append, "net_changes => true");
+
+    String plan =
+        changelogPlan(
+            view,
+            row(1, "a", INSERT, 0, append.parentId()),
+            row(1, "a", INSERT, 0, append.parentId()));
+    assertThat(plan).contains("Exchange", "Sort [");
+  }
+
+  @Test
+  void overwriteBeforeFinalAppendRetainsShuffleAndSort() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+    sql("INSERT OVERWRITE %s VALUES (1, 'a'), (2, 'c')", tableName);
+    sql("INSERT INTO %s VALUES (3, 'd')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot append = table.currentSnapshot();
+    Snapshot overwrite = table.snapshot(append.parentId());
+    String view = boundedView(append, "compute_updates => false");
+
+    String plan =
+        changelogPlan(
+            view,
+            row(1, "a", INSERT, 0, overwrite.parentId()),
+            row(2, "b", INSERT, 0, overwrite.parentId()),
+            row(2, "b", DELETE, 1, overwrite.snapshotId()),
+            row(2, "c", INSERT, 1, overwrite.snapshotId()),
+            row(3, "d", INSERT, 2, append.snapshotId()));
+    assertThat(plan).contains("Exchange", "Sort [");
+  }
+
+  @Test
+  void incompleteHistoryRetainsShuffleAndSort() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("INSERT INTO %s VALUES (2, 'b'), (3, 'c')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot append = table.currentSnapshot();
+    table
+        .expireSnapshots()
+        .expireSnapshotId(append.parentId())
+        .cleanupLevel(CleanupLevel.NONE)
+        .commit();
+    spark.catalog().refreshTable(tableName);
+
+    String view = boundedView(append, "compute_updates => false");
+    String plan =
+        changelogPlan(
+            view,
+            row(2, "b", INSERT, 0, append.snapshotId()),
+            row(3, "c", INSERT, 0, append.snapshotId()));
+    assertThat(plan).contains("Exchange", "Sort [");
+  }
+
+  @Test
+  void insertOnlyRejectsUnknownIdentifier() {
+    createTableWithTwoColumns();
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+
+    assertThatThrownBy(() -> boundedView(append, "identifier_columns => array('missing')"))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessageContaining("UNRESOLVED_COLUMN");
+  }
+
+  @Test
+  void ambiguousChangeTypeDoesNotReplaceExistingView() {
+    sql("CREATE TABLE %s (id INT, _CHANGE_TYPE STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+
+    sql("CREATE TEMP VIEW existing_view AS SELECT 1 AS marker");
+    try {
+      withSQLConf(
+          Map.of(SQLConf.CASE_SENSITIVE().key(), "false"),
+          () -> {
+            String arguments =
+                "changelog_view => 'existing_view', identifier_columns => array('id')";
+            assertThatThrownBy(() -> boundedView(append, arguments))
+                .isInstanceOf(AnalysisException.class)
+                .hasMessageContaining("AMBIGUOUS_REFERENCE");
+          });
+
+      assertThat(scalarSql("SELECT marker FROM existing_view")).isEqualTo(1);
+    } finally {
+      spark.catalog().dropTempView("existing_view");
+    }
+  }
+
+  @Test
+  void emptyAppendRejectsMismatchedIdentifierCase() {
+    sql("CREATE TABLE %s (id INT) USING iceberg", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.newAppend().commit();
+    spark.catalog().refreshTable(tableName);
+
+    withSQLConf(
+        Map.of(SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(), "false"),
+        () -> {
+          String view = boundedView(table.currentSnapshot(), "identifier_columns => array('ID')");
+          assertThatThrownBy(() -> sql("SELECT * FROM %s", view))
+              .isInstanceOf(IllegalArgumentException.class)
+              .hasMessageContaining("FIELD_NOT_FOUND");
+        });
+  }
+
+  @Test
+  void insertOnlyRejectsUnorderableIdentifier() {
+    sql("CREATE TABLE %s (id INT, data MAP<STRING, STRING>) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, map('a', 'b'))", tableName);
+    Snapshot append = validationCatalog.loadTable(tableIdent).currentSnapshot();
+
+    assertThatThrownBy(() -> boundedView(append, "identifier_columns => array('data')"))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessageContaining("MAP");
+  }
+
+  @Test
+  void appendsAfterOverwriteWithRewriteAvoidShuffleAndSort() {
+    sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+    sql("INSERT OVERWRITE %s VALUES (1, 'b')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    long startSnapshotId = table.currentSnapshot().snapshotId();
+    sql("INSERT INTO %s VALUES (2, 'c')", tableName);
+    table.refresh();
+    long appendSnapshotId = table.currentSnapshot().snapshotId();
+    sql(
+        "CALL %s.system.rewrite_data_files(table => '%s', options => map('rewrite-all', 'true'))",
+        catalogName, tableName);
+    table.refresh();
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.REPLACE);
+
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', "
+                + "options => map('%s', '%s', '%s', '%s'))",
+            catalogName,
+            tableName,
+            SparkReadOptions.START_SNAPSHOT_ID,
+            startSnapshotId,
+            SparkReadOptions.END_SNAPSHOT_ID,
+            table.currentSnapshot().snapshotId());
+
+    assertThat(changelogPlan((String) result.get(0)[0], row(2, "c", INSERT, 0, appendSnapshotId)))
+        .doesNotContain("Exchange", "Sort [");
+  }
+
+  private Snapshot deleteDuplicateRows() {
+    createTableWithTwoColumns();
+    sql("INSERT INTO %s VALUES (1, 'a'), (1, 'a')", tableName);
+    sql("DELETE FROM %s WHERE data = 'a'", tableName);
+    Snapshot delete = validationCatalog.loadTable(tableIdent).currentSnapshot();
+    assertThat(delete.operation()).isEqualTo(DataOperations.DELETE);
+    return delete;
+  }
+
+  private String deleteOnlyView(Snapshot delete, String options) {
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', %s, "
+                + "options => map('%s', '%s', '%s', '%s'))",
+            catalogName,
+            tableName,
+            options,
+            SparkReadOptions.START_SNAPSHOT_ID,
+            delete.parentId(),
+            SparkReadOptions.END_SNAPSHOT_ID,
+            delete.snapshotId());
+    return (String) result.get(0)[0];
+  }
+
+  private String boundedView(Snapshot end, String arguments) {
+    List<Object[]> result =
+        sql(
+            "CALL %s.system.create_changelog_view(table => '%s', %s, "
+                + "options => map('endSnapshotId', '%s'))",
+            catalogName, tableName, arguments, end.snapshotId());
+    return (String) result.get(0)[0];
+  }
+
+  private String changelogPlan(String view, Object[]... expectedRows) {
+    SparkPlan plan =
+        executeAndKeepPlan(
+            () ->
+                assertThat(sql("SELECT * FROM %s", view)).containsExactlyInAnyOrder(expectedRows));
+    return plan.toString();
   }
 }
