@@ -45,6 +45,12 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.io.File;
 import java.io.IOException;
@@ -63,6 +69,7 @@ import java.util.stream.Stream;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.avro.generic.GenericRecordBuilder;
+import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
@@ -75,9 +82,13 @@ import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.data.parquet.InternalReader;
 import org.apache.iceberg.deletes.EqualityDeleteWriter;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.hadoop.HadoopInputFile;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.EagerInputFile;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.RangeReadable;
+import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.mapping.MappingUtil;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
@@ -97,6 +108,7 @@ import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.hadoop.BadConfigurationException;
 import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.ParquetInputFormat;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
@@ -117,6 +129,74 @@ import org.junit.jupiter.params.provider.CsvSource;
 public class TestParquet {
 
   @TempDir private Path temp;
+
+  @ParameterizedTest
+  @CsvSource({
+    ", , true",
+    "false, , false",
+    ", false, false",
+    "true, false, true",
+    "false, true, false"
+  })
+  void vectoredReadSetting(String readOption, String hadoopOption, boolean enabled)
+      throws IOException {
+    Schema schema = new Schema(required(1, "id", IntegerType.get()));
+    Record row = org.apache.iceberg.data.GenericRecord.create(schema);
+    row.setField("id", 1);
+    File file = temp.resolve("data.parquet").toFile();
+    try (FileAppender<Record> writer =
+        Parquet.write(Files.localOutput(file))
+            .schema(schema)
+            .createWriterFunc(GenericParquetWriter::create)
+            // Keep Parquet's reader on the input stream supplied by the test.
+            .meta("padding", "x".repeat(2 * 1024 * 1024))
+            .build()) {
+      writer.add(row);
+    }
+
+    InputFile input;
+    if (hadoopOption == null) {
+      input = localInput(file);
+    } else {
+      Configuration conf = new Configuration(false);
+      conf.set(ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, hadoopOption);
+      input = HadoopInputFile.fromLocation(file.toURI().toString(), conf);
+    }
+
+    assertThat(input.getLength())
+        .as("file size above eager read threshold")
+        .isGreaterThan(1024L * 1024);
+    InputFile trackedInput = spy(EagerInputFile.of(input, input.getLength()));
+    List<RangeReadable> streams = Lists.newArrayList();
+    doAnswer(
+            invocation -> {
+              SeekableInputStream stream = spy((SeekableInputStream) invocation.callRealMethod());
+              streams.add((RangeReadable) stream);
+              return stream;
+            })
+        .when(trackedInput)
+        .newStream();
+
+    Parquet.ReadBuilder builder =
+        Parquet.read(trackedInput)
+            .project(schema)
+            .createReaderFunc(fileSchema -> InternalReader.create(schema, fileSchema));
+    if (readOption != null) {
+      builder.set(ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, readOption);
+    }
+
+    try (CloseableIterable<Record> records = builder.build()) {
+      assertThat(records).extracting(record -> record.getField("id")).containsExactly(1);
+    }
+
+    if (enabled) {
+      assertThat(streams).anySatisfy(stream -> verify(stream).readVectored(anyList(), any()));
+    } else {
+      assertThat(streams)
+          .isNotEmpty()
+          .allSatisfy(stream -> verify(stream, never()).readVectored(anyList(), any()));
+    }
+  }
 
   @Test
   public void testRowGroupSizeConfigurable() throws IOException {
