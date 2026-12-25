@@ -128,6 +128,8 @@ public class TestSingleValueParser {
     {Types.FloatType.get(), "3.4028236e38"},
     {Types.FloatType.get(), "\"1.5\""},
     {Types.FloatType.get(), "\"1\""},
+    {Types.FloatType.get(), "\"nan\""},
+    {Types.FloatType.get(), "\"+Infinity\""},
     {Types.FloatType.get(), "true"},
     {Types.DoubleType.get(), "1" + "0".repeat(400)},
     {Types.DoubleType.get(), "-1e400"},
@@ -135,8 +137,49 @@ public class TestSingleValueParser {
     {Types.DoubleType.get(), "1.7976931348623159e308"},
     {Types.DoubleType.get(), "\"1.5\""},
     {Types.DoubleType.get(), "\"1\""},
+    {Types.DoubleType.get(), "\"infinity\""},
+    {Types.DoubleType.get(), "\"Inf\""},
     {Types.DoubleType.get(), "true"},
   };
+
+  private static final Object[][] NON_FINITE_FLOAT_AND_DOUBLE = {
+    {Types.FloatType.get(), Float.NaN, "\"NaN\""},
+    {Types.FloatType.get(), Float.POSITIVE_INFINITY, "\"Infinity\""},
+    {Types.FloatType.get(), Float.NEGATIVE_INFINITY, "\"-Infinity\""},
+    {Types.DoubleType.get(), Double.NaN, "\"NaN\""},
+    {Types.DoubleType.get(), Double.POSITIVE_INFINITY, "\"Infinity\""},
+    {Types.DoubleType.get(), Double.NEGATIVE_INFINITY, "\"-Infinity\""},
+  };
+
+  private static final Object[][] NESTED_NON_FINITE_FLOAT_AND_DOUBLE = {
+    {
+      Types.ListType.ofOptional(1, Types.FloatType.get()),
+      "[\"NaN\",\"Infinity\",\"-Infinity\",1.5]"
+    },
+    {
+      Types.MapType.ofOptional(2, 3, Types.StringType.get(), Types.DoubleType.get()),
+      "{\"keys\":[\"a\",\"b\"],\"values\":[\"NaN\",\"-Infinity\"]}"
+    },
+    {
+      Types.StructType.of(
+          optional(4, "f", Types.FloatType.get()), optional(5, "d", Types.DoubleType.get())),
+      "{\"4\":\"Infinity\",\"5\":\"NaN\"}"
+    },
+  };
+
+  @ParameterizedTest
+  @FieldSource("NON_FINITE_FLOAT_AND_DOUBLE")
+  void nonFiniteValueRoundTrip(Type type, Object value, String expectedJson) {
+    String json = SingleValueParser.toJson(type, value);
+    assertThat(json).isEqualTo(expectedJson);
+    assertThat(SingleValueParser.fromJson(type, json)).isEqualTo(value);
+  }
+
+  @ParameterizedTest
+  @FieldSource("NESTED_NON_FINITE_FLOAT_AND_DOUBLE")
+  void nestedNonFiniteValueRoundTrip(Type type, String json) {
+    assertThat(defaultValueParseAndUnParseRoundTrip(type, json)).isEqualTo(json);
+  }
 
   @ParameterizedTest
   @FieldSource("VALID_DEFAULTS")

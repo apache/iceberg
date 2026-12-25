@@ -71,6 +71,9 @@ public class SingleValueParser {
             defaultValue);
         return defaultValue.longValue();
       case FLOAT:
+        if (defaultValue.isTextual()) {
+          return (float) nonFiniteFromJson(type, defaultValue);
+        }
         Preconditions.checkArgument(
             defaultValue.isNumber(), "Cannot parse default as a %s value: %s", type, defaultValue);
         float floatValue = defaultValue.floatValue();
@@ -81,6 +84,9 @@ public class SingleValueParser {
             defaultValue);
         return floatValue;
       case DOUBLE:
+        if (defaultValue.isTextual()) {
+          return nonFiniteFromJson(type, defaultValue);
+        }
         Preconditions.checkArgument(
             defaultValue.isNumber(), "Cannot parse default as a %s value: %s", type, defaultValue);
         double doubleValue = defaultValue.doubleValue();
@@ -242,6 +248,17 @@ public class SingleValueParser {
         defaultValue.isArray(), "Cannot parse default as a %s value: %s", type, defaultValue);
     Type elementType = type.asListType().elementType();
     return Lists.newArrayList(Iterables.transform(defaultValue, e -> fromJson(elementType, e)));
+  }
+
+  private static double nonFiniteFromJson(Type type, JsonNode defaultValue) {
+    return switch (defaultValue.textValue()) {
+      case "NaN" -> Double.NaN;
+      case "Infinity" -> Double.POSITIVE_INFINITY;
+      case "-Infinity" -> Double.NEGATIVE_INFINITY;
+      default ->
+          throw new IllegalArgumentException(
+              String.format("Cannot parse default as a %s value: %s", type, defaultValue));
+    };
   }
 
   public static Object fromJson(Type type, String defaultValue) {
