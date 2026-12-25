@@ -19,13 +19,25 @@
 package org.apache.iceberg.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestDateTimeUtil {
+  @Test
+  public void timeFromMicros() {
+    assertThat(DateTimeUtil.timeFromMicros(0L)).isEqualTo(LocalTime.MIDNIGHT);
+    assertThat(DateTimeUtil.timeFromMicros(86_399_999_999L))
+        .isEqualTo(LocalTime.of(23, 59, 59, 999_999_000));
+    assertThatThrownBy(() -> DateTimeUtil.timeFromMicros(Long.MIN_VALUE))
+        .isInstanceOf(ArithmeticException.class)
+        .hasMessage("long overflow");
+  }
+
   @Test
   public void microsToMillis() {
     assertThat(DateTimeUtil.microsToMillis(1510871468000001L)).isEqualTo(1510871468000L);
