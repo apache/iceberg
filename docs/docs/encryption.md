@@ -153,3 +153,6 @@ list in the table metadata structure. The KEK is re-used for a period allowed by
 specification. Then, it is rotated - a new KEK and KEK_ID are generated for encryption of new manifest list
 key metadata objects. The new KEK is encrypted by the table master key and stored in the `encryption-keys`
 list in the table metadata structure. The previous KEKs are retained for the existing table snapshots.
+When more than one KEK is unexpired, for example after the table encryption keys are rotated, writers use
+the KEK that was added last to the `encryption-keys` list, so catalogs must preserve the order of that list.
+Writers from earlier Iceberg releases may use any unexpired KEK.
