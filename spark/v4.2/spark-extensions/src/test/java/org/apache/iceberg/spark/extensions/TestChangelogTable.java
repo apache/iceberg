@@ -25,15 +25,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Map;
 import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.source.SparkChangelogTable;
 import org.apache.spark.sql.DataFrameReader;
 import org.apache.spark.sql.Row;
+import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.Parameter;
@@ -368,6 +371,37 @@ public class TestChangelogTable extends ExtensionsTestBase {
         "Should have expected changed rows from snapshot 2 only since snapshot 3 is on a different branch.",
         ImmutableList.of(row(2, "b", "INSERT", 0, snap2.snapshotId())),
         changelogRecords(rightAfterSnap1, null));
+  }
+
+  @Test
+  public void testWindowAcrossChangelogPartitions() {
+    withSQLConf(
+        Map.of(
+            SparkSQLProperties.PRESERVE_DATA_GROUPING,
+            "true",
+            SQLConf.V2_BUCKETING_ENABLED().key(),
+            "true",
+            SQLConf.V2_BUCKETING_ALLOW_JOIN_KEYS_SUBSET_OF_PARTITION_KEYS().key(),
+            "true",
+            SQLConf.ADAPTIVE_EXECUTION_ENABLED().key(),
+            "false",
+            SQLConf.PARTITION_OVERWRITE_MODE().key(),
+            "static"),
+        () -> {
+          sql(
+              "CREATE TABLE %s (id INT, data STRING) USING iceberg "
+                  + "PARTITIONED BY (bucket(8, id), data) TBLPROPERTIES ('%s' = '%d')",
+              tableName, FORMAT_VERSION, formatVersion);
+          sql("INSERT INTO %s VALUES (1, 'a')", tableName);
+          sql("INSERT OVERWRITE %s VALUES (1, 'd')", tableName);
+
+          assertEquals(
+              "The window must include all changes for the same ID",
+              ImmutableList.of(row(1, "a", 3L), row(1, "a", 3L), row(1, "d", 3L)),
+              sql(
+                  "SELECT id, data, count(*) OVER (PARTITION BY id) FROM %s.changes ORDER BY data",
+                  tableName));
+        });
   }
 
   private void createTableWithDefaultRows() {
