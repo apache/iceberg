@@ -21,8 +21,10 @@ package org.apache.iceberg;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.File;
+import java.util.List;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.types.Types;
@@ -338,6 +340,44 @@ public class TestPartitioning {
         StructType.of(NestedField.optional(1000, "data", Types.StringType.get()));
     StructType actualType = Partitioning.groupingKeyType(table.schema(), table.specs().values());
     assertThat(actualType).isEqualTo(expectedType);
+  }
+
+  @Test
+  public void testGroupingKeyTypeWithReorderedPartitionFieldsInV2Tables() {
+    TestTables.TestTable table =
+        TestTables.create(tableDir, "test", SCHEMA, BY_CATEGORY_DATA_SPEC, V2_FORMAT_VERSION);
+    PartitionSpec initialSpec = table.spec();
+
+    // reorder the partition fields by removing and re-adding them
+    table.updateSpec().removeField("category").commit();
+    table.updateSpec().removeField("data").commit();
+    table.updateSpec().addField("data").commit();
+    table.updateSpec().addField("category").commit();
+
+    // re-added fields reuse their old field IDs, so the current spec lists them out of ID order
+    assertThat(table.spec().fields())
+        .extracting(PartitionField::name, PartitionField::fieldId)
+        .containsExactly(tuple("data", 1001), tuple("category", 1000));
+
+    StructType expectedType =
+        StructType.of(
+            NestedField.optional(1001, "data", Types.StringType.get()),
+            NestedField.optional(1000, "category", Types.StringType.get()));
+
+    // only files written with the current spec are scanned
+    StructType actualType = Partitioning.groupingKeyType(table.schema(), List.of(table.spec()));
+    assertThat(actualType).isEqualTo(expectedType);
+
+    // files written with the initial and the current spec are scanned
+    actualType = Partitioning.groupingKeyType(table.schema(), List.of(initialSpec, table.spec()));
+    assertThat(actualType).isEqualTo(expectedType);
+
+    // the unified partition type, used for `_partition` and metadata tables, keeps field ID order
+    StructType expectedPartitionType =
+        StructType.of(
+            NestedField.optional(1000, "category", Types.StringType.get()),
+            NestedField.optional(1001, "data", Types.StringType.get()));
+    assertThat(Partitioning.partitionType(table)).isEqualTo(expectedPartitionType);
   }
 
   @Test
