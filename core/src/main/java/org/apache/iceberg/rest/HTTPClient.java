@@ -22,7 +22,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
@@ -31,11 +34,14 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.SSLHandshakeException;
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.CredentialsProvider;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.impl.ChainElement;
 import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
@@ -46,6 +52,7 @@ import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHeaders;
@@ -101,6 +108,8 @@ public class HTTPClient extends BaseHTTPClient {
 
   static final String REST_TLS_CONFIGURER = "rest.client.tls.configurer-impl";
 
+  private static final String MAY_HAVE_REACHED_SERVER = "may-have-reached-server";
+
   private final URI baseUri;
   private final CloseableHttpClient httpClient;
   private final Map<String, String> baseHeaders;
@@ -131,6 +140,23 @@ public class HTTPClient extends BaseHTTPClient {
     Duration keyLifetime = parseKeyLifetime(properties.get(REST_IDEMPOTENCY_KEY_LIFETIME));
     clientBuilder.setRetryStrategy(
         new ExponentialHttpRequestRetryStrategy(maxRetries, keyLifetime));
+    // below the retry step, so that every attempt is seen
+    clientBuilder.addExecInterceptorBefore(
+        ChainElement.PROTOCOL.name(),
+        "track-delivery",
+        (request, scope, chain) -> {
+          try {
+            ClassicHttpResponse response = chain.proceed(request, scope);
+            scope.clientContext.setAttribute(MAY_HAVE_REACHED_SERVER, true);
+            return response;
+          } catch (IOException e) {
+            if (!failedBeforeSending(e)) {
+              scope.clientContext.setAttribute(MAY_HAVE_REACHED_SERVER, true);
+            }
+
+            throw e;
+          }
+        });
 
     String userAgent = PropertyUtil.propertyAsString(properties, REST_USER_AGENT, null);
     if (userAgent != null) {
@@ -355,8 +381,22 @@ public class HTTPClient extends BaseHTTPClient {
               handleResponse(
                   req, response, responseType, errorHandler, responseHeaders, parserContext));
     } catch (IOException e) {
+      if (!failedBeforeSending(e)
+          || Boolean.TRUE.equals(context.getAttribute(MAY_HAVE_REACHED_SERVER))) {
+        throw new UnknownRequestOutcomeException(e, req.method().name());
+      }
+
       throw new RESTException(e, "Error occurred while processing %s request", req.method());
     }
+  }
+
+  private static boolean failedBeforeSending(IOException failure) {
+    return failure instanceof ConnectException // including HttpHostConnectException
+        || failure instanceof ConnectTimeoutException // a SocketTimeoutException
+        || failure instanceof ConnectionRequestTimeoutException // waiting for a pooled connection
+        || failure instanceof UnknownHostException
+        || failure instanceof NoRouteToHostException
+        || failure instanceof SSLHandshakeException;
   }
 
   private <T extends RESTResponse> T handleResponse(
