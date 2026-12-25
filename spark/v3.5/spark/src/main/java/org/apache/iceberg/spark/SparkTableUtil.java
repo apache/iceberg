@@ -583,6 +583,10 @@ public class SparkTableUtil {
     }
 
     try {
+      CatalogTable sourceTable = catalog.getTableMetadata(sourceTableIdentWithDB);
+
+      validateSourceColumnDefaults(sourceTable);
+
       PartitionSpec spec =
           findCompatibleSpec(targetTable, spark, sourceTableIdentWithDB.unquotedString());
 
@@ -657,6 +661,18 @@ public class SparkTableUtil {
       SparkSession spark, TableIdentifier sourceTableIdent, Table targetTable, String stagingDir) {
     importSparkTable(
         spark, sourceTableIdent, targetTable, stagingDir, Collections.emptyMap(), false, 1);
+  }
+
+  public static void validateSourceColumnDefaults(CatalogTable sourceTable) {
+    for (org.apache.spark.sql.types.StructField field : sourceTable.schema().fields()) {
+      Preconditions.checkArgument(
+          !field.metadata().contains("EXISTS_DEFAULT")
+              && !field.metadata().contains("CURRENT_DEFAULT"),
+          "Cannot import Spark table %s with column defaults: column %s. "
+              + "Column default values cannot be safely preserved by metadata-only import.",
+          sourceTable.identifier(),
+          field.name());
+    }
   }
 
   private static void importUnpartitionedSparkTable(
