@@ -74,7 +74,7 @@ nav:
         - Apache Druid: https://druid.apache.org/docs/latest/development/extensions-contrib/iceberg/
         - Apache Fluss: https://fluss.apache.org/docs/next/streaming-lakehouse/datalake-formats/iceberg/
         - BladePipe: https://www.bladepipe.com/docs/dataMigrationAndSync/datasource_func/Iceberg/props_for_iceberg_ds
-        - ClickHouse: https://clickhouse.com/docs/en/engines/table-engines/integrations/iceberg
+        - ClickHouse: https://clickhouse.com/docs/reference/engines/table-engines/integrations/iceberg
         - Daft: integrations/daft.md
         - Databend: https://docs.databend.com/guides/access-data-lake/iceberg
         - Dremio: https://docs.dremio.com/data-formats/apache-iceberg/
