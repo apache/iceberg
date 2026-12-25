@@ -48,6 +48,7 @@ import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DateLogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.IntLogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.ListLogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.LogicalTypeAnnotationVisitor;
 import org.apache.parquet.schema.LogicalTypeAnnotation.StringLogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.TimeLogicalTypeAnnotation;
@@ -207,6 +208,42 @@ class ParquetVariantUtil {
     }
 
     return 0;
+  }
+
+  /**
+   * Returns the names that lead from a variant group to the shredded group of a field path.
+   *
+   * <p>For path {@code ["user", "name"]} this is {@code ["typed_value", "user", "typed_value",
+   * "name"]}; the returned group holds the {@code value} and {@code typed_value} of the field. An
+   * empty path returns an empty list, the variant group itself.
+   *
+   * @param variant a variant group
+   * @param fields unescaped field names of the path
+   * @return the names of the shredded group, or null if the path is not shredded as objects
+   */
+  static List<String> shreddedFieldPath(GroupType variant, List<String> fields) {
+    List<String> names = Lists.newArrayList();
+    GroupType group = variant;
+    for (String field : fields) {
+      Type typedValue = ParquetSchemaUtil.fieldType(group, ParquetVariantVisitor.TYPED_VALUE);
+      if (typedValue == null
+          || typedValue.isPrimitive()
+          || typedValue.getLogicalTypeAnnotation() instanceof ListLogicalTypeAnnotation) {
+        // the parent is not shredded as an object
+        return null;
+      }
+
+      Type fieldType = ParquetSchemaUtil.fieldType(typedValue.asGroupType(), field);
+      if (fieldType == null || fieldType.isPrimitive()) {
+        return null;
+      }
+
+      names.add(ParquetVariantVisitor.TYPED_VALUE);
+      names.add(field);
+      group = fieldType.asGroupType();
+    }
+
+    return names;
   }
 
   /**
