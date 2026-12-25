@@ -45,6 +45,12 @@ public class TestFlinkFormatModel extends BaseFormatModelTests<RowData> {
           Type.TypeID.GEOGRAPHY);
 
   @Override
+  protected boolean supportsStructDefaults() {
+    // RowDataUtil needs to convert struct constants to RowData (iceberg#19438).
+    return false;
+  }
+
+  @Override
   protected Collection<Type.TypeID> unsupportedTypeIds() {
     return UNSUPPORTED_TYPE_IDS;
   }
