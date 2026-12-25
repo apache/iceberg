@@ -38,6 +38,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types.StructType;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.DecimalUtil;
 import org.apache.iceberg.util.UUIDUtil;
 import org.apache.parquet.column.values.bloomfilter.BloomFilter;
@@ -45,7 +46,9 @@ import org.apache.parquet.hadoop.BloomFilterReader;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimestampLogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.slf4j.Logger;
@@ -301,8 +304,11 @@ public class ParquetBloomRowGroupFilter {
               return bloom.findHash(hashValue);
             case LONG:
             case TIME:
-            case TIMESTAMP:
               hashValue = bloom.hash(((Number) value).longValue());
+              return bloom.findHash(hashValue);
+            case TIMESTAMP:
+              hashValue =
+                  bloom.hash(timestampHashValue(primitiveType, ((Number) value).longValue()));
               return bloom.findHash(hashValue);
             default:
               return ROWS_MIGHT_MATCH;
@@ -349,5 +355,15 @@ public class ParquetBloomRowGroupFilter {
     public <T> Boolean handleNonReference(Bound<T> term) {
       return ROWS_MIGHT_MATCH;
     }
+  }
+
+  private static long timestampHashValue(PrimitiveType primitiveType, long micros) {
+    LogicalTypeAnnotation logicalType = primitiveType.getLogicalTypeAnnotation();
+    if (logicalType instanceof TimestampLogicalTypeAnnotation timestamp
+        && timestamp.getUnit() == LogicalTypeAnnotation.TimeUnit.MILLIS) {
+      return DateTimeUtil.microsToMillis(micros);
+    }
+
+    return micros;
   }
 }
