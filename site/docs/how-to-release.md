@@ -379,6 +379,33 @@ It's recommended to report the Java, Scala, Spark, Flink and Hive versions you h
 In addition to testing in downstream projects, community members also check the release's signatures, checksums, and
 license documentation.
 
+## Release candidate checklist
+
+Use this checklist for every Iceberg source release candidate. The
+[ASF Release Policy](https://www.apache.org/legal/release-policy.html) is the authoritative source for release
+requirements.
+
+### Common checks
+
+- [ ] Links in the vote email resolve and identify the intended source revision and all artifacts under vote,
+  including release candidate tags and staged convenience binaries when the release process uses them.
+- [ ] Every distributable source or convenience artifact under vote has a detached signature and SHA-256 or SHA-512
+  checksum, all signatures verify against a key in the KEYS file, and all checksums match. See the
+  [ASF release signing guidance](https://infra.apache.org/release-signing.html).
+- [ ] Every source or binary package under vote contains `LICENSE` and `NOTICE` files that account for its exact
+  contents, including any bundled third-party software.
+- [ ] The source archive contains the expected source files and no unexpected binary or build artifacts.
+- [ ] Source files include the appropriate license headers described in the
+  [ASF Source Header and Copyright Notice Policy](https://www.apache.org/legal/src-headers.html).
+- [ ] The source archive builds successfully, and its tests pass using the documented prerequisites.
+
+### Subproject checks
+
+- [ ] The subproject's release instructions identify its additional build, test, package, and compatibility checks,
+  and each applicable check passes.
+
+The remaining sections describe the subproject-specific checks for the Iceberg Java release.
+
 ## Validating a source release candidate
 
 Release announcements include links to the following:
