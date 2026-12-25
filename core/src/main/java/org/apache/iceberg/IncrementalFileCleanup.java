@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.io.CloseableIterable;
@@ -114,6 +115,7 @@ class IncrementalFileCleanup extends FileCleanupStrategy {
     Set<String> validManifests = ConcurrentHashMap.newKeySet();
     Set<ManifestFile> liveDeleteManifests = ConcurrentHashMap.newKeySet();
     Set<ManifestFile> manifestsToScan = ConcurrentHashMap.newKeySet();
+    AtomicBoolean liveManifestsComplete = new AtomicBoolean(true);
 
     // Reads and deletes are done using Tasks.foreach(...).suppressFailureWhenFinished to complete
     // as much of the delete work as possible and avoid orphaned data or manifest files.
@@ -122,12 +124,14 @@ class IncrementalFileCleanup extends FileCleanupStrategy {
         .suppressFailureWhenFinished()
         .executeWith(planExecutorService)
         .onFailure(
-            (snapshot, exc) ->
-                LOG.warn(
-                    "Failed on snapshot {} while reading manifest list: {}",
-                    snapshot.snapshotId(),
-                    snapshot.manifestListLocation(),
-                    exc))
+            (snapshot, exc) -> {
+              liveManifestsComplete.set(false);
+              LOG.warn(
+                  "Failed on snapshot {} while reading manifest list: {}",
+                  snapshot.snapshotId(),
+                  snapshot.manifestListLocation(),
+                  exc);
+            })
         .run(
             snapshot -> {
               try (CloseableIterable<ManifestFile> manifests = readManifests(snapshot)) {
@@ -163,6 +167,11 @@ class IncrementalFileCleanup extends FileCleanupStrategy {
                     e, "Failed to close manifest list: %s", snapshot.manifestListLocation());
               }
             });
+
+    if (!liveManifestsComplete.get()) {
+      LOG.warn("Failed to read retained manifest lists, skipping file cleanup");
+      return;
+    }
 
     // find manifests to clean up that were only referenced by snapshots that have expired
     Set<String> manifestListsToDelete = ConcurrentHashMap.newKeySet();

@@ -2214,6 +2214,58 @@ public class TestRemoveSnapshots extends TestBase {
     assertThat(deletedFiles).contains(sharedPuffinPath);
   }
 
+  @Test
+  void expireKeepsSharedPuffinFileWhenRetainedManifestListUnreadable() {
+    assumeThat(formatVersion).as("Deletion vectors require V3 or later").isGreaterThanOrEqualTo(3);
+    assumeThat(incrementalCleanup).isTrue();
+
+    table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+
+    String sharedPuffinPath = "/path/to/shared-dvs-" + UUID.randomUUID() + ".puffin";
+    DeleteFile dvA = deletionVector(sharedPuffinPath, FILE_A, 4L);
+    DeleteFile dvB = deletionVector(sharedPuffinPath, FILE_B, 44L);
+    table.newRowDelta().addDeletes(dvA).addDeletes(dvB).commit();
+
+    // replacing dvA expires; dvB stays live in the shared file for the retained snapshot
+    DeleteFile newDvA =
+        deletionVector("/path/to/new-dv-a-" + UUID.randomUUID() + ".puffin", FILE_A, 4L);
+    table
+        .newRowDelta()
+        .validateFromSnapshot(table.currentSnapshot().snapshotId())
+        .removeDeletes(dvA)
+        .addDeletes(newDvA)
+        .commit();
+
+    table.newAppend().appendFile(FILE_C).commit();
+    Snapshot retained = table.currentSnapshot();
+
+    // only a later snapshot stops referencing dvB
+    DeleteFile newDvB =
+        deletionVector("/path/to/new-dv-b-" + UUID.randomUUID() + ".puffin", FILE_B, 4L);
+    table
+        .newRowDelta()
+        .validateFromSnapshot(retained.snapshotId())
+        .removeDeletes(dvB)
+        .addDeletes(newDvB)
+        .commit();
+
+    long tAfterCommits = waitUntilAfter(table.currentSnapshot().timestampMillis());
+
+    table.io().deleteFile(retained.manifestListLocation());
+
+    Set<String> deletedFiles = Sets.newHashSet();
+    removeSnapshots(table)
+        .retainLast(2)
+        .expireOlderThan(tAfterCommits)
+        .deleteWith(deletedFiles::add)
+        .commit();
+
+    assertThat(table.snapshot(retained.snapshotId())).isNotNull();
+    assertThat(deletedFiles)
+        .as("No files may be deleted when retained manifest lists cannot be read")
+        .isEmpty();
+  }
+
   private DeleteFile deletionVector(String puffinPath, DataFile dataFile, long contentOffset) {
     return FileMetadata.deleteFileBuilder(table.spec())
         .ofPositionDeletes()
