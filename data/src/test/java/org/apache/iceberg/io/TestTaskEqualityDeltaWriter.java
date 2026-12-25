@@ -44,6 +44,7 @@ import org.apache.iceberg.data.BaseDeleteLoader;
 import org.apache.iceberg.data.GenericFileWriterFactory;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.IcebergGenerics;
+import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.PlannedDataReader;
 import org.apache.iceberg.data.orc.GenericOrcReader;
@@ -622,6 +623,9 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
     }
 
     private class GenericEqualityDeltaWriter extends BaseEqualityDeltaWriter {
+      private final InternalRecordWrapper rowWrapper;
+      private final InternalRecordWrapper keyWrapper;
+
       private GenericEqualityDeltaWriter(
           PartitionKey partition,
           Schema schema,
@@ -629,16 +633,18 @@ public class TestTaskEqualityDeltaWriter extends TestBase {
           DeleteGranularity deleteGranularity,
           PartitioningDVWriter<Record> dvWriter) {
         super(partition, schema, eqDeleteSchema, deleteGranularity, dvWriter);
+        this.rowWrapper = new InternalRecordWrapper(schema.asStruct());
+        this.keyWrapper = new InternalRecordWrapper(eqDeleteSchema.asStruct());
       }
 
       @Override
       protected StructLike asStructLike(Record row) {
-        return row;
+        return rowWrapper.wrap(row);
       }
 
       @Override
       protected StructLike asStructLikeKey(Record data) {
-        return data;
+        return keyWrapper.wrap(data);
       }
     }
   }
