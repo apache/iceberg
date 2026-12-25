@@ -73,6 +73,33 @@ Compacts small files to optimize file sizes. Supports partial progress commits a
     .partialProgressMaxCommits(5))
 ```
 
+Enable `.removeDanglingDeletes(true)` on `RewriteDataFiles` to remove metadata
+references to delete files that no longer apply to live data files, including
+unreferenced deletion vectors. Cleanup is disabled by default and uses the
+configured branch. It is attempted after the rewrite phase completes, including
+cycles with rewrite errors or no selected files. Rewrite and cleanup errors are
+retained in the final task result; planning or discovery errors prevent a cleanup
+commit. Cleanup commits separately from rewriting. Already committed snapshots
+are preserved, and physical data and delete files are not deleted.
+
+Discovery selects one branch snapshot after rewriting. A core table scan identifies
+referenced delete files, parallel delete-manifest readers enumerate live deletes,
+and a keyed difference produces cleanup candidates. This uses file metadata
+without reading data rows. When candidates are found, the branch must still point
+to the discovery snapshot on every commit attempt. A snapshot change fails cleanup
+without automatically rescanning within that cycle.
+
+Manifest planning, reference discovery and the cleanup commit each run with
+parallelism one. Planning materializes manifest descriptors; reference discovery
+builds the scan's delete index and retains distinct referenced identities. The
+keyed difference buffers delete metadata and referenced identities, and the
+committer collects the final candidates. Compaction filters and rewrite byte/file
+limits neither restrict this branch-wide scan nor bound these memory requirements.
+Unfinished cleanup is not checkpointed; after recovery, a later maintenance cycle
+plans again from a fresh snapshot. Cleanup exchanges use aligned checkpoints, and
+restoring saved cleanup channel data is rejected. Synchronous scan and commit work
+can delay checkpoint barriers.
+
 #### DeleteOrphanFiles
 Used to remove files which are not referenced in any metadata files of an Iceberg table and can thus be considered "orphaned". The table location is checked for such files.
 
@@ -275,6 +302,7 @@ env.execute("Table Maintenance Job");
 | `minInputFiles(int)` | Minimum number of files to trigger rewrite | 5 | int |
 | `deleteFileThreshold(int)` | Minimum delete-file count per data file to force rewrite | Integer.MAX_VALUE | int |
 | `rewriteAll(boolean)` | Rewrite all data files regardless of thresholds | false | boolean |
+| `removeDanglingDeletes(boolean)` | Enable dangling delete-file reference cleanup after rewriting | false | boolean |
 | `maxFileGroupSizeBytes(long)` | Maximum total size of a file group | 107374182400 (100GB) | long |
 | `maxFilesToRewrite(int)` | If this option is not specified, all eligible files will be rewritten | null | int |
 | `partialProgressEnabled(boolean)` | Enable partial progress commits | false | boolean |
@@ -520,6 +548,7 @@ These keys are used in SQL (SET or table WITH options) or via `IcebergSink.Build
 | `flink-maintenance.rewrite.branch` | Branch to compact. Defaults to the sink's write branch, or to the convert equality deletes target branch when convert equality deletes is also enabled | Not set |
 | `flink-maintenance.rewrite.max-bytes` | Maximum bytes to rewrite per execution | `Long.MAX_VALUE` |
 | `flink-maintenance.rewrite.partial-progress.enabled` | Enable partial progress commits | `false` |
+| `flink-maintenance.rewrite.remove-dangling-deletes` | Enable dangling delete-file reference cleanup after rewriting | `false` |
 | `flink-maintenance.rewrite.partial-progress.max-commits` | Maximum commits for partial progress | `10` |
 
 #### Expire Snapshots Configuration
