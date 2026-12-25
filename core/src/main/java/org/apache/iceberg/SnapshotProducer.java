@@ -379,7 +379,9 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         result.rootManifestLocation(),
         nextRowId,
         assignedRows,
-        manifestListEncryptionKeys != null ? manifestListEncryptionKeys.fileKey().keyId() : null);
+        manifestListEncryptionKeys != null ? manifestListEncryptionKeys.fileKey().keyId() : null,
+        null /* encryptedKeyMetadata */,
+        null /* encryptedById */);
   }
 
   private void runValidations(Snapshot parentSnapshot) {

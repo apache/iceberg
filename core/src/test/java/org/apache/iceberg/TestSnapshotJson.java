@@ -23,7 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import org.apache.iceberg.encryption.PlaintextEncryptionManager;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -56,7 +58,9 @@ public class TestSnapshotJson {
             null /* rootManifest */,
             null,
             null,
-            keyId);
+            keyId,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     String json = SnapshotParser.toJson(expected);
     Snapshot snapshot = SnapshotParser.fromJson(json);
 
@@ -89,7 +93,9 @@ public class TestSnapshotJson {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     String json = SnapshotParser.toJson(expected);
     Snapshot snapshot = SnapshotParser.fromJson(json);
 
@@ -123,7 +129,9 @@ public class TestSnapshotJson {
             null /* rootManifest */,
             null,
             null,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
 
     String json = SnapshotParser.toJson(expected);
     Snapshot snapshot = SnapshotParser.fromJson(json);
@@ -165,7 +173,9 @@ public class TestSnapshotJson {
             null /* rootManifest */,
             firstRowId,
             addedRows,
-            null);
+            null,
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     String json = SnapshotParser.toJson(expected);
     Snapshot snapshot = SnapshotParser.fromJson(json);
 
@@ -333,6 +343,7 @@ public class TestSnapshotJson {
   @Test
   public void testRootManifestRoundTrip() {
     long timestampMillis = System.currentTimeMillis();
+    byte[] keyMetadata = {1, 2, 3};
     Snapshot expected =
         new BaseSnapshot(
             1 /* sequenceNumber */,
@@ -346,16 +357,24 @@ public class TestSnapshotJson {
             "root-manifest-23.parquet" /* rootManifest */,
             0L /* firstRowId */,
             10L /* addedRows */,
-            "key-1" /* keyId */);
+            null /* keyId */,
+            ByteBuffer.wrap(keyMetadata),
+            "kek-1");
 
     String json = SnapshotParser.toJson(expected, false);
     assertThat(json).contains("\"root-manifest\":\"root-manifest-23.parquet\"");
     assertThat(json).doesNotContain("manifest-list");
+    assertThat(json)
+        .contains(
+            "\"encrypted-key-metadata\":\""
+                + Base64.getEncoder().encodeToString(keyMetadata)
+                + "\"");
 
     Snapshot snapshot = SnapshotParser.fromJson(json);
     assertThat(snapshot.manifestListLocation()).isNull();
     assertThat(snapshot.rootManifestLocation()).isEqualTo(expected.rootManifestLocation());
-    assertThat(snapshot.keyId()).isEqualTo("key-1");
+    assertThat(snapshot.encryptedKeyMetadata()).isEqualTo(ByteBuffer.wrap(keyMetadata));
+    assertThat(snapshot.encryptedById()).isEqualTo("kek-1");
     assertThat(snapshot.firstRowId()).isEqualTo(0L);
     assertThat(snapshot.addedRows()).isEqualTo(10L);
     assertThat(SnapshotParser.toJson(snapshot, false)).isEqualTo(json);

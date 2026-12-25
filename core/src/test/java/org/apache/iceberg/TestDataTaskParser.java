@@ -222,7 +222,9 @@ public class TestDataTaskParser {
                 null /* rootManifest */,
                 null,
                 null,
-                null),
+                null,
+                null /* encryptedKeyMetadata */,
+                null /* encryptedById */),
             new BaseSnapshot(
                 2L,
                 2L,
@@ -235,7 +237,9 @@ public class TestDataTaskParser {
                 null /* rootManifest */,
                 null,
                 null,
-                null));
+                null,
+                null /* encryptedKeyMetadata */,
+                null /* encryptedById */));
 
     return StaticDataTask.of(
         Files.localInput("file:/tmp/metadata2.json"),

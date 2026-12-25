@@ -382,7 +382,9 @@ public class TestMetadataUpdateParser {
             null /* rootManifest */,
             firstRowId,
             addedRows,
-            "key-1");
+            "key-1",
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     String snapshotJson = SnapshotParser.toJson(snapshot, /* pretty */ false);
     String expected = String.format("{\"action\":\"%s\",\"snapshot\":%s}", action, snapshotJson);
     MetadataUpdate update = new MetadataUpdate.AddSnapshot(snapshot);
@@ -416,7 +418,9 @@ public class TestMetadataUpdateParser {
             null /* rootManifest */,
             lastRowId,
             addedRows,
-            "key-1");
+            "key-1",
+            null /* encryptedKeyMetadata */,
+            null /* encryptedById */);
     String snapshotJson = SnapshotParser.toJson(snapshot, /* pretty */ false);
     String json = String.format("{\"action\":\"%s\",\"snapshot\":%s}", action, snapshotJson);
     MetadataUpdate expected = new MetadataUpdate.AddSnapshot(snapshot);
@@ -442,7 +446,9 @@ public class TestMetadataUpdateParser {
             rootManifest,
             0L /* firstRowId */,
             10L /* addedRows */,
-            "key-1" /* keyId */);
+            null /* keyId */,
+            ByteBuffer.wrap(new byte[] {1, 2, 3}) /* encryptedKeyMetadata */,
+            "kek-1" /* encryptedById */);
     String snapshotJson = SnapshotParser.toJson(snapshot, /* pretty */ false);
     String json = String.format("{\"action\":\"%s\",\"snapshot\":%s}", action, snapshotJson);
     assertThat(json).contains("\"root-manifest\":\"" + rootManifest + "\"");
@@ -1309,6 +1315,9 @@ public class TestMetadataUpdateParser {
     assertThat(actual.snapshot().timestampMillis())
         .isEqualTo(expected.snapshot().timestampMillis());
     assertThat(actual.snapshot().schemaId()).isEqualTo(expected.snapshot().schemaId());
+    assertThat(actual.snapshot().encryptedKeyMetadata())
+        .isEqualTo(expected.snapshot().encryptedKeyMetadata());
+    assertThat(actual.snapshot().encryptedById()).isEqualTo(expected.snapshot().encryptedById());
   }
 
   private static void assertEqualsRemoveSnapshots(

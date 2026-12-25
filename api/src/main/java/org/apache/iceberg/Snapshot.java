@@ -19,6 +19,7 @@
 package org.apache.iceberg;
 
 import java.io.Serializable;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.io.FileIO;
@@ -222,6 +223,26 @@ public interface Snapshot extends Serializable {
    * @return a string key ID
    */
   default String keyId() {
+    return null;
+  }
+
+  /**
+   * The encrypted key metadata used to encrypt this snapshot's root manifest, or null if the root
+   * manifest is not encrypted.
+   *
+   * @return the encrypted key metadata of the root manifest
+   */
+  default ByteBuffer encryptedKeyMetadata() {
+    return null;
+  }
+
+  /**
+   * The ID of the encryption key used to encrypt or wrap {@link #encryptedKeyMetadata()}, or null
+   * if the key metadata is not encrypted by a table key.
+   *
+   * @return the ID of the key that encrypts the root manifest key metadata
+   */
+  default String encryptedById() {
     return null;
   }
 }
