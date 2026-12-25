@@ -595,7 +595,11 @@ public class ParquetMetricsRowGroupFilter {
 
     private boolean isNestedOrVariantType(int id) {
       Type type = schema.findType(id);
-      return type instanceof Type.NestedType || type.isVariantType();
+      // a vector is a primitive in Iceberg, but its only leaf column (the element) has no field id,
+      // so like nested types it has no row group statistics keyed by its id
+      return type instanceof Type.NestedType
+          || type.isVariantType()
+          || type.typeId() == Type.TypeID.VECTOR;
     }
   }
 

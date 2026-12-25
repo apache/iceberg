@@ -30,6 +30,7 @@ import org.apache.spark.sql.catalyst.expressions.Literal$;
 import org.apache.spark.sql.types.ArrayType$;
 import org.apache.spark.sql.types.BinaryType$;
 import org.apache.spark.sql.types.BooleanType$;
+import org.apache.spark.sql.types.ByteType$;
 import org.apache.spark.sql.types.DataType;
 import org.apache.spark.sql.types.DateType$;
 import org.apache.spark.sql.types.DecimalType$;
@@ -45,6 +46,7 @@ import org.apache.spark.sql.types.MapType$;
 import org.apache.spark.sql.types.Metadata;
 import org.apache.spark.sql.types.MetadataBuilder;
 import org.apache.spark.sql.types.NullType$;
+import org.apache.spark.sql.types.ShortType$;
 import org.apache.spark.sql.types.StringType$;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType$;
@@ -164,9 +166,34 @@ class TypeToSparkType extends TypeUtil.SchemaVisitor<DataType> {
         return DecimalType$.MODULE$.apply(decimal.precision(), decimal.scale());
       case UNKNOWN:
         return NullType$.MODULE$;
+      case VECTOR:
+        // Spark has no fixed-size array; the dimension is enforced when writing
+        Types.VectorType vector = (Types.VectorType) primitive;
+        return ArrayType$.MODULE$.apply(vectorElementType(vector.elementType()), false);
       default:
         throw new UnsupportedOperationException(
             "Cannot convert unsupported type to Spark: " + primitive);
+    }
+  }
+
+  static DataType vectorElementType(Types.VectorType.ElementType elementType) {
+    switch (elementType) {
+      case INT8:
+        return ByteType$.MODULE$;
+      case INT16:
+        return ShortType$.MODULE$;
+      case INT32:
+        return IntegerType$.MODULE$;
+      case INT64:
+        return LongType$.MODULE$;
+      case FLOAT16:
+      case FLOAT32:
+        // float16 is widened to float
+        return FloatType$.MODULE$;
+      case FLOAT64:
+        return DoubleType$.MODULE$;
+      default:
+        throw new UnsupportedOperationException("Unsupported vector element type: " + elementType);
     }
   }
 

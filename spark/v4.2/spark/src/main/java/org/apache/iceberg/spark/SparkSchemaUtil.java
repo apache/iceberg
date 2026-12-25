@@ -216,7 +216,10 @@ public class SparkSchemaUtil {
   public static Schema convert(Schema baseSchema, StructType sparkType, boolean caseSensitive) {
     // convert to a type with fresh ids
     Types.StructType struct =
-        SparkTypeVisitor.visit(sparkType, new SparkTypeToType(sparkType)).asStructType();
+        SparkVectorTypes.restore(
+            SparkTypeVisitor.visit(sparkType, new SparkTypeToType(sparkType)).asStructType(),
+            baseSchema.asStruct(),
+            caseSensitive);
     // reassign ids to match the base schema
     Schema schema = TypeUtil.reassignIds(new Schema(struct.fields()), baseSchema, caseSensitive);
     // fix types that can't be represented in Spark (UUID and Fixed)
@@ -241,7 +244,10 @@ public class SparkSchemaUtil {
       Schema baseSchema, StructType sparkType, boolean caseSensitive) {
     // convert to a type with fresh ids
     Types.StructType struct =
-        SparkTypeVisitor.visit(sparkType, new SparkTypeToType(sparkType)).asStructType();
+        SparkVectorTypes.restore(
+            SparkTypeVisitor.visit(sparkType, new SparkTypeToType(sparkType)).asStructType(),
+            baseSchema.asStruct(),
+            caseSensitive);
     // reassign ids to match the base schema
     Schema schema =
         TypeUtil.reassignOrRefreshIds(new Schema(struct.fields()), baseSchema, caseSensitive);
