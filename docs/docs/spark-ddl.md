@@ -465,7 +465,8 @@ SELECT id, data, category, ts FROM another_table
 ORDER BY ts, category
 ```
 
-To order within each task, not across tasks, use `LOCALLY ORDERED BY`:
+`LOCALLY ORDERED BY` sets the table's sort order without changing the
+[`write.distribution-mode` table property](spark-writes.md#writing-distribution-modes):
 
 ```sql
 ALTER TABLE prod.db.sample WRITE LOCALLY ORDERED BY category, id
