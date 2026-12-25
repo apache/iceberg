@@ -291,6 +291,26 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
   }
 
   @Test
+  public void testComputeTableStatsAfterRenameWithoutNewSnapshot()
+      throws NoSuchTableException, ParseException {
+    sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'abcd')", tableName);
+    sql("ALTER TABLE %s RENAME COLUMN data TO data2", tableName);
+
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    SparkActions actions = SparkActions.get();
+    ComputeTableStats.Result results = actions.computeTableStats(table).columns("data2").execute();
+
+    assertThat(results).isNotNull();
+    assertThat(results.statisticsFile().blobMetadata())
+        .singleElement()
+        .satisfies(
+            blobMetadata ->
+                assertThat(blobMetadata.fields())
+                    .containsExactly(table.schema().findField("data2").fieldId()));
+  }
+
+  @Test
   public void testComputeTableStatsWithNestedSchema()
       throws NoSuchTableException, ParseException, IOException {
     List<Record> records = Lists.newArrayList(createNestedRecord());
