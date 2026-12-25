@@ -22,11 +22,19 @@ import static org.apache.iceberg.CatalogUtil.ICEBERG_CATALOG_TYPE;
 import static org.apache.iceberg.CatalogUtil.ICEBERG_CATALOG_TYPE_BIGQUERY;
 import static org.apache.iceberg.gcp.bigquery.BigQueryProperties.PROJECT_ID;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.google.api.services.bigquery.model.DatasetReference;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.catalog.CatalogTests;
 import org.apache.iceberg.catalog.Namespace;
@@ -207,5 +215,50 @@ public class TestBigQueryCatalog extends CatalogTests<BigQueryMetastoreCatalog> 
   public void testIsValidIdentifierWithEmptyNamespace() {
     assertThat(catalog.isValidIdentifier(TableIdentifier.of(Namespace.empty(), "table1")))
         .isFalse();
+  }
+
+  @Test
+  public void removePropertiesLoadsNamespaceOnce() {
+    FakeBigQueryMetastoreClient fakeClient = spy(new FakeBigQueryMetastoreClient());
+    BigQueryMetastoreCatalog bigQueryCatalog = catalogWith(fakeClient);
+
+    Namespace namespace = Namespace.of("ns");
+    bigQueryCatalog.createNamespace(namespace, ImmutableMap.of("key1", "value1"));
+    clearInvocations(fakeClient);
+
+    assertThat(bigQueryCatalog.removeProperties(namespace, Set.of("key1"))).isTrue();
+
+    verify(fakeClient, times(1)).load(any(DatasetReference.class));
+  }
+
+  @Test
+  public void removeEmptyPropertiesAvoidsClientRequest() {
+    FakeBigQueryMetastoreClient fakeClient = spy(new FakeBigQueryMetastoreClient());
+    BigQueryMetastoreCatalog bigQueryCatalog = catalogWith(fakeClient);
+
+    Namespace namespace = Namespace.of("ns");
+    bigQueryCatalog.createNamespace(namespace);
+    clearInvocations(fakeClient);
+
+    assertThat(bigQueryCatalog.removeProperties(namespace, Set.of())).isFalse();
+
+    verifyNoInteractions(fakeClient);
+  }
+
+  private BigQueryMetastoreCatalog catalogWith(FakeBigQueryMetastoreClient fakeClient) {
+    BigQueryMetastoreCatalog bigQueryCatalog = new BigQueryMetastoreCatalog();
+    bigQueryCatalog.initialize(
+        "catalog-name",
+        ImmutableMap.of(
+            ICEBERG_CATALOG_TYPE,
+            ICEBERG_CATALOG_TYPE_BIGQUERY,
+            PROJECT_ID,
+            "project-id",
+            CatalogProperties.WAREHOUSE_LOCATION,
+            tempFolder.toPath().resolve("warehouse").toString()),
+        "project-id",
+        "us-central1",
+        fakeClient);
+    return bigQueryCatalog;
   }
 }
