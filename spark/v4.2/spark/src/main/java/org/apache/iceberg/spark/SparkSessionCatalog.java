@@ -138,6 +138,20 @@ public class SparkSessionCatalog<
   @Override
   public boolean dropNamespace(String[] namespace, boolean cascade)
       throws NoSuchNamespaceException, NonEmptyNamespaceException {
+    if (cascade) {
+      for (String[] ns : listNamespaces(namespace)) {
+        dropNamespace(ns, true);
+      }
+      for (Identifier view : listViews(namespace)) {
+        dropView(view);
+      }
+      for (Identifier table : listTables(namespace)) {
+        // Skip local temp views, which are listed with an empty namespace
+        if (Arrays.equals(table.namespace(), namespace)) {
+          dropTable(table);
+        }
+      }
+    }
     return getSessionCatalog().dropNamespace(namespace, cascade);
   }
 
