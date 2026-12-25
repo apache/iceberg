@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.rest.auth;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -28,9 +29,11 @@ import javax.annotation.Nullable;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.rest.HTTPClient;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.ResourcePaths;
@@ -62,6 +65,7 @@ public class OAuth2Manager implements AuthManager {
   private final String name;
 
   private volatile RESTClient refreshClient;
+  private volatile RESTClient tokenEndpointClient;
   private long startTimeMillis;
   private OAuthTokenResponse authResponse;
   private volatile AuthSessionCache sessionCache;
@@ -88,7 +92,7 @@ public class OAuth2Manager implements AuthManager {
       this.startTimeMillis = System.currentTimeMillis();
       this.authResponse =
           OAuth2Util.fetchToken(
-              initClient.withAuthSession(session),
+              tokenFetchClient(initClient, properties, session),
               Map.of(),
               config.credential(),
               config.scope(),
@@ -107,7 +111,8 @@ public class OAuth2Manager implements AuthManager {
   public OAuth2Util.AuthSession catalogSession(
       RESTClient sharedClient, Map<String, String> properties) {
     // This client will be used for token refreshes; it should not have an auth session.
-    this.refreshClient = sharedClient.withAuthSession(AuthSession.EMPTY);
+    // When mTLS to the token endpoint is configured, refreshes go through the dedicated client.
+    this.refreshClient = tokenRefreshClient(sharedClient, properties);
     this.sessionCache = newSessionCache(name, properties);
     AuthConfig config = AuthConfig.fromProperties(properties);
     Map<String, String> headers = OAuth2Util.authHeaders(config.token());
@@ -125,7 +130,7 @@ public class OAuth2Manager implements AuthManager {
     } else if (config.credential() != null && !config.credential().isEmpty()) {
       OAuthTokenResponse response =
           OAuth2Util.fetchToken(
-              sharedClient.withAuthSession(session),
+              tokenFetchClient(sharedClient, properties, session),
               Map.of(),
               config.credential(),
               config.scope(),
@@ -174,7 +179,11 @@ public class OAuth2Manager implements AuthManager {
     if (refreshClient == null) {
       synchronized (this) {
         if (refreshClient == null) {
-          this.refreshClient = sharedClient.withAuthSession(parent);
+          RESTClient dedicated = mtlsTokenClient(properties);
+          this.refreshClient =
+              dedicated != null
+                  ? dedicated.withAuthSession(AuthSession.EMPTY)
+                  : sharedClient.withAuthSession(parent);
         }
       }
     }
@@ -207,14 +216,90 @@ public class OAuth2Manager implements AuthManager {
   @Override
   public void close() {
     AuthSessionCache cache = sessionCache;
+    RESTClient dedicatedClient = tokenEndpointClient;
     this.sessionCache = null;
+    this.tokenEndpointClient = null;
     if (cache != null) {
       cache.close();
+    }
+    if (dedicatedClient != null) {
+      try {
+        dedicatedClient.close();
+      } catch (IOException e) {
+        LOG.warn("Failed to close the OAuth2 token endpoint client", e);
+      }
     }
   }
 
   protected AuthSessionCache newSessionCache(String managerName, Map<String, String> properties) {
     return new AuthSessionCache(managerName, sessionTimeout(properties));
+  }
+
+  /**
+   * Returns the client to use for fetching a token, carrying {@code session}'s headers. When mTLS
+   * to the OAuth2 token endpoint is configured, this is a dedicated client that presents the
+   * configured client certificate to the token issuer; otherwise it is the given fallback client.
+   */
+  private RESTClient tokenFetchClient(
+      RESTClient fallback, Map<String, String> properties, OAuth2Util.AuthSession session) {
+    RESTClient dedicated = mtlsTokenClient(properties);
+    return (dedicated != null ? dedicated : fallback).withAuthSession(session);
+  }
+
+  /**
+   * Returns the client to use for background token refreshes, with no auth session. When mTLS to
+   * the OAuth2 token endpoint is configured, this is the dedicated client; otherwise it is the
+   * given fallback client.
+   */
+  private RESTClient tokenRefreshClient(RESTClient fallback, Map<String, String> properties) {
+    RESTClient dedicated = mtlsTokenClient(properties);
+    return (dedicated != null ? dedicated : fallback).withAuthSession(AuthSession.EMPTY);
+  }
+
+  /**
+   * Returns the dedicated, lazily-created HTTP client used only for OAuth2 token requests when mTLS
+   * to the token endpoint is configured, or {@code null} when it is not. The client presents the
+   * configured client certificate to the token issuer and is never used for catalog requests.
+   */
+  private RESTClient mtlsTokenClient(Map<String, String> properties) {
+    if (!OAuth2MutualTlsConfigurer.isConfigured(properties)) {
+      return null;
+    }
+
+    if (tokenEndpointClient == null) {
+      synchronized (this) {
+        if (tokenEndpointClient == null) {
+          this.tokenEndpointClient = newTokenEndpointClient(properties);
+        }
+      }
+    }
+
+    return tokenEndpointClient;
+  }
+
+  protected RESTClient newTokenEndpointClient(Map<String, String> properties) {
+    OAuth2MutualTlsConfigurer configurer = new OAuth2MutualTlsConfigurer();
+    configurer.initialize(properties);
+    return HTTPClient.builder(properties)
+        .uri(tokenEndpointBaseUri(properties))
+        .withTLSConfigurer(configurer)
+        .build();
+  }
+
+  private static String tokenEndpointBaseUri(Map<String, String> properties) {
+    String serverUri = properties.get(OAuth2Properties.OAUTH2_SERVER_URI);
+    if (serverUri != null
+        && (serverUri.startsWith("https://") || serverUri.startsWith("http://"))) {
+      return serverUri;
+    }
+
+    String catalogUri = properties.get(CatalogProperties.URI);
+    Preconditions.checkArgument(
+        catalogUri != null,
+        "Cannot configure mTLS to the OAuth2 token endpoint: set an absolute '%s' or the catalog '%s'",
+        OAuth2Properties.OAUTH2_SERVER_URI,
+        CatalogProperties.URI);
+    return catalogUri;
   }
 
   protected OAuth2Util.AuthSession maybeCreateChildSession(
