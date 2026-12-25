@@ -595,6 +595,15 @@ public class TestRecordConverter {
   }
 
   @Test
+  public void dateConversionBeforeEpoch() {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+    RecordConverter converter = new RecordConverter(table, config);
+
+    assertThat(converter.convertDateValue(new Date(-1L))).isEqualTo(LocalDate.of(1969, 12, 31));
+  }
+
+  @Test
   public void testTimeConversion() {
     Table table = mock(Table.class);
     when(table.schema()).thenReturn(SIMPLE_SCHEMA);

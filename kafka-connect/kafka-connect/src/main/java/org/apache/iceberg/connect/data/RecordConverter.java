@@ -569,8 +569,7 @@ class RecordConverter {
     } else if (value instanceof LocalDate) {
       return (LocalDate) value;
     } else if (value instanceof Date) {
-      int days = (int) (((Date) value).getTime() / 1000 / 60 / 60 / 24);
-      return DateTimeUtil.dateFromDays(days);
+      return DateTimeUtil.timestampFromMillis(((Date) value).getTime()).toLocalDate();
     }
     throw new ConnectException("Cannot convert date: " + value);
   }
