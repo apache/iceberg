@@ -35,6 +35,8 @@ import static org.apache.iceberg.TableProperties.MAX_SNAPSHOT_AGE_MS_DEFAULT;
 import static org.apache.iceberg.TableProperties.MIN_SNAPSHOTS_TO_KEEP;
 import static org.apache.iceberg.TableProperties.MIN_SNAPSHOTS_TO_KEEP_DEFAULT;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +47,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -80,6 +83,8 @@ class RemoveSnapshots implements ExpireSnapshots {
   private boolean cleanExpiredMetadata = false;
   private boolean cleanExpiredFiles = true;
   private CleanupLevel cleanupLevel = CleanupLevel.ALL;
+  private final Map<String, Set<Integer>> equalityDeleteFieldIdsByManifest =
+      Maps.newConcurrentMap();
 
   RemoveSnapshots(TableOperations ops) {
     this.ops = ops;
@@ -242,42 +247,110 @@ class RemoveSnapshots implements ExpireSnapshots {
     updatedMetaBuilder.removeSnapshots(idsToRemove);
 
     if (cleanExpiredMetadata) {
-      Set<Integer> reachableSpecs = Sets.newConcurrentHashSet();
-      reachableSpecs.add(base.defaultSpecId());
-      Set<Integer> reachableSchemas = Sets.newConcurrentHashSet();
-      reachableSchemas.add(base.currentSchemaId());
+      cleanExpiredMetadata(idsToRetain, updatedMetaBuilder);
+    }
 
-      boolean mayHaveExpiredSpecs = base.specs().size() > 1;
+    return updatedMetaBuilder.build();
+  }
 
+  private void cleanExpiredMetadata(
+      Set<Long> idsToRetain, TableMetadata.Builder updatedMetaBuilder) {
+    if (idsToRetain.stream()
+        .map(base::snapshot)
+        .anyMatch(snapshot -> snapshot.rootManifestLocation() != null)) {
+      return;
+    }
+
+    Set<Integer> reachableSpecs = Sets.newConcurrentHashSet();
+    reachableSpecs.add(base.defaultSpecId());
+    Set<Integer> reachableSchemas = Sets.newConcurrentHashSet();
+    reachableSchemas.add(base.currentSchemaId());
+    Set<Integer> equalityDeleteFieldIds = Sets.newConcurrentHashSet();
+
+    boolean mayHaveExpiredSpecs = base.specs().size() > 1;
+    boolean mayHaveExpiredSchemas = base.schemas().size() > 1;
+
+    Tasks.foreach(idsToRetain)
+        .executeWith(planExecutorService())
+        .run(
+            snapshotId -> {
+              Snapshot snapshot = base.snapshot(snapshotId);
+              if (mayHaveExpiredSpecs && reachableSpecs.size() < base.specs().size()) {
+                snapshot.allManifests(ops.io()).stream()
+                    .map(ManifestFile::partitionSpecId)
+                    .forEach(reachableSpecs::add);
+              }
+              reachableSchemas.add(snapshot.schemaId());
+            });
+
+    if (mayHaveExpiredSchemas && reachableSchemas.size() < base.schemas().size()) {
       Tasks.foreach(idsToRetain)
           .executeWith(planExecutorService())
           .run(
               snapshotId -> {
                 Snapshot snapshot = base.snapshot(snapshotId);
-                if (mayHaveExpiredSpecs && reachableSpecs.size() < base.specs().size()) {
-                  snapshot.allManifests(ops.io()).stream()
-                      .map(ManifestFile::partitionSpecId)
-                      .forEach(reachableSpecs::add);
+                if (!mayHaveEqualityDeletes(snapshot)) {
+                  return;
                 }
-                reachableSchemas.add(snapshot.schemaId());
+
+                for (ManifestFile manifest : snapshot.deleteManifests(ops.io())) {
+                  if (manifest.content() == ManifestContent.DELETES) {
+                    equalityDeleteFieldIds.addAll(equalityDeleteFieldIds(manifest));
+                  }
+                }
               });
-
-      Set<Integer> specsToRemove =
-          base.specs().stream()
-              .map(PartitionSpec::specId)
-              .filter(specId -> !reachableSpecs.contains(specId))
-              .collect(Collectors.toSet());
-      updatedMetaBuilder.removeSpecs(specsToRemove);
-
-      Set<Integer> schemasToRemove =
-          base.schemas().stream()
-              .map(Schema::schemaId)
-              .filter(schemaId -> !reachableSchemas.contains(schemaId))
-              .collect(Collectors.toSet());
-      updatedMetaBuilder.removeSchemas(schemasToRemove);
     }
 
-    return updatedMetaBuilder.build();
+    equalityDeleteFieldIds.forEach(
+        fieldId ->
+            base.schemas().stream()
+                .filter(schema -> schema.findField(fieldId) != null)
+                .mapToInt(Schema::schemaId)
+                .max()
+                .ifPresent(reachableSchemas::add));
+
+    Set<Integer> specsToRemove =
+        base.specs().stream()
+            .map(PartitionSpec::specId)
+            .filter(specId -> !reachableSpecs.contains(specId))
+            .collect(Collectors.toSet());
+    updatedMetaBuilder.removeSpecs(specsToRemove);
+
+    Set<Integer> schemasToRemove =
+        base.schemas().stream()
+            .map(Schema::schemaId)
+            .filter(schemaId -> !reachableSchemas.contains(schemaId))
+            .collect(Collectors.toSet());
+    updatedMetaBuilder.removeSchemas(schemasToRemove);
+  }
+
+  private Set<Integer> equalityDeleteFieldIds(ManifestFile manifest) {
+    return equalityDeleteFieldIdsByManifest.computeIfAbsent(
+        manifest.path(),
+        path -> {
+          Set<Integer> fieldIds = Sets.newHashSet();
+          try (ManifestReader<DeleteFile> reader =
+              ManifestFiles.readDeleteManifest(manifest, ops.io(), base.specsById())
+                  .select(List.of("content", "equality_ids"))) {
+            for (DeleteFile deleteFile : reader) {
+              if (deleteFile.content() == FileContent.EQUALITY_DELETES) {
+                fieldIds.addAll(deleteFile.equalityFieldIds());
+              }
+            }
+          } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read delete manifest: " + manifest.path(), e);
+          }
+          return ImmutableSet.copyOf(fieldIds);
+        });
+  }
+
+  private static boolean mayHaveEqualityDeletes(Snapshot snapshot) {
+    Map<String, String> summary = snapshot.summary();
+    if (summary == null) {
+      return true;
+    }
+    String count = summary.get(SnapshotSummary.TOTAL_EQ_DELETES_PROP);
+    return count == null || !count.equals("0");
   }
 
   private Map<String, SnapshotRef> computeRetainedRefs(Map<String, SnapshotRef> refs) {
