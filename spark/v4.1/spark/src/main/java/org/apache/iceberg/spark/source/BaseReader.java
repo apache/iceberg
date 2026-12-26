@@ -137,6 +137,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
   /** Wall time spent reading in this task, in nanoseconds. */
   protected long scanDurationNanos() {
+    if (taskTimerRunning) {
+      return scanDurationNanos + (System.nanoTime() - taskStartNanos);
+    }
     return scanDurationNanos;
   }
 

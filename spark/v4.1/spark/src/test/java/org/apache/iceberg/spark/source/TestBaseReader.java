@@ -304,7 +304,7 @@ public class TestBaseReader {
     TaskWindowReader reader = new TaskWindowReader(table, tasks, -1);
 
     assertThat(reader.next()).isTrue();
-    assertThat(reader.duration()).as("Task is still in flight").isEqualTo(0L);
+    assertThat(reader.duration()).as("In flight task is counted").isGreaterThan(0L);
 
     reader.close();
     long afterClose = reader.duration();

@@ -79,6 +79,10 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
   private final InheritedTaskMetrics inheritedMetrics = new InheritedTaskMetrics();
   private InternalRow current;
   private FileBlock currentBlock;
+  // files are read interleaved, so their own timers overlap; time the merge as one window
+  private final long startNanos = System.nanoTime();
+  private long stoppedNanos = 0L;
+  private boolean stopped = false;
 
   MergingSortedRowDataReader(SparkInputPartition partition) {
     this(
@@ -239,6 +243,7 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
   @Override
   public boolean next() throws IOException {
     if (!mergedIterator.hasNext()) {
+      stopTimer();
       return false;
     }
 
@@ -264,22 +269,30 @@ class MergingSortedRowDataReader implements PartitionReader<InternalRow> {
 
   @Override
   public void close() throws IOException {
+    stopTimer();
     resources.close();
+  }
+
+  private void stopTimer() {
+    if (!stopped) {
+      this.stoppedNanos = System.nanoTime();
+      this.stopped = true;
+    }
   }
 
   @Override
   public CustomTaskMetric[] currentMetricsValues() {
     long totalDeletes = 0L;
-    long totalScanDurationNanos = 0L;
     for (RowDataReader reader : fileReaders) {
       totalDeletes += reader.counter().get();
-      totalScanDurationNanos += reader.scanDurationNanos();
     }
+
+    long scanDurationNanos = (stopped ? stoppedNanos : System.nanoTime()) - startNanos;
 
     return inheritedMetrics.addTo(
         new TaskNumSplits(fileReaders.size()),
         new TaskNumDeletes(totalDeletes),
-        new TaskScanDuration(totalScanDurationNanos));
+        new TaskScanDuration(scanDurationNanos));
   }
 
   @Override
