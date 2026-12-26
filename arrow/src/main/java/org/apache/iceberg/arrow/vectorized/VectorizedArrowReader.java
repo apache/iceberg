@@ -62,7 +62,9 @@ import org.apache.parquet.column.Dictionary;
 import org.apache.parquet.column.page.PageReadStore;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
+import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 
 /**
@@ -1168,8 +1170,8 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public VectorHolder read(VectorHolder reuse, int numValsToRead) {
       if (metadataVector == null) {
-        this.metadataVector = newVector(icebergField().name() + ".metadata");
-        this.valueVector = newVector(icebergField().name() + ".value");
+        this.metadataVector = newVector(icebergField().name() + ".metadata", allocator, batchSize);
+        this.valueVector = newVector(icebergField().name() + ".value", allocator, batchSize);
       } else {
         metadataVector.setValueCount(0);
         valueVector.setValueCount(0);
@@ -1221,7 +1223,8 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
           .order(ByteOrder.LITTLE_ENDIAN);
     }
 
-    private VarBinaryVector newVector(String name) {
+    private static VarBinaryVector newVector(
+        String name, BufferAllocator allocator, int batchSize) {
       VarBinaryVector vector = new VarBinaryVector(name, allocator);
       vector.setInitialCapacity(batchSize * AVERAGE_VARIABLE_WIDTH_RECORD_SIZE);
       vector.allocateNewSafe();
@@ -1253,6 +1256,84 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public String toString() {
       return "RowBasedVariantReader";
+    }
+  }
+
+  static final class VectorizedShreddedVariantReader extends VectorizedArrowReader {
+    private final ShreddedVariantAssembler assembler;
+    private final BufferAllocator allocator;
+    private int batchSize = DEFAULT_BATCH_SIZE;
+    private VarBinaryVector valueVector;
+
+    private VectorizedShreddedVariantReader(
+        Types.NestedField icebergField,
+        ShreddedVariantAssembler assembler,
+        BufferAllocator allocator) {
+      super(icebergField);
+      this.assembler = assembler;
+      this.allocator = allocator;
+    }
+
+    /** Returns a reader for a shredded variant, or null if it must be read row by row. */
+    static VectorizedShreddedVariantReader create(
+        Types.NestedField icebergField,
+        GroupType variant,
+        MessageType fileSchema,
+        String[] path,
+        BufferAllocator allocator,
+        boolean setArrowValidityVector) {
+      ShreddedVariantAssembler assembler =
+          ShreddedVariantAssembler.create(
+              variant, fileSchema, path, allocator, setArrowValidityVector);
+      return assembler != null
+          ? new VectorizedShreddedVariantReader(icebergField, assembler, allocator)
+          : null;
+    }
+
+    @Override
+    public VectorHolder read(VectorHolder reuse, int numValsToRead) {
+      if (valueVector == null) {
+        this.valueVector =
+            RowBasedVariantReader.newVector(icebergField().name() + ".value", allocator, batchSize);
+      }
+
+      VectorHolder metadataHolder = assembler.read(numValsToRead, valueVector);
+      return new VectorHolder.VariantVectorHolder(
+          icebergField(),
+          numValsToRead,
+          metadataHolder,
+          VectorHolder.vectorHolder(
+              valueVector, RowBasedVariantReader.VALUE_FIELD, metadataHolder.nullabilityHolder()));
+    }
+
+    @Override
+    VectorizedArrowReader fileBackedLeaf() {
+      return assembler.metadataReader();
+    }
+
+    @Override
+    public void setRowGroupInfo(
+        PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
+      assembler.setRowGroupInfo(source, metadata);
+    }
+
+    @Override
+    public void setBatchSize(int batchSize) {
+      this.batchSize = (batchSize == 0) ? DEFAULT_BATCH_SIZE : batchSize;
+      assembler.setBatchSize(this.batchSize);
+    }
+
+    @Override
+    public void close() {
+      assembler.close();
+      if (valueVector != null) {
+        valueVector.close();
+      }
+    }
+
+    @Override
+    public String toString() {
+      return "VectorizedShreddedVariantReader";
     }
   }
 
@@ -1293,11 +1374,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         // a row starts at repetition level 0; its first entry's definition level gives presence
         int definitionLevel = levels.currentDefinitionLevel();
         for (StructPresence presence : structPresences) {
-          if (definitionLevel >= presence.structDefinitionLevel) {
-            presence.structNulls.setNotNull(row);
-          } else {
-            presence.structNulls.setNull(row);
-          }
+          presence.set(row, definitionLevel);
         }
 
         do {
@@ -1315,14 +1392,22 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     public String toString() {
       return "PresenceReader";
     }
+  }
 
-    private static class StructPresence {
-      private final NullabilityHolder structNulls;
-      private final int structDefinitionLevel;
+  static final class StructPresence {
+    private final NullabilityHolder structNulls;
+    private final int structDefinitionLevel;
 
-      private StructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
-        this.structNulls = structNulls;
-        this.structDefinitionLevel = structDefinitionLevel;
+    StructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
+      this.structNulls = structNulls;
+      this.structDefinitionLevel = structDefinitionLevel;
+    }
+
+    void set(int row, int definitionLevel) {
+      if (definitionLevel >= structDefinitionLevel) {
+        structNulls.setNotNull(row);
+      } else {
+        structNulls.setNull(row);
       }
     }
   }

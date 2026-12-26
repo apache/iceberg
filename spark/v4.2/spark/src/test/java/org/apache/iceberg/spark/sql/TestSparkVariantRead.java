@@ -25,6 +25,8 @@ import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.DataFile;
@@ -46,11 +48,13 @@ import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBase;
+import org.apache.iceberg.spark.data.vectorized.VectorizedSparkParquetReaders;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.Pair;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.hadoop.util.HadoopInputFile;
+import org.apache.parquet.schema.MessageType;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
@@ -59,11 +63,15 @@ import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.types.variant.Variant;
 import org.apache.spark.unsafe.types.VariantVal;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import scala.collection.JavaConverters;
 
@@ -751,6 +759,211 @@ public class TestSparkVariantRead extends TestBase {
     sql("DROP TABLE IF EXISTS %s", table);
   }
 
+  private static Stream<Arguments> shreddedValues() {
+    return Stream.of(
+        Arguments.of(
+            Named.of(
+                "objects",
+                Lists.newArrayList(
+                    "'{\"name\":\"alice\",\"age\":30}'",
+                    "'{\"name\":\"bob\",\"age\":\"unknown\",\"extra\":true}'",
+                    "'{\"name\":\"carol\"}'",
+                    "'{\"name\":\"dan\",\"address\":{\"city\":\"x\",\"zip\":94105}}'",
+                    "'{}'",
+                    "'null'",
+                    null))),
+        Arguments.of(
+            Named.of(
+                "integers",
+                Lists.newArrayList(
+                    "'1'", "'300'", "'70000'", "'5000000000'", "'-2'", "'null'", null))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("shreddedValues")
+  void readShreddedValuesVectorized(List<String> values)
+      throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_shredded_values";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql(
+        "CREATE TABLE %s (id BIGINT, v VARIANT) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        table);
+    List<String> rows = Lists.newArrayList();
+    for (int id = 0; id < values.size(); id += 1) {
+      String json = values.get(id);
+      rows.add(
+          String.format(
+              "(%d, %s)", id, json == null ? "CAST(NULL AS VARIANT)" : "parse_json(" + json + ")"));
+    }
+
+    insertShredded(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM (VALUES %s) AS t(id, v)",
+        table, String.join(", ", rows));
+
+    Table icebergTable = Spark3Util.loadIcebergTable(spark, table);
+    assertHasTypedValueSubtree(icebergTable);
+    assertShreddedReaderBuilt(icebergTable);
+    assertThat(assertVectorizedMatchesRowReader(table)).hasSize(values.size());
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
+  private static Stream<Arguments> shreddedFileLayouts() {
+    return Stream.of(
+        Arguments.of(
+            Named.of(
+                "different top-level types",
+                Lists.newArrayList(
+                    Lists.newArrayList("'1'", "'2'", "'3'"),
+                    Lists.newArrayList("'{\"a\":1,\"b\":\"x\"}'", "'{\"a\":2}'"),
+                    Lists.newArrayList("'\"s1\"'", "'\"s2\"'")))),
+        Arguments.of(
+            Named.of(
+                "same field with different types",
+                Lists.newArrayList(
+                    Lists.newArrayList(
+                        "'{\"age\":30,\"name\":\"a\"}'", "'{\"age\":41,\"name\":\"b\"}'"),
+                    Lists.newArrayList(
+                        "'{\"age\":\"thirty\",\"name\":\"c\"}'",
+                        "'{\"age\":\"forty\",\"name\":\"d\"}'")))),
+        Arguments.of(
+            Named.of(
+                "different field sets",
+                Lists.newArrayList(
+                    Lists.newArrayList("'{\"a\":1}'", "'{\"a\":2}'"),
+                    Lists.newArrayList("'{\"b\":{\"c\":true}}'", "'{\"b\":{\"c\":false}}'")))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("shreddedFileLayouts")
+  void readShreddedFilesWithDifferentLayouts(List<List<String>> files)
+      throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_shredded_layouts";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql(
+        "CREATE TABLE %s (id BIGINT, v VARIANT) USING iceberg TBLPROPERTIES ('format-version'='3')",
+        table);
+    long id = 0;
+    for (List<String> values : files) {
+      List<String> rows = Lists.newArrayList();
+      for (String json : values) {
+        rows.add(String.format("(%d, parse_json(%s))", id, json));
+        id += 1;
+      }
+
+      insertShredded(
+          "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM (VALUES %s) AS t(id, v)",
+          table, String.join(", ", rows));
+    }
+
+    assertThat(shreddedFiles(Spark3Util.loadIcebergTable(spark, table)))
+        .hasSize(files.size())
+        .containsOnly(true);
+    assertShreddedReaderBuilt(Spark3Util.loadIcebergTable(spark, table));
+    assertThat(assertVectorizedMatchesRowReader(table)).hasSize((int) id);
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
+  @Test
+  void readShreddedVariantColumnAddedLater()
+      throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_added_later";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql("CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('format-version'='3')", table);
+    sql("INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM (VALUES (1L), (2L)) AS t(id)", table);
+    sql("ALTER TABLE %s ADD COLUMN v VARIANT", table);
+    insertShredded(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM ("
+            + "SELECT 3L AS id, parse_json('{\"a\":1}') AS v "
+            + "UNION ALL SELECT 4L, parse_json('{\"a\":2}'))",
+        table);
+
+    assertThat(shreddedFiles(Spark3Util.loadIcebergTable(spark, table)))
+        .containsExactlyInAnyOrder(false, true);
+    assertShreddedReaderBuilt(Spark3Util.loadIcebergTable(spark, table));
+    List<Row> rows = assertVectorizedMatchesRowReader(table);
+    assertThat(rows).extracting(row -> row.getLong(0)).containsExactly(1L, 2L, 3L, 4L);
+    assertThat(rows.get(0).isNullAt(1)).isTrue();
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
+  @Test
+  void readRenamedShreddedVariantColumn() throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_renamed";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql(
+        "CREATE TABLE %s (id BIGINT, before VARIANT) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3')",
+        table);
+    insertShredded(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM ("
+            + "SELECT 1L AS id, parse_json('{\"a\":1}') AS before "
+            + "UNION ALL SELECT 2L, parse_json('{\"a\":2}'))",
+        table);
+    sql("ALTER TABLE %s RENAME COLUMN before TO v", table);
+
+    assertHasTypedValueSubtree(Spark3Util.loadIcebergTable(spark, table));
+    assertShreddedReaderBuilt(Spark3Util.loadIcebergTable(spark, table));
+    assertThat(assertVectorizedMatchesRowReader(table)).hasSize(2);
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
+  @Test
+  void readShreddedAndUnshreddedVariantColumnsInOneFile()
+      throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_two_columns";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql(
+        "CREATE TABLE %s (id BIGINT, v VARIANT, w VARIANT) USING iceberg "
+            + "TBLPROPERTIES ('format-version'='3')",
+        table);
+    // w mixes top-level types, so the writer does not shred it
+    insertShredded(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM ("
+            + "SELECT 1L AS id, parse_json('{\"a\":1}') AS v, parse_json('1') AS w "
+            + "UNION ALL SELECT 2L, parse_json('{\"a\":2}'), parse_json('\"two\"'))",
+        table);
+
+    ParquetMetadata footer =
+        Iterables.getOnlyElement(footers(Spark3Util.loadIcebergTable(spark, table)));
+    MessageType fileSchema = footer.getFileMetaData().getSchema();
+    assertThat(containsTypedValue(fileSchema.getType("v"))).isTrue();
+    assertThat(containsTypedValue(fileSchema.getType("w"))).isFalse();
+    assertShreddedReaderBuilt(Spark3Util.loadIcebergTable(spark, table));
+    assertThat(assertVectorizedMatchesRowReader(table)).hasSize(2);
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
+  @Test
+  void readShreddedVariantInPartitionedTable()
+      throws IOException, NoSuchTableException, ParseException {
+    String table = CATALOG + ".default.var_partitioned";
+    sql("DROP TABLE IF EXISTS %s", table);
+    sql(
+        "CREATE TABLE %s (id BIGINT, v VARIANT, p STRING) USING iceberg PARTITIONED BY (p) "
+            + "TBLPROPERTIES ('format-version'='3')",
+        table);
+    insertShredded(
+        "INSERT INTO %s SELECT /*+ COALESCE(1) */ * FROM ("
+            + "SELECT 1L AS id, parse_json('{\"a\":1}') AS v, 'x' AS p "
+            + "UNION ALL SELECT 2L, parse_json('{\"a\":2}'), 'y' "
+            + "UNION ALL SELECT 3L, parse_json('{\"a\":3}'), 'x')",
+        table);
+
+    assertThat(shreddedFiles(Spark3Util.loadIcebergTable(spark, table)))
+        .hasSize(2)
+        .containsOnly(true);
+    assertShreddedReaderBuilt(Spark3Util.loadIcebergTable(spark, table));
+    List<Row> rows = assertVectorizedMatchesRowReader(table);
+    assertThat(rows).extracting(row -> row.getString(2)).containsExactly("x", "y", "x");
+
+    sql("DROP TABLE IF EXISTS %s", table);
+  }
+
   private void setVectorization(boolean on) {
     sql(
         "ALTER TABLE %s SET TBLPROPERTIES ('read.parquet.vectorization.enabled'='%s')",
@@ -819,13 +1032,16 @@ public class TestSparkVariantRead extends TestBase {
     for (int i = 0; i < expected.size(); i += 1) {
       Row expectedRow = expected.get(i);
       Row actualRow = actual.get(i);
-      assertThat(actualRow.getLong(0)).isEqualTo(expectedRow.getLong(0));
-      assertThat(actualRow.isNullAt(1)).isEqualTo(expectedRow.isNullAt(1));
-      if (!expectedRow.isNullAt(1)) {
-        VariantVal expectedVariant = (VariantVal) expectedRow.get(1);
-        VariantVal actualVariant = (VariantVal) actualRow.get(1);
-        assertThat(actualVariant.getMetadata()).isEqualTo(expectedVariant.getMetadata());
-        assertThat(actualVariant.getValue()).isEqualTo(expectedVariant.getValue());
+      for (int pos = 0; pos < expectedRow.size(); pos += 1) {
+        Object expectedValue = expectedRow.get(pos);
+        Object actualValue = actualRow.get(pos);
+        if (expectedValue instanceof VariantVal expectedVariant) {
+          VariantVal actualVariant = (VariantVal) actualValue;
+          assertThat(actualVariant.getMetadata()).isEqualTo(expectedVariant.getMetadata());
+          assertThat(actualVariant.getValue()).isEqualTo(expectedVariant.getValue());
+        } else {
+          assertThat(actualValue).isEqualTo(expectedValue);
+        }
       }
     }
 
@@ -835,7 +1051,7 @@ public class TestSparkVariantRead extends TestBase {
   private List<Row> readSortedById(
       String table, boolean vectorized, Map<String, String> readOptions) {
     setVectorization(table, vectorized);
-    Dataset<Row> df = spark.read().options(readOptions).table(table).select("id", "v");
+    Dataset<Row> df = spark.read().options(readOptions).table(table);
     List<Row> rows = Lists.newArrayList();
     SparkPlan plan = executeAndKeepPlan(() -> rows.addAll(df.collectAsList()));
     assertColumnarScan(plan, vectorized);
@@ -875,6 +1091,24 @@ public class TestSparkVariantRead extends TestBase {
     }
 
     return shredded;
+  }
+
+  private static void assertShreddedReaderBuilt(Table table) throws IOException {
+    List<MessageType> shredded =
+        footers(table).stream()
+            .map(footer -> footer.getFileMetaData().getSchema())
+            .filter(TestSparkVariantRead::containsTypedValue)
+            .collect(Collectors.toList());
+    assertThat(shredded).isNotEmpty();
+    for (MessageType fileSchema : shredded) {
+      assertThat(
+              VectorizedSparkParquetReaders.buildReader(
+                  table.schema(), fileSchema, ImmutableMap.of()))
+          .extracting("readers")
+          .asInstanceOf(InstanceOfAssertFactories.ARRAY)
+          .extracting(Object::toString)
+          .contains("VectorizedShreddedVariantReader");
+    }
   }
 
   private static List<ParquetMetadata> footers(Table table) throws IOException {

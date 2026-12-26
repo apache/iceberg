@@ -21,13 +21,11 @@ package org.apache.iceberg.variants;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.ByteBuffers;
 
 class SerializedObject implements VariantObject, SerializedValue, Serializable {
@@ -67,6 +65,7 @@ class SerializedObject implements VariantObject, SerializedValue, Serializable {
   private final int dataOffset;
   private final int depth;
   private final VariantValue[] values;
+  private int lastIndex = -1;
 
   private SerializedObject(VariantMetadata metadata, ByteBuffer value, int header, int depth) {
     this.metadata = metadata;
@@ -109,14 +108,10 @@ class SerializedObject implements VariantObject, SerializedValue, Serializable {
   }
 
   private void initOffsetsAndLengths(int numElements) {
-    // populate offsets list
-    Map<Integer, Integer> offsetToLength = Maps.newHashMap();
     for (int index = 0; index < numElements; index += 1) {
       offsets[index] =
           ByteBuffers.readLittleEndianUnsigned(
               value, offsetListOffset + (index * offsetSize), offsetSize);
-
-      offsetToLength.put(offsets[index], 0);
     }
 
     int dataLength =
@@ -135,20 +130,40 @@ class SerializedObject implements VariantObject, SerializedValue, Serializable {
           offsets[index],
           dataLength);
     }
-    offsetToLength.put(dataLength, 0);
 
-    // populate lengths list by sorting offsets
-    List<Integer> sortedOffsets =
-        offsetToLength.keySet().stream().sorted().collect(Collectors.toList());
-    // shared offsets are spec-legal (zero-length spans); do not require uniqueness
-    for (int i = 0; i < sortedOffsets.size() - 1; i += 1) {
-      int offset = sortedOffsets.get(i);
-      int length = sortedOffsets.get(i + 1) - offset;
-      offsetToLength.put(offset, length);
+    if (!lengthsFromIncreasingOffsets(numElements, dataLength)) {
+      lengthsFromSortedOffsets(numElements, dataLength);
+    }
+  }
+
+  // values are usually stored in field order, so each one ends where the next one starts
+  private boolean lengthsFromIncreasingOffsets(int numElements, int dataLength) {
+    for (int index = 1; index < numElements; index += 1) {
+      if (offsets[index - 1] >= offsets[index]) {
+        return false;
+      }
     }
 
-    for (int index = 0; index < lengths.length; index += 1) {
-      lengths[index] = offsetToLength.get(offsets[index]);
+    for (int index = 0; index < numElements; index += 1) {
+      int end = index + 1 < numElements ? offsets[index + 1] : dataLength;
+      lengths[index] = end - offsets[index];
+    }
+
+    return true;
+  }
+
+  // each value ends at the next larger offset; shared offsets are spec-legal zero-length spans
+  private void lengthsFromSortedOffsets(int numElements, int dataLength) {
+    int[] sorted = Arrays.copyOf(offsets, numElements + 1);
+    sorted[numElements] = dataLength;
+    Arrays.sort(sorted);
+    for (int index = 0; index < numElements; index += 1) {
+      int next = Arrays.binarySearch(sorted, offsets[index]) + 1;
+      while (next <= numElements && sorted[next] == offsets[index]) {
+        next += 1;
+      }
+
+      lengths[index] = next <= numElements ? sorted[next] - offsets[index] : 0;
     }
   }
 
@@ -221,12 +236,21 @@ class SerializedObject implements VariantObject, SerializedValue, Serializable {
 
   @Override
   public VariantValue get(String name) {
-    // keys are ordered lexicographically by the name
-    int index = VariantUtil.find(fieldIds.length, name, pos -> metadata.get(id(pos)));
+    // fields are often read in order, so the one after the last field found is checked first
+    int next = lastIndex + 1;
+    int index;
+    if (next < fieldIds.length && name.equals(metadata.get(id(next)))) {
+      index = next;
+    } else {
+      // keys are ordered lexicographically by the name
+      index = VariantUtil.find(fieldIds.length, name, pos -> metadata.get(id(pos)));
+    }
 
     if (index < 0) {
       return null;
     }
+
+    this.lastIndex = index;
 
     if (null == values[index]) {
       values[index] =

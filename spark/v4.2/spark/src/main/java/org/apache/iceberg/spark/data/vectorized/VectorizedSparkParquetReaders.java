@@ -131,5 +131,10 @@ public class VectorizedSparkParquetReaders {
     protected boolean supportsStructs() {
       return true;
     }
+
+    @Override
+    protected boolean supportsShreddedVariants() {
+      return true;
+    }
   }
 }

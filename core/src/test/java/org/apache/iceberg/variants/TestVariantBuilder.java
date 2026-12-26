@@ -321,6 +321,18 @@ class TestVariantBuilder {
     assertReadsAs(builder, FIELDS, object(FIELDS, fields));
   }
 
+  @Test
+  void reusedBuilderSortsObjectAfterSortedObject() {
+    VariantBuilder builder = new VariantBuilder(FIELDS);
+    appendObject(builder, ImmutableMap.of("a", Variants.of(1), "b", Variants.of(2)));
+    builder.reset();
+
+    Map<String, VariantValue> fields = ImmutableMap.of("b", Variants.of(3), "a", Variants.of(4));
+    appendObject(builder, fields);
+
+    assertReadsAs(builder, FIELDS, object(FIELDS, fields));
+  }
+
   @ParameterizedTest
   @MethodSource("invalidValues")
   void rejectedValueLeavesBuilderUnchanged(

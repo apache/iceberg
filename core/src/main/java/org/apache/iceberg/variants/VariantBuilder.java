@@ -50,6 +50,7 @@ public final class VariantBuilder {
   private final List<Container> containers = Lists.newArrayList();
   private ByteBuffer buffer = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
   private int depth = 0;
+  private Container current = null;
   private int position = 0;
   private boolean complete = false;
 
@@ -63,6 +64,7 @@ public final class VariantBuilder {
   /** Discards the current value so that the next value can be built. */
   public void reset() {
     this.depth = 0;
+    this.current = null;
     this.position = 0;
     this.complete = false;
   }
@@ -326,6 +328,7 @@ public final class VariantBuilder {
     int headerSize = VariantUtil.objectHeaderSize(count, fieldIdSize, offsetSize);
     int dataOffset = moveData(object.dataStart, dataSize, headerSize);
     this.depth -= 1;
+    this.current = depth == 0 ? null : containers.get(depth - 1);
 
     int fieldIdListOffset =
         VariantUtil.writeObjectHeader(buffer, object.dataStart, count, fieldIdSize, offsetSize);
@@ -392,12 +395,13 @@ public final class VariantBuilder {
       containers.add(new Container());
     }
 
-    containers.get(depth).reset(position);
+    this.current = containers.get(depth);
+    current.reset(position);
     this.depth += 1;
   }
 
   private Container current() {
-    return depth == 0 ? null : containers.get(depth - 1);
+    return current;
   }
 
   // makes room for a container header in front of its data; returns where the data now starts
@@ -434,6 +438,8 @@ public final class VariantBuilder {
         (left, right) -> VariantMetadata.FIELD_NAME_ORDER.compare(names[left], names[right]);
     private int count;
     private int pendingId;
+    private int[] sortedIds = new int[0];
+    private int sortedCount = -1;
 
     private void reset(int newDataStart) {
       this.dataStart = newDataStart;
@@ -454,6 +460,10 @@ public final class VariantBuilder {
 
     // returns null when the fields are already in name order, else the indexes in name order
     private Integer[] sortedOrder(VariantMetadata metadata) {
+      if (count == sortedCount && Arrays.equals(ids, 0, count, sortedIds, 0, count)) {
+        return null;
+      }
+
       if (names.length < count) {
         this.names = new String[count];
         this.order = new Integer[count];
@@ -468,6 +478,12 @@ public final class VariantBuilder {
       }
 
       if (sorted) {
+        if (sortedIds.length < count) {
+          this.sortedIds = new int[ids.length];
+        }
+
+        System.arraycopy(ids, 0, sortedIds, 0, count);
+        this.sortedCount = count;
         return null;
       }
 
