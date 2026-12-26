@@ -31,6 +31,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ArrayUtil;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.schema.GroupType;
@@ -177,11 +178,10 @@ public class ParquetSchemaUtil {
       }
 
       String[] path = currentPath();
-      List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
       // add a presence column only if no real leaf under the struct is already read
-      boolean readsRealLeaf = leaves.stream().anyMatch(leaf -> selectedIds.contains(leafId(leaf)));
-      if (!readsRealLeaf) {
-        ColumnDescriptor presence = selectPresenceColumn(fileSchema, path, leaves);
+      if (!readsRealLeaf(fileSchema.getType(path))) {
+        ColumnDescriptor presence =
+            selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
         if (presence != null) {
           selectedIds.add(leafId(presence));
         }
@@ -193,6 +193,20 @@ public class ParquetSchemaUtil {
     @Override
     public Void variant(Types.VariantType expected, GroupType variantGroup, Void result) {
       return null;
+    }
+
+    private boolean readsRealLeaf(Type type) {
+      if (type.isPrimitive()) {
+        return type.getId() != null && selectedIds.contains(type.getId().intValue());
+      }
+
+      for (Type field : type.asGroupType().getFields()) {
+        if (readsRealLeaf(field)) {
+          return true;
+        }
+      }
+
+      return false;
     }
   }
 
@@ -242,27 +256,13 @@ public class ParquetSchemaUtil {
   /** Returns the leaf columns with ids under the given path. */
   private static List<ColumnDescriptor> leafColumns(MessageType fileSchema, String[] path) {
     List<ColumnDescriptor> columns = Lists.newArrayList();
-    for (ColumnDescriptor column : fileSchema.getColumns()) {
-      // a presence column is kept in the read set by id, so a leaf without one cannot be used
-      if (column.getPrimitiveType().getId() == null) {
-        continue;
-      }
-
-      String[] columnPath = column.getPath();
-      if (columnPath.length <= path.length) {
-        continue;
-      }
-
-      boolean under = true;
-      for (int i = 0; i < path.length; i += 1) {
-        if (!path[i].equals(columnPath[i])) {
-          under = false;
-          break;
-        }
-      }
-
-      if (under) {
-        columns.add(column);
+    for (Type field : fileSchema.getType(path).asGroupType().getFields()) {
+      String[] fieldPath = ArrayUtil.add(path, field.getName());
+      if (!field.isPrimitive()) {
+        columns.addAll(leafColumns(fileSchema, fieldPath));
+      } else if (field.getId() != null) {
+        // a presence column is kept in the read set by id, so a leaf without one cannot be used
+        columns.add(fileSchema.getColumnDescription(fieldPath));
       }
     }
 
