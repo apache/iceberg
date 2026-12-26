@@ -119,7 +119,8 @@ public class TestBigQueryTableOperations {
     when(client.create(any(Table.class))).thenThrow(new AlreadyExistsException("Table exists"));
 
     assertThatThrownBy(() -> ops.doCommit(null, existing))
-        .isInstanceOf(AlreadyExistsException.class);
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Table exists");
     assertThat(io.newInputFile(location).exists()).isTrue();
     io.deleteFile(location);
   }
@@ -134,7 +135,8 @@ public class TestBigQueryTableOperations {
     when(client.create(any(Table.class))).thenThrow(new AlreadyExistsException("Table exists"));
 
     assertThatThrownBy(() -> ops.doCommit(null, metadata))
-        .isInstanceOf(AlreadyExistsException.class);
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Table exists");
     assertThat(io.listPrefix("memory://warehouse/new")).isEmpty();
   }
 
