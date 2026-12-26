@@ -154,8 +154,7 @@ class RewriteDataFilesProcedure extends BaseProcedure {
 
   private String rewriteBranchFromSessionOrMain(Table table) {
     String resolved =
-        SparkTableUtil.determineWriteBranch(
-            spark(), table, null, CaseInsensitiveStringMap.empty());
+        SparkTableUtil.determineWriteBranch(spark(), table, null, CaseInsensitiveStringMap.empty());
     if (resolved != null) {
       ValidationException.check(
           table.refs().containsKey(resolved),
