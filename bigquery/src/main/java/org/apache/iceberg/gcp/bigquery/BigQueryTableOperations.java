@@ -82,8 +82,9 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   // atomically
   @Override
   public void doCommit(TableMetadata base, TableMetadata metadata) {
+    boolean reuseMetadata = base == null && metadata.metadataFileLocation() != null;
     String newMetadataLocation =
-        base == null && metadata.metadataFileLocation() != null
+        reuseMetadata
             ? metadata.metadataFileLocation()
             : writeNewMetadata(metadata, currentVersion() + 1);
     BaseMetastoreOperations.CommitStatus commitStatus =
@@ -113,7 +114,7 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
       }
     } finally {
       try {
-        if (commitStatus == BaseMetastoreOperations.CommitStatus.FAILURE) {
+        if (!reuseMetadata && commitStatus == BaseMetastoreOperations.CommitStatus.FAILURE) {
           LOG.warn("Failed to commit updates to table {}", tableName());
           io().deleteFile(newMetadataLocation);
         }

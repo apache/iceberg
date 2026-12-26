@@ -48,10 +48,14 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableMetadata;
+import org.apache.iceberg.TableMetadataParser;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
@@ -100,6 +104,38 @@ public class TestBigQueryTableOperations {
         GCP_REGION,
         client);
     this.tableOps = (BigQueryTableOperations) catalog.newTableOps(IDENTIFIER);
+  }
+
+  @Test
+  public void testFailedRegistrationPreservesExistingMetadata() {
+    InMemoryFileIO io = new InMemoryFileIO();
+    BigQueryTableOperations ops = new BigQueryTableOperations(client, io, TABLE_REFERENCE);
+    String location = "memory://warehouse/table/metadata/v1.metadata.json";
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), "memory://warehouse/table", ImmutableMap.of());
+    TableMetadataParser.write(metadata, io.newOutputFile(location));
+    TableMetadata existing = TableMetadataParser.read(io.newInputFile(location));
+    when(client.create(any(Table.class))).thenThrow(new AlreadyExistsException("Table exists"));
+
+    assertThatThrownBy(() -> ops.doCommit(null, existing))
+        .isInstanceOf(AlreadyExistsException.class);
+    assertThat(io.newInputFile(location).exists()).isTrue();
+    io.deleteFile(location);
+  }
+
+  @Test
+  public void testFailedCreateCleansUpNewMetadata() {
+    InMemoryFileIO io = new InMemoryFileIO();
+    BigQueryTableOperations ops = new BigQueryTableOperations(client, io, TABLE_REFERENCE);
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), "memory://warehouse/new", ImmutableMap.of());
+    when(client.create(any(Table.class))).thenThrow(new AlreadyExistsException("Table exists"));
+
+    assertThatThrownBy(() -> ops.doCommit(null, metadata))
+        .isInstanceOf(AlreadyExistsException.class);
+    assertThat(io.listPrefix("memory://warehouse/new")).isEmpty();
   }
 
   @Test
