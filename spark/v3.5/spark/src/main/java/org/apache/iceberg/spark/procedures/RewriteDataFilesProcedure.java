@@ -25,14 +25,17 @@ import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.RewriteDataFiles;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.NamedReference;
 import org.apache.iceberg.expressions.Zorder;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.ExtendedParser;
+import org.apache.iceberg.spark.SparkTableUtil;
 import org.apache.iceberg.spark.actions.RewriteDataFilesSparkAction;
 import org.apache.iceberg.spark.procedures.SparkProcedures.ProcedureBuilder;
+import org.apache.iceberg.spark.source.SparkTable;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
@@ -113,11 +116,13 @@ class RewriteDataFilesProcedure extends BaseProcedure {
     String sortOrderString = input.asString(SORT_ORDER_PARAM, null);
     Map<String, String> options = input.asStringMap(OPTIONS_PARAM, ImmutableMap.of());
     String where = input.asString(WHERE_PARAM, null);
+    // Determine target branch: explicit parameter > table branch > session WAP branch > main
     String branchParam = input.asString(BRANCH_PARAM, null);
     if (branchParam == null) {
-      branchParam = loadSparkTable(tableIdent).branch();
+      SparkTable sparkTable = loadSparkTable(tableIdent);
+      branchParam = sparkTable.branch();
       if (branchParam == null) {
-        branchParam = SnapshotRef.MAIN_BRANCH;
+        branchParam = rewriteBranchFromSessionOrMain(sparkTable.table());
       }
     }
     String branch = branchParam;
@@ -141,6 +146,22 @@ class RewriteDataFilesProcedure extends BaseProcedure {
 
           return toOutputRows(result);
         });
+  }
+
+  private String rewriteBranchFromSessionOrMain(Table table) {
+    if (!SparkTableUtil.wapEnabled(table)) {
+      return SnapshotRef.MAIN_BRANCH;
+    }
+
+    String resolved = SparkTableUtil.determineWriteBranch(spark(), null);
+    if (resolved != null) {
+      ValidationException.check(
+          table.refs().containsKey(resolved),
+          "Cannot rewrite data files for missing WAP branch: %s",
+          resolved);
+      return resolved;
+    }
+    return SnapshotRef.MAIN_BRANCH;
   }
 
   private RewriteDataFiles checkAndApplyFilter(
