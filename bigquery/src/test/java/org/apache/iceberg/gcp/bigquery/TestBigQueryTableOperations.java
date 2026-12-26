@@ -266,6 +266,33 @@ public class TestBigQueryTableOperations {
     assertThat(metadataFile).exists();
   }
 
+  @Test
+  public void createTableFailureDeletesMetadataFile() throws Exception {
+    when(client.load(TABLE_REFERENCE))
+        .thenThrow(new NoSuchTableException("error message getTable"));
+    when(client.load(new DatasetReference().setProjectId(GCP_PROJECT).setDatasetId(NS)))
+        .thenReturn(
+            new Dataset()
+                .setExternalCatalogDatasetOptions(
+                    new ExternalCatalogDatasetOptions()
+                        .setDefaultStorageLocationUri(tempFolder.getAbsolutePath())));
+    ArgumentCaptor<Table> createdTableCaptor = ArgumentCaptor.forClass(Table.class);
+    when(client.create(createdTableCaptor.capture()))
+        .thenThrow(new AlreadyExistsException("Table already exists"));
+
+    assertThatThrownBy(() -> catalog.createTable(IDENTIFIER, SCHEMA, PartitionSpec.unpartitioned()))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Table already exists");
+
+    String metadataLocation =
+        createdTableCaptor
+            .getValue()
+            .getExternalCatalogTableOptions()
+            .getParameters()
+            .get(METADATA_LOCATION_PROP);
+    assertThat(new File(metadataLocation)).doesNotExist();
+  }
+
   /** Creates a test table to have Iceberg metadata files in place. */
   private Table createTestTable() throws Exception {
     when(client.load(TABLE_REFERENCE))

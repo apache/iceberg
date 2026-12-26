@@ -482,7 +482,7 @@ public class TestHiveViewCommits {
     assertThat(ops.current()).as("Current metadata should not have changed").isEqualTo(metadataV2);
     assertThat(metadataFileExists(metadataV2)).as("Current metadata should still exist").isTrue();
     assertThat(metadataFileCount(metadataV2))
-        .as("New metadata files should not exist")
+        .as("Only previously committed metadata files should exist")
         .isEqualTo(2);
   }
 

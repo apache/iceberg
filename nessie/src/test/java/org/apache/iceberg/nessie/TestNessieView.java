@@ -34,15 +34,21 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.view.ImmutableSQLViewRepresentation;
+import org.apache.iceberg.view.ImmutableViewVersion;
 import org.apache.iceberg.view.SQLViewRepresentation;
 import org.apache.iceberg.view.View;
+import org.apache.iceberg.view.ViewMetadata;
+import org.apache.iceberg.view.ViewOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.projectnessie.client.ext.NessieClientFactory;
 import org.projectnessie.client.ext.NessieClientUri;
+import org.projectnessie.error.NessieConflictException;
 import org.projectnessie.error.NessieNotFoundException;
 import org.projectnessie.model.Branch;
 import org.projectnessie.model.CommitMeta;
@@ -50,6 +56,7 @@ import org.projectnessie.model.ContentKey;
 import org.projectnessie.model.IcebergView;
 import org.projectnessie.model.ImmutableTableReference;
 import org.projectnessie.model.LogResponse.LogEntry;
+import org.projectnessie.model.Operation;
 import org.projectnessie.model.TableReference;
 
 public class TestNessieView extends BaseTestIceberg {
@@ -348,6 +355,53 @@ public class TestNessieView extends BaseTestIceberg {
         .hasMessage("Namespace does not exist: nonexistent_ns");
 
     assertThat(metadataFile).exists();
+  }
+
+  @Test
+  public void testCreateViewFailureDeletesMetadataFile() throws Exception {
+    TableIdentifier identifier = TableIdentifier.of(DB_NAME, "create_view_failure");
+    String location = catalog.defaultWarehouseLocation(identifier);
+    ViewMetadata metadata =
+        ViewMetadata.builder()
+            .setLocation(location)
+            .setCurrentVersion(
+                ImmutableViewVersion.builder()
+                    .versionId(1)
+                    .schemaId(SCHEMA.schemaId())
+                    .timestampMillis(System.currentTimeMillis())
+                    .defaultNamespace(identifier.namespace())
+                    .putSummary("operation", "create")
+                    .addRepresentations(
+                        ImmutableSQLViewRepresentation.builder()
+                            .sql("select * from tbl")
+                            .dialect("spark")
+                            .build())
+                    .build(),
+                SCHEMA)
+            .build();
+
+    ViewOperations ops = catalog.newViewOps(identifier);
+    ops.refresh();
+    commitConcurrentView(identifier);
+
+    assertThatThrownBy(() -> ops.commit(null, metadata))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("View already exists: %s", ContentKey.of(DB_NAME, identifier.name()));
+
+    assertThat(metadataVersionFiles(location.replaceFirst("file:", ""))).isEmpty();
+  }
+
+  private void commitConcurrentView(TableIdentifier identifier)
+      throws NessieNotFoundException, NessieConflictException {
+    Branch branch = (Branch) api.getReference().refName(BRANCH).get();
+    api.commitMultipleOperations()
+        .branch(branch)
+        .operation(
+            Operation.Put.of(
+                ContentKey.of(DB_NAME, identifier.name()),
+                IcebergView.of("dummy.metadata.json", 1L, 1)))
+        .commitMeta(CommitMeta.fromMessage("concurrent commit"))
+        .commit();
   }
 
   private String getViewBasePath(String viewName) {

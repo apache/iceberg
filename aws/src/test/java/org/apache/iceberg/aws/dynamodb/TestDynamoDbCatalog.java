@@ -31,6 +31,7 @@ import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableMetadataParser;
 import org.apache.iceberg.aws.AwsProperties;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
@@ -39,6 +40,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -219,6 +221,48 @@ public class TestDynamoDbCatalog {
           files.deleteFile(location);
         }
       }
+    }
+  }
+
+  @Test
+  public void testCreateTableFailureDeletesMetadataFile() throws Exception {
+    String tableLocation = "s3://bucket/db/src-" + UUID.randomUUID();
+    Schema schema = new Schema(Types.NestedField.required(1, "id", Types.LongType.get()));
+
+    Mockito.doReturn(GetItemResponse.builder().build())
+        .when(dynamo)
+        .getItem(any(GetItemRequest.class));
+    Mockito.doThrow(ConditionalCheckFailedException.builder().message("exists").build())
+        .when(dynamo)
+        .putItem(any(PutItemRequest.class));
+
+    InMemoryFileIO files = Mockito.spy(new InMemoryFileIO());
+    try (DynamoDbCatalog catalog = new DynamoDbCatalog()) {
+      catalog.initialize(
+          CATALOG_NAME,
+          WAREHOUSE_PATH,
+          new AwsProperties(),
+          dynamo,
+          files,
+          false /* uniqTableLocation */);
+
+      assertThatThrownBy(
+              () ->
+                  catalog.createTable(
+                      TABLE_IDENTIFIER,
+                      schema,
+                      PartitionSpec.unpartitioned(),
+                      tableLocation,
+                      ImmutableMap.of()))
+          .isInstanceOf(AlreadyExistsException.class)
+          .hasMessage("Table was created concurrently: %s", TABLE_IDENTIFIER);
+
+      ArgumentCaptor<String> deletedLocation = ArgumentCaptor.forClass(String.class);
+      Mockito.verify(files).deleteFile(deletedLocation.capture());
+      assertThat(deletedLocation.getValue())
+          .startsWith(tableLocation + "/metadata/")
+          .endsWith(".metadata.json");
+      assertThat(files.listPrefix(tableLocation)).isEmpty();
     }
   }
 }

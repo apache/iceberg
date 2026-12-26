@@ -52,6 +52,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
@@ -766,6 +767,57 @@ public class TestGlueCatalog {
           files.deleteFile(location);
         }
       }
+    }
+  }
+
+  @Test
+  public void testCreateTableFailureDeletesMetadataFile() throws Exception {
+    String tableLocation = "s3://bucket/db/" + UUID.randomUUID();
+    Schema schema = new Schema(Types.NestedField.required(1, "id", Types.LongType.get()));
+
+    Mockito.doThrow(EntityNotFoundException.builder().message("no table").build())
+        .when(glue)
+        .getTable(Mockito.any(GetTableRequest.class));
+    Mockito.doThrow(AccessDeniedException.builder().message("not allowed").build())
+        .when(glue)
+        .createTable(Mockito.any(CreateTableRequest.class));
+
+    LockManager lockManager = Mockito.spy(LockManagers.defaultLockManager());
+    InMemoryFileIO files = new InMemoryFileIO();
+    try (GlueCatalog catalog = new GlueCatalog()) {
+      catalog.initialize(
+          CATALOG_NAME,
+          WAREHOUSE_PATH,
+          new AwsProperties(),
+          new S3FileIOProperties(),
+          glue,
+          lockManager,
+          ImmutableMap.of(CatalogProperties.FILE_IO_IMPL, InMemoryFileIO.class.getName()));
+
+      assertThatThrownBy(
+              () ->
+                  catalog.createTable(
+                      TableIdentifier.of("db", "table"),
+                      schema,
+                      PartitionSpec.unpartitioned(),
+                      tableLocation,
+                      ImmutableMap.of()))
+          .isInstanceOf(ForbiddenException.class)
+          .hasMessage(
+              "Cannot commit %s.db.table because Glue cannot access the requested resources",
+              CATALOG_NAME);
+
+      ArgumentCaptor<String> lockedLocation = ArgumentCaptor.forClass(String.class);
+      Mockito.verify(lockManager).acquire(Mockito.eq("db.table"), lockedLocation.capture());
+      String metadataLocation = lockedLocation.getValue();
+      assertThat(metadataLocation)
+          .startsWith(tableLocation + "/metadata/")
+          .endsWith(".metadata.json");
+      assertThat(files.fileExists(metadataLocation))
+          .as("Uncommitted metadata file should be deleted after failed create")
+          .isFalse();
+      assertThat(files.listPrefix(tableLocation)).isEmpty();
+      Mockito.verify(lockManager).release("db.table", metadataLocation);
     }
   }
 }
