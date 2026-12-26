@@ -51,6 +51,7 @@ public class ColumnVector implements AutoCloseable {
   private final VectorHolder vectorHolder;
   private final ArrowVectorAccessor<?, String, ?, ?> accessor;
   private final NullabilityHolder nullabilityHolder;
+  private FieldVector decodedVector;
 
   ColumnVector(VectorHolder vectorHolder) {
     this.vectorHolder = vectorHolder;
@@ -68,11 +69,20 @@ public class ColumnVector implements AutoCloseable {
   }
 
   /**
-   * Decodes a dict-encoded vector and returns the actual arrow vector.
+   * Decodes a dict-encoded vector and returns the actual arrow vector. The returned vector is owned
+   * by this {@link ColumnVector} and closed when this column vector or its owning reader is closed.
    *
    * @return instance of {@link FieldVector}
    */
   public FieldVector getArrowVector() {
+    if (vectorHolder.isDictionaryEncoded()) {
+      if (decodedVector == null) {
+        this.decodedVector = DictEncodedArrowConverter.toArrowVector(vectorHolder, accessor);
+      }
+
+      return decodedVector;
+    }
+
     return DictEncodedArrowConverter.toArrowVector(vectorHolder, accessor);
   }
 
@@ -84,9 +94,21 @@ public class ColumnVector implements AutoCloseable {
     return nullabilityHolder.numNulls();
   }
 
+  void closeDecodedVector() {
+    if (decodedVector != null) {
+      FieldVector toClose = decodedVector;
+      this.decodedVector = null;
+      toClose.close();
+    }
+  }
+
   @Override
   public void close() {
-    accessor.close();
+    try {
+      closeDecodedVector();
+    } finally {
+      accessor.close();
+    }
   }
 
   public boolean isNullAt(int rowId) {

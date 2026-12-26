@@ -21,12 +21,14 @@ package org.apache.iceberg.arrow.vectorized;
 import java.util.List;
 import org.apache.iceberg.parquet.VectorizedReader;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.ExceptionUtil;
 
 /**
  * A collection of vectorized readers per column (in the expected read schema) and Arrow Vector
  * holders. This class owns the Arrow vectors and is responsible for closing the Arrow vectors.
  */
 class ArrowBatchReader extends BaseBatchReader<ColumnarBatch> {
+  private ColumnVector[] currentColumnVectors;
 
   ArrowBatchReader(List<VectorizedReader<?>> readers) {
     super(readers);
@@ -37,6 +39,8 @@ class ArrowBatchReader extends BaseBatchReader<ColumnarBatch> {
     Preconditions.checkArgument(
         numRowsToRead > 0, "Invalid number of rows to read: %s", numRowsToRead);
 
+    // Decoded dictionary vectors are not reused across batches and must always be released.
+    closeDecodedVectors();
     if (reuse == null) {
       closeVectors();
     }
@@ -53,6 +57,42 @@ class ArrowBatchReader extends BaseBatchReader<ColumnarBatch> {
       // Handle null vector for constant case
       columnVectors[i] = new ColumnVector(vectorHolders[i]);
     }
+
+    this.currentColumnVectors = columnVectors;
     return new ColumnarBatch(numRowsToRead, columnVectors);
+  }
+
+  @Override
+  public void close() {
+    try {
+      closeDecodedVectors();
+    } finally {
+      super.close();
+    }
+  }
+
+  private void closeDecodedVectors() {
+    if (currentColumnVectors != null) {
+      ColumnVector[] toClose = currentColumnVectors;
+      this.currentColumnVectors = null;
+      Throwable failure = null;
+      for (ColumnVector columnVector : toClose) {
+        if (columnVector != null) {
+          try {
+            columnVector.closeDecodedVector();
+          } catch (Throwable closeFailure) {
+            if (failure == null) {
+              failure = closeFailure;
+            } else {
+              failure.addSuppressed(closeFailure);
+            }
+          }
+        }
+      }
+
+      if (failure != null) {
+        ExceptionUtil.castAndThrow(failure, RuntimeException.class);
+      }
+    }
   }
 }
