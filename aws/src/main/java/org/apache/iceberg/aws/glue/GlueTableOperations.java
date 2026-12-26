@@ -190,7 +190,12 @@ class GlueTableOperations extends BaseMetastoreTableOperations {
           throw new CommitStateUnknownException(persistFailure);
       }
     } finally {
-      cleanupMetadataAndUnlock(commitStatus, newMetadataLocation);
+      if (Objects.equals(newMetadataLocation, metadata.metadataFileLocation())) {
+        unlock(newMetadataLocation);
+      } else {
+        cleanupMetadataAndUnlock(commitStatus, newMetadataLocation);
+      }
+
       cleanupGlueTempTableIfNecessary(glueTempTableCreated, commitStatus);
     }
   }
@@ -397,14 +402,18 @@ class GlueTableOperations extends BaseMetastoreTableOperations {
     } catch (RuntimeException e) {
       LOG.error("Failed to cleanup metadata file at {}", metadataLocation, e);
     } finally {
-      if (lockManager != null) {
-        lockManager.release(commitLockEntityId, metadataLocation);
-      }
+      unlock(metadataLocation);
     }
   }
 
   @VisibleForTesting
   Map<String, String> tableCatalogProperties() {
     return tableCatalogProperties;
+  }
+
+  private void unlock(String metadataLocation) {
+    if (lockManager != null) {
+      lockManager.release(commitLockEntityId, metadataLocation);
+    }
   }
 }

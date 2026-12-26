@@ -19,6 +19,7 @@
 package org.apache.iceberg.nessie;
 
 import java.io.UncheckedIOException;
+import java.util.Objects;
 import org.apache.iceberg.BaseMetastoreTableOperations;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableMetadataParser;
@@ -133,7 +134,7 @@ public class NessieTableOperations extends BaseMetastoreTableOperations {
       throw NessieUtil.handleBadRequestForCommit(client, key, Content.Type.ICEBERG_TABLE)
           .orElse(ex);
     } finally {
-      if (failure) {
+      if (failure && !Objects.equals(newMetadataLocation, metadata.metadataFileLocation())) {
         io().deleteFile(newMetadataLocation);
       }
     }
