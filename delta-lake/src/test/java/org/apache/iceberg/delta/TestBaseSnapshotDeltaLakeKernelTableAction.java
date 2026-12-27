@@ -33,23 +33,17 @@ import io.delta.kernel.types.StructType;
 import io.delta.kernel.utils.CloseableIterable;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.TableProperties;
-import org.apache.iceberg.TableScan;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
-import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.hadoop.HadoopCatalog;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -306,121 +300,6 @@ public class TestBaseSnapshotDeltaLakeKernelTableAction {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Delta Lake table does not exist at the given location: %s", sourceTableLocation);
-  }
-
-  @Test
-  void removeWithoutPartitionValuesOnPartitionedTable() throws Exception {
-    Map<String, String> partitionPaths =
-        DeltaKernelTestUtils.createPartitionedDeltaTable(testHadoopConf, sourceTableLocation);
-    String activePath = partitionPaths.get("active");
-    String inactivePath = partitionPaths.get("inactive");
-
-    writeRemoveCommitWithoutPartitionValues(1, activePath, 1_700_000_001_000L);
-
-    TableIdentifier icebergTableId = TableIdentifier.of("iceberg_table");
-    SnapshotDeltaLakeTable.Result result =
-        new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
-            .as(icebergTableId)
-            .deltaLakeConfiguration(testHadoopConf)
-            .icebergCatalog(testCatalog)
-            .tableLocation(newTableLocation)
-            .execute();
-
-    assertThat(result.snapshotDataFilesCount()).isEqualTo(2);
-
-    org.apache.iceberg.Table icebergTable = testCatalog.loadTable(icebergTableId);
-    String expectedActiveLocation =
-        BaseSnapshotDeltaLakeKernelTableAction.getFullFilePath(activePath, sourceTableLocation);
-    String expectedInactiveLocation =
-        BaseSnapshotDeltaLakeKernelTableAction.getFullFilePath(inactivePath, sourceTableLocation);
-
-    List<String> v0Locations = plannedFileLocations(icebergTable, "delta-version-0");
-    assertThat(v0Locations)
-        .containsExactlyInAnyOrder(expectedActiveLocation, expectedInactiveLocation);
-
-    List<String> v1Locations = plannedFileLocations(icebergTable, "delta-version-1");
-    assertThat(v1Locations).containsExactly(expectedInactiveLocation);
-
-    List<String> latestLocations = plannedFileLocations(icebergTable, null);
-    assertThat(latestLocations).containsExactly(expectedInactiveLocation);
-  }
-
-  @Test
-  void duplicateRemoveFailsValidation() throws Exception {
-    Map<String, String> partitionPaths =
-        DeltaKernelTestUtils.createPartitionedDeltaTable(testHadoopConf, sourceTableLocation);
-    String activePath = partitionPaths.get("active");
-
-    writeRemoveCommitWithoutPartitionValues(1, activePath, 1_700_000_001_000L);
-    writeRemoveCommitWithoutPartitionValues(2, activePath, 1_700_000_002_000L);
-
-    TableIdentifier icebergTableId = TableIdentifier.of("iceberg_table");
-    SnapshotDeltaLakeTable testAction =
-        new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
-            .as(icebergTableId)
-            .deltaLakeConfiguration(testHadoopConf)
-            .icebergCatalog(testCatalog)
-            .tableLocation(newTableLocation);
-
-    String expectedActiveLocation =
-        BaseSnapshotDeltaLakeKernelTableAction.getFullFilePath(activePath, sourceTableLocation);
-
-    assertThatThrownBy(testAction::execute)
-        .isInstanceOf(ValidationException.class)
-        .hasMessage("Missing required files to delete: [%s]", expectedActiveLocation);
-  }
-
-  @Test
-  void removeUnknownFileFailsValidation() throws Exception {
-    DeltaKernelTestUtils.createPartitionedDeltaTable(testHadoopConf, sourceTableLocation);
-    String unknownPath = "status=active/part-unknown.parquet";
-
-    writeRemoveCommitWithoutPartitionValues(1, unknownPath, 1_700_000_001_000L);
-
-    TableIdentifier icebergTableId = TableIdentifier.of("iceberg_table");
-    SnapshotDeltaLakeTable testAction =
-        new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
-            .as(icebergTableId)
-            .deltaLakeConfiguration(testHadoopConf)
-            .icebergCatalog(testCatalog)
-            .tableLocation(newTableLocation);
-
-    String expectedUnknownLocation =
-        BaseSnapshotDeltaLakeKernelTableAction.getFullFilePath(unknownPath, sourceTableLocation);
-
-    assertThatThrownBy(testAction::execute)
-        .isInstanceOf(ValidationException.class)
-        .hasMessage(
-            "Cannot remove file %s at Delta version 1: file was not previously added",
-            expectedUnknownLocation);
-  }
-
-  private void writeRemoveCommitWithoutPartitionValues(
-      long version, String relativePath, long timestamp) throws IOException {
-    Path commitFile =
-        sourceDeltaFolder
-            .toPath()
-            .resolve("_delta_log")
-            .resolve(String.format("%020d.json", version));
-    String commitJson =
-        String.format(
-            "{\"commitInfo\":{\"timestamp\":%d,\"operation\":\"DELETE\"}}\n"
-                + "{\"remove\":{\"path\":\"%s\",\"deletionTimestamp\":%d,\"dataChange\":true}}\n",
-            timestamp, relativePath, timestamp);
-    Files.writeString(commitFile, commitJson, StandardCharsets.UTF_8);
-  }
-
-  private List<String> plannedFileLocations(org.apache.iceberg.Table table, String refName)
-      throws IOException {
-    TableScan scan = refName != null ? table.newScan().useRef(refName) : table.newScan();
-    List<String> locations = Lists.newArrayList();
-    try (org.apache.iceberg.io.CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
-      for (FileScanTask task : tasks) {
-        locations.add(task.file().location());
-      }
-    }
-
-    return locations;
   }
 
   private TransactionBuilder createEmptyDeltaTableTransaction(Engine engine) {

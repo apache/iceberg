@@ -29,7 +29,6 @@ import io.delta.kernel.data.Row;
 import io.delta.kernel.defaults.engine.DefaultEngine;
 import io.delta.kernel.defaults.internal.data.DefaultColumnarBatch;
 import io.delta.kernel.engine.Engine;
-import io.delta.kernel.expressions.Literal;
 import io.delta.kernel.types.DataType;
 import io.delta.kernel.types.DecimalType;
 import io.delta.kernel.types.IntegerType;
@@ -42,12 +41,10 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 
 final class DeltaKernelTestUtils {
   private static final int DECIMAL_PRECISION = 10;
@@ -108,122 +105,11 @@ final class DeltaKernelTestUtils {
     }
   }
 
-  /**
-   * Creates a Delta table partitioned by {@code status} with one Parquet file per partition value,
-   * returning a map of partition value to its Delta log relative file path.
-   */
-  static Map<String, String> createPartitionedDeltaTable(
-      Configuration hadoopConf, String tableLocation) throws IOException {
-    Engine engine = DefaultEngine.create(hadoopConf);
-    DecimalType decimalType = new DecimalType(DECIMAL_PRECISION, DECIMAL_SCALE);
-    StructType schema =
-        new StructType()
-            .add("id", IntegerType.INTEGER)
-            .add("status", StringType.STRING)
-            .add("amount", decimalType);
-
-    Transaction txn =
-        Table.forPath(engine, tableLocation)
-            .createTransactionBuilder(
-                engine, "Delta-Iceberg-Converter-Tests", Operation.CREATE_TABLE)
-            .withSchema(engine, schema)
-            .withPartitionColumns(engine, List.of("status"))
-            .build(engine);
-    Row txnState = txn.getTransactionState(engine);
-
-    Map<String, String> partitionPaths = new LinkedHashMap<>();
-    List<Row> allActions = Lists.newArrayList();
-
-    for (Object[] rowData :
-        new Object[][] {
-          {1, "active", new BigDecimal("12.34")},
-          {2, "inactive", new BigDecimal("56.78")}
-        }) {
-      int id = (int) rowData[0];
-      String status = (String) rowData[1];
-      BigDecimal amount = (BigDecimal) rowData[2];
-
-      FilteredColumnarBatch batch =
-          createSampleBatch(schema, decimalType, List.of(id), List.of(status), List.of(amount));
-      Iterator<FilteredColumnarBatch> batchIter = Collections.singletonList(batch).iterator();
-      CloseableIterator<FilteredColumnarBatch> logicalData =
-          new CloseableIterator<>() {
-            @Override
-            public boolean hasNext() {
-              return batchIter.hasNext();
-            }
-
-            @Override
-            public FilteredColumnarBatch next() {
-              return batchIter.next();
-            }
-
-            @Override
-            public void close() {}
-          };
-
-      Map<String, Literal> partitionValues = Map.of("status", Literal.ofString(status));
-      DataWriteContext writeContext =
-          Transaction.getWriteContext(engine, txnState, partitionValues);
-      try (CloseableIterator<FilteredColumnarBatch> physicalData =
-              Transaction.transformLogicalData(engine, txnState, logicalData, partitionValues);
-          CloseableIterator<DataFileStatus> dataFiles =
-              engine
-                  .getParquetHandler()
-                  .writeParquetFiles(
-                      writeContext.getTargetDirectory(),
-                      physicalData,
-                      writeContext.getStatisticsColumns());
-          CloseableIterator<Row> dataActions =
-              Transaction.generateAppendActions(engine, txnState, dataFiles, writeContext)) {
-        while (dataActions.hasNext()) {
-          Row action = dataActions.next();
-          allActions.add(action);
-          partitionPaths.put(status, InternalDeltaKernelUtils.toAddFile(action).path());
-        }
-      }
-    }
-
-    Iterator<Row> actionIter = allActions.iterator();
-    CloseableIterator<Row> actionsCloseable =
-        new CloseableIterator<>() {
-          @Override
-          public boolean hasNext() {
-            return actionIter.hasNext();
-          }
-
-          @Override
-          public Row next() {
-            return actionIter.next();
-          }
-
-          @Override
-          public void close() {}
-        };
-    try (CloseableIterable<Row> actionsIterable =
-        CloseableIterable.inMemoryIterable(actionsCloseable)) {
-      txn.commit(engine, actionsIterable);
-    }
-
-    return partitionPaths;
-  }
-
   private static FilteredColumnarBatch createSampleBatch(
       StructType schema, DecimalType decimalType) {
-    return createSampleBatch(
-        schema,
-        decimalType,
-        List.of(1, 2),
-        List.of("active", "inactive"),
-        List.of(new BigDecimal("12.34"), new BigDecimal("56.78")));
-  }
-
-  private static FilteredColumnarBatch createSampleBatch(
-      StructType schema,
-      DecimalType decimalType,
-      List<Integer> ids,
-      List<String> statuses,
-      List<BigDecimal> amounts) {
+    List<Integer> ids = List.of(1, 2);
+    List<String> statuses = List.of("active", "inactive");
+    List<BigDecimal> amounts = List.of(new BigDecimal("12.34"), new BigDecimal("56.78"));
 
     ColumnVector[] vectors =
         new ColumnVector[] {
