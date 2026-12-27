@@ -110,6 +110,12 @@ class ApplyNameMapping extends ParquetTypeVisitor<Type> {
   }
 
   @Override
+  public Type vector(GroupType vector) {
+    MappedField field = nameMapping.find(currentPath());
+    return field == null ? vector : vector.withId(field.id());
+  }
+
+  @Override
   public void beforeField(Type type) {
     fieldNames.push(type.getName());
   }

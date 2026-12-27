@@ -169,9 +169,11 @@ class SparkBatch implements Batch {
     }
 
     Type type = field.type();
-    // Geometry and geography are primitive types but have no Arrow vector yet, so they must be
-    // read through the non-vectorized reader.
-    if (type.typeId() == Type.TypeID.GEOMETRY || type.typeId() == Type.TypeID.GEOGRAPHY) {
+    // Geometry, geography and vector are primitive types but have no Arrow vector yet, so they
+    // must be read through the non-vectorized reader.
+    if (type.typeId() == Type.TypeID.GEOMETRY
+        || type.typeId() == Type.TypeID.GEOGRAPHY
+        || type.typeId() == Type.TypeID.VECTOR) {
       return false;
     }
 

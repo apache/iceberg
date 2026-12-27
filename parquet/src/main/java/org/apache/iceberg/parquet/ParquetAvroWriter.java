@@ -109,6 +109,11 @@ public class ParquetAvroWriter {
     }
 
     @Override
+    public ParquetValueWriter<?> vector(GroupType vector) {
+      throw new UnsupportedOperationException("Avro writer does not support vector types");
+    }
+
+    @Override
     public ParquetValueWriter<?> primitive(PrimitiveType primitive) {
       ColumnDescriptor desc = type.getColumnDescription(currentPath());
 

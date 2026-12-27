@@ -87,6 +87,17 @@ public class RemoveIds extends ParquetTypeVisitor<Type> {
     return builder.named(variant.getName());
   }
 
+  @Override
+  public Type vector(GroupType vector) {
+    // the vector structure carries no ids below the group, so only the group id is dropped
+    Types.GroupBuilder<GroupType> builder =
+        Types.buildGroup(vector.getRepetition()).as(vector.getLogicalTypeAnnotation());
+    for (Type field : vector.getFields()) {
+      builder.addField(field);
+    }
+    return builder.named(vector.getName());
+  }
+
   public static MessageType removeIds(MessageType type) {
     return (MessageType) ParquetTypeVisitor.visit(type, new RemoveIds());
   }

@@ -127,6 +127,11 @@ public class SparkParquetWriters {
     }
 
     @Override
+    public ParquetValueWriter<?> vector(ArrayType sArray, GroupType vector) {
+      return SparkParquetVectors.writer(sArray, type, vector, currentPath());
+    }
+
+    @Override
     public ParquetValueWriter<?> list(
         ArrayType sArray, GroupType array, ParquetValueWriter<?> elementWriter) {
       GroupType repeated = array.getFields().get(0).asGroupType();
