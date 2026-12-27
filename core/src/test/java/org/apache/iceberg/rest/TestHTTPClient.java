@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.TrustManagerFactory;
 import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
@@ -711,6 +712,24 @@ public class TestHTTPClient {
           .hasMessage("Error occurred while processing HEAD request")
           .hasRootCauseMessage(
               "No appropriate protocol (protocol is disabled or cipher suites are inappropriate)");
+    }
+  }
+
+  @ParameterizedTest
+  @RestoreSystemProperties
+  @ValueSource(strings = {"https.protocols", "https.cipherSuites"})
+  void blankTlsSystemPropertyIsIgnored(String name) throws IOException {
+    System.setProperty(name, " ");
+    try (RESTClient client =
+        HTTPClient.builder(Map.of())
+            .uri(String.format("https://127.0.0.1:%d", PORT))
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      // the handshake gets as far as rejecting the self-signed certificate
+      assertThatThrownBy(() -> client.head("v1/config", Map.of(), mock(ErrorHandler.class)))
+          .isInstanceOf(RESTException.class)
+          .hasMessage("Error occurred while processing HEAD request")
+          .hasCauseInstanceOf(SSLHandshakeException.class);
     }
   }
 

@@ -479,7 +479,7 @@ public class HTTPClient extends BaseHTTPClient {
 
   private static String[] systemPropertyValues(String name) {
     String value = System.getProperty(name);
-    return Strings.isNullOrEmpty(value) ? null : value.trim().split("\\s*,\\s*");
+    return value == null || value.isBlank() ? null : value.trim().split("\\s*,\\s*");
   }
 
   private static TLSConfigurer loadTlsConfigurer(Map<String, String> properties) {
