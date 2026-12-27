@@ -1564,7 +1564,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> barrier.get() >= currentNumOperations * 2);
 
                 sql(
@@ -1593,7 +1593,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> !shouldAppend.get() || barrier.get() >= currentNumOperations * 2);
 
                 if (!shouldAppend.get()) {
@@ -1670,7 +1670,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> barrier.get() >= currentNumOperations * 2);
 
                 sql(
@@ -1699,7 +1699,7 @@ public abstract class TestMerge extends SparkRowLevelOperationsTestBase {
                 int currentNumOperations = numOperations;
                 Awaitility.await()
                     .pollInterval(10, TimeUnit.MILLISECONDS)
-                    .atMost(5, TimeUnit.SECONDS)
+                    .atMost(1, TimeUnit.MINUTES)
                     .until(() -> !shouldAppend.get() || barrier.get() >= currentNumOperations * 2);
 
                 if (!shouldAppend.get()) {

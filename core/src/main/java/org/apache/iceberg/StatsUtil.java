@@ -212,8 +212,9 @@ class StatsUtil {
     return statId >= baseId && statId < (baseId + NUM_RESERVED_FIELD_STATS_IDS);
   }
 
-  private static boolean isFloatingPoint(Type type) {
-    return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
+  /** Lower and upper bounds are excluded for vector type. */
+  static boolean typeHasBounds(Type type) {
+    return type.typeId() != Type.TypeID.VECTOR;
   }
 
   private static boolean isVariableLength(Type type) {
@@ -277,7 +278,7 @@ class StatsUtil {
 
     List<Types.NestedField> fields = Lists.newArrayList();
 
-    if (mode.hasBounds()) {
+    if (mode.hasBounds() && typeHasBounds(type)) {
       fields.add(lowerBoundField(type, baseId));
       fields.add(upperBoundField(type, baseId));
     }
@@ -296,7 +297,7 @@ class StatsUtil {
             Types.LongType.get(),
             "Number of null values"));
 
-    if (isFloatingPoint(type)) {
+    if (TypeUtil.isFloatingPoint(type)) {
       fields.add(
           optional(
               baseId + NAN_VALUE_COUNT_OFFSET,

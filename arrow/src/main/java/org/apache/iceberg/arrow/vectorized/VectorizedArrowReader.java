@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.vector.BaseFixedWidthVector;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.BitVector;
 import org.apache.arrow.vector.BitVectorHelper;
@@ -437,7 +438,8 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
   public static VectorizedArrowReader lastUpdated(
       Long baseRowId, Long fileLastUpdated, VectorizedArrowReader seqReader) {
     if (fileLastUpdated != null && baseRowId != null) {
-      return new LastUpdatedSeqVectorReader(fileLastUpdated, seqReader);
+      return new LastUpdatedVectorReader(
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER, fileLastUpdated, seqReader);
     } else {
       return nulls();
     }
@@ -451,12 +453,36 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     int id = icebergField.fieldId();
     if (id == MetadataColumns.ROW_ID.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return rowIds(baseRowId, (VectorizedArrowReader) reader);
     } else if (id == MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()) {
       Long baseRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(id);
+      Preconditions.checkArgument(
+          fileSeqNumber != null || reader == null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+      Preconditions.checkArgument(
+          baseRowId != null || reader == null,
+          "Cannot read %s: the file stores the column but has no first row ID, so null values cannot be inherited",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return VectorizedArrowReader.lastUpdated(
           baseRowId, fileSeqNumber, (VectorizedArrowReader) reader);
+    } else if (id == MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) {
+      Long fileTimestamp = (Long) idToConstant.get(id);
+      if (fileTimestamp != null) {
+        return new LastUpdatedVectorReader(
+            MetadataColumns.LAST_UPDATED_TIMESTAMP, fileTimestamp, (VectorizedArrowReader) reader);
+      }
+
+      Preconditions.checkArgument(
+          reader == null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+      return nulls();
     } else if (idToConstant.containsKey(id)) {
       // containsKey is used because the constant may be null
       return new ConstantVectorReader<>(icebergField, idToConstant.get(id));
@@ -880,49 +906,50 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     }
   }
 
-  private static final class LastUpdatedSeqVectorReader extends VectorizedArrowReader {
-    private static final Field LAST_UPDATED_SEQ =
-        ArrowSchemaUtil.convert(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
-
-    private final long lastUpdatedSeq;
-    private final VectorizedReader<VectorHolder> seqReader;
+  private static final class LastUpdatedVectorReader extends VectorizedArrowReader {
+    private final Types.NestedField field;
+    private final Field arrowField;
+    private final long fileLastUpdated;
+    private final VectorizedReader<VectorHolder> storedReader;
     private NullabilityHolder nulls;
-    private BigIntVector vec;
+    private BaseFixedWidthVector vec;
     private int batchSize = DEFAULT_BATCH_SIZE;
 
-    private LastUpdatedSeqVectorReader(
-        long lastUpdatedSeq, VectorizedReader<VectorHolder> seqReader) {
-      this.lastUpdatedSeq = lastUpdatedSeq;
-      this.seqReader = seqReader == null ? nulls() : seqReader;
+    private LastUpdatedVectorReader(
+        Types.NestedField field,
+        long fileLastUpdated,
+        VectorizedReader<VectorHolder> storedReader) {
+      this.field = field;
+      this.arrowField = ArrowSchemaUtil.convert(field);
+      this.fileLastUpdated = fileLastUpdated;
+      this.storedReader = storedReader == null ? nulls() : storedReader;
     }
 
     @Override
     public VectorHolder read(VectorHolder reuse, int numValsToRead) {
-      FieldVector seqNumbers = null;
+      FieldVector storedValues = null;
       try {
-        VectorHolder seqNumbersHolder = seqReader.read(null, numValsToRead);
-        seqNumbers = seqNumbersHolder.vector();
-        ArrowVectorAccessor<?, String, ?, ?> seqAccessor =
-            seqNumbers == null ? null : ArrowVectorAccessors.getVectorAccessor(seqNumbersHolder);
+        VectorHolder storedHolder = storedReader.read(null, numValsToRead);
+        storedValues = storedHolder.vector();
+        ArrowVectorAccessor<?, String, ?, ?> storedAccessor =
+            storedValues == null ? null : ArrowVectorAccessors.getVectorAccessor(storedHolder);
 
-        BigIntVector lastUpdatedSequenceNumbers = resultVector(reuse);
-        ArrowBuf dataBuffer = lastUpdatedSequenceNumbers.getDataBuffer();
+        BaseFixedWidthVector lastUpdated = resultVector(reuse);
+        ArrowBuf dataBuffer = lastUpdated.getDataBuffer();
         for (int i = 0; i < numValsToRead; i += 1) {
           long bufferOffset = (long) i * Long.BYTES;
-          if (seqAccessor == null || isNull(seqNumbersHolder, i)) {
-            dataBuffer.setLong(bufferOffset, lastUpdatedSeq);
+          if (storedAccessor == null || isNull(storedHolder, i)) {
+            dataBuffer.setLong(bufferOffset, fileLastUpdated);
           } else {
-            long materializedSeqNumber = seqAccessor.getLong(i);
-            dataBuffer.setLong(bufferOffset, materializedSeqNumber);
+            dataBuffer.setLong(bufferOffset, storedAccessor.getLong(i));
           }
         }
 
-        lastUpdatedSequenceNumbers.setValueCount(numValsToRead);
-        return VectorHolder.vectorHolder(
-            lastUpdatedSequenceNumbers, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER, nulls);
+        lastUpdated.setValueCount(numValsToRead);
+        return VectorHolder.vectorHolder(lastUpdated, field, nulls);
       } finally {
-        if (seqNumbers != null) {
-          seqNumbers.close();
+        if (storedValues != null) {
+          storedValues.close();
         }
       }
     }
@@ -930,7 +957,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
     @Override
     public void setRowGroupInfo(
         PageReadStore source, Map<ColumnPath, ColumnChunkMetaData> metadata) {
-      seqReader.setRowGroupInfo(source, metadata);
+      storedReader.setRowGroupInfo(source, metadata);
     }
 
     @Override
@@ -946,7 +973,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         this.vec = null;
       }
 
-      seqReader.setBatchSize(this.batchSize);
+      storedReader.setBatchSize(this.batchSize);
     }
 
     /**
@@ -957,7 +984,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
      * non-null holder keeps the current vector. Vectors are allocated for a full batch, so a batch
      * always fits.
      */
-    private BigIntVector resultVector(VectorHolder reuse) {
+    private BaseFixedWidthVector resultVector(VectorHolder reuse) {
       if (reuse != null && vec != null) {
         vec.setValueCount(0);
       } else {
@@ -965,7 +992,9 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
           vec.close();
         }
 
-        this.vec = allocateBigIntVector(LAST_UPDATED_SEQ, batchSize);
+        // a BigIntVector or a TimeStampMicroTZVector, both of which store the value as a long
+        this.vec = (BaseFixedWidthVector) arrowField.createVector(ArrowAllocation.rootAllocator());
+        vec.allocateNew(batchSize);
       }
 
       return vec;
@@ -978,7 +1007,7 @@ public class VectorizedArrowReader implements VectorizedReader<VectorHolder> {
         this.vec = null;
       }
 
-      seqReader.close();
+      storedReader.close();
     }
   }
 
