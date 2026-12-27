@@ -21,7 +21,7 @@
 
 [versions]
 activation = "1.1.1"
-aliyun-credentials-java = "1.0.8"
+aliyun-credentials-java = "1.0.9"
 aliyun-sdk-kms = "2.3.2"
 aliyun-sdk-oss = "3.18.5"
 aliyun-tea = "1.4.3"
