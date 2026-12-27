@@ -27,7 +27,6 @@ import io.delta.kernel.data.ColumnarBatch;
 import io.delta.kernel.data.FilteredColumnarBatch;
 import io.delta.kernel.data.Row;
 import io.delta.kernel.defaults.engine.DefaultEngine;
-import io.delta.kernel.defaults.internal.data.DefaultColumnarBatch;
 import io.delta.kernel.engine.Engine;
 import io.delta.kernel.types.DataType;
 import io.delta.kernel.types.DecimalType;
@@ -187,7 +186,23 @@ final class DeltaKernelTestUtils {
           }
         };
 
-    ColumnarBatch batch = new DefaultColumnarBatch(ids.size(), schema, vectors);
+    ColumnarBatch batch =
+        new ColumnarBatch() {
+          @Override
+          public StructType getSchema() {
+            return schema;
+          }
+
+          @Override
+          public ColumnVector getColumnVector(int ordinal) {
+            return vectors[ordinal];
+          }
+
+          @Override
+          public int getSize() {
+            return ids.size();
+          }
+        };
 
     return new FilteredColumnarBatch(batch, Optional.empty());
   }
