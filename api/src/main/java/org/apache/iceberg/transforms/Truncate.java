@@ -136,10 +136,9 @@ class Truncate<T> implements Transform<T, T>, Function<T, T> {
     }
 
     // This transform is not bound to a type, so it cannot tell how truncation groups values:
-    // strings
-    // and binary values are cut to a prefix, so a wider width is finer, while numbers are grouped
-    // into ranges, so a wider width is coarser. Only transforms of the same width are known to
-    // satisfy each other's order for any type.
+    // strings and binary values are cut to a prefix, so a wider width is finer, while numbers are
+    // grouped into ranges, so a wider width is coarser. Only transforms of the same width are known
+    // to satisfy each other's order for any type.
     Truncate<?> otherTrunc = (Truncate<?>) other;
     return otherTrunc.width == width;
   }
