@@ -295,7 +295,7 @@ org.json:json:20260719
 org.locationtech.jts:jts-core:1.20
 org.mongodb:bson:5.17
 org.reactivestreams:reactive-streams:1.0
-org.roaringbitmap:RoaringBitmap:1.6
+org.roaringbitmap:RoaringBitmap:1.7
 org.slf4j:slf4j-api:2.0
 org.slf4j:slf4j-reload4j:1.7
 org.threeten:threeten-extra:1.8
