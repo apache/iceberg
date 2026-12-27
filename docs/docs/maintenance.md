@@ -159,6 +159,27 @@ SparkActions
 
 See the [`RewriteManifests` Javadoc](../../javadoc/{{ icebergVersion }}/org/apache/iceberg/actions/RewriteManifests.html) to see more configuration options.
 
+### Remove deleted values from manifest metrics
+
+When rows are deleted, for example, to fulfill a data deletion request, the data files that contained them are rewritten or removed, but the column metrics of the removed files can remain in table metadata. Each commit records a removed data file as a manifest entry with status `DELETED`, and that entry keeps the file's lower and upper bounds. The current snapshot carries this manifest forward until manifests are merged on commit, which by default happens once `commit.manifest.min-count-to-merge` (100) manifests have accumulated. Expiring snapshots alone does not remove these entries, because the manifest is still referenced by the current snapshot.
+
+To remove these values from metadata, rewrite manifests and then expire snapshots again:
+
+```java
+Table table = ...
+SparkActions
+    .get()
+    .rewriteManifests(table)
+    .execute();
+
+table.expireSnapshots()
+    .expireOlderThan(System.currentTimeMillis())
+    .retainLast(1)
+    .commit();
+```
+
+To avoid storing bounds for a column at all, such as an identifier column, set its metrics mode to `counts` or `none`, for example, `write.metadata.metrics.column.user_id=counts`. This prevents the bounds from being written, at the cost of less effective file pruning on that column.
+
 ### Rewrite position delete files
 
 Iceberg can rewrite position delete files, which serves two purposes:
