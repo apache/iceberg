@@ -84,6 +84,7 @@ import org.slf4j.LoggerFactory;
  * org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy}, with minor modifications to
  * {@link #getRetryInterval(HttpResponse, int, HttpContext)} to achieve exponential backoff.
  */
+@SuppressWarnings("deprecation") // HttpRequestRetryStrategy
 class ExponentialHttpRequestRetryStrategy implements HttpRequestRetryStrategy {
   private static final Logger LOG =
       LoggerFactory.getLogger(ExponentialHttpRequestRetryStrategy.class);

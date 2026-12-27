@@ -58,6 +58,7 @@ import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.reactor.ssl.SSLBufferMode;
+import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.iceberg.IcebergBuild;
 import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.exceptions.RESTException;
@@ -109,6 +110,7 @@ public class HTTPClient extends BaseHTTPClient {
   private final boolean isRootClient;
   private final ConcurrentMap<Class<?>, ObjectReader> objectReaderCache = Maps.newConcurrentMap();
 
+  @SuppressWarnings("deprecation") // setRetryStrategy
   private HTTPClient(
       URI baseUri,
       HttpHost proxy,
@@ -198,7 +200,7 @@ public class HTTPClient extends BaseHTTPClient {
       }
 
       // EntityUtils.toString returns null when HttpEntity.getContent returns null.
-      return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+      return EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8, Integer.MAX_VALUE);
     } catch (IOException | ParseException e) {
       throw new RESTException(e, "Failed to convert HTTP response body to string");
     }
@@ -435,7 +437,6 @@ public class HTTPClient extends BaseHTTPClient {
     }
 
     connectionManagerBuilder
-        .useSystemProperties()
         .setMaxConnTotal(
             Integer.getInteger(
                 REST_MAX_CONNECTIONS,
@@ -462,9 +463,23 @@ public class HTTPClient extends BaseHTTPClient {
               SSLBufferMode.STATIC,
               verificationPolicy,
               customVerifier));
+    } else {
+      connectionManagerBuilder.setTlsSocketStrategy(
+          new DefaultClientTlsStrategy(
+              SSLContexts.createDefault(),
+              systemPropertyValues("https.protocols"),
+              systemPropertyValues("https.cipherSuites"),
+              SSLBufferMode.STATIC,
+              HostnameVerificationPolicy.BUILTIN,
+              null /* hostname verifier */));
     }
 
     return connectionManagerBuilder.build();
+  }
+
+  private static String[] systemPropertyValues(String name) {
+    String value = System.getProperty(name);
+    return Strings.isNullOrEmpty(value) ? null : value.trim().split("\\s*,\\s*");
   }
 
   private static TLSConfigurer loadTlsConfigurer(Map<String, String> properties) {
