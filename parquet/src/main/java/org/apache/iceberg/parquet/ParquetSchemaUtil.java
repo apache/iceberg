@@ -34,6 +34,7 @@ import org.apache.iceberg.types.Types;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.schema.GroupType;
+import org.apache.parquet.schema.LogicalTypeAnnotation.VariantLogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
@@ -179,8 +180,7 @@ public class ParquetSchemaUtil {
       String[] path = currentPath();
       List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
       // add a presence column only if no real leaf under the struct is already read
-      boolean readsRealLeaf = leaves.stream().anyMatch(leaf -> selectedIds.contains(leafId(leaf)));
-      if (!readsRealLeaf) {
+      if (!readsRealLeaf(struct)) {
         ColumnDescriptor presence = selectPresenceColumn(fileSchema, path, leaves);
         if (presence != null) {
           selectedIds.add(leafId(presence));
@@ -193,6 +193,16 @@ public class ParquetSchemaUtil {
     @Override
     public Void variant(Types.VariantType expected, GroupType variantGroup, Void result) {
       return null;
+    }
+
+    private boolean readsRealLeaf(Type type) {
+      // a variant's leaves have no ids, so its group's id shows whether they are read
+      if (type.isPrimitive()
+          || type.getLogicalTypeAnnotation() instanceof VariantLogicalTypeAnnotation) {
+        return type.getId() != null && selectedIds.contains(type.getId().intValue());
+      }
+
+      return type.asGroupType().getFields().stream().anyMatch(this::readsRealLeaf);
     }
   }
 

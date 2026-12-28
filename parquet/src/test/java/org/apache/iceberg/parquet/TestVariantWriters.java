@@ -302,6 +302,52 @@ public class TestVariantWriters {
     }
   }
 
+  @Test
+  public void testProjectNestedVariantWithoutSiblings() throws IOException {
+    Types.NestedField data = Types.NestedField.required(3, "data", Types.VariantType.get());
+    Schema writeSchema =
+        new Schema(
+            Types.NestedField.optional(
+                1,
+                "s",
+                Types.StructType.of(
+                    Types.NestedField.optional(2, "pad", Types.StringType.get()), data)));
+    Schema readSchema = new Schema(Types.NestedField.optional(1, "s", Types.StructType.of(data)));
+    Variant variant = Variant.of(Variants.emptyMetadata(), Variants.of(34));
+
+    Record nested = GenericRecord.create(writeSchema.findType("s").asStructType());
+    Record row = GenericRecord.create(writeSchema);
+    OutputFile outputFile = new InMemoryOutputFile();
+    try (FileAppender<Record> writer =
+        Parquet.write(outputFile)
+            .schema(writeSchema)
+            .createWriterFunc(
+                fileSchema -> InternalWriter.create(writeSchema.asStruct(), fileSchema))
+            .build()) {
+      writer.add(row.copy("s", nested.copy("pad", "a", "data", variant)));
+      writer.add(row.copy());
+      writer.add(row.copy("s", nested.copy("data", variant)));
+    }
+
+    List<Record> actual;
+    try (CloseableIterable<Record> reader =
+        Parquet.read(outputFile.toInputFile())
+            .project(readSchema)
+            .createReaderFunc(fileSchema -> InternalReader.create(readSchema, fileSchema))
+            .build()) {
+      actual = Lists.newArrayList(reader);
+    }
+
+    Record readRow = GenericRecord.create(readSchema);
+    Record readNested = GenericRecord.create(readSchema.findType("s").asStructType());
+    Record withVariant = readRow.copy("s", readNested.copy("data", variant));
+    List<Record> expected = ImmutableList.of(withVariant, readRow.copy(), withVariant);
+    assertThat(actual).hasSameSizeAs(expected);
+    for (int i = 0; i < expected.size(); i += 1) {
+      InternalTestHelpers.assertEquals(readSchema.asStruct(), expected.get(i), actual.get(i));
+    }
+  }
+
   private static ValueArray array(VariantValue... values) {
     ValueArray arr = Variants.array();
     for (VariantValue value : values) {
