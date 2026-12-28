@@ -119,8 +119,8 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
   }
 
   @Override
-  public RewriteManifests adjustTotals(boolean newAdjustTotals) {
-    this.adjustTotals = newAdjustTotals;
+  public RewriteManifests adjustTotals() {
+    this.adjustTotals = true;
     return this;
   }
 
@@ -152,8 +152,12 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
         manifest.snapshotId() != null
             ? manifest
             : GenericManifestFile.copyOf(manifest).withSnapshotId(snapshotId()).build();
-    try (CloseableIterable<? extends ContentFile<?>> files = liveFiles(readable)) {
-      for (ContentFile<?> file : files) {
+    try (CloseableIterable<? extends ManifestEntry<?>> entries =
+        ManifestFiles.open(readable, ops().io(), specsById)
+            .select(BaseScan.scanColumns(readable.content()))
+            .liveEntries()) {
+      for (ManifestEntry<?> entry : entries) {
+        ContentFile<?> file = entry.file();
         totals.merge(recordsTotal(file.content()), sign * file.recordCount(), Long::sum);
         totals.merge(
             SnapshotSummary.TOTAL_FILE_SIZE_PROP,
@@ -163,13 +167,6 @@ public class BaseRewriteManifests extends SnapshotProducer<RewriteManifests>
     } catch (IOException e) {
       throw new RuntimeIOException(e, "Failed to read manifest: %s", manifest.path());
     }
-  }
-
-  private CloseableIterable<? extends ContentFile<?>> liveFiles(ManifestFile manifest) {
-    return switch (manifest.content()) {
-      case DATA -> ManifestFiles.read(manifest, ops().io(), specsById);
-      case DELETES -> ManifestFiles.readDeleteManifest(manifest, ops().io(), specsById);
-    };
   }
 
   private static String recordsTotal(FileContent content) {

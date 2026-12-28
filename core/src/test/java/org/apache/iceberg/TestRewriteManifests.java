@@ -738,7 +738,7 @@ public class TestRewriteManifests extends TestBase {
     RewriteManifests rewriteManifests =
         table
             .rewriteManifests()
-            .adjustTotals(true)
+            .adjustTotals()
             .deleteManifest(Iterables.getOnlyElement(snapshotA.allManifests(table.io())))
             .addManifest(
                 writeManifest(
@@ -826,7 +826,7 @@ public class TestRewriteManifests extends TestBase {
                     snapshot.sequenceNumber(),
                     snapshot.sequenceNumber(),
                     correctedEqDeletes)))
-        .adjustTotals(true)
+        .adjustTotals()
         .commit();
 
     assertThat(table.currentSnapshot().summary())
