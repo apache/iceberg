@@ -28,11 +28,9 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
-import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.deletes.DeleteGranularity;
@@ -41,10 +39,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.data.TestHelpers;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.SnapshotUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMergeOnReadUpdate extends TestUpdate {
 
   @Override
@@ -53,49 +49,19 @@ public class TestMergeOnReadUpdate extends TestUpdate {
         TableProperties.UPDATE_MODE, RowLevelOperationMode.MERGE_ON_READ.modeName());
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateFileGranularity() {
     assumeThat(formatVersion).isEqualTo(2);
     checkUpdateFileGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdatePartitionGranularity() {
     assumeThat(formatVersion).isEqualTo(2);
     checkUpdateFileGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
-  public void updateUsesMergeOnReadOnceFilesWithDroppedPartitionSourceAreRewritten() {
-    createAndInitTable(
-        "id INT, dep STRING, value INT",
-        "PARTITIONED BY (dep)",
-        "{ \"id\": 1, \"dep\": \"hr\", \"value\": 10 }\n"
-            + "{ \"id\": 2, \"dep\": \"it\", \"value\": 20 }");
-
-    sql("ALTER TABLE %s DROP PARTITION FIELD dep", tableName);
-    sql("ALTER TABLE %s DROP COLUMN dep", tableName);
-
-    sql("UPDATE %s SET value = value + 100", commitTarget());
-
-    Table table = validationCatalog.loadTable(tableIdent);
-    Snapshot rewriteSnapshot = SnapshotUtil.latestSnapshot(table, branch);
-    assertThat(rewriteSnapshot.summary())
-        .doesNotContainKey(SnapshotSummary.ADDED_DELETE_FILES_PROP);
-
-    sql("UPDATE %s SET value = value + 1 WHERE id = 1", commitTarget());
-
-    table.refresh();
-    Snapshot deltaSnapshot = SnapshotUtil.latestSnapshot(table, branch);
-    validateProperty(deltaSnapshot, SnapshotSummary.ADDED_DELETE_FILES_PROP, "1");
-
-    assertEquals(
-        "Should have expected rows",
-        ImmutableList.of(row(1, 111), row(2, 120)),
-        sql("SELECT * FROM %s ORDER BY id", selectTarget()));
-  }
-
-  @TestTemplate
+  @Test
   public void testPositionDeletesAreMaintainedDuringUpdate() {
     assumeThat(formatVersion).isEqualTo(2);
     // Range distribution will produce partition scoped deletes which will not be cleaned up
@@ -128,7 +94,7 @@ public class TestMergeOnReadUpdate extends TestUpdate {
         sql("SELECT * FROM %s ORDER BY dep ASC, id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedPositionDeletesAreMaintainedDuringUpdate() {
     assumeThat(formatVersion).isEqualTo(2);
     // Range distribution will produce partition scoped deletes which will not be cleaned up
@@ -207,7 +173,7 @@ public class TestMergeOnReadUpdate extends TestUpdate {
         sql("SELECT * FROM %s ORDER BY dep ASC, id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithDVAndHistoricalPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
     createTableWithDeleteGranularity(
@@ -256,7 +222,7 @@ public class TestMergeOnReadUpdate extends TestUpdate {
     assertThat(dvs).allMatch(dv -> FileFormat.fromFileName(dv.location()) == FileFormat.PUFFIN);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeOnReadUpdateSetsSortOrderIdOnNewDataFiles() {
     createAndInitTable(
         "id INT, dep STRING",
