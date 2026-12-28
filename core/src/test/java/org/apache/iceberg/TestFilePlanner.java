@@ -26,6 +26,7 @@ import static org.apache.iceberg.V4TestHelpers.dataFile;
 import static org.apache.iceberg.V4TestHelpers.deletionVector;
 import static org.apache.iceberg.V4TestHelpers.manifestRef;
 import static org.apache.iceberg.V4TestHelpers.manifestRefWithStats;
+import static org.apache.iceberg.V4TestHelpers.manifestRefWithTracking;
 import static org.apache.iceberg.V4TestHelpers.writeTrackedFiles;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import org.apache.iceberg.data.IdentityPartitionConverters;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -55,12 +57,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
+import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.Mockito;
 
 class TestFilePlanner {
   private static final long SEQUENCE_NUMBER = 7L;
+  private static final long SNAPSHOT_TIMESTAMP_MICROS = 1_700_000_000_123_000L;
   private static final long FIRST_ROW_ID = 1000L;
   private static final String TABLE_LOCATION = "s3://bucket/db/table";
   private static final DeletionVector DV =
@@ -161,6 +166,56 @@ class TestFilePlanner {
         .hasSize(3)
         .extracting(task -> task.file().location())
         .containsExactlyInAnyOrder(FILE_A, FILE_C, FILE_D);
+    assertThat(tasks)
+        .extracting(task -> task.file().lastUpdatedTimestampMicros())
+        .containsOnly(root.timestampMicros());
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void rootExistingEntriesKeepStoredTimestamp(FileFormat format) throws IOException {
+    ManifestFile leaf =
+        writeManifest(format, EMPTY_PARTITION, ImmutableList.of(unpartitionedDataFile(FILE_A)));
+    long leafManifestTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 1_000L;
+    long directFileTimestampMicros = SNAPSHOT_TIMESTAMP_MICROS - 2_000L;
+    Tracking existingLeafManifest =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            leafManifestTimestampMicros);
+    Tracking existingDirectFile =
+        new TrackingStruct(
+            EntryStatus.EXISTING,
+            SNAPSHOT_ID,
+            SEQUENCE_NUMBER,
+            SEQUENCE_NUMBER,
+            null, // modifiedSnapshotId
+            null, // firstRowId
+            null, // deletedPositions
+            null, // replacedPositions
+            directFileTimestampMicros);
+    ManifestFile root =
+        writeManifest(
+            format,
+            EMPTY_PARTITION,
+            ImmutableList.of(
+                manifestRefWithTracking(
+                    existingLeafManifest, FileContent.DATA_MANIFEST, leaf.path()),
+                dataFile(existingDirectFile, FILE_B)));
+
+    List<FileScanTask> tasks = plan(root, UNPARTITIONED_SPECS);
+
+    assertThat(tasks)
+        .extracting(
+            task -> task.file().location(), task -> task.file().lastUpdatedTimestampMicros())
+        .containsExactlyInAnyOrder(
+            tuple(FILE_A, leafManifestTimestampMicros), tuple(FILE_B, directFileTimestampMicros));
   }
 
   @ParameterizedTest
@@ -390,6 +445,31 @@ class TestFilePlanner {
                   .isEqualTo(UNPARTITIONED_WITH_SCHEMA);
               assertThat(task.schema().asStruct()).isEqualTo(TABLE_SCHEMA.asStruct());
             });
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void taskExposesRowLineageConstants(FileFormat format) throws IOException {
+    Types.StructType partitionType = BY_ID_SPEC.partitionType();
+    ManifestFile root =
+        writeManifest(
+            format,
+            partitionType,
+            ImmutableList.of(
+                dataFile(PARTITIONED_FILE, BY_ID_SPEC.specId(), idPartition(partitionType, 1))));
+
+    FileScanTask task =
+        Iterables.getOnlyElement(plan(root, ImmutableMap.of(BY_ID_SPEC.specId(), BY_ID_SPEC)));
+
+    Map<Integer, Object> constants =
+        Maps.newHashMap(
+            PartitionUtil.constantsMap(task, IdentityPartitionConverters::convertConstant));
+    assertThat(constants)
+        .containsEntry(MetadataColumns.ROW_ID.fieldId(), FIRST_ROW_ID)
+        .containsEntry(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId(), SEQUENCE_NUMBER)
+        .containsEntry(
+            MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(),
+            DateTimeUtil.timestamptzFromMicros(SNAPSHOT_TIMESTAMP_MICROS));
   }
 
   @ParameterizedTest
@@ -753,9 +833,9 @@ class TestFilePlanner {
         lower,
         upper,
         RECORD_COUNT,
-        0, // nullValueCount
-        0, // nanValueCount
-        0L); // totalBytes
+        0L, // nullValueCount
+        0L, // nanValueCount
+        null); // totalBytes
   }
 
   private static ManifestInfo addedOnly(int addedFiles) {
@@ -819,6 +899,7 @@ class TestFilePlanner {
         written.getLength(),
         SNAPSHOT_ID,
         SEQUENCE_NUMBER,
+        SNAPSHOT_TIMESTAMP_MICROS,
         FIRST_ROW_ID,
         /* keyMetadata= */ null);
   }

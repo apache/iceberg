@@ -26,11 +26,11 @@ import org.apache.flink.table.api.SqlParserException;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFlinkTableSource extends TableSourceTestBase {
 
-  @TestTemplate
+  @Test
   public void testLimitPushDown() {
 
     assertThatThrownBy(() -> sql("SELECT * FROM %s LIMIT -1", TABLE_NAME))
@@ -59,7 +59,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(mixedResult).hasSize(1).first().isEqualTo(Row.of(1, "iceberg", 10.0));
   }
 
-  @TestTemplate
+  @Test
   public void testNoFilterPushDown() {
     String sql = String.format("SELECT * FROM %s ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -71,7 +71,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(Expressions.alwaysTrue());
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownEqual() {
     String sqlLiteralRight = String.format("SELECT * FROM %s WHERE id = 1 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") == 1";
@@ -85,7 +85,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownEqualNull() {
     String sqlEqualNull = String.format("SELECT * FROM %s WHERE data = NULL ", TABLE_NAME);
 
@@ -94,7 +94,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownEqualLiteralOnLeft() {
     String sqlLiteralLeft = String.format("SELECT * FROM %s WHERE 1 = id ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") == 1";
@@ -108,7 +108,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNoEqual() {
     String sqlNE = String.format("SELECT * FROM %s WHERE id <> 1 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") != 1";
@@ -125,7 +125,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNoEqualNull() {
     String sqlNotEqualNull = String.format("SELECT * FROM %s WHERE data <> NULL ", TABLE_NAME);
 
@@ -134,7 +134,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownAnd() {
     String sqlAnd =
         String.format("SELECT * FROM %s WHERE id = 1 AND data = 'iceberg' ", TABLE_NAME);
@@ -149,7 +149,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownOr() {
     String sqlOr = String.format("SELECT * FROM %s WHERE id = 1 OR data = 'b' ", TABLE_NAME);
     String expectedFilter = "(ref(name=\"id\") == 1 or ref(name=\"data\") == \"b\")";
@@ -167,7 +167,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThan() {
     String sqlGT = String.format("SELECT * FROM %s WHERE id > 1 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") > 1";
@@ -185,7 +185,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThanNull() {
     String sqlGT = String.format("SELECT * FROM %s WHERE data > null ", TABLE_NAME);
 
@@ -194,7 +194,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThanLiteralOnLeft() {
     String sqlGT = String.format("SELECT * FROM %s WHERE 3 > id ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") < 3";
@@ -212,7 +212,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThanEqual() {
     String sqlGTE = String.format("SELECT * FROM %s WHERE id >= 2 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") >= 2";
@@ -230,7 +230,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThanEqualNull() {
     String sqlGTE = String.format("SELECT * FROM %s WHERE data >= null ", TABLE_NAME);
 
@@ -239,7 +239,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownGreaterThanEqualLiteralOnLeft() {
     String sqlGTE = String.format("SELECT * FROM %s WHERE 2 >= id ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") <= 2";
@@ -257,7 +257,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThan() {
     String sqlLT = String.format("SELECT * FROM %s WHERE id < 2 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") < 2";
@@ -272,7 +272,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThanNull() {
     String sqlLT = String.format("SELECT * FROM %s WHERE data < null ", TABLE_NAME);
 
@@ -281,7 +281,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThanLiteralOnLeft() {
     String sqlLT = String.format("SELECT * FROM %s WHERE 2 < id ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") > 2";
@@ -296,7 +296,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThanEqual() {
     String sqlLTE = String.format("SELECT * FROM %s WHERE id <= 1 ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") <= 1";
@@ -311,7 +311,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThanEqualNull() {
     String sqlLTE = String.format("SELECT * FROM %s WHERE data <= null ", TABLE_NAME);
 
@@ -320,7 +320,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
     assertThat(lastScanEvent).as("Should not push down a filter").isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLessThanEqualLiteralOnLeft() {
     String sqlLTE = String.format("SELECT * FROM %s WHERE 3 <= id  ", TABLE_NAME);
     String expectedFilter = "ref(name=\"id\") >= 3";
@@ -335,7 +335,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownIn() {
     String sqlIN = String.format("SELECT * FROM %s WHERE id IN (1,2) ", TABLE_NAME);
     String expectedFilter = "(ref(name=\"id\") == 1 or ref(name=\"id\") == 2)";
@@ -351,7 +351,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownInNull() {
     String sqlInNull =
         String.format("SELECT * FROM %s WHERE data IN ('iceberg',NULL) ", TABLE_NAME);
@@ -368,7 +368,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedScan);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNotIn() {
     String sqlNotIn = String.format("SELECT * FROM %s WHERE id NOT IN (3,2) ", TABLE_NAME);
 
@@ -382,7 +382,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedScan);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNotInNull() {
     String sqlNotInNull = String.format("SELECT * FROM %s WHERE id NOT IN (1,2,NULL) ", TABLE_NAME);
     List<Row> resultGT = sql(sqlNotInNull);
@@ -393,7 +393,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownIsNotNull() {
     String sqlNotNull = String.format("SELECT * FROM %s WHERE data IS NOT NULL", TABLE_NAME);
     String expectedFilter = "not_null(ref(name=\"data\"))";
@@ -411,7 +411,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownIsNull() {
     String sqlNull = String.format("SELECT * FROM %s WHERE data IS  NULL", TABLE_NAME);
     String expectedFilter = "is_null(ref(name=\"data\"))";
@@ -426,7 +426,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNot() {
     String sqlNot = String.format("SELECT * FROM %s WHERE NOT (id = 1 OR id = 2 ) ", TABLE_NAME);
 
@@ -441,7 +441,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownBetween() {
     String sqlBetween = String.format("SELECT * FROM %s WHERE id BETWEEN 1 AND 2 ", TABLE_NAME);
 
@@ -460,7 +460,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownNotBetween() {
     String sqlNotBetween =
         String.format("SELECT * FROM %s WHERE id  NOT BETWEEN 2 AND 3 ", TABLE_NAME);
@@ -476,7 +476,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedFilter);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDownLike() {
     String expectedFilter = "ref(name=\"data\") startsWith \"\"ice\"\"";
 
@@ -503,7 +503,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(expectedScan);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterNotPushDownLike() {
     Row expectRecord = Row.of(1, "iceberg", 10.0);
     String sqlNoPushDown = "SELECT * FROM " + TABLE_NAME + " WHERE data LIKE '%%i' ";
@@ -542,7 +542,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(Expressions.alwaysTrue());
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushDown2Literal() {
     String sql2Literal = String.format("SELECT * FROM %s WHERE 1 > 0 ", TABLE_NAME);
     List<Row> result = sql(sql2Literal);
@@ -554,7 +554,7 @@ public class TestFlinkTableSource extends TableSourceTestBase {
         .isEqualTo(Expressions.alwaysTrue());
   }
 
-  @TestTemplate
+  @Test
   public void testSqlParseNaN() {
     // todo add some test case to test NaN
   }

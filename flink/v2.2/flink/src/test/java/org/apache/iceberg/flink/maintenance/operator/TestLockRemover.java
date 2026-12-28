@@ -57,7 +57,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(value = 10)
-class TestLockRemover extends OperatorTestBase {
+class TestLockRemover extends MiniClusterTestBase {
   private static final String[] TASKS = new String[] {"task0", "task1", "task2"};
   private static final TriggerLockFactory.Lock LOCK = new TestingLock();
   private static final TriggerLockFactory.Lock RECOVERY_LOCK = new TestingLock();

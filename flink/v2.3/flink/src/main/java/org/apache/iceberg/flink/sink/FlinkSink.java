@@ -432,6 +432,7 @@ public class FlinkSink {
       Preconditions.checkNotNull(tableLoader, "Table loader shouldn't be null");
 
       DataStream<RowData> rowDataInput = inputCreator.apply(uidPrefix);
+      SinkUtil.validateCheckpointing(rowDataInput.getExecutionEnvironment().getCheckpointConfig());
 
       if (table == null) {
         if (!tableLoader.isOpen()) {

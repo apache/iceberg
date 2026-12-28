@@ -26,10 +26,8 @@ import org.apache.iceberg.MicroBatches.MicroBatch;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMicroBatchBuilder extends TestBase {
 
   @BeforeEach
@@ -37,7 +35,7 @@ public class TestMicroBatchBuilder extends TestBase {
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "3").commit();
   }
 
-  @TestTemplate
+  @Test
   public void testGenerateMicroBatch() {
     add(table.newAppend(), files("A", "B", "C", "D", "E"));
 
@@ -80,7 +78,7 @@ public class TestMicroBatchBuilder extends TestBase {
     filesMatch(Lists.newArrayList("E"), filesToScan(batch3.tasks()));
   }
 
-  @TestTemplate
+  @Test
   public void testGenerateMicroBatchWithSmallTargetSize() {
     add(table.newAppend(), files("A", "B", "C", "D", "E"));
 

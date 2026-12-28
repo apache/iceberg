@@ -106,6 +106,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   private final JavaSparkContext sparkContext;
   private final Table table;
   private final Supplier<FileIO> fileIO;
+  private final SparkScanBroadcasts broadcasts;
   private final Schema schema;
   private final SparkSession spark;
   private final SparkReadConf readConf;
@@ -132,6 +133,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
     this.sparkContext = JavaSparkContext.fromSparkContext(spark.sparkContext());
     this.table = table;
     this.fileIO = fileIO;
+    this.broadcasts = new SparkScanBroadcasts(sparkContext, table, fileIO);
     this.schema = schema;
     this.readConf = readConf;
     this.caseSensitive = readConf.caseSensitive();
@@ -175,17 +177,12 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
   protected abstract List<? extends ScanTaskGroup<?>> taskGroups();
 
+  protected abstract ScanIdentity identity();
+
   @Override
   public Batch toBatch() {
     return new SparkBatch(
-        sparkContext,
-        table,
-        fileIO,
-        readConf,
-        groupingKeyType(),
-        taskGroups(),
-        projection,
-        hashCode());
+        fileIO, broadcasts, readConf, groupingKeyType(), taskGroups(), projection, identity());
   }
 
   @Override
@@ -295,6 +292,24 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   private long totalRecords(Snapshot snapshot) {
     Map<String, String> summary = snapshot.summary();
     return PropertyUtil.propertyAsLong(summary, SnapshotSummary.TOTAL_RECORDS_PROP, Long.MAX_VALUE);
+  }
+
+  @Override
+  public boolean equals(Object other) {
+    if (this == other) {
+      return true;
+    }
+
+    if (other == null || getClass() != other.getClass()) {
+      return false;
+    }
+
+    return identity().equals(((SparkScan) other).identity());
+  }
+
+  @Override
+  public int hashCode() {
+    return identity().hashCode();
   }
 
   @Override

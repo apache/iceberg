@@ -23,9 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -37,13 +34,14 @@ import org.apache.spark.sql.connector.catalog.CatalogManager;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestAlterTablePartitionFields extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -61,7 +59,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   @AfterEach
@@ -69,7 +67,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testAddIdentityPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -86,7 +84,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddBucketPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -106,7 +104,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddTruncatePartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -126,7 +124,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddYearsPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -143,7 +141,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddMonthsPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -160,7 +158,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddDaysPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -177,7 +175,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddHoursPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -194,7 +192,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddYearPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -211,7 +209,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddMonthPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -228,7 +226,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddDayPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -245,7 +243,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddHourPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -262,7 +260,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAddNamedPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -279,7 +277,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testDropIdentityPartition() {
     createTable("id bigint NOT NULL, category string, data string", "category");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -302,7 +300,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDropDaysPartition() {
     createTable("id bigint NOT NULL, ts timestamp, data string", "days(ts)");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -322,7 +320,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDropBucketPartition() {
     createTable("id bigint NOT NULL, data string", "bucket(16, id)");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -345,7 +343,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDropPartitionByName() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -372,7 +370,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -406,7 +404,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReplacePartitionAndRename() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -440,7 +438,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceNamedPartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -474,7 +472,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceNamedPartitionAndRenameDifferently() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);
@@ -508,7 +506,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkTableAddDropPartitions() throws Exception {
     createTable("id bigint NOT NULL, ts timestamp, data string");
     assertThat(sparkTable().partitioning()).as("spark table partition should be empty").isEmpty();
@@ -533,7 +531,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     assertThat(sparkTable().partitioning()).as("spark table partition should be empty").isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testDropColumnOfOldPartitionFieldV1() {
     // default table created in v1 format
     sql(
@@ -545,7 +543,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     sql("ALTER TABLE %s DROP COLUMN day_of_ts", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDropColumnOfOldPartitionFieldV2() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, ts timestamp, day_of_ts date) USING iceberg PARTITIONED BY (day_of_ts) TBLPROPERTIES('format-version' = '2')",
@@ -605,7 +603,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
         .containsExactlyElementsOf(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testDropPartitionAndSourceColumnLong() {
     String predicateTs = "col_long >= 2200";
     List<Object[]> expectedTs =
@@ -616,7 +614,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     runCreateAndDropPartitionField("col_ts", "day(col_ts)", expectedTs, predicateTs);
   }
 
-  @TestTemplate
+  @Test
   public void testDropPartitionAndSourceColumnTimestamp() {
     String predicate = "col_ts >= '2024-04-01 19:25:00'";
     List<Object[]> expected =
@@ -628,7 +626,7 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
     runCreateAndDropPartitionField("col_long", "bucket(16, col_long)", expected, predicate);
   }
 
-  @TestTemplate
+  @Test
   public void deleteAfterDroppingPartitionAndSourceColumn() {
     sql("DROP TABLE IF EXISTS %s", tableName);
     sql(

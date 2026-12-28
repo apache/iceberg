@@ -535,6 +535,82 @@ class TestConvertEqualityDeletes extends MaintenanceTaskTestBase {
   }
 
   @Test
+  void testRepeatedUpsertsOnSeparateBranchAcrossDelta() throws Exception {
+    Table table = createTableWithDelete(3);
+    List<Record> rows =
+        ImmutableList.of(
+            createRecord(1, "a"), createRecord(2, "b"), createRecord(3, "c"), createRecord(4, "d"));
+    insert(table, rows);
+
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    appendConvertTask(STAGING_BRANCH);
+
+    JobClient jobClient = null;
+    try {
+      jobClient = infra.env().executeAsync();
+
+      // Cycle 1 builds the index from main before its deletes.
+      upsertOnStaging(table, rows);
+      long time1 = System.currentTimeMillis();
+      infra.source().sendRecord(Trigger.create(time1, 0), time1);
+      TaskResult result1 = infra.sink().poll(Duration.ofSeconds(10));
+      assertThat(result1.exceptions()).isEmpty();
+      assertThat(result1.success()).isTrue();
+      assertRecords(table, rows);
+
+      // Cycle 2 starts with its deletes, which must hit the rows cycle 1 copied to main.
+      DataFile secondUpsert = upsertOnStaging(table, rows);
+      long time2 = time1 + 1;
+      infra.source().sendRecord(Trigger.create(time2, 0), time2);
+      TaskResult result2 = infra.sink().poll(Duration.ofSeconds(10));
+      assertThat(result2.exceptions()).isEmpty();
+      assertThat(result2.success()).isTrue();
+      assertRecords(table, rows);
+
+      // The rewrite replaces only the live file, so cycle 3 applies a delta before its deletes.
+      DataFile compacted =
+          new GenericAppenderHelper(table, FileFormat.PARQUET, tempDir).writeFile(rows);
+      table.newRewrite().deleteFile(secondUpsert).addFile(compacted).commit();
+      table.refresh();
+
+      upsertOnStaging(table, rows);
+      long time3 = time1 + 2;
+      infra.source().sendRecord(Trigger.create(time3, 0), time3);
+      TaskResult result3 = infra.sink().poll(Duration.ofSeconds(10));
+      assertThat(result3.exceptions()).isEmpty();
+      assertThat(result3.success()).isTrue();
+
+      table.refresh();
+      assertThat(dvReferencedDataFiles(table))
+          .contains(compacted.location())
+          .doesNotContain(secondUpsert.location());
+      assertRecords(table, rows);
+    } finally {
+      closeJobClient(jobClient);
+    }
+  }
+
+  /** Commits an equality delete and a re-insert of {@code rows} in one staging snapshot. */
+  private DataFile upsertOnStaging(Table table, List<Record> rows) throws IOException {
+    DataFile reinsert =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, tempDir).writeFile(rows);
+    File file = File.createTempFile("junit", null, tempDir.toFile());
+    assertThat(file.delete()).isTrue();
+    DeleteFile eqDelete =
+        FileHelpers.writeDeleteFile(
+            table,
+            Files.localOutput(file),
+            new PartitionData(PartitionSpec.unpartitioned().partitionType()),
+            rows,
+            table.schema());
+    table.newRowDelta().addRows(reinsert).addDeletes(eqDelete).toBranch(STAGING_BRANCH).commit();
+    table.refresh();
+    return reinsert;
+  }
+
+  @Test
   void testDVMergeAcrossConversionCycles() throws Exception {
     Table table = createTableWithDelete(3);
 
@@ -860,6 +936,68 @@ class TestConvertEqualityDeletes extends MaintenanceTaskTestBase {
   }
 
   @Test
+  void testStagingRowDeletedByWriterDVIsNotResolvedAgain() throws Exception {
+    Table table = createTableWithDelete(3);
+    // On an empty main, cycle 2 rebuilds the index from main instead of using cycle 1's.
+    insert(table, 2, "b");
+
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    // S1: the writer upserts id=1 twice within one checkpoint. The second row goes to a new data
+    // file, and the writer's DV deletes the first row.
+    DataFile deletedByWriter = writeDataFile(table, createRecord(1, "a"));
+    DataFile live = writeDataFile(table, createRecord(1, "a"));
+    DeleteFile writerDV = writeStagingDV(table, deletedByWriter.location(), 0L);
+    table
+        .newRowDelta()
+        .addRows(deletedByWriter)
+        .addRows(live)
+        .addDeletes(writerDV)
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+
+    // S2: deletes id=1
+    DeleteFile eqDelete = writeEqualityDelete(table, 1, "a");
+    table.newRowDelta().addDeletes(eqDelete).toBranch(STAGING_BRANCH).commit();
+    table.refresh();
+
+    appendConvertTask();
+
+    JobClient jobClient = null;
+    try {
+      jobClient = infra.env().executeAsync();
+
+      // Cycle 1: commits S1's data files and the writer's DV to main
+      long time1 = System.currentTimeMillis();
+      infra.source().sendRecord(Trigger.create(time1, 0), time1);
+      TaskResult result1 = infra.sink().poll(Duration.ofSeconds(10));
+      assertThat(result1.exceptions()).isEmpty();
+      assertThat(result1.success()).isTrue();
+
+      table.refresh();
+      assertRecords(table, ImmutableList.of(createRecord(1, "a"), createRecord(2, "b")));
+
+      // Cycle 2: converts S2's eq delete
+      long time2 = time1 + 1;
+      infra.source().sendRecord(Trigger.create(time2, 0), time2);
+      TaskResult result2 = infra.sink().poll(Duration.ofSeconds(10));
+      assertThat(result2.exceptions()).isEmpty();
+      assertThat(result2.success()).isTrue();
+
+      table.refresh();
+      assertRecords(table, ImmutableList.of(createRecord(2, "b")));
+      // A rewritten writer DV means the delete resolved the row the writer had already deleted.
+      assertThat(dvLocations(table, deletedByWriter.location()))
+          .containsExactly(writerDV.location());
+      assertThat(dvLocations(table, live.location())).hasSize(1);
+    } finally {
+      closeJobClient(jobClient);
+    }
+  }
+
+  @Test
   void testStagingDataFilesOnlyNoEqDeletes() throws Exception {
     Table table = createTableWithDelete(3);
     insert(table, 1, "a");
@@ -1007,6 +1145,24 @@ class TestConvertEqualityDeletes extends MaintenanceTaskTestBase {
     }
 
     return referenced;
+  }
+
+  private static List<String> dvLocations(Table table, String dataFileLocation) {
+    List<String> locations = Lists.newArrayList();
+    for (ManifestFile manifest : table.currentSnapshot().deleteManifests(table.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, table.io(), table.specs())) {
+        for (DeleteFile df : reader) {
+          if (dataFileLocation.equals(df.referencedDataFile())) {
+            locations.add(df.location());
+          }
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+
+    return locations;
   }
 
   private DataFile writeDataFile(Table table, Record record) throws IOException {

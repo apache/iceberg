@@ -29,7 +29,9 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -93,7 +95,10 @@ class TestV4ScanPlanning {
         .as("a snapshot retained across upgrade should not have a root manifest")
         .isNull();
     try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
-      assertThat(tasks).extracting(task -> task.file().location()).containsExactly(FILE_A);
+      FileScanTask task = Iterables.getOnlyElement(tasks);
+      assertThat(task.file().location()).isEqualTo(FILE_A);
+      assertThat(PartitionUtil.constantsMap(task))
+          .doesNotContainKey(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId());
     }
   }
 

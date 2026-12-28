@@ -24,7 +24,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.CatalogTestBase;
@@ -38,10 +37,8 @@ import org.apache.spark.sql.connector.catalog.constraints.PrimaryKey;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkTable extends CatalogTestBase {
 
   @BeforeEach
@@ -56,7 +53,7 @@ public class TestSparkTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTableEquality() {
     SparkTable table1 = loadSparkTable();
     SparkTable table2 = loadSparkTable();
@@ -66,7 +63,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(table1).as("Tables must be equivalent").isEqualTo(table2);
   }
 
-  @TestTemplate
+  @Test
   public void testNoIdentifierFieldsRelyByDefault() {
     SparkTable sparkTable = loadSparkTable();
     assertThat(primaryKeys(sparkTable)).isEmpty();
@@ -79,7 +76,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaTableProperty() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable
@@ -115,7 +112,7 @@ public class TestSparkTable extends CatalogTestBase {
     assertThat(primaryKeys(sparkTable)).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testIdentifierFieldsRelyViaSessionConf() {
     SparkTable sparkTable = loadSparkTable();
     sparkTable.table().updateSchema().allowIncompatibleChanges().setIdentifierFields("id").commit();

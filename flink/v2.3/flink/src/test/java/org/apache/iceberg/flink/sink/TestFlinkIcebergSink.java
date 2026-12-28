@@ -26,9 +26,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.flink.MiniFlinkClusterExtension;
@@ -38,24 +35,26 @@ import org.apache.iceberg.flink.util.FlinkCompatibilityUtil;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format={0}, parallelism = {1}, partitioned = {2}, isTableSchema = {3}")
+@MethodSource("parameters")
 public class TestFlinkIcebergSink extends TestFlinkIcebergSinkBase {
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private int parallelism;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean partitioned;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private boolean isTableSchema;
 
-  @Parameters(name = "format={0}, parallelism = {1}, partitioned = {2}, isTableSchema = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       // Remove after the deprecation of TableSchema - BEGIN
@@ -111,7 +110,7 @@ public class TestFlinkIcebergSink extends TestFlinkIcebergSinkBase {
     this.tableLoader = CATALOG_EXTENSION.tableLoader();
   }
 
-  @TestTemplate
+  @Test
   public void testWriteRowData() throws Exception {
     List<Row> rows = Lists.newArrayList(Row.of(1, "hello"), Row.of(2, "world"), Row.of(3, "foo"));
     DataStream<RowData> dataStream =
@@ -131,12 +130,12 @@ public class TestFlinkIcebergSink extends TestFlinkIcebergSinkBase {
     SimpleDataUtil.assertTableRows(table, convertToRowData(rows));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteRow() throws Exception {
     testWriteRow(parallelism, null, DistributionMode.NONE, isTableSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteRowWithFlinkSchema() throws Exception {
     testWriteRow(parallelism, SimpleDataUtil.FLINK_SCHEMA, DistributionMode.NONE, isTableSchema);
   }

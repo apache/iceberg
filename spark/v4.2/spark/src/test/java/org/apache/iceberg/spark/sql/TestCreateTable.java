@@ -26,7 +26,6 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.UUID;
 import org.apache.iceberg.BaseTable;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SortOrder;
@@ -46,10 +45,8 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCreateTable extends CatalogTestBase {
 
   @AfterEach
@@ -57,7 +54,7 @@ public class TestCreateTable extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTransformIgnoreCase() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -74,7 +71,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(validationCatalog.tableExists(tableIdent)).as("Table should already exist").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLike() {
     String sourceName = tableName("source");
     TableIdentifier sourceIdent = TableIdentifier.of(Namespace.of("default"), "source");
@@ -109,7 +106,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeUsesSnapshotSchema() {
     assumeThat(catalogName)
         .as("Spark session catalog does not support extended table names")
@@ -140,7 +137,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeUsesSnapshotSortColumnNames() {
     assumeThat(catalogName)
         .as("Spark session catalog does not support extended table names")
@@ -171,7 +168,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeUsesSnapshotColumnPropertyNames() {
     assumeThat(catalogName)
         .as("Spark session catalog does not support extended table names")
@@ -210,7 +207,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeOmitsSortFieldsAddedAfterSnapshot() {
     assumeThat(catalogName)
         .as("Spark session catalog does not support extended table names")
@@ -239,7 +236,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeOmitsPartitionFieldsWithDeletedSources() {
     String sourceName = tableName("source");
     TableIdentifier sourceIdent = TableIdentifier.of(Namespace.of("default"), "source");
@@ -270,7 +267,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeOmitsSourceNameMapping() {
     String sourceName = tableName("source");
     TableIdentifier sourceIdent = TableIdentifier.of(Namespace.of("default"), "source");
@@ -304,7 +301,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLikeClonesAndOverridesProperties() {
     String sourceName = tableName("source");
     TableIdentifier sourceIdent = TableIdentifier.of(Namespace.of("default"), "source");
@@ -330,7 +327,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   void createTableLikeUsingOverridesSourceFormat() {
     assumeThat(catalogName)
         .as("Spark session catalog delegates ORC tables to its session catalog")
@@ -355,7 +352,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLikeIfNotExists() {
     String sourceName = tableName("source");
 
@@ -381,7 +378,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLikeMissingSource() {
     String missingSource = tableName("missing_source");
 
@@ -391,7 +388,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(validationCatalog.tableExists(tableIdent)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testTransformSingularForm() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -403,7 +400,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(validationCatalog.tableExists(tableIdent)).as("Table should exist").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testTransformPluralForm() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -415,7 +412,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(validationCatalog.tableExists(tableIdent)).as("Table should exist").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTable() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -437,7 +434,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(table.properties()).doesNotContainKey(TableProperties.DEFAULT_FILE_FORMAT);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTablePartitionedByUUID() {
     assertThat(validationCatalog.tableExists(tableIdent)).isFalse();
     Schema schema = new Schema(1, Types.NestedField.optional(1, "uuid", Types.UUIDType.get()));
@@ -459,7 +456,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(sql("SELECT uuid FROM %s", tableName)).singleElement().isEqualTo(row(uuid));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableInRootNamespace() {
     assumeThat(catalogName)
         .as("Hadoop has no default namespace configured")
@@ -472,7 +469,7 @@ public class TestCreateTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableUsingParquet() {
     assumeThat(catalogName)
         .as("Not working with session catalog because Spark will not use v2 for a Parquet table")
@@ -506,7 +503,7 @@ public class TestCreateTable extends CatalogTestBase {
         .hasMessage("Unsupported format in USING: crocodile");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTablePartitionedBy() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -542,7 +539,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(table.properties()).doesNotContainKey(TableProperties.DEFAULT_FILE_FORMAT);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableColumnComments() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -568,7 +565,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(table.properties()).doesNotContainKey(TableProperties.DEFAULT_FILE_FORMAT);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableComment() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -597,7 +594,7 @@ public class TestCreateTable extends CatalogTestBase {
         .containsEntry(TableProperties.COMMENT, "Table doc");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableLocation() throws Exception {
     assumeThat(validationCatalog)
         .as("Cannot set custom locations for Hadoop catalog tables")
@@ -634,7 +631,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(table.location()).as("Should have a custom table location").isEqualTo(location);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableProperties() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -661,7 +658,7 @@ public class TestCreateTable extends CatalogTestBase {
     assertThat(table.properties()).containsEntry("p1", "2").containsEntry("p2", "x");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableCommitProperties() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -702,7 +699,7 @@ public class TestCreateTable extends CatalogTestBase {
         .containsEntry(TableProperties.COMMIT_MAX_RETRY_WAIT_MS, "3000");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithFormatV2ThroughTableProperty() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -721,7 +718,7 @@ public class TestCreateTable extends CatalogTestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testUpgradeTableWithFormatV2ThroughTableProperty() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -746,7 +743,7 @@ public class TestCreateTable extends CatalogTestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testDowngradeTableToFormatV1ThroughTablePropertyFails() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")

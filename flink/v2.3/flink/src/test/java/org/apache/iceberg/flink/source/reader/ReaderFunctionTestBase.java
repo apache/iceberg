@@ -26,23 +26,22 @@ import java.util.List;
 import org.apache.flink.connector.base.source.reader.RecordsWithSplitIds;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat={0}")
+@MethodSource("parameters")
 public abstract class ReaderFunctionTestBase<T> {
 
-  @Parameters(name = "fileFormat={0}")
   public static Object[][] parameters() {
     return new Object[][] {
       new Object[] {FileFormat.AVRO},
@@ -57,7 +56,7 @@ public abstract class ReaderFunctionTestBase<T> {
 
   protected abstract void assertRecords(List<Record> expected, List<T> actual, Schema schema);
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat fileFormat;
 
   private void assertRecordsAndPosition(
@@ -80,7 +79,7 @@ public abstract class ReaderFunctionTestBase<T> {
     assertRecords(expectedRecords, actualRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testNoCheckpointedPosition() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);
@@ -104,7 +103,7 @@ public abstract class ReaderFunctionTestBase<T> {
     batch2.recycle();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointedPositionBeforeFirstFile() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);
@@ -128,7 +127,7 @@ public abstract class ReaderFunctionTestBase<T> {
     batch2.recycle();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointedPositionMiddleFirstFile() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);
@@ -152,7 +151,7 @@ public abstract class ReaderFunctionTestBase<T> {
     batch2.recycle();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointedPositionAfterFirstFile() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);
@@ -172,7 +171,7 @@ public abstract class ReaderFunctionTestBase<T> {
     batch2.recycle();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointedPositionBeforeSecondFile() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);
@@ -192,7 +191,7 @@ public abstract class ReaderFunctionTestBase<T> {
     batch2.recycle();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointedPositionMidSecondFile() throws IOException {
     List<List<Record>> recordBatchList =
         ReaderUtil.createRecordBatchList(TestFixtures.SCHEMA, 3, 2);

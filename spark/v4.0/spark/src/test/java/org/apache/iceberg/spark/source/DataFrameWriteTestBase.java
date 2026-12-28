@@ -142,9 +142,8 @@ public abstract class DataFrameWriteTestBase extends ScanTestBase {
             dataFile ->
                 assertThat(dataFile.location())
                     .as(
-                        String.format(
-                            "File should have the parent directory %s, but has: %s.",
-                            altLocation, dataFile.location()))
+                        "File should have the parent directory %s, but has: %s.",
+                        altLocation, dataFile.location())
                     .startsWith(altLocation + "/"));
   }
 }

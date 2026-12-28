@@ -32,7 +32,6 @@ import java.util.Map;
 import org.apache.avro.generic.GenericData;
 import org.apache.commons.io.FileUtils;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -44,10 +43,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotTableProcedure extends ExtensionsTestBase {
   private static final String SOURCE_NAME = "spark_catalog.default.source";
 
@@ -58,7 +55,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s PURGE", SOURCE_NAME);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshot() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -84,7 +81,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithProperties() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -116,7 +113,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithAlternateLocation() throws IOException {
     assumeThat(catalogName)
         .as("No Snapshoting with Alternate locations with Hadoop Catalogs")
@@ -148,7 +145,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDropTable() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -173,7 +170,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", SOURCE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithConflictingProps() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -201,7 +198,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         .contains(entry("snapshot", "true"), entry(TableProperties.GC_ENABLED, "false"));
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidSnapshotsCases() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -237,7 +234,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for argument table");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -257,7 +254,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithInvalidParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -283,7 +280,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
               .asOptional()
               .build());
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitionedWithParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -301,7 +298,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitioned() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -340,7 +337,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitionedV1() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -379,7 +376,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithVariant() throws IOException {
     assumeThat(catalogName)
         .as("Variant type requires Hive 4 which is not yet supported")
@@ -403,7 +400,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT id, variant_get(data, '$.key', 'int') FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitionedWithVariant() throws IOException {
     assumeThat(catalogName)
         .as("Variant type requires Hive 4 which is not yet supported")
@@ -429,7 +426,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT variant_get(data, '$.key', 'int'), id FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotMissingFilesFailByDefault() throws IOException {
     createPartitionedSourceWithMissingFiles();
 
@@ -439,7 +436,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         .hasRootCauseInstanceOf(FileNotFoundException.class);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotIgnoreMissingFiles() throws IOException {
     createPartitionedSourceWithMissingFiles();
 

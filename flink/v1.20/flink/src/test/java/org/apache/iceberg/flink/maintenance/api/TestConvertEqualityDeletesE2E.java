@@ -60,7 +60,7 @@ import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.maintenance.operator.ManualSource;
 import org.apache.iceberg.flink.maintenance.operator.MetricsReporterFactoryForTests;
-import org.apache.iceberg.flink.maintenance.operator.OperatorTestBase;
+import org.apache.iceberg.flink.maintenance.operator.MiniClusterTestBase;
 import org.apache.iceberg.flink.maintenance.operator.TableChange;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -78,7 +78,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * it, exercising the full operator graph including the framework's monitor source, trigger manager,
  * and lock remover.
  */
-class TestConvertEqualityDeletesE2E extends OperatorTestBase {
+class TestConvertEqualityDeletesE2E extends MiniClusterTestBase {
   private static final String STAGING_BRANCH = "staging";
   private static final String PROBE_TASK_NAME = "SharedLockProbe";
 
@@ -253,6 +253,62 @@ class TestConvertEqualityDeletesE2E extends OperatorTestBase {
 
     StreamExecutionEnvironment restoredEnv = StreamExecutionEnvironment.getExecutionEnvironment();
     appendConvertTask(restoredEnv, STAGING_BRANCH, "ConvertEqualityDeletesRestoreUID");
+    StreamGraph streamGraph = restoredEnv.getStreamGraph();
+    streamGraph.setSavepointRestoreSettings(SavepointRestoreSettings.forPath(savepointPath));
+    JobID restoredJobId = clusterClient.submitJob(streamGraph.getJobGraph()).get();
+    try {
+      awaitConverted(table, deleteSnapshotId);
+      SimpleDataUtil.assertTableRecords(table, ImmutableList.of());
+    } finally {
+      clusterClient.cancel(restoredJobId).get();
+      Awaitility.await()
+          .until(() -> clusterClient.getJobStatus(restoredJobId).get().isTerminalState());
+    }
+  }
+
+  /**
+   * After a restore from a savepoint, a delete resolves the rows an earlier cycle copied to the
+   * target.
+   */
+  @Test
+  void convertsUpsertAfterRestoreFromSavepoint(
+      @TempDir File savepointDir, @InjectClusterClient ClusterClient<?> clusterClient)
+      throws Exception {
+    Table table = createTableWithDelete(3);
+    insert(table, 1, "a");
+    table.manageSnapshots().createBranch(STAGING_BRANCH).commit();
+    table
+        .newRowDelta()
+        .addRows(writeDataFile(table, 1, "a"))
+        .addDeletes(writeEqualityDelete(table, 1, "a"))
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+
+    appendConvertTask(env, STAGING_BRANCH, "ConvertEqualityDeletesUpsertRestoreUID");
+    String savepointPath;
+    JobClient jobClient = null;
+    try {
+      jobClient = env.executeAsync();
+      awaitConverted(table, table.snapshot(STAGING_BRANCH).snapshotId());
+      savepointPath =
+          jobClient.triggerSavepoint(savepointDir.getPath(), SavepointFormatType.CANONICAL).get();
+    } finally {
+      closeJobClient(jobClient);
+    }
+
+    SimpleDataUtil.assertTableRecords(table, ImmutableList.of(createRecord(1, "a")));
+
+    table
+        .newRowDelta()
+        .addDeletes(writeEqualityDelete(table, 1, "a"))
+        .toBranch(STAGING_BRANCH)
+        .commit();
+    table.refresh();
+    long deleteSnapshotId = table.snapshot(STAGING_BRANCH).snapshotId();
+
+    StreamExecutionEnvironment restoredEnv = StreamExecutionEnvironment.getExecutionEnvironment();
+    appendConvertTask(restoredEnv, STAGING_BRANCH, "ConvertEqualityDeletesUpsertRestoreUID");
     StreamGraph streamGraph = restoredEnv.getStreamGraph();
     streamGraph.setSavepointRestoreSettings(SavepointRestoreSettings.forPath(savepointPath));
     JobID restoredJobId = clusterClient.submitJob(streamGraph.getJobGraph()).get();

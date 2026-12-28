@@ -16,25 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.iceberg;
+package org.apache.iceberg.snowflake;
 
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.rest.RESTRequest;
 
-/**
- * The annotation is used to replace Parameterized.Parameters(Junit4) for Junit 5 parameterized
- * tests.
- *
- * <p>This implementation has been taken from Flink repository
- *
- * @see <a
- *     href="https://github.com/apache/flink/blob/master/flink-test-utils-parent/flink-test-utils-junit/src/main/java/org/apache/flink/testutils/junit/extensions/parameterized/Parameters.java">
- *     Parameters</a>
- */
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
-public @interface Parameters {
-  String name() default "{index}";
+class UnwrapKeyRequest implements RESTRequest {
+
+  private String wrappingKeyId;
+  private String wrappedKeyBytes;
+
+  UnwrapKeyRequest(String wrappingKeyId, String wrappedKeyBytes) {
+    this.wrappingKeyId = wrappingKeyId;
+    this.wrappedKeyBytes = wrappedKeyBytes;
+  }
+
+  @Override
+  public void validate() {
+    Preconditions.checkArgument(wrappingKeyId != null, "Invalid wrapping key id: null");
+    Preconditions.checkArgument(wrappedKeyBytes != null, "Invalid wrapped key bytes: null");
+  }
 }

@@ -28,6 +28,7 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.arrow.ArrowAllocation;
 import org.apache.iceberg.arrow.vectorized.VectorizedArrowReader.ConstantVectorReader;
+import org.apache.iceberg.parquet.ParquetSchemaUtil;
 import org.apache.iceberg.parquet.ParquetValueReader;
 import org.apache.iceberg.parquet.ParquetValueReaders;
 import org.apache.iceberg.parquet.ParquetVariantVisitor;
@@ -109,27 +110,32 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
   @Override
   public VectorizedReader<?> message(
       Types.StructType expected, MessageType message, List<VectorizedReader<?>> fieldReaders) {
-    GroupType groupType = message.asGroupType();
-    Map<Integer, VectorizedReader<?>> readersById = Maps.newHashMap();
-    List<Type> fields = groupType.getFields();
-
-    IntStream.range(0, fields.size())
-        .filter(pos -> fields.get(pos).getId() != null)
-        .forEach(pos -> readersById.put(fields.get(pos).getId().intValue(), fieldReaders.get(pos)));
-
     List<Types.NestedField> icebergFields =
         expected != null ? expected.fields() : ImmutableList.of();
+    return vectorizedReader(
+        reorderFields(icebergFields, message.asGroupType().getFields(), fieldReaders));
+  }
 
-    List<VectorizedReader<?>> reorderedFields =
-        Lists.newArrayListWithExpectedSize(icebergFields.size());
+  private List<VectorizedReader<?>> reorderFields(
+      List<Types.NestedField> expectedFields,
+      List<Type> parquetFields,
+      List<VectorizedReader<?>> fieldReaders) {
+    Map<Integer, VectorizedReader<?>> readersById = Maps.newHashMap();
+    IntStream.range(0, parquetFields.size())
+        .filter(pos -> parquetFields.get(pos).getId() != null)
+        .forEach(
+            pos ->
+                readersById.put(parquetFields.get(pos).getId().intValue(), fieldReaders.get(pos)));
 
-    for (Types.NestedField field : icebergFields) {
+    List<VectorizedReader<?>> reordered = Lists.newArrayListWithExpectedSize(expectedFields.size());
+    for (Types.NestedField field : expectedFields) {
       VectorizedReader<?> reader =
           VectorizedArrowReader.replaceWithMetadataReader(
               field, readersById.get(field.fieldId()), idToConstant, setArrowValidityVector);
-      reorderedFields.add(defaultReader(field, reader));
+      reordered.add(defaultReader(field, reader));
     }
-    return vectorizedReader(reorderedFields);
+
+    return reordered;
   }
 
   private VectorizedReader<?> defaultReader(Types.NestedField field, VectorizedReader<?> reader) {
@@ -152,14 +158,97 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     return readerFactory.apply(reorderedFields);
   }
 
+  /**
+   * Returns whether projected structs are read by a vectorized struct reader. Engines that return
+   * true must handle {@link VectorHolder.StructVectorHolder}.
+   */
+  protected boolean supportsStructs() {
+    return false;
+  }
+
   @Override
   public VectorizedReader<?> struct(
       Types.StructType expected, GroupType groupType, List<VectorizedReader<?>> fieldReaders) {
-    if (expected != null) {
+    if (expected == null) {
+      return null;
+    }
+
+    if (!supportsStructs()) {
       throw new UnsupportedOperationException(
           "Vectorized reads are not supported yet for struct fields");
     }
-    return null;
+
+    // structs inside lists and maps are not read vectorized, like primitive()
+    if (parquetSchema.getMaxRepetitionLevel(currentPath()) > 0) {
+      return null;
+    }
+
+    if (groupType.getId() == null) {
+      return null;
+    }
+
+    Types.NestedField structField = icebergSchema.findField(groupType.getId().intValue());
+    if (structField == null) {
+      return null;
+    }
+
+    checkFieldsHaveReaders(expected, groupType, fieldReaders);
+
+    List<VectorizedReader<?>> reorderedFields =
+        reorderFields(expected.fields(), groupType.getFields(), fieldReaders);
+
+    int structDefinitionLevel = parquetSchema.getMaxDefinitionLevel(currentPath());
+
+    // PresenceColumnSelector keeps this column in the projection
+    ColumnDescriptor presence =
+        readsFileField(expected, groupType, fieldReaders)
+            ? null
+            : ParquetSchemaUtil.presenceColumn(parquetSchema, currentPath(), expected.fields());
+    VectorizedArrowReader.PresenceReader presenceReader = null;
+    if (presence != null) {
+      presenceReader = new VectorizedArrowReader.PresenceReader(presence);
+    } else if (groupType.isRepetition(Type.Repetition.OPTIONAL)
+        && reorderedFields.stream().allMatch(reader -> reader == VectorizedArrowReader.nulls())) {
+      // like the row reader, a struct with no presence column and only null fields reads as null
+      return VectorizedArrowReader.nulls();
+    }
+
+    return new VectorizedArrowReader.VectorizedStructReader(
+        structField,
+        reorderedFields.stream()
+            .map(VectorizedArrowReader.class::cast)
+            .collect(ImmutableList.toImmutableList()),
+        structDefinitionLevel,
+        presenceReader);
+  }
+
+  private void checkFieldsHaveReaders(
+      Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
+    for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
+      Type field = struct.getType(pos);
+      if (field.getId() != null
+          && fieldReaders.get(pos) == null
+          && expected.field(field.getId().intValue()) != null) {
+        throw new UnsupportedOperationException(
+            String.format(
+                "Vectorized reads are not supported yet for list or map field %s in struct %s",
+                field.getName(), Arrays.toString(currentPath())));
+      }
+    }
+  }
+
+  private static boolean readsFileField(
+      Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
+    for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
+      Type field = struct.getType(pos);
+      if (field.getId() != null
+          && fieldReaders.get(pos) != null
+          && expected.field(field.getId().intValue()) != null) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   @Override

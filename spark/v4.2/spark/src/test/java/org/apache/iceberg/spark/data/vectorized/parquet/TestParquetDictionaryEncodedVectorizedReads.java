@@ -21,6 +21,8 @@ package org.apache.iceberg.spark.data.vectorized.parquet;
 import static org.apache.iceberg.TableProperties.PARQUET_DICT_SIZE_BYTES;
 import static org.apache.iceberg.TableProperties.PARQUET_PAGE_ROW_LIMIT;
 import static org.apache.iceberg.TableProperties.PARQUET_ROW_GROUP_SIZE_BYTES_DEFAULT;
+import static org.apache.iceberg.types.Types.NestedField.optional;
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
@@ -38,6 +40,7 @@ import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.parquet.Parquet;
+import org.apache.iceberg.parquet.ParquetFileTestUtils;
 import org.apache.iceberg.relocated.com.google.common.base.Function;
 import org.apache.iceberg.relocated.com.google.common.collect.FluentIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -46,7 +49,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.data.TestHelpers;
 import org.apache.iceberg.spark.data.vectorized.VectorizedSparkParquetReaders;
+import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
+import org.apache.parquet.column.Encoding;
+import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
@@ -95,6 +102,43 @@ public class TestParquetDictionaryEncodedVectorizedReads extends TestParquetVect
   @Override
   @Disabled // Ignored since this code path is already tested in TestParquetVectorizedReads
   public void testVectorizedReadsWithNewContainers() throws IOException {}
+
+  @Test
+  void dictionaryEncodedStructChild() throws IOException {
+    // id supplies struct presence, so both children must be dictionary-encoded
+    Schema schema =
+        TypeUtil.assignIncreasingFreshIds(
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        required(2, "id", Types.LongType.get()),
+                        optional(3, "int_data", Types.IntegerType.get())))));
+    int numRows = 1000;
+    File dataFile = temp.resolve("dict-struct.parquet").toFile();
+    Iterable<Record> data =
+        RandomGenericData.generateDictionaryEncodableRecords(schema, numRows, 0L, 0.5f);
+    try (FileAppender<Record> writer = getParquetWriter(schema, dataFile)) {
+      writer.addAll(data);
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetFileTestUtils.file(Files.localInput(dataFile)))) {
+      for (BlockMetaData block : reader.getFooter().getBlocks()) {
+        assertThat(block.getColumns())
+            .as("struct children id and int_data should be dictionary-encoded")
+            .hasSize(2)
+            .allSatisfy(
+                column ->
+                    assertThat(column.getEncodings().stream().anyMatch(Encoding::usesDictionary))
+                        .as("dictionary encoding for %s", column.getPath())
+                        .isTrue());
+      }
+    }
+
+    assertRecordsMatch(schema, numRows, data, dataFile, false, BATCH_SIZE);
+  }
 
   @Test
   public void testMixedDictionaryNonDictionaryReads() throws IOException {

@@ -30,10 +30,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestManifestReaderStats extends TestBase {
   private static final Map<Integer, Long> VALUE_COUNT = ImmutableMap.of(3, 3L);
   private static final Map<Integer, Long> NULL_VALUE_COUNTS = ImmutableMap.of(3, 0L);
@@ -56,7 +54,7 @@ public class TestManifestReaderStats extends TestBase {
           .withMetrics(METRICS)
           .build();
 
-  @TestTemplate
+  @Test
   public void testReadIncludesFullStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
@@ -66,7 +64,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadEntriesWithFilterIncludesFullStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -78,7 +76,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadIteratorWithFilterIncludesFullStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -89,7 +87,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadEntriesWithFilterAndSelectIncludesFullStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -102,7 +100,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadIteratorWithFilterAndSelectDropsStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -114,7 +112,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadIteratorWithFilterAndSelectRecordCountDropsStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -126,7 +124,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadIteratorWithFilterAndSelectStatsIncludesFullStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -141,7 +139,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadIteratorWithProjectStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -160,7 +158,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadEntriesWithSelectNotProjectStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =
@@ -184,7 +182,7 @@ public class TestManifestReaderStats extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReadEntriesWithSelectCertainStatNotProjectStats() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE);
     try (ManifestReader<DataFile> reader =

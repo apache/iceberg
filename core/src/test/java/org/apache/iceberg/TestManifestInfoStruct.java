@@ -99,10 +99,9 @@ class TestManifestInfoStruct {
     assertThat(copy.modifiedRowsCount()).isEqualTo(100L);
     assertThat(copy.minSequenceNumber()).isEqualTo(5L);
     assertThat(copy.formatVersion()).isEqualTo(4);
-
-    // verify deep copy of dv byte array
-    assertThat(copy.manifestDeletionVector().buffer().array())
-        .isNotSameAs(info.manifestDeletionVector().buffer().array());
+    assertThat(copy.manifestDeletionVector().buffer())
+        .isEqualTo(info.manifestDeletionVector().buffer());
+    assertThat(copy.manifestDeletionVector().buffer().isReadOnly()).isTrue();
   }
 
   @Test

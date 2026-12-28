@@ -52,6 +52,8 @@ import java.util.function.Consumer;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.geospatial.GeoBound;
+import org.apache.iceberg.geospatial.GeospatialBound;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.OutputFile;
@@ -83,6 +85,8 @@ class TestV4ManifestReader {
   }
 
   private static final long MANIFEST_SEQ = 309L;
+  private static final long SNAPSHOT_TS = 1_700_000_000_123_456L;
+  private static final long MANIFEST_SNAPSHOT_TS = 1_800_000_000_123_456L;
   private static final DeletionVector DV = deletionVector("s3://bucket/dv.puffin");
 
   private static final ManifestInfo MANIFEST_INFO =
@@ -112,12 +116,19 @@ class TestV4ManifestReader {
   private static final Types.StructType DATA_ONLY_STATS_TYPE =
       Types.StructType.of(STATS_TYPE.field("data"));
 
+  private static final Schema GEOMETRY_SCHEMA =
+      new Schema(optional(1, "geom", Types.GeometryType.crs84()));
+  private static final MetricsConfig GEOMETRY_METRICS_CONFIG =
+      MetricsTestUtil.from(ImmutableMap.of(), GEOMETRY_SCHEMA);
+  private static final Types.StructType GEOMETRY_STATS_TYPE =
+      StatsUtil.statsWriteSchema(GEOMETRY_SCHEMA, GEOMETRY_METRICS_CONFIG);
+
   private static final FieldStatsStruct<Integer> ID_STATS =
       new FieldStatsStruct<>(
-          STATS_TYPE.fieldType("id").asStructType(), 0, 99, RECORD_COUNT, 0, 0, 0L);
+          STATS_TYPE.fieldType("id").asStructType(), 0, 99, RECORD_COUNT, 0L, 0L, 0L);
   private static final FieldStatsStruct<String> DATA_STATS =
       new FieldStatsStruct<>(
-          STATS_TYPE.fieldType("data").asStructType(), "a", "z", RECORD_COUNT, 20, 0, 2L);
+          STATS_TYPE.fieldType("data").asStructType(), "a", "z", RECORD_COUNT, 20L, 0L, 2L);
   private static final ContentStatsStruct CONTENT_STATS = new ContentStatsStruct(STATS_TYPE);
 
   static {
@@ -317,19 +328,24 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 42L, null, null, null, null, null, null, null),
                 "s3://bucket/added.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/modified.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/existing.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/replaced.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -340,19 +356,31 @@ class TestV4ManifestReader {
             // inherits seq number and assigned first row ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, 42L, MANIFEST_SEQ, MANIFEST_SEQ, null, 10_000L, null, null),
+                    EntryStatus.ADDED,
+                    42L, // snapshotId
+                    MANIFEST_SEQ,
+                    MANIFEST_SEQ,
+                    null, // modifiedSnapshotId
+                    10_000L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/modified.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/existing.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/replaced.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -371,19 +399,24 @@ class TestV4ManifestReader {
     List<TrackedFile> files =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 42L, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 42L, null, null, null, null, null, null, null),
                 "s3://bucket/added.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.MODIFIED, 40L, 5L, 5L, 42L, 5_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/modified.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/existing.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/replaced.parquet"));
 
     ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, files);
@@ -398,21 +431,33 @@ class TestV4ManifestReader {
             // inherits seq number and assigned first row ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, 42L, MANIFEST_SEQ, MANIFEST_SEQ, null, 10_000L, null, null),
+                    EntryStatus.ADDED,
+                    42L, // snapshotId
+                    MANIFEST_SEQ,
+                    MANIFEST_SEQ,
+                    null, // modifiedSnapshotId
+                    10_000L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/added.parquet"),
             // status changed to DELETED, delete snapshot ID is unknown
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, null, 5L, 5L, 42L, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, null, 5L, 5L, 42L, 5_000L, null, null, null),
                 "s3://bucket/modified.parquet"),
             // status already DELETED, no modification
             dataFile(
-                new TrackingStruct(EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.DELETED, 42L, 2L, 2L, null, 1_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/deleted.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.EXISTING, 38L, 4L, 4L, null, 3_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/existing.parquet"),
             dataFile(
-                new TrackingStruct(EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.REPLACED, 42L, 2L, 2L, 40L, 2_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/replaced.parquet"));
 
     V4ManifestReader.Builder builder =
@@ -430,11 +475,12 @@ class TestV4ManifestReader {
   public void inheritanceUncommittedOnlyInheritsSnapshotId(FileFormat format) throws IOException {
     TrackedFile withSnapshotId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, 1234567L, null, null, null, null, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, 1234567L, null, null, null, null, null, null, null),
             "s3://bucket/table/file-b.parquet");
     TrackedFile withoutSnapshotId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, null, null, null, null, null, null, null),
+            new TrackingStruct(EntryStatus.ADDED, null, null, null, null, null, null, null, null),
             "s3://bucket/table/file-a.parquet");
 
     ManifestFile manifest =
@@ -458,11 +504,13 @@ class TestV4ManifestReader {
     List<TrackedFile> expected =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 1234567L, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 1234567L, null, null, null, null, null, null, null),
                 "s3://bucket/table/file-b.parquet"),
             // inherits only snapshot ID
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 34L, null, null, null, null, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 34L, null, null, null, null, null, null, null),
                 "s3://bucket/table/file-a.parquet"));
 
     assertThat(actual)
@@ -475,11 +523,13 @@ class TestV4ManifestReader {
   public void inheritanceSnapshotId(FileFormat format) throws IOException {
     TrackedFile withSnapshotId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, 1234567L, 5L, 5L, null, 5_000L, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, 1234567L, 5L, 5L, null, 5_000L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-b.parquet");
     TrackedFile withoutSnapshotId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, null, 5L, 5L, null, 5_100L, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, null, 5L, 5L, null, 5_100L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-a.parquet");
 
     ManifestFile manifest =
@@ -497,11 +547,13 @@ class TestV4ManifestReader {
     List<TrackedFile> expected =
         List.of(
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 1234567L, 5L, 5L, null, 5_000L, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 1234567L, 5L, 5L, null, 5_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/table/file-b.parquet"),
             // inherits only snapshot ID
             dataFile(
-                new TrackingStruct(EntryStatus.ADDED, 34L, 5L, 5L, null, 5_100L, null, null),
+                new TrackingStruct(
+                    EntryStatus.ADDED, 34L, 5L, 5L, null, 5_100L, null, null, SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet"));
 
     assertThat(actual)
@@ -515,11 +567,12 @@ class TestV4ManifestReader {
     TrackedFile withModifiedSnapshotId =
         dataFile(
             new TrackingStruct(
-                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, 1234567L, 5_000L, null, null),
+                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, 1234567L, 5_000L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-b.parquet");
     TrackedFile withoutModifiedSnapshotId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 5_100L, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 5_100L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-a.parquet");
 
     ManifestFile manifest =
@@ -540,12 +593,20 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, 1234567L, 5_000L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L,
+                    5L,
+                    1234567L,
+                    5_000L,
+                    null,
+                    null,
+                    SNAPSHOT_TS),
                 "s3://bucket/table/file-b.parquet"),
             // inherits only snapshot ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 5_100L, null, null),
+                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 5_100L, null, null, SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet"));
 
     assertThat(actual)
@@ -559,12 +620,12 @@ class TestV4ManifestReader {
     TrackedFile withoutSeq =
         dataFile(
             new TrackingStruct(
-                EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, 5_000L, null, null),
+                EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, 5_000L, null, null, null),
             "s3://bucket/table/file-a.parquet");
     TrackedFile withDataSeq =
         dataFile(
             new TrackingStruct(
-                EntryStatus.ADDED, SNAPSHOT_ID, 500L, 500L, null, 5_100L, null, null),
+                EntryStatus.ADDED, SNAPSHOT_ID, 500L, 500L, null, 5_100L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-b.parquet");
 
     ManifestFile manifest =
@@ -584,12 +645,28 @@ class TestV4ManifestReader {
             // inherits sequence numbers
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 5_000L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    5L, // fileSequenceNumber
+                    null, // modifiedSnapshotId
+                    5_000L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet"),
             // does not inherit sequence numbers
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 500L, 500L, null, 5_100L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    500L,
+                    500L,
+                    null,
+                    5_100L,
+                    null,
+                    null,
+                    SNAPSHOT_TS),
                 "s3://bucket/table/file-b.parquet"));
 
     assertThat(actual)
@@ -603,7 +680,7 @@ class TestV4ManifestReader {
     TrackedFile withoutDataSeq =
         dataFileWithColumnFiles(
             new TrackingStruct(
-                EntryStatus.MODIFIED, SNAPSHOT_ID, null, 3L, 34L, 5_000L, null, null),
+                EntryStatus.MODIFIED, SNAPSHOT_ID, null, 3L, 34L, 5_000L, null, null, null),
             "s3://bucket/table/file-a.parquet",
             COLUMN_FILES);
 
@@ -624,7 +701,15 @@ class TestV4ManifestReader {
         List.of(
             dataFileWithColumnFiles(
                 new TrackingStruct(
-                    EntryStatus.MODIFIED, SNAPSHOT_ID, 5L, 3L, 34L, 5_000L, null, null),
+                    EntryStatus.MODIFIED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    3L, // fileSequenceNumber
+                    34L, // modifiedSnapshotId
+                    5_000L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet",
                 COLUMN_FILES));
 
@@ -635,14 +720,31 @@ class TestV4ManifestReader {
 
   @ParameterizedTest
   @FieldSource("MANIFEST_FORMATS")
+  void inheritanceMissingSnapshotTimestampFailure(FileFormat format) throws IOException {
+    ManifestFile manifest = writeManifest(format, UNPARTITIONED_TYPE, UNPARTITIONED_FILE);
+    when(manifest.timestampMicros()).thenReturn(null);
+
+    V4ManifestReader.Builder builder =
+        V4ManifestReader.builder(manifest, IO, TABLE_SCHEMA, UNPARTITIONED_SPECS)
+            .metricsConfig(METRICS_CONFIG);
+
+    assertThatThrownBy(() -> read(builder))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid snapshot timestamp for committed manifest %s: null", manifest.path());
+  }
+
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
   public void inheritanceFirstRowId(FileFormat format) throws IOException {
     TrackedFile withoutFirstRowId =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, null, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, null, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-a.parquet");
     TrackedFile withFirstRowId =
         dataFile(
-            new TrackingStruct(EntryStatus.EXISTING, SNAPSHOT_ID, 5L, 5L, null, 5_000L, null, null),
+            new TrackingStruct(
+                EntryStatus.EXISTING, SNAPSHOT_ID, 5L, 5L, null, 5_000L, null, null, SNAPSHOT_TS),
             "s3://bucket/table/file-c.parquet");
 
     ManifestFile manifest =
@@ -661,12 +763,20 @@ class TestV4ManifestReader {
             // assigns a new first row ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_000L, null, null),
+                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_000L, null, null, SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet"),
             // does not modify first row ID
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.EXISTING, SNAPSHOT_ID, 5L, 5L, null, 5_000L, null, null),
+                    EntryStatus.EXISTING,
+                    SNAPSHOT_ID,
+                    5L,
+                    5L,
+                    null,
+                    5_000L,
+                    null,
+                    null,
+                    SNAPSHOT_TS),
                 "s3://bucket/table/file-c.parquet"));
 
     assertThat(actual)
@@ -678,9 +788,11 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   public void inheritanceFirstRowIdIncrementsByRecordCount(FileFormat format) throws IOException {
     Tracking trackingWithoutFirstRowId =
-        new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null);
+        new TrackingStruct(
+            EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null);
     Tracking trackingWithFirstRowId =
-        new TrackingStruct(EntryStatus.EXISTING, SNAPSHOT_ID, 2L, 2L, null, 5_000L, null, null);
+        new TrackingStruct(
+            EntryStatus.EXISTING, SNAPSHOT_ID, 2L, 2L, null, 5_000L, null, null, SNAPSHOT_TS);
 
     TrackedFile fileA = dataFile(trackingWithoutFirstRowId, "s3://bucket/table/file-a.parquet");
     TrackedFile fileB = dataFile(trackingWithoutFirstRowId, "s3://bucket/table/file-b.parquet");
@@ -705,23 +817,63 @@ class TestV4ManifestReader {
         List.of(
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_000L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    5L, // fileSequenceNumber
+                    null, // modifiedSnapshotId
+                    10_000L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-a.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_100L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    5L, // fileSequenceNumber
+                    null, // modifiedSnapshotId
+                    10_100L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-b.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_200L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    5L, // fileSequenceNumber
+                    null, // modifiedSnapshotId
+                    10_200L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-c.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.EXISTING, SNAPSHOT_ID, 2L, 2L, null, 5_000L, null, null),
+                    EntryStatus.EXISTING,
+                    SNAPSHOT_ID,
+                    2L,
+                    2L,
+                    null,
+                    5_000L,
+                    null,
+                    null,
+                    SNAPSHOT_TS),
                 "s3://bucket/table/file-d.parquet"),
             dataFile(
                 new TrackingStruct(
-                    EntryStatus.ADDED, SNAPSHOT_ID, 5L, 5L, null, 10_300L, null, null),
+                    EntryStatus.ADDED,
+                    SNAPSHOT_ID,
+                    5L, // dataSequenceNumber
+                    5L, // fileSequenceNumber
+                    null, // modifiedSnapshotId
+                    10_300L, // firstRowId
+                    null, // deletedPositions
+                    null, // replacedPositions
+                    MANIFEST_SNAPSHOT_TS),
                 "s3://bucket/table/file-e.parquet"));
 
     assertThat(actual)
@@ -759,11 +911,13 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   public void inheritanceUncommittedSkipsFirstRowId(FileFormat format) throws IOException {
     Tracking trackingWithoutFirstRowId =
-        new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null);
+        new TrackingStruct(
+            EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null);
     TrackedFile withoutFirstRowId =
         dataFile(trackingWithoutFirstRowId, "s3://bucket/table/file-a.parquet");
     Tracking trackingWithFirstRowId =
-        new TrackingStruct(EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, 5_000L, null, null);
+        new TrackingStruct(
+            EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, 5_000L, null, null, null);
     TrackedFile withFirstRowId =
         dataFile(trackingWithFirstRowId, "s3://bucket/table/file-c.parquet");
 
@@ -771,6 +925,7 @@ class TestV4ManifestReader {
         writeManifest(
             format, UNPARTITIONED_TYPE, ImmutableList.of(withoutFirstRowId, withFirstRowId));
     when(manifest.firstRowId()).thenReturn(10_000L);
+    when(manifest.timestampMicros()).thenReturn(null);
 
     V4ManifestReader.Builder builder =
         V4ManifestReader.uncommitted(manifest, IO, TABLE_SCHEMA, ID_PARTITIONING_SPECS)
@@ -786,11 +941,13 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   public void inheritanceFirstRowIdNullFromUpgradedTable(FileFormat format) throws IOException {
     Tracking trackingWithoutFirstRowId =
-        new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null);
+        new TrackingStruct(
+            EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null);
     TrackedFile withoutFirstRowId =
         dataFile(trackingWithoutFirstRowId, "s3://bucket/table/file-a.parquet");
     Tracking trackingWithFirstRowId =
-        new TrackingStruct(EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, 5_000L, null, null);
+        new TrackingStruct(
+            EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, 5_000L, null, null, null);
     TrackedFile withFirstRowId =
         dataFile(trackingWithFirstRowId, "s3://bucket/table/file-c.parquet");
 
@@ -812,7 +969,8 @@ class TestV4ManifestReader {
   @FieldSource("MANIFEST_FORMATS")
   public void inheritanceFirstRowIdSkipsManifests(FileFormat format) throws IOException {
     Tracking trackingWithoutFirstRowId =
-        new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null);
+        new TrackingStruct(
+            EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null);
     TrackedFile dataFile = dataFile(trackingWithoutFirstRowId, "s3://bucket/table/file-a.parquet");
     TrackedFile dataManifest =
         V4TestHelpers.manifestRefWithTracking(
@@ -1065,6 +1223,35 @@ class TestV4ManifestReader {
     assertThat(readSchema.field(TrackedFile.TIGHT_STATS.fieldId()))
         .as("Tight stats are projected with content stats")
         .isEqualTo(TrackedFile.TIGHT_STATS);
+  }
+
+  @Test
+  void projectionGeoBoundSubfields() {
+    Types.StructType readSchema =
+        V4ManifestReader.builder(UNREAD_MANIFEST_FILE, IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
+            .metricsConfig(GEOMETRY_METRICS_CONFIG)
+            .select("content_stats.geom.lower_bound.m", "content_stats.geom.upper_bound.m")
+            .build()
+            .readSchema()
+            .asStruct();
+
+    Types.StructType geomStatsType = GEOMETRY_STATS_TYPE.fieldType("geom").asStructType();
+    Types.StructType projectedGeomStats =
+        readSchema
+            .field(TrackedFile.CONTENT_STATS_ID)
+            .type()
+            .asStructType()
+            .fieldType("geom")
+            .asStructType();
+
+    assertThat(projectedGeomStats.fieldType("lower_bound"))
+        .as("Lower bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("lower_bound").asStructType().field("m")));
+    assertThat(projectedGeomStats.fieldType("upper_bound"))
+        .as("Upper bound should be projected to only m")
+        .isEqualTo(
+            Types.StructType.of(geomStatsType.fieldType("upper_bound").asStructType().field("m")));
   }
 
   @Test
@@ -1982,29 +2169,31 @@ class TestV4ManifestReader {
   public void readManifestLocations(FileFormat format) throws IOException {
     TrackedFile dataFile =
         dataFile(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null),
             "s3://bucket/table/data-file.parquet");
     TrackedFile deletedDataManifest =
         V4TestHelpers.manifestRefWithTracking(
             new TrackingStruct(
-                EntryStatus.DELETED, SNAPSHOT_ID, null, null, null, null, null, null),
+                EntryStatus.DELETED, SNAPSHOT_ID, null, null, null, null, null, null, null),
             FileContent.DATA_MANIFEST,
             "s3://bucket/table/deleted-data-manifest.parquet");
     TrackedFile dataManifest =
         V4TestHelpers.manifestRefWithTracking(
-            new TrackingStruct(EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null),
+            new TrackingStruct(
+                EntryStatus.ADDED, SNAPSHOT_ID, null, null, null, null, null, null, null),
             FileContent.DATA_MANIFEST,
             "s3://bucket/table/data-manifest.parquet");
     TrackedFile deletedDeleteManifest =
         V4TestHelpers.manifestRefWithTracking(
             new TrackingStruct(
-                EntryStatus.DELETED, SNAPSHOT_ID, null, null, null, null, null, null),
+                EntryStatus.DELETED, SNAPSHOT_ID, null, null, null, null, null, null, null),
             FileContent.DELETE_MANIFEST,
             "s3://bucket/table/deleted-delete-manifest.parquet");
     TrackedFile deleteManifest =
         V4TestHelpers.manifestRefWithTracking(
             new TrackingStruct(
-                EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, null, null, null),
+                EntryStatus.EXISTING, SNAPSHOT_ID, null, null, null, null, null, null, null),
             FileContent.DELETE_MANIFEST,
             "s3://bucket/table/delete-manifest.parquet");
 
@@ -2025,6 +2214,61 @@ class TestV4ManifestReader {
     assertThat(locations).containsExactly(dataManifest.location(), deleteManifest.location());
   }
 
+  @ParameterizedTest
+  @FieldSource("MANIFEST_FORMATS")
+  void readGeoBounds(FileFormat format) throws IOException {
+    GeospatialBound lowerA = GeospatialBound.createXYZM(1.0, 2.0, 3.0, 4.0);
+    GeospatialBound upperA = GeospatialBound.createXYZM(5.0, 6.0, 7.0, 8.0);
+    GeospatialBound lowerB = GeospatialBound.createXY(-10.0, -20.0);
+    GeospatialBound upperB = GeospatialBound.createXY(30.0, 40.0);
+
+    OutputFile out =
+        writeTrackedFiles(
+            IO,
+            format,
+            UNPARTITIONED_TYPE,
+            GEOMETRY_STATS_TYPE,
+            ImmutableList.of(
+                geometryFile("s3://bucket/table/geo-a.parquet", lowerA, upperA),
+                geometryFile("s3://bucket/table/geo-b.parquet", lowerB, upperB)));
+
+    List<TrackedFile> files =
+        read(
+            V4ManifestReader.builder(
+                    v4Manifest(out.location()), IO, GEOMETRY_SCHEMA, UNPARTITIONED_SPECS)
+                .metricsConfig(GEOMETRY_METRICS_CONFIG));
+
+    assertThat(files).hasSize(2);
+    assertGeoBounds(files.get(0), lowerA, upperA);
+    assertGeoBounds(files.get(1), lowerB, upperB);
+  }
+
+  private static TrackedFile geometryFile(
+      String location, GeospatialBound lower, GeospatialBound upper) {
+    Types.StructType geomStatsType = GEOMETRY_STATS_TYPE.fieldType("geom").asStructType();
+    ContentStatsStruct stats = new ContentStatsStruct(GEOMETRY_STATS_TYPE);
+    stats.setStats(
+        1, new FieldStatsStruct<>(geomStatsType, lower, upper, RECORD_COUNT, 0L, 0L, 0L));
+    return dataFileWithStats(location, stats);
+  }
+
+  private static void assertGeoBounds(
+      TrackedFile file, GeospatialBound lower, GeospatialBound upper) {
+    FieldStats<GeoBound> stats = file.contentStats().statsFor(1);
+    assertGeoBound(stats.lowerBound(), lower);
+    assertGeoBound(stats.upperBound(), upper);
+  }
+
+  private static void assertGeoBound(GeoBound actual, GeospatialBound expected) {
+    GeospatialBound actualBound =
+        GeospatialBound.createXYZM(
+            actual.x(),
+            actual.y(),
+            actual.hasZ() ? actual.z() : Double.NaN,
+            actual.hasM() ? actual.m() : Double.NaN);
+    assertThat(actualBound).isEqualTo(expected);
+  }
+
   private static TrackedFile unpartitionedFileWithoutStats(String location) {
     Tracking tracking =
         new TrackingStruct(
@@ -2035,7 +2279,8 @@ class TestV4ManifestReader {
             null, // modified snapshot id
             null, // first row id
             null, // deleted positions
-            null); // replaced positions
+            null, // replaced positions
+            SNAPSHOT_TS); // snapshot timestamp micros
     return dataFile(tracking, location);
   }
 
@@ -2075,6 +2320,7 @@ class TestV4ManifestReader {
     when(manifest.content()).thenReturn(ManifestContent.DATA);
     when(manifest.snapshotId()).thenReturn(SNAPSHOT_ID);
     when(manifest.sequenceNumber()).thenReturn(MANIFEST_SEQ);
+    when(manifest.timestampMicros()).thenReturn(MANIFEST_SNAPSHOT_TS);
     return manifest;
   }
 

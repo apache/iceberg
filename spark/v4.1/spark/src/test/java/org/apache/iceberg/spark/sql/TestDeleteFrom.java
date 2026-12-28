@@ -24,9 +24,6 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
@@ -41,15 +38,16 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestDeleteFrom extends CatalogTestBase {
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   protected static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     for (Object[] catalogParams : CatalogTestBase.parameters()) {
@@ -78,7 +76,7 @@ public class TestDeleteFrom extends CatalogTestBase {
     return String.format("TBLPROPERTIES (%s)", tablePropsAsString(builder.buildKeepingLast()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromUnpartitionedTable() throws NoSuchTableException {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg %s", tableName, tableProperties());
 
@@ -108,7 +106,7 @@ public class TestDeleteFrom extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromTableAtSnapshot() throws NoSuchTableException {
     sql("CREATE TABLE %s (id bigint, data string) USING iceberg %s", tableName, tableProperties());
 
@@ -125,7 +123,7 @@ public class TestDeleteFrom extends CatalogTestBase {
         .hasMessageStartingWith("Cannot modify table with time travel");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromPartitionedTable() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id bigint, data string) "
@@ -159,7 +157,7 @@ public class TestDeleteFrom extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromWhereFalse() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg %s",
@@ -181,7 +179,7 @@ public class TestDeleteFrom extends CatalogTestBase {
     assertThat(table.snapshots()).as("Delete should not produce a new snapshot").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncate() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg %s",
@@ -204,7 +202,7 @@ public class TestDeleteFrom extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFromTablePartitionedByVarbinary() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data binary) USING iceberg PARTITIONED BY (data) %s",
@@ -227,7 +225,7 @@ public class TestDeleteFrom extends CatalogTestBase {
         sql("SELECT * FROM %s where data = X'e3bcd1'", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void truncateWithDVs() throws NoSuchTableException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 

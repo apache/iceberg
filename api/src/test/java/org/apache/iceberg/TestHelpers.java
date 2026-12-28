@@ -188,7 +188,7 @@ public class TestHelpers {
         (schemaId, schema1) -> {
           Schema schema2 = map2.get(schemaId);
           assertThat(schema2)
-              .as(String.format("Schema ID %s does not exist in map: %s", schemaId, map2))
+              .as("Schema ID %s does not exist in map: %s", schemaId, map2)
               .isNotNull();
 
           assertThat(schema2.schemaId())

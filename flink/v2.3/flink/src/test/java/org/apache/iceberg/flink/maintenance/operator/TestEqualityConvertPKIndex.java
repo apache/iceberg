@@ -24,16 +24,23 @@ import static org.assertj.core.api.Assertions.tuple;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
+import org.apache.flink.api.common.state.ListStateDescriptor;
+import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.api.common.typeinfo.Types;
+import org.apache.flink.runtime.checkpoint.OperatorSubtaskState;
 import org.apache.flink.runtime.state.heap.HeapKeyedStateBackend;
+import org.apache.flink.streaming.api.functions.co.KeyedBroadcastProcessFunction;
 import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
 import org.apache.flink.streaming.api.operators.co.CoBroadcastWithKeyedOperator;
 import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 import org.apache.flink.streaming.util.KeyedBroadcastOperatorTestHarness;
+import org.apache.flink.util.Collector;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestEqualityConvertPKIndex {
 
@@ -165,9 +172,10 @@ class TestEqualityConvertPKIndex {
     }
   }
 
-  @ParameterizedTest(name = "deleteSpecs={0} resolvedSpecs={1}")
-  @MethodSource("deleteSpecScopes")
-  void resolvesDeletesScopedBySpec(List<Integer> deleteSpecIds, List<Integer> resolvedSpecIds)
+  @ParameterizedTest(name = "deleteSpecs={0} resolvedSpecs={1} resolveOnArrival={2}")
+  @MethodSource("deleteSpecScopesAndResolveModes")
+  void resolvesDeletesScopedBySpec(
+      List<Integer> deleteSpecIds, List<Integer> resolvedSpecIds, boolean resolveOnArrival)
       throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
@@ -178,7 +186,11 @@ class TestEqualityConvertPKIndex {
       // shard.
       harness.processElement(new StreamRecord<>(addRow("spec0.parquet", 0, 0), 0));
       harness.processElement(new StreamRecord<>(addRow("spec1.parquet", 1, 1), 0));
-      // All deletes fall in one delete phase (ts 1), so their scopes accumulate.
+      if (resolveOnArrival) {
+        harness.watermark(0);
+      }
+
+      // All deletes fall in one delete phase (ts 1), so every scope applies.
       for (int deleteSpecId : deleteSpecIds) {
         harness.processElement(
             new StreamRecord<>(
@@ -205,6 +217,14 @@ class TestEqualityConvertPKIndex {
         Arguments.of(List.of(0, 1), List.of(0, 1)),
         // A global delete scope affects a later partitioned delete in the same phase.
         Arguments.of(List.of(GLOBAL, 0), List.of(0, 1)));
+  }
+
+  private static Stream<Arguments> deleteSpecScopesAndResolveModes() {
+    return deleteSpecScopes()
+        .flatMap(
+            args ->
+                Stream.of(false, true)
+                    .map(onArrival -> Arguments.of(args.get()[0], args.get()[1], onArrival)));
   }
 
   private static IndexCommand removeRow(String filePath, long position) {
@@ -434,6 +454,27 @@ class TestEqualityConvertPKIndex {
       harness.watermark(1);
 
       assertThat(harness.extractOutputValues()).isEmpty();
+    }
+  }
+
+  @Test
+  void onArrivalResolveIgnoresRowsOfOtherGeneration() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness()) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("file1.parquet", 0, 0), 0));
+      harness.watermark(0);
+      // A new generation without CLEAR_INDEX, as after the target branch became empty.
+      harness.processElement(
+          new StreamRecord<>(
+              IndexCommand.resolveDelete(
+                  NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ, KEY_1, DELETE_SEQ, GLOBAL),
+              1));
+
+      assertThat(harness.extractOutputValues()).isEmpty();
+      assertThat(keyedStateEntries(harness)).isZero();
     }
   }
 
@@ -670,8 +711,8 @@ class TestEqualityConvertPKIndex {
       harness.open();
 
       // A main row (ts 0) is indexed and the cycle's delete (ts 1) removes it. The next cycle's new
-      // row (ts 2) arrives before that delete fires; event-time ordering keeps it out of the index
-      // until after the delete, so it survives.
+      // row (ts 2) arrives before that delete fires; the delete only resolves rows of earlier
+      // phases, so it survives.
       harness.processElement(
           new StreamRecord<>(
               IndexCommand.addDataRow(
@@ -804,8 +845,9 @@ class TestEqualityConvertPKIndex {
     }
   }
 
-  @Test
-  void resolveDeleteSparesReinsertWithHigherSequence() throws Exception {
+  @ParameterizedTest(name = "resolveOnArrival={0}")
+  @ValueSource(booleans = {false, true})
+  void resolveDeleteSparesReinsertWithHigherSequence(boolean resolveOnArrival) throws Exception {
     try (KeyedBroadcastOperatorTestHarness<
             SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
         harness = createHarness()) {
@@ -822,6 +864,9 @@ class TestEqualityConvertPKIndex {
               IndexCommand.addDataRow(
                   MAIN_SNAPSHOT, MAIN_SEQ, KEY_1, "new.parquet", 0, 0, EMPTY_PARTITION, 3L, false),
               0));
+      if (resolveOnArrival) {
+        harness.watermark(0);
+      }
 
       // Delete at seq 2 tombstones only the older row; the re-insert (seq 3) survives.
       harness.processElement(
@@ -880,6 +925,177 @@ class TestEqualityConvertPKIndex {
     }
   }
 
+  @Test
+  void resolvesOnArrivalWhenEarlierPhasesAreComplete() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness(false)) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("file1.parquet", 0, 0), 0));
+      harness.watermark(0);
+      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 1));
+
+      assertThat(harness.extractOutputValues())
+          .extracting(DVPosition::dataFilePath, DVPosition::position)
+          .containsExactly(tuple("file1.parquet", 0L));
+      assertThat(harness.numEventTimeTimers()).isZero();
+    }
+  }
+
+  @Test
+  void onArrivalResolveSparesStagingRowOfSameCycle() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness(false)) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("main.parquet", 10, 0), 0));
+      harness.watermark(0);
+      // The cycle's staging row (ts 2) reaches the index before the cycle's delete (ts 1).
+      harness.processElement(new StreamRecord<>(addStagingRow("new.parquet", 0), 2));
+      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 1));
+
+      assertThat(harness.extractOutputValues())
+          .extracting(DVPosition::dataFilePath)
+          .containsExactly("main.parquet");
+    }
+  }
+
+  @Test
+  void stagingRowResolvesInNextCycle() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness(false)) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("main.parquet", 10, 0), 0));
+      harness.watermark(0);
+      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 1));
+      harness.processElement(new StreamRecord<>(addStagingRow("new.parquet", 0), 2));
+      // Cycle-start watermark of the next cycle, whose delete phase is ts 4.
+      harness.watermark(3);
+      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 4));
+
+      assertThat(harness.extractOutputValues())
+          .extracting(DVPosition::dataFilePath)
+          .containsExactly("main.parquet", "new.parquet");
+    }
+  }
+
+  @Test
+  void resolveWaitsWhileEarlierPhaseIsInFlight() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness(false)) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("old.parquet", 0, 0), 0));
+      harness.watermark(0);
+      // The delete (ts 2) arrives while the compaction's phase (ts 1) is still in flight.
+      harness.processElement(new StreamRecord<>(resolve(GLOBAL), 2));
+      harness.processElement(new StreamRecord<>(removeRow("old.parquet", 0), 1));
+      harness.processElement(new StreamRecord<>(addRow("compacted.parquet", 3, 0), 1));
+      harness.watermark(2);
+
+      assertThat(harness.extractOutputValues())
+          .extracting(DVPosition::dataFilePath, DVPosition::position)
+          .containsExactly(tuple("compacted.parquet", 3L));
+    }
+  }
+
+  @Test
+  void clearDropsOnlyRowsOfOlderGeneration() throws Exception {
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness()) {
+      harness.open();
+
+      harness.processElement(new StreamRecord<>(addRow("old.parquet", 0, 0), 0));
+      // The rebuild's row reaches the key before the CLEAR_INDEX broadcast.
+      harness.processElement(
+          new StreamRecord<>(
+              IndexCommand.addDataRow(
+                  NEW_MAIN_SNAPSHOT,
+                  NEW_MAIN_SEQ,
+                  KEY_1,
+                  "new.parquet",
+                  4,
+                  0,
+                  EMPTY_PARTITION,
+                  DATA_SEQ,
+                  false),
+              1));
+      harness.processBroadcastElement(
+          new StreamRecord<>(IndexCommand.clearBeforeReindex(NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ), 1));
+      harness.processElement(
+          new StreamRecord<>(
+              IndexCommand.resolveDelete(
+                  NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ, KEY_1, DELETE_SEQ, GLOBAL),
+              2));
+      harness.watermark(2);
+
+      assertThat(harness.extractOutputValues())
+          .extracting(DVPosition::dataFilePath, DVPosition::position)
+          .containsExactly(tuple("new.parquet", 4L));
+    }
+  }
+
+  @Test
+  void clearRemovesStateOfPreviousLayout() throws Exception {
+    OperatorSubtaskState state;
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness(new PreviousLayoutWriter())) {
+      harness.open();
+      harness.processElement(new StreamRecord<>(addRow("file1.parquet", 0, 0), 0));
+      state = harness.snapshot(1, 1);
+    }
+
+    try (KeyedBroadcastOperatorTestHarness<
+            SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+        harness = createHarness()) {
+      harness.initializeState(state);
+      harness.open();
+      assertThat(keyedStateEntries(harness)).isEqualTo(2);
+
+      harness.processBroadcastElement(
+          new StreamRecord<>(IndexCommand.clearBeforeReindex(NEW_MAIN_SNAPSHOT, NEW_MAIN_SEQ), 1));
+
+      assertThat(keyedStateEntries(harness)).isZero();
+    }
+  }
+
+  /** Stores a row in the key index state layout of Iceberg 1.12.0. */
+  private static class PreviousLayoutWriter
+      extends KeyedBroadcastProcessFunction<
+          SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition> {
+
+    @Override
+    public void processElement(IndexCommand cmd, ReadOnlyContext ctx, Collector<DVPosition> out)
+        throws Exception {
+      getRuntimeContext()
+          .getState(new ValueStateDescriptor<>("indexGeneration", Types.LONG))
+          .update(cmd.indexGeneration());
+      getRuntimeContext()
+          .getListState(
+              new ListStateDescriptor<>("filePositions", TypeInformation.of(DVPosition.class)))
+          .add(cmd.rowPosition());
+    }
+
+    @Override
+    public void processBroadcastElement(IndexCommand cmd, Context ctx, Collector<DVPosition> out) {}
+  }
+
+  private static IndexCommand addStagingRow(String filePath, long position) {
+    return IndexCommand.addDataRow(
+        MAIN_SNAPSHOT, MAIN_SEQ, KEY_1, filePath, position, 0, EMPTY_PARTITION, DATA_SEQ, true);
+  }
+
+  private static IndexCommand resolve(int deleteSpecId) {
+    return IndexCommand.resolveDelete(MAIN_SNAPSHOT, MAIN_SEQ, KEY_1, DELETE_SEQ, deleteSpecId);
+  }
+
   private static KeyedBroadcastOperatorTestHarness<
           SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
       createHarness() throws Exception {
@@ -889,10 +1105,19 @@ class TestEqualityConvertPKIndex {
   private static KeyedBroadcastOperatorTestHarness<
           SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
       createHarness(boolean stagingOnTargetBranch) throws Exception {
+    return createHarness(new EqualityConvertPKIndex(stagingOnTargetBranch));
+  }
+
+  private static KeyedBroadcastOperatorTestHarness<
+          SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+      createHarness(
+          KeyedBroadcastProcessFunction<
+                  SerializedEqualityValues, IndexCommand, IndexCommand, DVPosition>
+              function)
+          throws Exception {
     return new KeyedBroadcastOperatorTestHarness<>(
         new CoBroadcastWithKeyedOperator<>(
-            new EqualityConvertPKIndex(stagingOnTargetBranch),
-            Collections.singletonList(EqualityConvertPKIndex.CLEAR_BROADCAST_DESCRIPTOR)),
+            function, Collections.singletonList(EqualityConvertPKIndex.CLEAR_BROADCAST_DESCRIPTOR)),
         IndexCommand::key,
         TypeInformation.of(SerializedEqualityValues.class),
         1,

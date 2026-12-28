@@ -370,6 +370,7 @@ public class MetricsUtil {
                 .ofType(
                     Types.StructType.of(
                         READABLE_METRIC_COLS.stream()
+                            .filter(m -> appliesTo(m, field))
                             .map(
                                 m ->
                                     optional(
@@ -426,6 +427,13 @@ public class MetricsUtil {
     colMetrics.sort(Comparator.comparing(ReadableColMetricsStruct::columnName));
     return new ReadableMetricsStruct(
         colMetrics.stream().map(m -> (StructLike) m).collect(Collectors.toList()));
+  }
+
+  private static boolean appliesTo(ReadableMetricColDefinition metric, Types.NestedField field) {
+    boolean isBound =
+        DataFile.LOWER_BOUNDS.equals(metric.originalCol())
+            || DataFile.UPPER_BOUNDS.equals(metric.originalCol());
+    return !isBound || StatsUtil.typeHasBounds(field.type());
   }
 
   /** Custom struct that returns a 'readable_metric' column at a specific position */

@@ -128,7 +128,9 @@ LEFT JOIN iceberg_catalog.db.user_dim /*+ OPTIONS('lookup.full-cache.reload-stra
   ON o.user_id = u.user_id;
 ```
 
-A reload reads the current snapshot of the dimension table and replaces the loaded cache atomically, so lookups observe either the previous cache or the new one, never a partially loaded cache. A reload that finds no new snapshot is a no-op, and the reload strategies also run once when the lookup function is opened, which is a no-op as well when the cache has not been loaded yet or the snapshot has not changed. Reloads run on the trigger's own thread while lookups keep being served from the previous cache, so they do not block the job; both caches are held in memory until the reload finishes, so peak memory is about twice the cache size. A reload never falls back to the previous cache: if a reload fails, the next lookup fails the job, so a stale cache is never served silently.
+A full reload reads the current snapshot of the dimension table and replaces the loaded cache atomically, so lookups observe either the previous cache or the new one, never a partially loaded cache. A reload that finds no new snapshot is a no-op, and the reload strategies also run once when the lookup function is opened, which is a no-op as well when the cache has not been loaded yet or the snapshot has not changed. Reloads run on the trigger's own thread while lookups keep being served from the previous cache, so they do not block the job; both caches are held in memory until the reload finishes, so plan for twice the cache size in memory. A reload never falls back to the previous cache: if a reload fails, the next lookup fails the job, so a stale cache is never served silently.
+
+A reload is incremental when all snapshots committed since the loaded one are appends or replaces (for example compactions): only the appended rows are read and merged into the cache. Any other snapshot, such as a delete or an overwrite, triggers a full reload. A full reload is also triggered when the loaded snapshot is not an ancestor of the current snapshot, for example after a rollback, or when the loaded snapshot or a later one has been expired. If an incremental reload fails, it is retried as a full reload.
 
 No reload is configured unless `lookup.full-cache.reload-strategy` is set. The other reload options only configure the strategy selected by it, so setting an interval or a time of day without the strategy has no effect.
 
@@ -447,17 +449,24 @@ SELECT * FROM prod.db.table$history;
 
 ### Metadata Log Entries
 
-To show table metadata log entries:
+To show table metadata log entries, including the table properties stored in each metadata file:
 
 ```sql
 SELECT * from prod.db.table$metadata_log_entries;
 ```
 
-| timestamp               | file                                                         | latest_snapshot_id | latest_schema_id | latest_sequence_number |
-| ----------------------- | ------------------------------------------------------------ | ------------------ | ---------------- | ---------------------- |
-| 2022-07-28 10:43:52.93  | s3://.../table/metadata/00000-9441e604-b3c2-498a-a45a-6320e8ab9006.metadata.json | null               | null             | null                   |
-| 2022-07-28 10:43:57.487 | s3://.../table/metadata/00001-f30823df-b745-4a0a-b293-7532e0c99986.metadata.json | 170260833677645300 | 0                | 1                      |
-| 2022-07-28 10:43:58.25  | s3://.../table/metadata/00002-2cc2837a-02dc-4687-acc1-b4d86ea486f4.metadata.json | 958906493976709774 | 0                | 2                      |
+| timestamp               | file                                                         | latest_snapshot_id | latest_schema_id | latest_sequence_number | properties                                                              |
+| ----------------------- | ------------------------------------------------------------ | ------------------ | ---------------- | ---------------------- | ----------------------------------------------------------------------- |
+| 2022-07-28 10:43:52.93  | s3://.../table/metadata/00000-9441e604-b3c2-498a-a45a-6320e8ab9006.metadata.json | null               | null             | null                   | {owner -> flink, write.parquet.compression-codec -> zstd}                |
+| 2022-07-28 10:43:57.487 | s3://.../table/metadata/00001-f30823df-b745-4a0a-b293-7532e0c99986.metadata.json | 170260833677645300 | 0                | 1                      | {key1 -> value1, owner -> flink, write.parquet.compression-codec -> zstd} |
+| 2022-07-28 10:43:58.25  | s3://.../table/metadata/00002-2cc2837a-02dc-4687-acc1-b4d86ea486f4.metadata.json | 958906493976709774 | 0                | 2                      | {key1 -> value1, owner -> flink, key2 -> value2, write.parquet.compression-codec -> zstd} |
+
+!!! note
+    Queries that select or filter on `properties` read each retained historical metadata file that matches any `file` or `timestamp` filter.
+    Queries that do not reference `properties` avoid these additional reads.
+
+    If a historical metadata file is missing, `properties` is `NULL` for its log entry.
+    Properties removed from the current table remain queryable in historical log entries while their metadata files are retained.
 
 ### Snapshots
 

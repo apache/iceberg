@@ -52,6 +52,7 @@ import org.apache.iceberg.flink.CatalogLoader;
 import org.apache.iceberg.flink.FlinkWriteConf;
 import org.apache.iceberg.flink.FlinkWriteOptions;
 import org.apache.iceberg.flink.sink.IcebergSink;
+import org.apache.iceberg.flink.sink.SinkUtil;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 
@@ -513,6 +514,7 @@ public class DynamicIcebergSink
      * @return {@link DataStreamSink} for sink.
      */
     public DataStreamSink<DynamicRecordInternal> append() {
+      SinkUtil.validateCheckpointing(input.getExecutionEnvironment().getCheckpointConfig());
       uidPrefix = Optional.ofNullable(uidPrefix).orElse("");
 
       FlinkDynamicSinkConf flinkDynamicSinkConf =

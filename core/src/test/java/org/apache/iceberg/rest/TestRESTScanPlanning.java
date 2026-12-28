@@ -38,11 +38,15 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -58,8 +62,12 @@ import org.apache.iceberg.TableScan;
 import org.apache.iceberg.catalog.SessionCatalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
+import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.StorageCredential;
+import org.apache.iceberg.io.SupportsStorageCredentials;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -1507,6 +1515,10 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
   @EnumSource(PlanningMode.class)
   void fileIOForRemotePlanningIsPropagated(
       Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
+    RemoteSigningConfig remoteSigningConfig =
+        ImmutableRemoteSigningConfig.builder()
+            .putProperties("signing-key", "signing-value")
+            .build();
     RESTCatalogAdapter adapter =
         Mockito.spy(
             new RESTCatalogAdapter(backendCatalog) {
@@ -1520,6 +1532,20 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
                 T response =
                     super.execute(
                         request, responseType, errorHandler, responseHeaders, parserContext);
+                if (response instanceof LoadTableResponse loadTableResponse) {
+                  return castResponse(
+                      responseType,
+                      LoadTableResponse.builder()
+                          .withTableMetadata(loadTableResponse.tableMetadata())
+                          .addAllConfig(loadTableResponse.config())
+                          .addAllCredentials(loadTableResponse.credentials())
+                          .addConfig(
+                              CatalogProperties.FILE_IO_IMPL,
+                              CredentialRecordingFileIO.class.getName())
+                          .withRemoteSigningConfig(remoteSigningConfig)
+                          .build());
+                }
+
                 return maybeAddStorageCredential(response);
               }
             });
@@ -1549,7 +1575,13 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
     assertThat(tableScan.planFiles()).hasSize(1);
     assertThat(table.io().properties()).doesNotContainKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
     assertThat(tableScan.fileIO().get().properties())
+        .containsAllEntriesOf(table.io().properties())
+        .containsKey(RESTCatalogProperties.REMOTE_SIGNING_ENDPOINT)
+        .containsEntry(
+            RESTCatalogProperties.REMOTE_SIGNING_CONFIG,
+            RemoteSigningConfigParser.toJson(remoteSigningConfig))
         .containsKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
+    assertPlanStorageCredential(tableScan.fileIO().get());
     String planId =
         tableScan.fileIO().get().properties().get(RESTCatalogProperties.REST_SCAN_PLAN_ID);
 
@@ -1567,6 +1599,163 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
         .containsKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
     assertThat(newScan.fileIO().get().properties().get(RESTCatalogProperties.REST_SCAN_PLAN_ID))
         .isNotEqualTo(planId);
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void ioBuilderBuildsFileIOForRemotePlanning(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
+    RESTCatalogAdapter adapter =
+        Mockito.spy(
+            new RESTCatalogAdapter(backendCatalog) {
+              @Override
+              public <T extends RESTResponse> T execute(
+                  HTTPRequest request,
+                  Class<T> responseType,
+                  Consumer<ErrorResponse> errorHandler,
+                  Consumer<Map<String, String>> responseHeaders,
+                  ParserContext parserContext) {
+                T response =
+                    super.execute(
+                        request, responseType, errorHandler, responseHeaders, parserContext);
+                if (response instanceof LoadTableResponse loadTableResponse) {
+                  return castResponse(
+                      responseType,
+                      LoadTableResponse.builder()
+                          .withTableMetadata(loadTableResponse.tableMetadata())
+                          .addAllConfig(loadTableResponse.config())
+                          .addAllCredentials(loadTableResponse.credentials())
+                          .addConfig("table-config-key", "table-config-value")
+                          .build());
+                }
+
+                return maybeAddStorageCredential(response);
+              }
+            });
+
+    adapter.setPlanningBehavior(planMode.apply(TestPlanningBehavior.builder()).build());
+
+    SessionCatalog.SessionContext userContext =
+        new SessionCatalog.SessionContext("scan-session", "scan-user", Map.of(), Map.of());
+    List<SessionCatalog.SessionContext> ioBuilderContexts = Lists.newCopyOnWriteArrayList();
+    List<Map<String, String>> ioBuilderProperties = Lists.newCopyOnWriteArrayList();
+    RESTCatalog catalog =
+        new RESTCatalog(userContext, (config) -> adapter) {
+          @Override
+          protected RESTSessionCatalog newSessionCatalog(
+              Function<Map<String, String>, RESTClient> clientBuilder) {
+            return new RESTSessionCatalog(
+                clientBuilder,
+                (context, properties) -> {
+                  ioBuilderContexts.add(context);
+                  ioBuilderProperties.add(properties);
+                  return CatalogUtil.loadFileIO(
+                      CredentialRecordingFileIO.class.getName(), properties, null);
+                });
+          }
+        };
+    catalog.initialize(
+        "test",
+        ImmutableMap.of(
+            RESTCatalogProperties.SCAN_PLANNING_MODE,
+            RESTCatalogProperties.ScanPlanningMode.SERVER.modeName()));
+
+    Table table = restTableFor(catalog, "io_builder_remote_planning");
+    Map<String, String> tableFileIOProperties = table.io().properties();
+    assertThat(tableFileIOProperties).containsEntry("table-config-key", "table-config-value");
+
+    TableScan tableScan = table.newScan();
+    assertThat(tableScan.planFiles()).hasSize(1);
+
+    Map<String, String> scanFileIOProperties =
+        ioBuilderProperties.get(ioBuilderProperties.size() - 1);
+    assertThat(ioBuilderContexts.get(ioBuilderContexts.size() - 1)).isSameAs(userContext);
+    assertThat(tableScan.fileIO().get().properties()).isEqualTo(scanFileIOProperties);
+    assertThat(scanFileIOProperties)
+        .containsAllEntriesOf(tableFileIOProperties)
+        .containsKey(RESTCatalogProperties.REST_SCAN_PLAN_ID);
+    assertPlanStorageCredential(tableScan.fileIO().get());
+  }
+
+  @Test
+  void failedPlanningDoesNotCloseFileIOSharedWithTable() {
+    AtomicBoolean failPlanning = new AtomicBoolean(false);
+    RESTCatalogAdapter adapter =
+        new RESTCatalogAdapter(backendCatalog) {
+          @Override
+          public <T extends RESTResponse> T execute(
+              HTTPRequest request,
+              Class<T> responseType,
+              Consumer<ErrorResponse> errorHandler,
+              Consumer<Map<String, String>> responseHeaders,
+              ParserContext parserContext) {
+            T response =
+                super.execute(request, responseType, errorHandler, responseHeaders, parserContext);
+            if (failPlanning.get() && response instanceof FetchPlanningResultResponse) {
+              return castResponse(
+                  responseType,
+                  FetchPlanningResultResponse.builder().withPlanStatus(PlanStatus.FAILED).build());
+            }
+
+            return maybeAddStorageCredential(response);
+          }
+        };
+    adapter.setPlanningBehavior(TestPlanningBehavior.builder().asynchronous().build());
+
+    FileIO sharedIO = Mockito.spy(new InMemoryFileIO());
+    RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter) {
+          @Override
+          protected RESTSessionCatalog newSessionCatalog(
+              Function<Map<String, String>, RESTClient> clientBuilder) {
+            return new RESTSessionCatalog(clientBuilder, (context, properties) -> sharedIO);
+          }
+        };
+    catalog.initialize(
+        "test",
+        ImmutableMap.of(
+            RESTCatalogProperties.SCAN_PLANNING_MODE,
+            RESTCatalogProperties.ScanPlanningMode.SERVER.modeName()));
+
+    Table table = restTableFor(catalog, "shared_file_io");
+    TableScan tableScan = table.newScan();
+    assertThat(tableScan.planFiles()).hasSize(1);
+    assertThat(tableScan.fileIO().get()).isSameAs(table.io());
+
+    failPlanning.set(true);
+    assertThatThrownBy(tableScan::planFiles)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Remote scan planning failed");
+
+    // FileIO instances are closed asynchronously on the common pool
+    assertThat(ForkJoinPool.commonPool().awaitQuiescence(5, TimeUnit.SECONDS)).isTrue();
+    Mockito.verify(sharedIO, Mockito.never()).close();
+  }
+
+  private static void assertPlanStorageCredential(FileIO io) {
+    assertThat(io).isInstanceOf(CredentialRecordingFileIO.class);
+    assertThat(((CredentialRecordingFileIO) io).credentials())
+        .singleElement()
+        .satisfies(
+            credential -> {
+              assertThat(credential.prefix()).isEqualTo("dummy");
+              assertThat(credential.config()).containsEntry("dummyKey", "dummyVal");
+            });
+  }
+
+  public static class CredentialRecordingFileIO extends InMemoryFileIO
+      implements SupportsStorageCredentials {
+    private List<StorageCredential> storageCredentials = ImmutableList.of();
+
+    @Override
+    public void setCredentials(List<StorageCredential> credentials) {
+      this.storageCredentials = credentials;
+    }
+
+    @Override
+    public List<StorageCredential> credentials() {
+      return storageCredentials;
+    }
   }
 
   @SuppressWarnings("unchecked")

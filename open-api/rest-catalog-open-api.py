@@ -96,7 +96,7 @@ class Namespace(RootModel[list[str]]):
 
 class PageToken(RootModel[str | None]):
     root: str | None = Field(
-        None,
+        ...,
         description='An opaque token that allows clients to make use of pagination for list APIs (e.g. ListTables). Clients may initiate the first paginated request by sending an empty query parameter `pageToken` to the server.\nServers that support pagination should identify the `pageToken` parameter and return a `next-page-token` in the response if there are more results available.  After the initial request, the value of `next-page-token` from each response must be used as the `pageToken` parameter value for the next request. The server must return `null` value for the `next-page-token` in the last response.\nServers that support pagination must return all results in a single response with the value of `next-page-token` set to `null` if the query parameter `pageToken` is not set in the request.\nServers that do not support pagination should ignore the `pageToken` parameter and return all results in a single response. The `next-page-token` must be omitted from the response.\nClients must interpret either `null` or missing response value of `next-page-token` as the end of the listing results.',
     )
 
@@ -578,7 +578,7 @@ class AssertRefSnapshotId(TableRequirement):
 
     type: Literal['assert-ref-snapshot-id']
     ref: str
-    snapshot_id: int = Field(..., alias='snapshot-id')
+    snapshot_id: int | None = Field(..., alias='snapshot-id')
 
 
 class AssertLastAssignedFieldId(TableRequirement):
@@ -2513,6 +2513,7 @@ class PlanTableScanResult(
 
 
 StructField.model_rebuild()
+StructType.model_rebuild()
 ListType.model_rebuild()
 MapType.model_rebuild()
 AndOrPredicate.model_rebuild()
@@ -2525,11 +2526,15 @@ TableMetadata.model_rebuild()
 ViewMetadata.model_rebuild()
 AddSchemaUpdate.model_rebuild()
 ReadRestrictions.model_rebuild()
+LoadTableResult.model_rebuild()
 ScanTasks.model_rebuild()
 CommitTableRequest.model_rebuild()
 CommitViewRequest.model_rebuild()
+CommitTransactionRequest.model_rebuild()
 CreateTableRequest.model_rebuild()
+UnregisterTableResult.model_rebuild()
 CreateViewRequest.model_rebuild()
+LoadViewResult.model_rebuild()
 ScanReport.model_rebuild()
 LoadFunctionResult.model_rebuild()
 FunctionMetadata.model_rebuild()
@@ -2539,8 +2544,12 @@ FunctionListType.model_rebuild()
 FunctionMapType.model_rebuild()
 FunctionStructType.model_rebuild()
 FunctionStructField.model_rebuild()
+CommitTableResponse.model_rebuild()
 PlanTableScanRequest.model_rebuild()
 FileScanTask.model_rebuild()
+Schema.model_rebuild()
+Predicate.model_rebuild()
+ValueExpression.model_rebuild()
 CompletedPlanningResult.model_rebuild()
 FetchScanTasksResult.model_rebuild()
 ReportMetricsRequest1.model_rebuild()

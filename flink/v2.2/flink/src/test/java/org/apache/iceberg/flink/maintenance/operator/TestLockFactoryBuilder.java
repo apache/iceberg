@@ -65,9 +65,7 @@ class TestLockFactoryBuilder extends OperatorTestBase {
     assertThatThrownBy(() -> LockFactoryBuilder.build(lockConfig, TABLE_NAME))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining(
-            String.format(
-                "JDBC lock requires %s parameter",
-                LockConfig.JdbcLockConfig.JDBC_URI_OPTION.key()));
+            "JDBC lock requires %s parameter", LockConfig.JdbcLockConfig.JDBC_URI_OPTION.key());
   }
 
   @Test
@@ -91,8 +89,7 @@ class TestLockFactoryBuilder extends OperatorTestBase {
     assertThatThrownBy(() -> LockFactoryBuilder.build(lockConfig, TABLE_NAME))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining(
-            String.format(
-                "Zk lock requires %s parameter", LockConfig.ZkLockConfig.ZK_URI_OPTION.key()));
+            "Zk lock requires %s parameter", LockConfig.ZkLockConfig.ZK_URI_OPTION.key());
   }
 
   @Test

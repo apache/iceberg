@@ -32,9 +32,6 @@ import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.SerializableTable;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -45,18 +42,20 @@ import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, partitioned = {1}")
+@MethodSource("parameters")
 public class TestTaskWriters {
   private static final Configuration CONF = new Configuration();
   private static final long TARGET_FILE_SIZE = 128 * 1024 * 1024;
 
   @TempDir protected java.nio.file.Path temporaryFolder;
 
-  @Parameters(name = "format = {0}, partitioned = {1}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.AVRO, true},
@@ -68,10 +67,10 @@ public class TestTaskWriters {
     };
   }
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat format;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean partitioned;
 
   private Table table;
@@ -84,7 +83,7 @@ public class TestTaskWriters {
     table = SimpleDataUtil.createTable(folder.getAbsolutePath(), props, partitioned);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteZeroRecord() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(TARGET_FILE_SIZE)) {
       taskWriter.close();
@@ -99,7 +98,7 @@ public class TestTaskWriters {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCloseTwice() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(TARGET_FILE_SIZE)) {
       taskWriter.write(SimpleDataUtil.createRowData(1, "hello"));
@@ -118,7 +117,7 @@ public class TestTaskWriters {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testAbort() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(TARGET_FILE_SIZE)) {
       taskWriter.write(SimpleDataUtil.createRowData(1, "hello"));
@@ -137,7 +136,7 @@ public class TestTaskWriters {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCompleteFiles() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(TARGET_FILE_SIZE)) {
       taskWriter.write(SimpleDataUtil.createRowData(1, "a"));
@@ -174,7 +173,7 @@ public class TestTaskWriters {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRollingWithTargetFileSize() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(4)) {
       List<RowData> rows = Lists.newArrayListWithCapacity(8000);
@@ -204,7 +203,7 @@ public class TestTaskWriters {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRandomData() throws IOException {
     try (TaskWriter<RowData> taskWriter = createTaskWriter(TARGET_FILE_SIZE)) {
       Iterable<RowData> rows = RandomRowData.generate(SimpleDataUtil.SCHEMA, 100, 1996);

@@ -52,6 +52,8 @@ public class TestStatsUtil {
     assertThat(StatsUtil.toBaseId(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()))
         .isEqualTo(9_000);
     assertThat(StatsUtil.toBaseId(MetadataColumns.ROW_ID.fieldId())).isEqualTo(9_200);
+    assertThat(StatsUtil.toBaseId(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()))
+        .isEqualTo(9_400);
   }
 
   @Test
@@ -74,6 +76,8 @@ public class TestStatsUtil {
     assertThat(StatsUtil.toFieldId(9_000))
         .isEqualTo(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId());
     assertThat(StatsUtil.toFieldId(9_200)).isEqualTo(MetadataColumns.ROW_ID.fieldId());
+    assertThat(StatsUtil.toFieldId(9_400))
+        .isEqualTo(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId());
   }
 
   @Test
@@ -95,9 +99,9 @@ public class TestStatsUtil {
   @Test
   public void testToFieldIdReservedMetadataRange() {
     // 9,000 to 10,000 (exclusive) is reserved for metadata column stats
-    assertThatThrownBy(() -> StatsUtil.toFieldId(9_400))
+    assertThatThrownBy(() -> StatsUtil.toFieldId(9_600))
         .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("Unsupported metadata stats field ID: 9400");
+        .hasMessage("Unsupported metadata stats field ID: 9600");
   }
 
   @Test
@@ -307,6 +311,20 @@ public class TestStatsUtil {
             Types.NestedField.optional(30_006, "total_bytes", Types.LongType.get()));
 
     Types.StructType actual = StatsUtil.fieldStatsStruct(string, 30_000, mode);
+
+    assertSameStructure(expected, actual);
+  }
+
+  @ParameterizedTest
+  @FieldSource("BOUNDS_MODES")
+  void vectorBoundsModesKeepCountsOnly(MetricsModes.MetricsMode mode) {
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 4);
+    Types.StructType expected =
+        Types.StructType.of(
+            Types.NestedField.optional(30_003, "value_count", Types.LongType.get()),
+            Types.NestedField.optional(30_004, "null_value_count", Types.LongType.get()));
+
+    Types.StructType actual = StatsUtil.fieldStatsStruct(vector, 30_000, mode);
 
     assertSameStructure(expected, actual);
   }

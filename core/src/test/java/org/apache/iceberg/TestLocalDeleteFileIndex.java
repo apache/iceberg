@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestLocalDeleteFileIndex
     extends DeleteFileIndexTestBase<TableScan, FileScanTask, CombinedScanTask> {
@@ -37,7 +37,7 @@ public class TestLocalDeleteFileIndex
     return table.newScan();
   }
 
-  @TestTemplate
+  @Test
   void fileScopedPositionDeleteDiscardMetrics() {
     Table table =
         TestTables.create(tableDir, "partitioned", SCHEMA, PartitionSpec.unpartitioned(), 2);
@@ -63,7 +63,7 @@ public class TestLocalDeleteFileIndex
     assertThat(deleteFile.upperBounds()).isNull();
   }
 
-  @TestTemplate
+  @Test
   void positionDeleteWithReferencedDataFileDiscardMetrics() {
     Table table =
         TestTables.create(tableDir, "partitioned", SCHEMA, PartitionSpec.unpartitioned(), 2);
@@ -92,7 +92,7 @@ public class TestLocalDeleteFileIndex
     assertThat(deleteFile.referencedDataFile()).isEqualTo(FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   void multiFilePositionDeleteDiscardMetrics() {
     Table table =
         TestTables.create(tableDir, "partitioned", SCHEMA, PartitionSpec.unpartitioned(), 2);

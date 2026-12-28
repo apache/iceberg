@@ -42,14 +42,16 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.source.SerializableTableWithSize;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "isObjectStoreEnabled = {0}")
+@MethodSource("parameters")
 public class TestTableSerialization {
 
-  @Parameters(name = "isObjectStoreEnabled = {0}")
   public static List<String> parameters() {
     return Arrays.asList("true", "false");
   }
@@ -84,7 +86,7 @@ public class TestTableSerialization {
     this.table = TABLES.create(SCHEMA, SPEC, SORT_ORDER, props, tableLocation.toString());
   }
 
-  @TestTemplate
+  @Test
   public void testCloseSerializableTableKryoSerialization() throws Exception {
     for (Table tbl : tables()) {
       Table spyTable = spy(tbl);
@@ -105,7 +107,7 @@ public class TestTableSerialization {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCloseSerializableTableJavaSerialization() throws Exception {
     for (Table tbl : tables()) {
       Table spyTable = spy(tbl);
@@ -126,14 +128,14 @@ public class TestTableSerialization {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSerializableTableKryoSerialization() throws IOException {
     Table serializableTable = SerializableTableWithSize.copyOf(table);
     TestHelpers.assertSerializedAndLoadedMetadata(
         table, KryoHelpers.roundTripSerialize(serializableTable));
   }
 
-  @TestTemplate
+  @Test
   public void testSerializableMetadataTableKryoSerialization() throws IOException {
     for (MetadataTableType type : MetadataTableType.values()) {
       TableOperations ops = ((HasTableOperations) table).operations();
@@ -146,7 +148,7 @@ public class TestTableSerialization {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSerializableTransactionTableKryoSerialization() throws IOException {
     Transaction txn = table.newTransaction();
 
@@ -159,7 +161,7 @@ public class TestTableSerialization {
         txnTable, KryoHelpers.roundTripSerialize(serializableTxnTable));
   }
 
-  @TestTemplate
+  @Test
   public void testLocationProviderExceptionIsDeferred() {
     Table spyTable = spy(table);
     RuntimeException failure = new RuntimeException("location provider failure");
@@ -172,7 +174,7 @@ public class TestTableSerialization {
     verify(spyTable, times(1)).locationProvider();
   }
 
-  @TestTemplate
+  @Test
   public void testLocationProviderExceptionJavaSerialization()
       throws IOException, ClassNotFoundException {
     Table spyTable = spy(table);
@@ -187,7 +189,7 @@ public class TestTableSerialization {
         .hasMessage("location provider failure");
   }
 
-  @TestTemplate
+  @Test
   public void testLocationProviderExceptionKryoSerialization() throws IOException {
     Table spyTable = spy(table);
     RuntimeException failure = new RuntimeException("location provider failure");

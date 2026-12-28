@@ -40,20 +40,16 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsTestBase {
 
   public abstract FileFormat format();
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return TestHelpers.V2_AND_V3;
   }
-
-  @Parameter protected int formatVersion;
 
   private final Map<String, String> fileFormatProperty =
       ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format().name());
@@ -106,8 +102,9 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
         .hasMessage("Table must be partitioned");
   }
 
-  @TestTemplate
-  public void testAllDatatypePartitionWriting() throws Exception {
+  @ParameterizedTest(name = "formatVersion = {0}")
+  @MethodSource("formatVersions")
+  public void testAllDatatypePartitionWriting(int formatVersion) throws Exception {
     Schema schema =
         new Schema(
             required(100, "id", Types.LongType.get()),
@@ -214,8 +211,9 @@ public abstract class PartitionStatsHandlerTestBase extends PartitionStatisticsT
     }
   }
 
-  @TestTemplate
-  public void testOptionalFieldsWriting() throws Exception {
+  @ParameterizedTest(name = "formatVersion = {0}")
+  @MethodSource("formatVersions")
+  public void testOptionalFieldsWriting(int formatVersion) throws Exception {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").build();
     Table testTable =
         TestTables.create(

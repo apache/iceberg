@@ -36,11 +36,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSplitPlanning extends TestBase {
 
   private static final Configuration CONF = new Configuration();
@@ -66,7 +64,7 @@ public class TestSplitPlanning extends TestBase {
         .commit();
   }
 
-  @TestTemplate
+  @Test
   public void testBasicSplitPlanning() {
     List<DataFile> files128Mb = newFiles(4, 128 * 1024 * 1024);
     appendFiles(files128Mb);
@@ -78,7 +76,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(table.newScan().planTasks()).hasSize(8);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithSmallFiles() {
     List<DataFile> files60Mb = newFiles(50, 60 * 1024 * 1024);
     List<DataFile> files5Kb = newFiles(370, 5 * 1024);
@@ -93,7 +91,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(table.newScan().planTasks()).hasSize(35);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithNoMinWeight() {
     table.updateProperties().set(TableProperties.SPLIT_OPEN_FILE_COST, "0").commit();
     List<DataFile> files60Mb = newFiles(2, 60 * 1024 * 1024);
@@ -104,7 +102,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(table.newScan().planTasks()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOverridenSize() {
     List<DataFile> files128Mb = newFiles(4, 128 * 1024 * 1024);
     appendFiles(files128Mb);
@@ -114,7 +112,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOverriddenSizeForMetadataJsonFile() {
     List<DataFile> files8Mb = newFiles(32, 8 * 1024 * 1024, FileFormat.METADATA);
     appendFiles(files8Mb);
@@ -124,7 +122,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(16);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOverriddenSizeForLargeMetadataJsonFile() {
     List<DataFile> files128Mb = newFiles(4, 128 * 1024 * 1024, FileFormat.METADATA);
     appendFiles(files128Mb);
@@ -135,7 +133,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOverridenLookback() {
     List<DataFile> files120Mb = newFiles(1, 120 * 1024 * 1024);
     List<DataFile> file128Mb = newFiles(1, 128 * 1024 * 1024);
@@ -152,7 +150,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(task.length()).isEqualTo(128 * 1024 * 1024);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOverridenOpenCostSize() {
     List<DataFile> files16Mb = newFiles(16, 16 * 1024 * 1024);
     appendFiles(files16Mb);
@@ -165,7 +163,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithNegativeValues() {
     assertThatThrownBy(
             () ->
@@ -192,7 +190,7 @@ public class TestSplitPlanning extends TestBase {
         .hasMessage("File open cost must be >= 0: -10");
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOffsets() {
     List<DataFile> files16Mb = newFiles(16, 16 * 1024 * 1024, 2);
     appendFiles(files16Mb);
@@ -204,7 +202,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(32);
   }
 
-  @TestTemplate
+  @Test
   public void testSplitPlanningWithOffsetsUnableToSplit() {
     List<DataFile> files16Mb = newFiles(16, 16 * 1024 * 1024, 2);
     appendFiles(files16Mb);
@@ -219,7 +217,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(scan.planTasks()).hasSize(32);
   }
 
-  @TestTemplate
+  @Test
   public void testBasicSplitPlanningDeleteFiles() {
     table.updateProperties().set(TableProperties.FORMAT_VERSION, "2").commit();
     List<DeleteFile> files128Mb = newDeleteFiles(4, 128 * 1024 * 1024);
@@ -234,7 +232,7 @@ public class TestSplitPlanning extends TestBase {
     assertThat(posDeletesTable.newBatchScan().planTasks()).hasSize(8);
   }
 
-  @TestTemplate
+  @Test
   public void testBasicSplitPlanningDeleteFilesWithSplitOffsets() {
     table.updateProperties().set(TableProperties.FORMAT_VERSION, "2").commit();
     List<DeleteFile> files128Mb = newDeleteFiles(4, 128 * 1024 * 1024, 8);

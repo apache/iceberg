@@ -30,7 +30,7 @@ import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 /**
  * Tests for Spark SQL Default values integration with Iceberg default values.
@@ -46,7 +46,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDefaultWithSparkDefaultKeyword() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -82,7 +82,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testWriteDefaultWithDefaultKeywordAndReorderedSchema() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -114,7 +114,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testBulkInsertWithDefaults() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -140,7 +140,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableWithDefaultsUnsupported() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -155,7 +155,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         .hasMessageContaining("does not support column default value");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterTableAddColumnWithDefaultUnsupported() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
@@ -172,7 +172,7 @@ public class TestSparkDefaultValues extends CatalogTestBase {
         .hasMessageContaining("default values in Spark is currently unsupported");
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaEvolutionWithDefaultValueChanges() {
     assertThat(validationCatalog.tableExists(tableIdent))
         .as("Table should not already exist")
