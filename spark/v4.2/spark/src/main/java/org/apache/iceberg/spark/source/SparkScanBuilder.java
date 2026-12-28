@@ -55,7 +55,6 @@ import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkTableUtil;
 import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.spark.TimeTravel;
-import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
@@ -220,14 +219,6 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       try {
         BoundReference<?> bound =
             Expressions.ref(SparkUtil.toColumnName(ref)).bind(schema().asStruct(), caseSensitive());
-        if (!Transforms.identity().canTransform(bound.type())) {
-          LOG.info(
-              "Skipping grouped aggregate pushdown: unsupported group by type {} for {}",
-              bound.type(),
-              ref);
-          return false;
-        }
-
         groupByFieldIds.add(bound.fieldId());
       } catch (IllegalArgumentException | ValidationException e) {
         LOG.info("Skipping grouped aggregate pushdown: cannot bind group by field {}", ref, e);
@@ -273,11 +264,10 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
 
   private boolean canGroupBy(List<Integer> groupByFieldIds) {
     Set<Integer> groupableSpecIds = Sets.newHashSet();
-    for (PartitionSpec spec : table().specs().values()) {
-      if (spec.identitySourceIds().containsAll(groupByFieldIds)) {
-        groupableSpecIds.add(spec.specId());
-      }
-    }
+    table().specs().values().stream()
+        .filter(spec -> spec.identitySourceIds().containsAll(groupByFieldIds))
+        .map(PartitionSpec::specId)
+        .forEach(groupableSpecIds::add);
 
     if (groupableSpecIds.isEmpty()) {
       LOG.info(
@@ -286,6 +276,11 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     }
 
     if (snapshot != null && startSnapshotId == null) {
+      if (snapshot.rootManifestLocation() != null) {
+        LOG.info("Skipping grouped aggregate pushdown: root manifests are not supported");
+        return false;
+      }
+
       if (snapshot.deleteManifests(table().io()).stream()
           .anyMatch(manifest -> manifest.hasAddedFiles() || manifest.hasExistingFiles())) {
         LOG.info("Skipping grouped aggregate pushdown: detected row level deletes");

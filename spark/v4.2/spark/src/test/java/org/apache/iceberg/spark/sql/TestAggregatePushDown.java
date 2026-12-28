@@ -1237,6 +1237,20 @@ public class TestAggregatePushDown extends CatalogTestBase {
         "SELECT id, region, count(*) FROM %s GROUP BY id, region ORDER BY id, region", false);
   }
 
+  @Test
+  public void groupByRootManifest() {
+    sql(
+        "CREATE TABLE %s (id LONG, region STRING) USING iceberg PARTITIONED BY (region) "
+            + "TBLPROPERTIES ('format-version'='4')",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 'east'), (2, 'east'), (3, 'west')", tableName);
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot().rootManifestLocation()).isNotNull();
+
+    assertGroupedAggregation(
+        "SELECT region, count(*) FROM %s GROUP BY region ORDER BY region", false);
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   public void groupByAddedPartitionField(boolean deleteOldFiles) throws Exception {
