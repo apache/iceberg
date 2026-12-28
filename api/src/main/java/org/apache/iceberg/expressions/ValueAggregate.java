@@ -18,8 +18,11 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.nio.ByteBuffer;
+import java.util.Objects;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.types.Conversions;
 
 class ValueAggregate<T> extends BoundAggregate<T, T> {
   private final SingleValueStruct valueStruct = new SingleValueStruct();
@@ -39,9 +42,44 @@ class ValueAggregate<T> extends BoundAggregate<T, T> {
     return term().eval(valueStruct);
   }
 
+  @Override
+  protected boolean hasValue(DataFile file) {
+    if (file.recordCount() == 0 || tightBound(file) != null) {
+      return true;
+    } else if (!file.tightStats()) {
+      return false;
+    }
+
+    int fieldId = ref().fieldId();
+    Long valueCount = safeGet(file.valueCounts(), fieldId);
+    return valueCount != null
+        && valueCount >= 0
+        && valueCount.equals(safeGet(file.nullValueCounts(), fieldId));
+  }
+
   protected Object evaluateRef(DataFile file) {
-    throw new UnsupportedOperationException(
-        this.getClass().getName() + " does not implement eval(DataFile)");
+    return Conversions.fromByteBuffer(ref().type(), tightBound(file));
+  }
+
+  private ByteBuffer tightBound(DataFile file) {
+    if (!file.tightStats() || file.recordCount() == 0) {
+      return null;
+    }
+
+    int fieldId = ref().fieldId();
+    boolean exact =
+        switch (ref().type().typeId()) {
+          case BOOLEAN, INTEGER, LONG, DECIMAL, DATE, TIME, TIMESTAMP, TIMESTAMP_NANO, FIXED ->
+              true;
+            // Bounds exclude NaNs; an absent NaN count is not a count of zero.
+          case FLOAT, DOUBLE -> Objects.equals(0L, safeGet(file.nanValueCounts(), fieldId));
+            // Strings and binary may be truncated. UUID.compareTo uses signed, not unsigned, order.
+          default -> false;
+        };
+
+    return exact
+        ? safeGet(op() == Operation.MIN ? file.lowerBounds() : file.upperBounds(), fieldId)
+        : null;
   }
 
   /** Used to pass a referenced value through term evaluation. */
@@ -60,7 +98,7 @@ class ValueAggregate<T> extends BoundAggregate<T, T> {
     @Override
     @SuppressWarnings("unchecked")
     public <T> T get(int pos, Class<T> javaClass) {
-      if (javaClass.isAssignableFrom(StructLike.class)) {
+      if (javaClass == StructLike.class) {
         return (T) this;
       } else {
         return (T) value;

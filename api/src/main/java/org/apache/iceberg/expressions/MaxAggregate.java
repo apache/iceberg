@@ -19,45 +19,14 @@
 package org.apache.iceberg.expressions;
 
 import java.util.Comparator;
-import org.apache.iceberg.DataFile;
 import org.apache.iceberg.types.Comparators;
-import org.apache.iceberg.types.Conversions;
-import org.apache.iceberg.types.Type.PrimitiveType;
-import org.apache.iceberg.types.Types;
 
 public class MaxAggregate<T> extends ValueAggregate<T> {
-  private final int fieldId;
-  private final PrimitiveType type;
   private final Comparator<T> comparator;
 
   protected MaxAggregate(BoundTerm<T> term) {
     super(Operation.MAX, term);
-    Types.NestedField field = term.ref().field();
-    this.fieldId = field.fieldId();
-    this.type = field.type().asPrimitiveType();
-    this.comparator = Comparators.forType(type);
-  }
-
-  @Override
-  protected boolean hasValue(DataFile file) {
-    // Can't determine max from metadata when NaN values are present since it could be -NaN or +NaN
-    if (containsNan(file, fieldId)) {
-      return false;
-    }
-    boolean hasBound = safeContainsKey(file.upperBounds(), fieldId);
-    Long valueCount = safeGet(file.valueCounts(), fieldId);
-    Long nullCount = safeGet(file.nullValueCounts(), fieldId);
-    boolean boundAllNull =
-        valueCount != null
-            && valueCount > 0
-            && nullCount != null
-            && nullCount.longValue() == valueCount.longValue();
-    return hasBound || boundAllNull;
-  }
-
-  @Override
-  protected Object evaluateRef(DataFile file) {
-    return Conversions.fromByteBuffer(type, safeGet(file.upperBounds(), fieldId));
+    this.comparator = Comparators.forType(term.ref().type().asPrimitiveType());
   }
 
   @Override
