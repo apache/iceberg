@@ -170,10 +170,11 @@ class AvroIO {
       // >= start, which
       // indicates that the next sync is the start of the split.
       byte[] blockSync = new byte[16];
-      long nextSyncPos = in.getPos();
+      long nextSyncPos = in.getPos() - fileSync.length;
+      boolean seekToSync = false;
 
       while (nextSyncPos < start) {
-        if (nextSyncPos != in.getPos()) {
+        if (seekToSync) {
           in.seek(nextSyncPos);
           SYNC_READER.read(decoder, blockSync);
 
@@ -187,6 +188,7 @@ class AvroIO {
 
         totalRows += rowCount;
         nextSyncPos = in.getPos() + compressedBlockSize;
+        seekToSync = true;
       }
 
       return totalRows;

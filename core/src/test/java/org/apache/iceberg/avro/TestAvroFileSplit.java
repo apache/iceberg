@@ -24,6 +24,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
+import org.apache.avro.file.DataFileConstants;
+import org.apache.avro.file.DataFileReader;
+import org.apache.avro.file.SeekableFileInput;
+import org.apache.avro.generic.GenericDatumReader;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
@@ -32,9 +37,11 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.DataWriter;
 import org.apache.iceberg.data.avro.PlannedDataReader;
+import org.apache.iceberg.inmemory.InMemoryOutputFile;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
@@ -42,6 +49,8 @@ import org.apache.iceberg.types.Types.NestedField;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestAvroFileSplit {
   private static final Schema SCHEMA =
@@ -182,6 +191,88 @@ public class TestAvroFileSplit {
     assertThat(records.size()).as("Should not read any records").isEqualTo(0);
   }
 
+  @ParameterizedTest
+  @CsvSource({"-17, false", "-16, false", "-15, true", "-1, true", "0, true", "1, true"})
+  public void testPosFieldWithSplitNearHeaderSync(long offsetFromHeaderEnd, boolean skipsFirstBlock)
+      throws IOException {
+    long headerEnd;
+    long firstBlockRowCount;
+    try (DataFileReader<Object> reader =
+        new DataFileReader<>(new SeekableFileInput(temp.toFile()), new GenericDatumReader<>())) {
+      headerEnd = reader.previousSync();
+      reader.nextBlock();
+      firstBlockRowCount = reader.getBlockCount();
+    }
+
+    assertThat(firstBlockRowCount).as("First block should contain rows").isGreaterThan(0);
+    assertThat(firstBlockRowCount)
+        .as("File should contain multiple blocks")
+        .isLessThan(NUM_RECORDS);
+
+    Schema projection =
+        new Schema(SCHEMA.columns().get(0), MetadataColumns.ROW_POSITION, SCHEMA.columns().get(1));
+
+    long splitStart = headerEnd + offsetFromHeaderEnd;
+    long expectedStartPos = skipsFirstBlock ? firstBlockRowCount : 0L;
+
+    List<Record> firstSplit = readAvro(file, projection, 0, splitStart);
+    List<Record> secondSplit =
+        readAvro(file, projection, splitStart, file.getLength() - splitStart);
+
+    assertThat(firstSplit).hasSize(Math.toIntExact(expectedStartPos));
+    assertThat(secondSplit).hasSize(NUM_RECORDS - Math.toIntExact(expectedStartPos));
+
+    for (int i = 0; i < firstSplit.size(); i += 1) {
+      assertThat(firstSplit.get(i).getField(MetadataColumns.ROW_POSITION.name()))
+          .isEqualTo((long) i);
+      assertThat(firstSplit.get(i).getField("id")).isEqualTo(expected.get(i).getField("id"));
+    }
+
+    for (int i = 0; i < secondSplit.size(); i += 1) {
+      long expectedPos = expectedStartPos + i;
+      assertThat(secondSplit.get(i).getField(MetadataColumns.ROW_POSITION.name()))
+          .isEqualTo(expectedPos);
+      assertThat(secondSplit.get(i).getField("id"))
+          .isEqualTo(expected.get(Math.toIntExact(expectedPos)).getField("id"));
+    }
+  }
+
+  @Test
+  public void testFindStartingRowPosDoesNotSeekBackward() throws IOException {
+    long headerEnd;
+    long firstBlockRowCount;
+    try (DataFileReader<Object> reader =
+        new DataFileReader<>(new SeekableFileInput(temp.toFile()), new GenericDatumReader<>())) {
+      headerEnd = reader.previousSync();
+      reader.nextBlock();
+      firstBlockRowCount = reader.getBlockCount();
+    }
+
+    Supplier<SeekableInputStream> forwardOnly =
+        () -> new ForwardOnlySeekableInputStream(file.newStream());
+
+    assertThat(AvroIO.findStartingRowPos(forwardOnly, headerEnd - DataFileConstants.SYNC_SIZE))
+        .isEqualTo(0L);
+    assertThat(AvroIO.findStartingRowPos(forwardOnly, headerEnd)).isEqualTo(firstBlockRowCount);
+    assertThat(AvroIO.findStartingRowPos(forwardOnly, Long.MAX_VALUE))
+        .isEqualTo((long) NUM_RECORDS);
+  }
+
+  @Test
+  public void testFindStartingRowPosEmptyFile() throws IOException {
+    InMemoryOutputFile emptyOut = new InMemoryOutputFile("empty.avro");
+    try (FileAppender<Object> ignored =
+        Avro.write(emptyOut).createWriterFunc(DataWriter::create).schema(SCHEMA).build()) {
+      // intentionally empty
+    }
+
+    InputFile emptyFile = emptyOut.toInputFile();
+    assertThat(AvroIO.findStartingRowPos(emptyFile::newStream, 0L)).isEqualTo(0L);
+    assertThat(AvroIO.findStartingRowPos(emptyFile::newStream, emptyFile.getLength()))
+        .isEqualTo(0L);
+    assertThat(Avro.rowCount(emptyFile)).isEqualTo(0L);
+  }
+
   public List<Record> readAvro(InputFile in, Schema projection, long start, long length)
       throws IOException {
     try (AvroIterable<Record> reader =
@@ -191,6 +282,42 @@ public class TestAvroFileSplit {
             .project(projection)
             .build()) {
       return Lists.newArrayList(reader);
+    }
+  }
+
+  private static class ForwardOnlySeekableInputStream extends SeekableInputStream {
+    private final SeekableInputStream stream;
+
+    private ForwardOnlySeekableInputStream(SeekableInputStream stream) {
+      this.stream = stream;
+    }
+
+    @Override
+    public long getPos() throws IOException {
+      return stream.getPos();
+    }
+
+    @Override
+    public void seek(long newPos) throws IOException {
+      assertThat(newPos)
+          .as("Should not seek backward from %s to %s", stream.getPos(), newPos)
+          .isGreaterThanOrEqualTo(stream.getPos());
+      stream.seek(newPos);
+    }
+
+    @Override
+    public int read() throws IOException {
+      return stream.read();
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      return stream.read(b, off, len);
+    }
+
+    @Override
+    public void close() throws IOException {
+      stream.close();
     }
   }
 }
