@@ -1384,6 +1384,7 @@ public class TestTypeUtil {
         .hasMessage("Not a file: %s", photoType);
   }
 
+  @Test
   void unknownTypePromotion() {
     assertThat(TypeUtil.isPromotionAllowed(Types.UnknownType.get(), Types.StringType.get()))
         .isTrue();
