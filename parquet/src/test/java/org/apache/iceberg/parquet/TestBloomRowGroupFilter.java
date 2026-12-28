@@ -79,6 +79,9 @@ import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestBloomRowGroupFilter {
 
@@ -1206,5 +1209,58 @@ public class TestBloomRowGroupFilter {
                 SCHEMA, equal("incompatible-name", new BigDecimal("1234.56")))
             .shouldRead(parquetSchema, rowGroupMetadata, bloomStore);
     assertThat(shouldRead).as("Should not read: decimal outside range").isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"float,0.0", "float,-0.0", "double,0.0", "double,-0.0"})
+  public void testOppositeSignedZero(String column, double storedZero) throws IOException {
+    Schema schema =
+        new Schema(required(1, "float", FloatType.get()), required(2, "double", DoubleType.get()));
+    File file = new File(temp, "signed-zero.parquet");
+    try (FileAppender<Record> appender =
+        Parquet.write(Files.localOutput(file))
+            .schema(schema)
+            .set(ParquetOutputFormat.ENABLE_DICTIONARY, "false")
+            .set(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + column, "true")
+            .build()) {
+      appender.add(
+          new GenericRecordBuilder(convert(schema, "table"))
+              .set("float", (float) storedZero)
+              .set("double", storedZero)
+              .build());
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(ParquetIO.file(Files.localInput(file)))) {
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      BloomFilterReader bloomReader = reader.getBloomFilterDataReader(rowGroup);
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      double oppositeZero = -storedZero;
+
+      assertThat(
+              new ParquetBloomRowGroupFilter(schema, equal(column, 77.0))
+                  .shouldRead(fileSchema, rowGroup, bloomReader))
+          .as("Should not read: value not in the bloom filter")
+          .isFalse();
+      assertThat(
+              new ParquetBloomRowGroupFilter(schema, equal(column, oppositeZero))
+                  .shouldRead(fileSchema, rowGroup, bloomReader))
+          .as("Should read: %s equals %s", oppositeZero, storedZero)
+          .isTrue();
+      assertThat(
+              new ParquetBloomRowGroupFilter(schema, in(column, oppositeZero, 77.0))
+                  .shouldRead(fileSchema, rowGroup, bloomReader))
+          .as("Should read: %s equals %s", oppositeZero, storedZero)
+          .isTrue();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"float", "double"})
+  public void testZeroNotInFile(String column) {
+    boolean shouldRead =
+        new ParquetBloomRowGroupFilter(SCHEMA, equal(column, 0.0))
+            .shouldRead(parquetSchema, rowGroupMetadata, bloomStore);
+    assertThat(shouldRead).as("Should not read: no zero in the file").isFalse();
   }
 }

@@ -308,10 +308,22 @@ public class ParquetBloomRowGroupFilter {
               return ROWS_MIGHT_MATCH;
           }
         case FLOAT:
-          hashValue = bloom.hash(((Number) value).floatValue());
+          float floatValue = ((Number) value).floatValue();
+          if (floatValue == 0.0F) {
+            // 0.0 and -0.0 are equal but have different hashes
+            return bloom.findHash(bloom.hash(0.0F)) || bloom.findHash(bloom.hash(-0.0F));
+          }
+
+          hashValue = bloom.hash(floatValue);
           return bloom.findHash(hashValue);
         case DOUBLE:
-          hashValue = bloom.hash(((Number) value).doubleValue());
+          double doubleValue = ((Number) value).doubleValue();
+          if (doubleValue == 0.0D) {
+            // 0.0 and -0.0 are equal but have different hashes
+            return bloom.findHash(bloom.hash(0.0D)) || bloom.findHash(bloom.hash(-0.0D));
+          }
+
+          hashValue = bloom.hash(doubleValue);
           return bloom.findHash(hashValue);
         case FIXED_LEN_BYTE_ARRAY:
         case BINARY:
