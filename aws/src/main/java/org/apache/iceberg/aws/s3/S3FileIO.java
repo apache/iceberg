@@ -35,6 +35,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
@@ -55,7 +56,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
@@ -227,38 +227,22 @@ public class S3FileIO extends BaseHttpFileIO
   @Override
   public void deleteFiles(Iterable<String> paths) throws BulkDeletionFailureException {
     S3FileIOProperties s3FileIOProperties = clientForStoragePath(ROOT_PREFIX).s3FileIOProperties();
+    int untaggedPresignedPaths = 0;
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
-      // check while iterating because failures of the tagging tasks are suppressed
-      Iterable<String> checkedPaths =
-          Iterables.transform(
-              paths,
-              path -> {
-                checkNotPresigned("delete", path);
-                return path;
-              });
-      Tasks.foreach(checkedPaths)
-          .noRetry()
-          .executeWith(executorService())
-          .suppressFailureWhenFinished()
-          .onFailure(
-              (path, exc) ->
-                  LOG.warn(
-                      "Failed to add delete tags: {} to {}",
-                      s3FileIOProperties.deleteTags(),
-                      path,
-                      exc))
-          .run(
-              path ->
-                  tagFileToDelete(
-                      clientForStoragePath(path), path, s3FileIOProperties.deleteTags()));
+      untaggedPresignedPaths = tagFilesToDelete(paths, s3FileIOProperties.deleteTags());
     }
 
+    int totalFailedDeletions = 0;
     if (s3FileIOProperties.isDeleteEnabled()) {
       SetMultimap<String, String> bucketToObjects =
           Multimaps.newSetMultimap(Maps.newHashMap(), Sets::newHashSet);
       List<Future<List<String>>> deletionTasks = Lists.newArrayList();
       for (String path : paths) {
-        checkNotPresigned("delete", path);
+        if (warnIfPresigned("delete", path)) {
+          totalFailedDeletions += 1;
+          continue;
+        }
+
         PrefixedS3Client client = clientForStoragePath(path);
         S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
         String bucket = location.bucket();
@@ -284,8 +268,6 @@ public class S3FileIO extends BaseHttpFileIO
         deletionTasks.add(deletionTask);
       }
 
-      int totalFailedDeletions = 0;
-
       for (Future<List<String>> deletionTask : deletionTasks) {
         try {
           List<String> failedDeletions = deletionTask.get();
@@ -300,9 +282,42 @@ public class S3FileIO extends BaseHttpFileIO
         }
       }
 
-      if (totalFailedDeletions > 0) {
-        throw new BulkDeletionFailureException(totalFailedDeletions);
-      }
+    } else {
+      totalFailedDeletions = untaggedPresignedPaths;
+    }
+
+    if (totalFailedDeletions > 0) {
+      throw new BulkDeletionFailureException(totalFailedDeletions);
+    }
+  }
+
+  private int tagFilesToDelete(Iterable<String> paths, Set<Tag> deleteTags) {
+    AtomicInteger presignedPaths = new AtomicInteger();
+    Tasks.foreach(paths)
+        .noRetry()
+        .executeWith(executorService())
+        .suppressFailureWhenFinished()
+        .onFailure(
+            (path, exc) -> LOG.warn("Failed to add delete tags: {} to {}", deleteTags, path, exc))
+        .run(
+            path -> {
+              if (warnIfPresigned("tag", path)) {
+                presignedPaths.incrementAndGet();
+              } else {
+                tagFileToDelete(clientForStoragePath(path), path, deleteTags);
+              }
+            });
+    return presignedPaths.get();
+  }
+
+  private boolean warnIfPresigned(String operation, String path) {
+    try {
+      checkNotPresigned(operation, path);
+      return false;
+    } catch (UnsupportedOperationException e) {
+      // the exception names the file without the signature that the path contains
+      LOG.warn("Skipping a file in bulk delete", e);
+      return true;
     }
   }
 
@@ -593,9 +608,10 @@ public class S3FileIO extends BaseHttpFileIO
         refreshFuture.cancel(true);
         refreshFuture = null;
       }
-
-      super.close();
     }
+
+    // outside the guard because a copy of a closed FileIO can still open an HTTP client
+    super.close();
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})

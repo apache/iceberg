@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -93,6 +94,7 @@ class TestHttpInputFile {
     server.createContext("/missing", exchange -> respondStatus(exchange, 404));
     server.createContext("/forbidden", exchange -> respondStatus(exchange, 403));
     server.createContext("/server-error", exchange -> respondStatus(exchange, 500));
+    server.createContext("/flaky", TestHttpInputFile::respondFailingOnce);
     server.createContext("/throttled", exchange -> respondStatus(exchange, 429));
     server.createContext("/not-implemented", exchange -> respondStatus(exchange, 501));
     server.createContext("/redirect", TestHttpInputFile::respondRedirect);
@@ -186,6 +188,32 @@ class TestHttpInputFile {
   }
 
   @Test
+  void readFullyPastEndThrowsEOFException() throws IOException {
+    HttpInputFile inputFile = httpInputFile(url, MetricsContext.nullMetrics());
+
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      assertThatThrownBy(
+              () -> ((RangeReadable) stream).readFully(DATA.length - 10, new byte[20], 0, 20))
+          .isInstanceOf(EOFException.class)
+          .hasMessage("Reached end of %s with 10 bytes left to read", url);
+    }
+  }
+
+  @Test
+  void readTailLongerThanObjectReadsWholeObject() throws IOException {
+    HttpInputFile inputFile = httpInputFile(url, MetricsContext.nullMetrics());
+
+    byte[] buffer = new byte[DATA.length + 100];
+    int read;
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      read = ((RangeReadable) stream).readTail(buffer, 0, buffer.length);
+    }
+
+    assertThat(read).isEqualTo(DATA.length);
+    assertThat(Arrays.copyOf(buffer, read)).isEqualTo(DATA);
+  }
+
+  @Test
   void sequentialReadCrossesChunkBoundary() throws IOException {
     HttpInputFile inputFile = httpInputFile(url, MetricsContext.nullMetrics());
 
@@ -203,7 +231,13 @@ class TestHttpInputFile {
   void sequentialReadWithinSingleChunkFetchesOnce() throws IOException {
     // a chunk larger than the object means the whole file is served by one range fetch
     HttpInputFile inputFile =
-        new HttpInputFile(client, url, url, DATA.length + 1_000, MetricsContext.nullMetrics());
+        new HttpInputFile(
+            client,
+            url,
+            url,
+            HttpInputFile.UNKNOWN_LENGTH,
+            DATA.length + 1_000,
+            MetricsContext.nullMetrics());
 
     byte[] actual = new byte[DATA.length];
     try (SeekableInputStream stream = inputFile.newStream()) {
@@ -212,6 +246,21 @@ class TestHttpInputFile {
 
     assertThat(actual).isEqualTo(DATA);
     assertThat(REQUEST_COUNT.get()).isEqualTo(1);
+  }
+
+  @Test
+  void readAtEndOfFileSendsNoRequest() throws IOException {
+    HttpInputFile inputFile = httpInputFile(url, MetricsContext.nullMetrics());
+
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      IOUtil.readFully(stream, new byte[DATA.length], 0, DATA.length);
+      REQUEST_COUNT.set(0);
+
+      assertThat(stream.read()).isEqualTo(-1);
+      assertThat(stream.read(new byte[10], 0, 10)).isEqualTo(-1);
+    }
+
+    assertThat(REQUEST_COUNT.get()).isZero();
   }
 
   @Test
@@ -228,6 +277,36 @@ class TestHttpInputFile {
     Counter readOperations = metrics.counter(FileIOMetricsContext.READ_OPERATIONS);
     assertThat(readBytes.value()).isEqualTo(DATA.length);
     assertThat(readOperations.value()).isEqualTo(2);
+  }
+
+  @Test
+  void readFullyTracksReadMetrics() throws IOException {
+    CachingMetricsContext metrics = new CachingMetricsContext();
+    HttpInputFile inputFile = httpInputFile(url, metrics);
+
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      ((RangeReadable) stream).readFully(0, new byte[100], 0, 100);
+    }
+
+    Counter readBytes = metrics.counter(FileIOMetricsContext.READ_BYTES, Unit.BYTES);
+    Counter readOperations = metrics.counter(FileIOMetricsContext.READ_OPERATIONS);
+    assertThat(readBytes.value()).isEqualTo(100);
+    assertThat(readOperations.value()).isEqualTo(1);
+  }
+
+  @Test
+  void readTailTracksReadMetrics() throws IOException {
+    CachingMetricsContext metrics = new CachingMetricsContext();
+    HttpInputFile inputFile = httpInputFile(url, metrics);
+
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      ((RangeReadable) stream).readTail(new byte[50], 0, 50);
+    }
+
+    Counter readBytes = metrics.counter(FileIOMetricsContext.READ_BYTES, Unit.BYTES);
+    Counter readOperations = metrics.counter(FileIOMetricsContext.READ_OPERATIONS);
+    assertThat(readBytes.value()).isEqualTo(50);
+    assertThat(readOperations.value()).isEqualTo(1);
   }
 
   @Test
@@ -298,6 +377,19 @@ class TestHttpInputFile {
         .isInstanceOf(IOException.class)
         .hasMessage("Transient HTTP 500 for %s", base + "/server-error");
     assertThat(REQUEST_COUNT.get()).isEqualTo(BaseHttpFile.MAX_RETRIES + 1);
+  }
+
+  @Test
+  void readRetriesAfterTransientFailure() throws IOException {
+    HttpInputFile inputFile = httpInputFile(signed("/flaky"), MetricsContext.nullMetrics());
+
+    byte[] buffer = new byte[16];
+    try (SeekableInputStream stream = inputFile.newStream()) {
+      ((RangeReadable) stream).readFully(0, buffer, 0, buffer.length);
+    }
+
+    assertThat(buffer).isEqualTo(Arrays.copyOf(DATA, buffer.length));
+    assertThat(REQUEST_COUNT.get()).isEqualTo(2);
   }
 
   @Test
@@ -401,7 +493,8 @@ class TestHttpInputFile {
               }
             })
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Invalid URL: %s", base + "/a b");
+        .hasMessage("Invalid URL: %s", base + "/a b")
+        .hasNoCause();
   }
 
   @Test
@@ -453,6 +546,13 @@ class TestHttpInputFile {
   @Test
   void existsReturnsTrueWhenPresent() {
     HttpInputFile inputFile = httpInputFile(url, MetricsContext.nullMetrics());
+
+    assertThat(inputFile.exists()).isTrue();
+  }
+
+  @Test
+  void existsReturnsTrueWhenServerIgnoresRange() {
+    HttpInputFile inputFile = httpInputFile(ignoresRangeUrl, MetricsContext.nullMetrics());
 
     assertThat(inputFile.exists()).isTrue();
   }
@@ -546,6 +646,14 @@ class TestHttpInputFile {
     exchange.close();
   }
 
+  private static void respondFailingOnce(HttpExchange exchange) throws IOException {
+    if (REQUEST_COUNT.get() == 0) {
+      respondStatus(exchange, 503);
+    } else {
+      handle(exchange);
+    }
+  }
+
   private static void respondRedirect(HttpExchange exchange) throws IOException {
     REQUEST_COUNT.incrementAndGet();
     exchange.getResponseHeaders().set("Location", PATH);
@@ -631,7 +739,8 @@ class TestHttpInputFile {
   }
 
   private static HttpInputFile httpInputFile(String requestUrl, MetricsContext metrics) {
-    return new HttpInputFile(client, requestUrl, requestUrl, CHUNK_SIZE, metrics);
+    return new HttpInputFile(
+        client, requestUrl, requestUrl, HttpInputFile.UNKNOWN_LENGTH, CHUNK_SIZE, metrics);
   }
 
   private static byte[] randomBytes(int size, long seed) {

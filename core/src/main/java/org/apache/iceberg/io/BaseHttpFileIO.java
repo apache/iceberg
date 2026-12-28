@@ -40,7 +40,7 @@ public abstract class BaseHttpFileIO implements FileIO {
   private static final int CONNECT_TIMEOUT_MS = 10_000;
   private static final int SOCKET_TIMEOUT_MS = 30_000;
 
-  private boolean httpClientClosed = false;
+  private transient boolean httpClientClosed = false;
   private transient volatile CloseableHttpClient httpClient;
 
   @Override

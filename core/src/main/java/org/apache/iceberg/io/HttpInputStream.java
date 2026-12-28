@@ -20,12 +20,14 @@ package org.apache.iceberg.io;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
+import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.io.HttpClientResponseHandler;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.apache.iceberg.exceptions.ForbiddenException;
-import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.metrics.Counter;
 import org.apache.iceberg.metrics.MetricsContext.Unit;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
@@ -36,16 +38,6 @@ import org.slf4j.LoggerFactory;
 /**
  * A {@link SeekableInputStream} that reads an HTTP URL via range GETs, for pre-signed object-store
  * URLs that need no object-store credentials on the reader.
- *
- * <p>Sequential reads are served from a fixed-size in-memory chunk buffer, each chunk fetched with
- * a single range GET fully consumed within the response handler so connections return to the pool.
- * Positional reads ({@link #readFully}, {@link #readTail}) each issue their own range GET.
- *
- * <p>Transient socket/TLS errors and retryable HTTP responses are retried with exponential backoff
- * up to {@value BaseHttpFile#MAX_RETRIES} times, so a throttled or briefly unavailable endpoint is
- * not hammered. A missing location ({@code 404}) surfaces as {@link NotFoundException} and a
- * forbidden response ({@code 403}, e.g. an expired pre-signed URL) as {@link ForbiddenException};
- * both are terminal, as is any other non-retryable status.
  */
 class HttpInputStream extends SeekableInputStream implements RangeReadable {
   private static final Logger LOG = LoggerFactory.getLogger(HttpInputStream.class);
@@ -63,6 +55,7 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
   private long bufferFileStart = -1L;
   private int bufferLimit = 0;
 
+  private long fileLength = HttpInputFile.UNKNOWN_LENGTH;
   private long next = 0;
   private boolean closed = false;
 
@@ -136,28 +129,36 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
     }
 
     String range = String.format(Locale.ROOT, "bytes=%s-%s", position, position + length - 1);
-    byte[] data = fetchRange(range);
-    if (data.length < length) {
+    int bytesRead = fetchRange(range, response -> readInto(response, out, offset, length), 0);
+    if (bytesRead < length) {
       throw new EOFException(
           "Reached end of "
               + BaseHttpFile.redact(file.location())
               + " with "
-              + (length - data.length)
+              + (length - bytesRead)
               + " bytes left to read");
     }
 
-    System.arraycopy(data, 0, out, offset, length);
+    readBytes.increment(length);
+    readOperations.increment();
   }
 
   @Override
   public int readTail(byte[] out, int offset, int length) throws IOException {
     Preconditions.checkState(!closed, "Cannot read: already closed");
     Preconditions.checkPositionIndexes(offset, offset + length, out.length);
+    if (length == 0) {
+      return 0;
+    }
+
     String range = String.format(Locale.ROOT, "bytes=-%s", length);
-    byte[] data = fetchRange(range);
-    int toCopy = Math.min(data.length, length);
-    System.arraycopy(data, 0, out, offset, toCopy);
-    return toCopy;
+    int bytesRead = fetchRange(range, response -> readInto(response, out, offset, length), 0);
+    if (bytesRead > 0) {
+      readBytes.increment(bytesRead);
+      readOperations.increment();
+    }
+
+    return bytesRead;
   }
 
   @Override
@@ -174,18 +175,23 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
     return filePos >= bufferFileStart && filePos < bufferFileStart + bufferLimit;
   }
 
-  /**
-   * Ensures the buffer covers {@code next}. Issues a new range GET if {@code next} is outside the
-   * current buffer window.
-   */
   private void ensureBuffered() throws IOException {
-    if (buffer != null && inBuffer(next)) {
+    boolean atEndOfFile = fileLength != HttpInputFile.UNKNOWN_LENGTH && next >= fileLength;
+    if (atEndOfFile || (buffer != null && inBuffer(next))) {
       return;
     }
 
-    // Fetch a new chunk starting at the current position.
     String range = String.format(Locale.ROOT, "bytes=%s-%s", next, next + chunkSize - 1);
-    byte[] data = fetchRange(range);
+    byte[] data =
+        fetchRange(
+            range,
+            response -> {
+              this.fileLength = HttpInputFile.parseTotalFromContentRange(response);
+              return response.getEntity() != null
+                  ? EntityUtils.toByteArray(response.getEntity())
+                  : new byte[0];
+            },
+            new byte[0]);
     if (data == null || data.length == 0) {
       buffer = null;
       return;
@@ -196,15 +202,14 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
     bufferLimit = data.length;
   }
 
-  private byte[] fetchRange(String range) throws IOException {
+  private <T> T fetchRange(
+      String range, HttpClientResponseHandler<T> partialContent, T rangeNotSatisfiable)
+      throws IOException {
     return file.rangeGet(
         range,
         response ->
             switch (response.getCode()) {
-              case HttpStatus.SC_PARTIAL_CONTENT ->
-                  response.getEntity() != null
-                      ? EntityUtils.toByteArray(response.getEntity())
-                      : new byte[0];
+              case HttpStatus.SC_PARTIAL_CONTENT -> partialContent.handleResponse(response);
               case HttpStatus.SC_OK ->
                   throw new IOException(
                       String.format(
@@ -216,10 +221,23 @@ class HttpInputStream extends SeekableInputStream implements RangeReadable {
                 // Range starts at or past EOF (e.g. a reader probing for more blocks); treat as
                 // empty.
                 EntityUtils.consumeQuietly(response.getEntity());
-                yield new byte[0];
+                yield rangeNotSatisfiable;
               }
               default -> file.throwForStatus(response.getCode());
             });
+  }
+
+  private static int readInto(ClassicHttpResponse response, byte[] out, int offset, int length)
+      throws IOException {
+    HttpEntity entity = response.getEntity();
+    if (entity == null) {
+      return 0;
+    }
+
+    // closing the content stream reads any remaining body so the connection can be reused
+    try (InputStream content = entity.getContent()) {
+      return IOUtil.readRemaining(content, out, offset, length);
+    }
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})

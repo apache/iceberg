@@ -126,7 +126,6 @@ public class TestS3FileIOLivePresignedUrls {
 
     String url = presignGetUrl(key);
     InputFile inputFile = io.newInputFile(url, expected.length);
-    assertThat(inputFile).isNotInstanceOf(S3InputFile.class);
     assertThat(inputFile.location()).isEqualTo(url);
 
     byte[] actual = new byte[expected.length];

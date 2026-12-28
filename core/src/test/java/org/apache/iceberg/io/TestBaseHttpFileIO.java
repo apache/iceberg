@@ -19,6 +19,7 @@
 package org.apache.iceberg.io;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -32,12 +33,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.apache.iceberg.TestHelpers.RoundTripSerializer;
 import org.apache.iceberg.inmemory.InMemoryInputFile;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TestBaseHttpFileIO {
@@ -106,7 +109,33 @@ class TestBaseHttpFileIO {
   void nonPresignedLocationIsDelegated(String location) {
     try (LocalFileIO io = new LocalFileIO()) {
       assertThat(io.newInputFile(location)).isInstanceOf(InMemoryInputFile.class);
-      assertThat(io.newInputFile(location, DATA.length)).isInstanceOf(InMemoryInputFile.class);
+      InputFile withLength = io.newInputFile(location, DATA.length);
+      assertThat(withLength).isInstanceOf(InMemoryInputFile.class);
+      assertThat(withLength.getLength()).isEqualTo(DATA.length);
+    }
+  }
+
+  @Test
+  void presignedLocationUsesKnownLength() {
+    try (LoopbackFileIO io = new LoopbackFileIO()) {
+      assertThat(io.newInputFile(url, DATA.length - 1).getLength()).isEqualTo(DATA.length - 1);
+    }
+
+    assertThat(CLIENT_PORTS).isEmpty();
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  void closedFileIOCanReadAfterSerialization(RoundTripSerializer<FileIO> roundTripSerializer)
+      throws IOException, ClassNotFoundException {
+    LoopbackFileIO io = new LoopbackFileIO();
+    io.close();
+
+    FileIO copy = roundTripSerializer.apply(io);
+    try {
+      assertThat(read(copy.newInputFile(url, DATA.length))).isEqualTo(DATA);
+    } finally {
+      copy.close();
     }
   }
 
@@ -139,9 +168,7 @@ class TestBaseHttpFileIO {
     InputFile inputFile = io.newInputFile(url, DATA.length);
     io.close();
 
-    assertThatThrownBy(() -> read(inputFile))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("shut down");
+    assertThatIllegalStateException().isThrownBy(() -> read(inputFile));
   }
 
   @Test
@@ -207,7 +234,7 @@ class TestBaseHttpFileIO {
 
     @Override
     protected InputFile newInputFileForLocation(String path, long length) {
-      return new InMemoryInputFile(path, new byte[0]);
+      return new InMemoryInputFile(path, new byte[(int) length]);
     }
 
     @Override

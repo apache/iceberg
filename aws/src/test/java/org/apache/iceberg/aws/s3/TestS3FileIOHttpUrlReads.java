@@ -22,15 +22,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.Iterator;
+import org.apache.iceberg.TestHelpers.RoundTripSerializer;
+import org.apache.iceberg.io.BulkDeletionFailureException;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -69,10 +75,24 @@ class TestS3FileIOHttpUrlReads {
   }
 
   @Test
+  void presignedLocationDoesNotUseS3Client() {
+    S3Client s3 = mock(S3Client.class);
+    try (S3FileIO io = newS3FileIO(s3)) {
+      io.newInputFile(SIGNED_LOCATION);
+      io.newInputFile(SIGNED_LOCATION, 10L);
+    }
+
+    // checked after close, which calls the S3 client if one was created
+    verifyNoInteractions(s3);
+  }
+
+  @Test
   void unsignedHttpsLocationIsS3Path() {
     try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
       assertThat(io.newInputFile("https://bucket/key")).isInstanceOf(S3InputFile.class);
-      assertThat(io.newInputFile("https://bucket/key", 10L)).isInstanceOf(S3InputFile.class);
+      InputFile withLength = io.newInputFile("https://bucket/key", 10L);
+      assertThat(withLength).isInstanceOf(S3InputFile.class);
+      assertThat(withLength.getLength()).isEqualTo(10L);
       assertThat(io.newOutputFile("https://bucket/key")).isInstanceOf(S3OutputFile.class);
     }
   }
@@ -83,6 +103,23 @@ class TestS3FileIOHttpUrlReads {
     io.close();
 
     assertThatThrownBy(() -> io.newInputFile(SIGNED_LOCATION))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Cannot read over HTTP: FileIO is closed");
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.apache.iceberg.TestHelpers#serializers")
+  void copyOfClosedFileIOClosesHttpClient(RoundTripSerializer<S3FileIO> roundTripSerializer)
+      throws IOException, ClassNotFoundException {
+    S3FileIO io = new S3FileIO(() -> mock(S3Client.class));
+    io.initialize(ImmutableMap.of());
+    io.close();
+
+    S3FileIO copy = roundTripSerializer.apply(io);
+    copy.newInputFile(SIGNED_LOCATION);
+    copy.close();
+
+    assertThatThrownBy(() -> copy.newInputFile(SIGNED_LOCATION))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Cannot read over HTTP: FileIO is closed");
   }
@@ -124,16 +161,35 @@ class TestS3FileIOHttpUrlReads {
   }
 
   @Test
-  void bulkDeleteIsRejectedForPresignedLocation() {
-    try (S3FileIO io = newS3FileIO(mock(S3Client.class))) {
-      assertThatThrownBy(() -> io.deleteFiles(ImmutableList.of(SIGNED_LOCATION)))
-          .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
+  void bulkDeleteCountsPresignedLocationAsFailure() {
+    S3Client s3 = mock(S3Client.class);
+    when(s3.deleteObjects(any(DeleteObjectsRequest.class)))
+        .thenReturn(DeleteObjectsResponse.builder().build());
+
+    try (S3FileIO io = new S3FileIO(() -> s3)) {
+      io.initialize(ImmutableMap.of(S3FileIOProperties.DELETE_BATCH_SIZE, "2"));
+
+      assertThatThrownBy(
+              () ->
+                  io.deleteFiles(
+                      ImmutableList.of(
+                          "s3://bucket/a", "s3://bucket/b", SIGNED_LOCATION, "s3://bucket/c")))
+          .isInstanceOf(BulkDeletionFailureException.class)
+          .hasMessage("Failed to delete 1 files");
     }
+
+    ArgumentCaptor<DeleteObjectsRequest> requests =
+        ArgumentCaptor.forClass(DeleteObjectsRequest.class);
+    verify(s3, times(2)).deleteObjects(requests.capture());
+    assertThat(requests.getAllValues())
+        .flatExtracting(
+            request -> request.delete().objects().stream().map(ObjectIdentifier::key).toList())
+        .containsExactlyInAnyOrder("a", "b", "c");
   }
 
-  @Test
-  void taggedBulkDeleteIsRejectedForPresignedLocation() {
+  @ParameterizedTest
+  @ValueSource(strings = {"true", "false"})
+  void taggedBulkDeleteCountsPresignedLocationAsFailure(String deleteEnabled) {
     S3Client s3 = mock(S3Client.class);
     try (S3FileIO io = new S3FileIO(() -> s3)) {
       io.initialize(
@@ -141,11 +197,11 @@ class TestS3FileIOHttpUrlReads {
               S3FileIOProperties.DELETE_TAGS_PREFIX + "deleted",
               "true",
               S3FileIOProperties.DELETE_ENABLED,
-              "false"));
+              deleteEnabled));
 
       assertThatThrownBy(() -> io.deleteFiles(ImmutableList.of(SIGNED_LOCATION)))
-          .isInstanceOf(UnsupportedOperationException.class)
-          .hasMessage("Cannot delete https://bucket/key: pre-signed URLs are read-only");
+          .isInstanceOf(BulkDeletionFailureException.class)
+          .hasMessage("Failed to delete 1 files");
     }
 
     verifyNoInteractions(s3);

@@ -27,7 +27,6 @@ import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.metrics.MetricsContext;
-import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
 /**
@@ -54,15 +53,6 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
   static HttpInputFile fromLocation(
       String location, long length, CloseableHttpClient client, MetricsContext metrics) {
     return new HttpInputFile(client, location, location, length, CHUNK_SIZE_BYTES, metrics);
-  }
-
-  HttpInputFile(
-      CloseableHttpClient client,
-      String location,
-      String url,
-      int chunkSize,
-      MetricsContext metrics) {
-    this(client, location, url, UNKNOWN_LENGTH, chunkSize, metrics);
   }
 
   HttpInputFile(
@@ -118,10 +108,6 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
     }
   }
 
-  /**
-   * Fetches the content length via {@code GET Range: bytes=0-0}, reading the total from the {@code
-   * Content-Range} header. Works with pre-signed GET URLs, unlike a {@code HEAD} request.
-   */
   private long fetchContentLength() {
     try {
       return rangeGet(
@@ -145,7 +131,7 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
     return value;
   }
 
-  private static long parseTotalFromContentRange(ClassicHttpResponse response) {
+  static long parseTotalFromContentRange(ClassicHttpResponse response) {
     Header contentRange = response.getFirstHeader(HttpHeaders.CONTENT_RANGE);
     if (contentRange != null) {
       long total = parseTotalFromContentRange(contentRange.getValue());
@@ -176,8 +162,7 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
     return UNKNOWN_LENGTH;
   }
 
-  @VisibleForTesting
-  static long parseTotalFromContentRange(String contentRange) {
+  private static long parseTotalFromContentRange(String contentRange) {
     int slash = contentRange.lastIndexOf('/');
     if (slash < 0) {
       return UNKNOWN_LENGTH;
