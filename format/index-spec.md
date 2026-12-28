@@ -67,7 +67,8 @@ may be referenced by more than one extract.
 
 Location strings stored in index metadata are classified and resolved as defined by
 [paths in metadata](spec.md#paths-in-metadata) in the table specification. Relative locations are resolved against the
-index `location`, which must be an absolute location.
+index `location`, which must be an absolute location. The `location` may change, but existing extracts must still
+resolve to the same files.
 
 ### Index Definition
 
@@ -97,31 +98,32 @@ Writers must write `index-type` in lower case. Readers must match it case-insens
 The extract schema is an Iceberg [schema](spec.md#schemas-and-data-types) and follows the same rules as a table schema.
 It defines the fields of an index entry and is used to read region files. It contains identity columns, which store a
 value of the indexed row as is. [`identity-fields`](#identity-fields) maps each source field to its identity column. A
-source field is a source table field or a [metadata column](spec.md#reserved-field-ids), except `_deleted`,
-`_partition`, the changelog columns (`_change_type`, `_change_ordinal`, `_commit_snapshot_id`), and the delete file
-columns (`file_path`, `pos`, `row`).
+source field is a source table field that is not nested in a list or map, or a
+[metadata column](spec.md#reserved-field-ids), except `_deleted`, `_partition`, the changelog columns (`_change_type`,
+`_change_ordinal`, `_commit_snapshot_id`), and the delete file columns (`file_path`, `pos`, `row`).
 
 Extract schemas are stored in `schemas`, and each extract references one by `extract-schema-id`. Each identity column
 must have the type of its source field: for a table field, as defined by the schema of the extract's source table
-snapshot, which must have a `schema-id`; for a metadata column, as defined by the table specification. An identity
-column must be optional if its source field is optional. If no existing extract schema matches, a new one is added.
-If the source field of an identity column is dropped, no new extracts can be created.
+snapshot, which must have a `schema-id`; for a metadata column, as defined by the table specification. If no existing
+extract schema matches, a new one is added. If the source field of an identity column is dropped, no new extracts can be
+created.
+
+An identity column must be optional if its source field is optional or nested in an optional struct. Identity columns of
+metadata columns must be required, so a snapshot in which one is null cannot be indexed.
 
 ##### Extract Schema Evolution
 
-Extract schemas of an index may differ only in field types and optionality. Field IDs, names, order, and nesting must
-be the same in every extract schema. Compared to the most recently added extract schema, each field in a new extract
-schema must have the same type or a valid [type promotion](spec.md#schema-evolution), and may change from required to
-optional but not from optional to required.
+New extract schemas are appended to `schemas` and must have the same field IDs, names, order, and nesting as the last
+schema in the list. Each field must have the same type or a valid [type promotion](spec.md#schema-evolution), and may
+become optional but not required. An extract schema may be removed when no extract references it.
 
-Stats-only fields are shared by all extracts. The `data-type` of a stats-only field may change only by a valid type
-promotion, when a new extract schema promotes the result type of its `expr`. No other stats-only field property may
-change.
+Stats-only fields are shared by all extracts and must not change, except that `data-type` is promoted when a new extract
+schema requires it: the result type of `expr` under each extract schema must be `data-type` or a type that can be
+promoted to it.
 
-Each extract schema only widens all earlier ones, so a region file can be read with the schema it was written with
-or any schema added later. An extract must not reuse a region file written with an extract schema added after its own.
-For `ordering-key` fields, including stats-only fields, a promoted type must also order all values of the original type
-identically.
+Each extract schema widens all earlier ones, so an extract can reuse region files written with its own or an earlier
+schema, but not a later one. If a type promotion changes the values of a stats-only field, extracts with the promoted
+type must not reuse earlier stats of the field, nor earlier region files if the field is in `ordering-key`.
 
 #### Stats-only Fields
 
@@ -134,14 +136,24 @@ Readers can use these statistics to prune region files.
 Stats-only fields of an index follow the table specification, with the following additional constraints:
 * `field-id` must be unique across extract schema field IDs and other stats-only field IDs.
 * `type` must be `expr-value`, as an index has no partition spec.
-* `expr` must be deterministic and may reference only identity columns, by extract schema field ID.
+* `expr` may reference only identity columns, by extract schema field ID, and must be [pure](#pure-expressions).
+
+##### Pure Expressions
+
+An expression is pure if its result depends only on the values of the columns it references. It must not have internal
+state or hidden inputs, such as the current time, random values, session settings, or other tables. The same input
+values must always produce the same result, in every engine and for every version of the functions it uses.
+
+Expressions should avoid floating point arithmetic where possible, because rounding, evaluation order, and math
+libraries can produce different results in different engines.
 
 #### Ordering Key
 
 `ordering-key` is a non-empty list of field IDs of extract schema fields or [stats-only fields](#stats-only-fields),
-each of a primitive type. The values of the referenced fields, in list order, form the ordering key of an indexed row
-and determine the row's position in the index, as defined in [Ordering](#ordering). The value of a stats-only field is
-the result of its `expr` evaluated for the indexed row.
+each of a primitive type except `float`, `double`, `geometry`, and `geography`, and not nested in a list or map. The
+values of the referenced fields, in list order, form the ordering key of an indexed row and determine the row's position
+in the index, as defined in [Ordering](#ordering). The value of a stats-only field is the result of its `expr` evaluated
+for the indexed row.
 
 ### Index Metadata
 
@@ -209,9 +221,10 @@ An extract must index exactly the live rows of the referenced table snapshot.
 | _optional_  | `properties`                  | `map<string, string>` | Extract properties specific to this extract                        |
 | _optional_  | `key-id`                      | `string`              | ID of the encryption key that holds the tracking file key metadata |
 
-Each `extract-id` must be unique within the `extracts` list. Engines locate index data by matching
-`source-table-snapshot-id`. More than one extract may reference the same source table snapshot, and an engine may
-use any of the matching extracts.
+Each `extract-id` must be unique. Engines locate index data by matching `source-table-snapshot-id`. More than one
+extract may reference the same source table snapshot, and an engine may use any of the matching extracts.
+
+A tracking file or region file must not be deleted while an extract in the current index metadata references it.
 
 #### Metadata Log
 
@@ -274,8 +287,7 @@ used only when the preceding values compare as equal. Each field is ordered asce
 Primitive values are compared as follows:
 
 - `null` values are ordered before all other values (nulls-first)
-- `float` and `double` values are ordered as defined by [sorting](spec.md#sorting) in the table specification
-- Values of other types are compared using the rules defined in the
+- Other values are compared using the rules defined in the
   [expressions specification](expressions-spec.md#comparisons)
 
 #### Tracking File
@@ -334,10 +346,11 @@ implement more advanced stale-index logic.
 
 ### Identity and Stats-only Fields
 
-Stats-only field expressions must be deterministic so that entries land at reproducible positions. Computing them only
-from identity columns keeps a region file self-contained: maintenance can recompute stats-only fields when it rewrites
-region files, and entries that share an ordering key are told apart by its inputs, such as `user_id` under
-`bucket(256, user_id)`.
+Stats-only field expressions must be pure because readers recompute them to look up entries. If a reader and the writer
+computed different values, a lookup would read the wrong region file and miss rows. If a function changes its results, a
+new index is required. Computing them only from identity columns keeps a region file self-contained: maintenance can
+recompute stats-only fields when it rewrites region files, and entries that share an ordering key are told apart by its
+inputs, such as `user_id` under `bucket(256, user_id)`.
 
 The extract schema then describes exactly the columns of a region file, and statistics for unstored values are tracked
 and evolved like table statistics. Stats-only fields share the extract schema field ID space, because `ordering-key`
@@ -351,9 +364,11 @@ assigns later or with reserved IDs, such as `_pos`, which a reader synthesizes f
 
 ### Ordering and Pruning
 
-Ordering key fields must be primitive because Iceberg defines no order for lists and maps; struct fields can be listed
-separately. Ordering keys need not be unique. Region boundaries fall only where the key changes, so a lookup resolves to
-a single region file, and the order of entries that share a key is left to the writer.
+Types without a defined order cannot be used in an ordering key, but struct fields can be listed separately. `float` and
+`double` are excluded because filters treat `-0.0` and `0.0` as equal and do not order NaN, unlike sorting. Fields
+nested in a list or map are excluded because they can have more than one value per row. Ordering keys need not be
+unique. Region boundaries fall only where the key changes, so a lookup resolves to a single region file, and the order
+of entries that share a key is left to the writer.
 
 Ordered tracking file entries with non-overlapping ranges need only an upper bound per region file, as the lower bound
 is the upper bound of the preceding entry. `max_ordering_key` is a single key compared field by field, not a per-field
@@ -369,11 +384,12 @@ Parquet page indexes, on stored fields that the ordering keeps sorted.
 
 ### Source Table Schema Evolution
 
-Source table schema evolution only limits which extracts can be created next. Extract schemas may differ only in
-changes that widen values, so a reused region file is read like a data file written before a promotion. Making a field
-required is unsafe, as region files may contain nulls, and never needed. An ordering key promotion must also keep the
-order of a reused region file, which only the index writer can check, as the source table evolves without knowledge of
-its indexes.
+Source table schema evolution only limits which extracts can be created next. Extract schemas may differ only in changes
+that widen values, so a reused region file is read like a data file written before a promotion. Making a field required
+is unsafe, as region files may contain nulls, and never needed. Valid type promotions preserve the order of values but
+can change the result of an expression. For example, `bucket(256, d)` changes when `d` is promoted from `date` to
+`timestamp`, so region files ordered by it cannot be reused. Only the index writer can check this, as the source table
+evolves without knowledge of its indexes.
 
 ### Atomic Commits
 
@@ -525,26 +541,26 @@ format rather than JSON, so its tracking file entries are shown here as a table.
 
 In this example the extract has two region files, and the writer does not store `content_stats`:
 
-| file_path                | file_format | record_count | file_size_in_bytes | max_ordering_key                 |
-|--------------------------|-------------|--------------|--------------------|----------------------------------|
-| .../region-00001.parquet | parquet     | 3            | 1160               | `{ bucket: 88, user_id: 55310 }` |
-| .../region-00002.parquet | parquet     | 2            | 1024               | `{ bucket: 209, user_id: 3277 }` |
+| file_path                | file_format | record_count | file_size_in_bytes | max_ordering_key                  |
+|--------------------------|-------------|--------------|--------------------|-----------------------------------|
+| .../region-00001.parquet | parquet     | 3            | 1160               | `{ bucket: 242, user_id: 84721 }` |
+| .../region-00002.parquet | parquet     | 2            | 1024               | `{ bucket: 244, user_id: 3277 }`  |
 
 The ordering key ranges of the two files do not overlap: `region-00002.parquet` is the second tracking file entry, so
-its range starts after `{ bucket: 88, user_id: 55310 }`, the upper bound of the first entry.
+its range starts after `{ bucket: 242, user_id: 84721 }`, the upper bound of the first entry.
 
 A lookup for `user_id = 55310` evaluates the ordering expressions for that value, producing
-`{ bucket: 88, user_id: 55310 }`. That key is not greater than the upper bound of `region-00001.parquet`, the first
+`{ bucket: 240, user_id: 55310 }`. That key is not greater than the upper bound of `region-00001.parquet`, the first
 tracking file entry, so only the first region file is read.
 
 The rows of `region-00001.parquet` follow the extract schema and are stored in index order, which is the order of their
-buckets, `3`, `41`, and `88`:
+buckets, `178`, `240`, and `242`:
 
 | user_id | file                            | pos |
 |---------|---------------------------------|-----|
-| 84721   | .../data/00000-0-(uuid).parquet | 14  |
 | 12094   | .../data/00001-0-(uuid).parquet | 3   |
 | 55310   | .../data/00000-0-(uuid).parquet | 92  |
+| 84721   | .../data/00000-0-(uuid).parquet | 14  |
 
 Reading the matched row gives the source data file and row position of the indexed row, which the engine uses to read
 `user_id = 55310` from the `events` table without scanning it.
@@ -597,19 +613,19 @@ the second extract references it as well:
 | .../region-00002.parquet | parquet     | 2            | 1024               |
 
 The merged entries fall inside the range that `region-00001.parquet` already covered, so `region-00003.parquet` keeps
-the same `max_ordering_key`, `{ bucket: 88, user_id: 55310 }`. The entry for `region-00002.parquet` is copied from
+the same `max_ordering_key`, `{ bucket: 242, user_id: 84721 }`. The entry for `region-00002.parquet` is copied from
 the previous tracking file.
 
 The rows of `region-00003.parquet` interleave the entries of the rewritten region file with the entries added for the
-new data file, keeping the index order of their buckets, `3`, `17`, `41`, `62`, and `88`:
+new data file, keeping the index order of their buckets, `148`, `178`, `215`, `240`, and `242`:
 
 | user_id | file                            | pos |
 |---------|---------------------------------|-----|
-| 84721   | .../data/00000-0-(uuid).parquet | 14  |
-| 71004   | .../data/00002-0-(uuid).parquet | 5   |
-| 12094   | .../data/00001-0-(uuid).parquet | 3   |
 | 40318   | .../data/00002-0-(uuid).parquet | 22  |
+| 12094   | .../data/00001-0-(uuid).parquet | 3   |
+| 71025   | .../data/00002-0-(uuid).parquet | 5   |
 | 55310   | .../data/00000-0-(uuid).parquet | 92  |
+| 84721   | .../data/00000-0-(uuid).parquet | 14  |
 
 `region-00001.parquet` is no longer referenced by the second extract, but it is still referenced by the first and
 must be retained while that extract exists.
