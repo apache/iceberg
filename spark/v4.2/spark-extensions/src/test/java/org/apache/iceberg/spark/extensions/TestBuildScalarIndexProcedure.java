@@ -430,4 +430,29 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
                     catalogName, tableIdent))
         .hasMessageContaining("leaf.compression-codec");
   }
+
+  @Test
+  public void lookupsFindKeysInLeafFilesHoldingManyBuckets() {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    sql(
+        "INSERT INTO TABLE %s SELECT id, concat('key-', CAST(id AS STRING)) FROM range(1, 3001)",
+        tableName);
+    // 256 buckets in 2 leaf files with small row groups, so every row group mixes buckets and only
+    // the transform-value bounds can skip the row groups of other buckets
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('data'),"
+            + " transform => 'HASH', options => map('target-leaf-files', '2',"
+            + " 'leaf.row-group-size-bytes', '2048'))",
+        catalogName, tableIdent);
+
+    for (long id = 1; id <= 3000; id += 149) {
+      assertThat(sql("SELECT id FROM %s WHERE data = 'key-%d'", tableName, id))
+          .as("Lookup for key-%d", id)
+          .containsExactly(row(id));
+    }
+
+    assertThat(sql("SELECT id FROM %s WHERE data IN ('key-7', 'key-1500', 'key-2999')", tableName))
+        .containsExactlyInAnyOrder(row(7L), row(1500L), row(2999L));
+    assertThat(sql("SELECT id FROM %s WHERE data = 'absent'", tableName)).isEmpty();
+  }
 }

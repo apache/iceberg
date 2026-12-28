@@ -655,11 +655,13 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       return false;
     }
 
+    Expression leafFilter =
+        Expressions.and(transformValueFilter(resolved.targetRanges), resolved.leafFilter);
     List<LeafFileEntry> matches = Lists.newArrayList();
     for (TrackingFileEntry leaf : candidateLeafFiles) {
       matches.addAll(
           LeafFileReader.readMatching(
-              table().io().newInputFile(leaf.location()), keyFields, resolved.leafFilter));
+              table().io().newInputFile(leaf.location()), keyFields, leafFilter));
     }
 
     // Uncovered files are unconditionally included regardless of what the index says -- they're not
@@ -677,6 +679,49 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
         uncoveredFilePaths.size(),
         Sets.union(matchedPaths, uncoveredFilePaths));
     return true;
+  }
+
+  /**
+   * The target transform values as a leaf-entry filter. A leaf file can hold many buckets, so its
+   * row groups' key bounds span almost every key; their transform-value bounds are what let the
+   * reader skip the row groups of other buckets.
+   */
+  static Expression transformValueFilter(List<TransformValueRange> ranges) {
+    Set<Long> points = Sets.newLinkedHashSet();
+    Expression ranged = Expressions.alwaysFalse();
+    for (TransformValueRange range : ranges) {
+      if (range.min() == range.max()) {
+        points.add(range.min());
+      } else {
+        ranged = Expressions.or(ranged, rangeFilter(range));
+      }
+    }
+
+    Expression pointFilter =
+        points.isEmpty()
+            ? Expressions.alwaysFalse()
+            : Expressions.in(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME, points);
+    return Expressions.or(pointFilter, ranged);
+  }
+
+  private static Expression rangeFilter(TransformValueRange range) {
+    Expression filter = Expressions.alwaysTrue();
+    if (range.min() != Long.MIN_VALUE) {
+      filter =
+          Expressions.and(
+              filter,
+              Expressions.greaterThanOrEqual(
+                  LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME, range.min()));
+    }
+
+    if (range.max() != Long.MAX_VALUE) {
+      filter =
+          Expressions.and(
+              filter,
+              Expressions.lessThanOrEqual(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME, range.max()));
+    }
+
+    return filter;
   }
 
   // Index types are written in lower case, but indexes written earlier used upper case.
