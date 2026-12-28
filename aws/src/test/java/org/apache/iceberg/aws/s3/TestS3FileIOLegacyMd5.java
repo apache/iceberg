@@ -61,8 +61,9 @@ class TestS3FileIOLegacyMd5 {
             response()
                 .withStatusCode(400)
                 .withBody(
-                    "<Error><Code>InvalidRequest</Code>"
-                        + "<Message>Missing Content-MD5</Message></Error>"));
+                    "<Error><Code>MissingContentMD5</Code>"
+                        + "<Message>Missing required header for this request: Content-MD5."
+                        + "</Message></Error>"));
   }
 
   @AfterEach
