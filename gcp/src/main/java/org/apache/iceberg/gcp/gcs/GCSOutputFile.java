@@ -20,9 +20,6 @@ package org.apache.iceberg.gcp.gcs;
 
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
@@ -52,28 +49,16 @@ class GCSOutputFile extends BaseGCSFile implements OutputFile {
     super(storage, gcsFileSystem, blobId, gcpProperties, metrics);
   }
 
-  /**
-   * Create an output stream for the specified location if the target object does not exist in GCS
-   * at the time of invocation.
-   *
-   * @return output stream
-   */
   @Override
   public PositionOutputStream create() {
-    if (!exists()) {
-      return createOrOverwrite();
-    } else {
-      throw new AlreadyExistsException("Location already exists: %s", uri());
-    }
+    return new GCSOutputStream(
+        storage(), blobId(), gcpProperties(), metrics(), /* overwrite= */ false);
   }
 
   @Override
   public PositionOutputStream createOrOverwrite() {
-    try {
-      return new GCSOutputStream(storage(), blobId(), gcpProperties(), metrics());
-    } catch (IOException e) {
-      throw new UncheckedIOException("Failed to create output stream for location: " + uri(), e);
-    }
+    return new GCSOutputStream(
+        storage(), blobId(), gcpProperties(), metrics(), /* overwrite= */ true);
   }
 
   @Override

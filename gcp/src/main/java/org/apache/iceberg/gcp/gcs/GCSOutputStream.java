@@ -23,11 +23,14 @@ import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.Storage.BlobWriteOption;
+import com.google.cloud.storage.StorageException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.nio.channels.Channels;
 import java.util.Arrays;
 import java.util.List;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.gcp.GCPProperties;
 import org.apache.iceberg.io.FileIOMetricsContext;
 import org.apache.iceberg.io.PositionOutputStream;
@@ -50,6 +53,7 @@ class GCSOutputStream extends PositionOutputStream {
   private final Storage storage;
   private final BlobId blobId;
   private final GCPProperties gcpProperties;
+  private final boolean overwrite;
 
   private OutputStream stream;
 
@@ -60,8 +64,12 @@ class GCSOutputStream extends PositionOutputStream {
   private boolean closed = false;
 
   GCSOutputStream(
-      Storage storage, BlobId blobId, GCPProperties gcpProperties, MetricsContext metrics)
-      throws IOException {
+      Storage storage,
+      BlobId blobId,
+      GCPProperties gcpProperties,
+      MetricsContext metrics,
+      boolean overwrite) {
+    this.overwrite = overwrite;
     this.storage = storage;
     this.blobId = blobId;
     this.gcpProperties = gcpProperties;
@@ -71,7 +79,11 @@ class GCSOutputStream extends PositionOutputStream {
     this.writeBytes = metrics.counter(FileIOMetricsContext.WRITE_BYTES, Unit.BYTES);
     this.writeOperations = metrics.counter(FileIOMetricsContext.WRITE_OPERATIONS);
 
-    openStream();
+    try {
+      openStream();
+    } catch (StorageException e) {
+      throw translateException(e);
+    }
   }
 
   @Override
@@ -103,6 +115,10 @@ class GCSOutputStream extends PositionOutputStream {
   private void openStream() {
     List<BlobWriteOption> writeOptions = Lists.newArrayList();
 
+    if (!overwrite) {
+      writeOptions.add(BlobWriteOption.doesNotExist());
+    }
+
     gcpProperties
         .encryptionKey()
         .ifPresent(key -> writeOptions.add(BlobWriteOption.encryptionKey(key)));
@@ -130,7 +146,19 @@ class GCSOutputStream extends PositionOutputStream {
 
     super.close();
     closed = true;
-    stream.close();
+    try {
+      stream.close();
+    } catch (StorageException e) {
+      throw translateException(e);
+    }
+  }
+
+  private RuntimeException translateException(StorageException e) {
+    if (!overwrite && e.getCode() == HttpURLConnection.HTTP_PRECON_FAILED) {
+      return new AlreadyExistsException(e, "Location already exists: %s", blobId.toGsUtilUri());
+    }
+
+    return e;
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})
