@@ -44,8 +44,6 @@ import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.ScanTask;
@@ -70,8 +68,12 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
 public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
 
   private static final Map<String, String> CATALOG_PROPS =
@@ -86,7 +88,6 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
   private static final int DELETE_FILES_PER_PARTITION = 2;
   private static final int DELETE_FILE_SIZE = 10;
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, formatVersion = {3}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -98,7 +99,7 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private int formatVersion;
 
   @AfterEach
@@ -106,7 +107,7 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDatePartition() throws Exception {
     createTable("date");
     Date baseDate = Date.valueOf("2023-01-01");
@@ -114,14 +115,14 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testBooleanPartition() throws Exception {
     createTable("boolean");
     insertData(i -> i % 2 == 0, 2);
     testDanglingDelete(2);
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampPartition() throws Exception {
     createTable("timestamp");
     Timestamp baseTimestamp = Timestamp.valueOf("2023-01-01 15:30:00");
@@ -129,7 +130,7 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testTimestampNtz() throws Exception {
     createTable("timestamp_ntz");
     LocalDateTime baseTimestamp = Timestamp.valueOf("2023-01-01 15:30:00").toLocalDateTime();
@@ -137,14 +138,14 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testBytePartition() throws Exception {
     createTable("byte");
     insertData(i -> i);
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalPartition() throws Exception {
     createTable("decimal(18, 10)");
     BigDecimal baseDecimal = new BigDecimal("1.0");
@@ -152,35 +153,35 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testBinaryPartition() throws Exception {
     createTable("binary");
     insertData(i -> java.nio.ByteBuffer.allocate(4).putInt(i).array());
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testCharPartition() throws Exception {
     createTable("char(10)");
     insertData(Object::toString);
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testVarcharPartition() throws Exception {
     createTable("varchar(10)");
     insertData(Object::toString);
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testIntPartition() throws Exception {
     createTable("int");
     insertData(i -> i);
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testDaysPartitionTransform() throws Exception {
     createTable("timestamp", PARTITION_COL, String.format("days(%s)", PARTITION_COL));
     Timestamp baseTimestamp = Timestamp.valueOf("2023-01-01 15:30:00");
@@ -188,14 +189,14 @@ public class TestRewritePositionDeleteFiles extends ExtensionsTestBase {
     testDanglingDelete();
   }
 
-  @TestTemplate
+  @Test
   public void testNullTransform() throws Exception {
     createTable("int");
     insertData(i -> i == 0 ? null : 1, 2);
     testDanglingDelete(2);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionColWithDot() throws Exception {
     String partitionColWithDot = "`partition.col`";
     createTable("int", partitionColWithDot, partitionColWithDot);

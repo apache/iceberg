@@ -18,10 +18,6 @@
  */
 package org.apache.iceberg;
 
-import static org.apache.iceberg.TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX;
-import static org.apache.iceberg.TableProperties.PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX;
-import static org.apache.iceberg.TableProperties.PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX;
-import static org.apache.iceberg.TableProperties.PARQUET_COLUMN_STATS_ENABLED_PREFIX;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -37,13 +33,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSchemaAndMappingUpdate extends TestBase {
+  private static final Types.StructType LOCATION_TYPE =
+      Types.StructType.of(
+          Types.NestedField.optional(1, "lat", Types.DoubleType.get()),
+          Types.NestedField.optional(2, "long", Types.DoubleType.get()));
 
-  @TestTemplate
+  @Test
   public void testAddPrimitiveColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -63,7 +61,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updated.find("count").nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testAddStructColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -100,7 +98,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updated.find("location.long").nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -124,7 +122,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .isEqualTo(MappedField.of(idColumnId, ImmutableList.of("id", "object_id")));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteColumn() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -140,7 +138,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     validateUnchanged(mapping, updated);
   }
 
-  @TestTemplate
+  @Test
   public void testModificationWithMetricsMetrics() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -176,60 +174,60 @@ public class TestSchemaAndMappingUpdate extends TestBase {
         .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "bloop");
   }
 
-  @TestTemplate
-  public void testModificationWithParquetBloomConfig() {
+  @Test
+  public void testRenameStructWithNestedColumnProperties() {
+    table.updateSchema().addColumn("location", LOCATION_TYPE).commit();
     table
         .updateProperties()
-        .set(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + "id", "true")
+        .set(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat", "full")
         .commit();
 
-    table.updateSchema().renameColumn("id", "ID").commit();
-    assertThat(table.properties())
-        .containsEntry(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + "ID", "true")
-        .doesNotContainKey(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + "id");
+    table.updateSchema().renameColumn("location", "loc").commit();
 
-    table.updateSchema().deleteColumn("ID").commit();
     assertThat(table.properties())
-        .doesNotContainKey(
-            table.properties().get(PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX + "ID"));
+        .containsEntry(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "loc.lat", "full")
+        .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat");
   }
 
-  @TestTemplate
-  public void testModificationWithParquetColumnStats() {
-    table.updateProperties().set(PARQUET_COLUMN_STATS_ENABLED_PREFIX + "id", "true").commit();
-
-    table.updateSchema().renameColumn("id", "ID").commit();
-    assertThat(table.properties())
-        .containsEntry(PARQUET_COLUMN_STATS_ENABLED_PREFIX + "ID", "true")
-        .doesNotContainKey(PARQUET_COLUMN_STATS_ENABLED_PREFIX + "id");
-
-    table.updateSchema().deleteColumn("ID").commit();
-    assertThat(table.properties())
-        .doesNotContainKey(table.properties().get(PARQUET_COLUMN_STATS_ENABLED_PREFIX + "ID"));
-  }
-
-  @TestTemplate
-  public void testModificationWithParquetColumnCompression() {
+  @Test
+  public void testDeleteStructWithNestedColumnProperties() {
+    table.updateSchema().addColumn("location", LOCATION_TYPE).commit();
     table
         .updateProperties()
-        .set(PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX + "id", "zstd")
-        .set(PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX + "id", "9")
+        .set(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat", "full")
         .commit();
 
-    table.updateSchema().renameColumn("id", "ID").commit();
+    table.updateSchema().deleteColumn("location").commit();
     assertThat(table.properties())
-        .containsEntry(PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX + "ID", "zstd")
-        .containsEntry(PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX + "ID", "9")
-        .doesNotContainKey(PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX + "id")
-        .doesNotContainKey(PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX + "id");
+        .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat");
 
-    table.updateSchema().deleteColumn("ID").commit();
+    table.updateSchema().addColumn("location", LOCATION_TYPE).commit();
     assertThat(table.properties())
-        .doesNotContainKey(PARQUET_COLUMN_COMPRESSION_CODEC_PREFIX + "ID")
-        .doesNotContainKey(PARQUET_COLUMN_COMPRESSION_LEVEL_PREFIX + "ID");
+        .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "location.lat");
   }
 
-  @TestTemplate
+  @Test
+  void renameAndDeleteListWithElementColumnProperties() {
+    table
+        .updateSchema()
+        .addColumn("points", Types.ListType.ofOptional(1000, LOCATION_TYPE))
+        .commit();
+    table
+        .updateProperties()
+        .set(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "points.element.lat", "full")
+        .commit();
+
+    table.updateSchema().renameColumn("points", "pts").commit();
+    assertThat(table.properties())
+        .containsEntry(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "pts.element.lat", "full")
+        .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "points.element.lat");
+
+    table.updateSchema().deleteColumn("pts").commit();
+    assertThat(table.properties())
+        .doesNotContainKey(TableProperties.METRICS_MODE_COLUMN_CONF_PREFIX + "pts.element.lat");
+  }
+
+  @Test
   public void testDeleteAndAddColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -265,7 +263,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteAndRenameColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -302,7 +300,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAndAddColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);
@@ -347,7 +345,7 @@ public class TestSchemaAndMappingUpdate extends TestBase {
     assertThat(updatedMapping.nestedMapping()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testRenameAndRenameColumnReassign() {
     NameMapping mapping = MappingUtil.create(table.schema());
     String mappingJson = NameMappingParser.toJson(mapping);

@@ -19,6 +19,7 @@
 package org.apache.iceberg.gcp;
 
 import static org.apache.iceberg.gcp.GCPProperties.GCS_ENCRYPTION_KEY;
+import static org.apache.iceberg.gcp.GCPProperties.GCS_KMS_ENDPOINT;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_KMS_KEY_NAME;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_NO_AUTH;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENABLED;
@@ -39,9 +40,7 @@ public class TestGCPProperties {
             () ->
                 new GCPProperties(ImmutableMap.of(GCS_OAUTH2_TOKEN, "oauth", GCS_NO_AUTH, "true")))
         .withMessage(
-            String.format(
-                "Invalid auth settings: must not configure %s and %s",
-                GCS_NO_AUTH, GCS_OAUTH2_TOKEN));
+            "Invalid auth settings: must not configure %s and %s", GCS_NO_AUTH, GCS_OAUTH2_TOKEN);
 
     GCPProperties gcpProperties =
         new GCPProperties(ImmutableMap.of(GCS_OAUTH2_TOKEN, "oauth", GCS_NO_AUTH, "false"));
@@ -74,9 +73,8 @@ public class TestGCPProperties {
                     ImmutableMap.of(
                         GCS_ENCRYPTION_KEY, "csek", GCS_KMS_KEY_NAME, "projects/p/cryptoKeys/k")))
         .withMessage(
-            String.format(
-                "Invalid encryption settings: must not configure both %s (CSEK) and %s (CMEK)",
-                GCS_ENCRYPTION_KEY, GCS_KMS_KEY_NAME));
+            "Invalid encryption settings: must not configure both %s (CSEK) and %s (CMEK)",
+            GCS_ENCRYPTION_KEY, GCS_KMS_KEY_NAME);
   }
 
   @Test
@@ -105,5 +103,12 @@ public class TestGCPProperties {
         .isPresent()
         .get()
         .isEqualTo("/v1/credentials");
+  }
+
+  @Test
+  void kmsEndpoint() {
+    GCPProperties gcpProperties =
+        new GCPProperties(ImmutableMap.of(GCS_NO_AUTH, "true", GCS_KMS_ENDPOINT, "example.com"));
+    assertThat(gcpProperties.kmsEndpoint()).hasValue("example.com");
   }
 }

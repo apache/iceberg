@@ -40,13 +40,11 @@ import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestReplaceTransaction extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testReplaceTransactionWithCustomSortOrder() {
     Snapshot start = table.currentSnapshot();
     Schema schema = table.schema();
@@ -90,7 +88,7 @@ public class TestReplaceTransaction extends TestBase {
     assertThat(sortOrder.fields().get(0).transform()).isEqualTo(transform);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTransaction() {
     Schema newSchema =
         new Schema(
@@ -130,7 +128,7 @@ public class TestReplaceTransaction extends TestBase {
     assertThat(table.sortOrder().isUnsorted()).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceWithIncompatibleSchemaUpdate() {
     assumeThat(formatVersion)
         .as("Fails early for v1 tables because partition spec cannot drop a field")
@@ -157,7 +155,7 @@ public class TestReplaceTransaction extends TestBase {
         .isEqualTo(new Schema(required(3, "obj_id", Types.IntegerType.get())).asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceWithNewPartitionSpec() {
     PartitionSpec newSpec = PartitionSpec.unpartitioned();
 
@@ -190,7 +188,7 @@ public class TestReplaceTransaction extends TestBase {
     V1Assert.assertEquals("Table should have a spec with one void field", v1Expected, table.spec());
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceWithNewData() {
     Snapshot start = table.currentSnapshot();
     Schema schema = table.schema();
@@ -216,7 +214,7 @@ public class TestReplaceTransaction extends TestBase {
     validateSnapshot(null, table.currentSnapshot(), FILE_B, FILE_C, FILE_D);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDetectsUncommittedChangeOnCommit() {
     assertThat(version()).isEqualTo(0);
 
@@ -235,7 +233,7 @@ public class TestReplaceTransaction extends TestBase {
     assertThat(version()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDetectsUncommittedChangeOnTableCommit() {
     assertThat(version()).isEqualTo(0);
 
@@ -255,7 +253,7 @@ public class TestReplaceTransaction extends TestBase {
     assertThat(version()).isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTransactionRetry() {
     Snapshot start = table.currentSnapshot();
     Schema schema = table.schema();
@@ -284,7 +282,7 @@ public class TestReplaceTransaction extends TestBase {
     validateSnapshot(null, table.currentSnapshot(), FILE_B, FILE_C, FILE_D);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTransactionConflict() {
     Snapshot start = table.currentSnapshot();
 
@@ -315,7 +313,7 @@ public class TestReplaceTransaction extends TestBase {
     assertThat(listManifestFiles()).containsExactlyElementsOf(manifests);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceToCreateAndAppend() throws IOException {
     // this table doesn't exist.
     Transaction replace = TestTables.beginReplace(tableDir, "test_append", SCHEMA, unpartitioned());
@@ -344,7 +342,7 @@ public class TestReplaceTransaction extends TestBase {
     validateSnapshot(null, meta.currentSnapshot(), FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceTransactionWithUnknownState() {
     Schema newSchema =
         new Schema(
@@ -386,7 +384,7 @@ public class TestReplaceTransaction extends TestBase {
     validateSnapshot(null, table.currentSnapshot(), FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTransactionWithUnknownState() throws IOException {
     // this table doesn't exist.
     TestTables.TestTableOperations ops =

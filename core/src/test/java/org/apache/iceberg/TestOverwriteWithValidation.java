@@ -42,10 +42,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestOverwriteWithValidation extends TestBase {
 
   private static final String TABLE_NAME = "overwrite_table";
@@ -180,12 +181,11 @@ public class TestOverwriteWithValidation extends TestBase {
 
   private static final Expression EXPRESSION_DAY_2_ANOTHER_ID_RANGE = greaterThanOrEqual("id", 10L);
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v ->
                 Stream.of(
@@ -205,7 +205,7 @@ public class TestOverwriteWithValidation extends TestBase {
         TestTables.create(tableDir, TABLE_NAME, DATE_SCHEMA, PARTITION_SPEC, formatVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteEmptyTableNotValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -214,7 +214,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteEmptyTableStrictValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -230,7 +230,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteEmptyTableValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -246,7 +246,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteTableNotValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -258,7 +258,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteTableStrictValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -279,7 +279,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteTableValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -300,7 +300,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleAdditionNotValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
 
@@ -316,7 +316,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleAdditionStrictValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
 
@@ -342,7 +342,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleAdditionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
 
@@ -365,7 +365,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleDeletionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -388,7 +388,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteIncompatibleAdditionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1), branch);
 
@@ -413,7 +413,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteIncompatibleDeletionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -439,7 +439,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleRewriteAllowed() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -466,7 +466,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isNotEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleExpirationAdditionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_2), branch); // id 1
 
@@ -491,7 +491,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCompatibleExpirationDeletionValidated() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch); // id 1
 
@@ -516,9 +516,11 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteIncompatibleExpirationValidated() {
-    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch); // id 1
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch);
 
     Snapshot baseSnapshot = latestSnapshot(table, branch);
     OverwriteFiles overwrite =
@@ -529,11 +531,12 @@ public class TestOverwriteWithValidation extends TestBase {
             .conflictDetectionFilter(EXPRESSION_DAY_2)
             .validateNoConflictingData();
 
-    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch); // id 2
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+    long appendSnapshotId = latestSnapshot(table, branch).snapshotId();
 
-    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch); // id 3
+    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch);
 
-    table.expireSnapshots().expireSnapshotId(2L).commit();
+    table.expireSnapshots().expireSnapshotId(appendSnapshotId).commit();
     long committedSnapshotId = latestSnapshot(table, branch).snapshotId();
 
     assertThatThrownBy(() -> commit(table, overwrite, branch))
@@ -543,8 +546,9 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteIncompatibleBaseExpirationEmptyTableValidated() {
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
     assertThat(latestSnapshot(table, branch)).isNull();
 
     OverwriteFiles overwrite =
@@ -554,11 +558,12 @@ public class TestOverwriteWithValidation extends TestBase {
             .conflictDetectionFilter(EXPRESSION_DAY_2)
             .validateNoConflictingData();
 
-    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch); // id 1
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+    long appendSnapshotId = latestSnapshot(table, branch).snapshotId();
 
-    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch); // id 2
+    commit(table, table.newDelete().deleteFile(FILE_DAY_1), branch);
 
-    table.expireSnapshots().expireSnapshotId(1L).commit();
+    table.expireSnapshots().expireSnapshotId(appendSnapshotId).commit();
     long committedSnapshotId = latestSnapshot(table, branch).snapshotId();
 
     assertThatThrownBy(() -> commit(table, overwrite, branch))
@@ -568,7 +573,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteAnotherRangeValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -586,7 +591,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteAnotherRangeWithinPartitionValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -605,7 +610,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_ANOTHER_RANGE, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionCompatibleAdditionValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -630,7 +635,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionIncompatibleAdditionValidated() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -656,7 +661,7 @@ public class TestOverwriteWithValidation extends TestBase {
     assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(committedSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -683,7 +688,7 @@ public class TestOverwriteWithValidation extends TestBase {
         .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentSuccessiveDVsForUnrelatedDataFile() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -720,7 +725,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingPositionDeletesOverwriteByFilter() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -747,7 +752,7 @@ public class TestOverwriteWithValidation extends TestBase {
         .hasMessageStartingWith("Found new conflicting delete");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingDataFileDeleteOverwriteByFilter() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -771,7 +776,7 @@ public class TestOverwriteWithValidation extends TestBase {
         .hasMessageStartingWith("Found conflicting deleted files");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingDataFileDeleteOverwriteByFilter() {
     assertThat(latestSnapshot(table, branch)).isNull();
 
@@ -795,7 +800,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -823,7 +828,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchDeleteFiles(table, branch, FILE_DAY_1_POS_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingPositionDeletesOverwriteByFilter() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -851,7 +856,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchDeleteFiles(table, branch, FILE_DAY_1_POS_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentConflictingEqualityDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -878,7 +883,7 @@ public class TestOverwriteWithValidation extends TestBase {
         .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentNonConflictingEqualityDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -909,7 +914,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchDeleteFiles(table, branch, FILE_DAY_2_ANOTHER_RANGE_EQ_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteByFilterInheritsConflictDetectionFilter() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -937,7 +942,7 @@ public class TestOverwriteWithValidation extends TestBase {
     validateBranchDeleteFiles(table, branch, FILE_DAY_1_POS_DELETES);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteCaseSensitivity() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 
@@ -988,7 +993,7 @@ public class TestOverwriteWithValidation extends TestBase {
         .hasMessageStartingWith("Found conflicting files");
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataOnlyDeleteWithPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 

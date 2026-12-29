@@ -45,29 +45,25 @@ class TestS3FileIOLegacyMd5 {
   @BeforeEach
   void startServer() {
     server = startClientAndServer(0);
-    // Legacy S3 implementations require Content-MD5 for multi-object deletes.
+    // Legacy S3 implementations require Content-MD5 for multi-object deletes. Static responses
+    // avoid MockServer's callback WebSocket, which is unreliable in some CI environments.
+    server
+        .when(DELETE_REQUEST.clone().withHeader("Content-MD5", ".+"))
+        .respond(
+            response()
+                .withStatusCode(200)
+                .withBody(
+                    "<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                        + "<Deleted><Key>file</Key></Deleted></DeleteResult>"));
     server
         .when(DELETE_REQUEST)
         .respond(
-            request -> {
-              String checksum =
-                  Base64.getEncoder()
-                      .encodeToString(
-                          MessageDigest.getInstance("MD5").digest(request.getBodyAsRawBytes()));
-              if (!checksum.equals(request.getFirstHeader("Content-MD5"))) {
-                return response()
-                    .withStatusCode(400)
-                    .withBody(
-                        "<Error><Code>InvalidRequest</Code>"
-                            + "<Message>Missing or invalid Content-MD5</Message></Error>");
-              }
-
-              return response()
-                  .withStatusCode(200)
-                  .withBody(
-                      "<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
-                          + "<Deleted><Key>file</Key></Deleted></DeleteResult>");
-            });
+            response()
+                .withStatusCode(400)
+                .withBody(
+                    "<Error><Code>MissingContentMD5</Code>"
+                        + "<Message>Missing required header for this request: Content-MD5."
+                        + "</Message></Error>"));
   }
 
   @AfterEach
@@ -83,7 +79,14 @@ class TestS3FileIOLegacyMd5 {
 
     assertThat(server.retrieveRecordedRequests(DELETE_REQUEST))
         .singleElement()
-        .satisfies(request -> assertThat(request.getFirstHeader("Content-MD5")).isNotEmpty());
+        .satisfies(
+            request -> {
+              String checksum =
+                  Base64.getEncoder()
+                      .encodeToString(
+                          MessageDigest.getInstance("MD5").digest(request.getBodyAsRawBytes()));
+              assertThat(request.getFirstHeader("Content-MD5")).isEqualTo(checksum);
+            });
   }
 
   @Test

@@ -500,6 +500,11 @@ class V1Metadata {
     }
 
     @Override
+    public Long lastUpdatedTimestampMicros() {
+      return wrapped.lastUpdatedTimestampMicros();
+    }
+
+    @Override
     public DataFile copy() {
       return wrapped.copy();
     }

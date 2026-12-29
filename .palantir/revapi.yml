@@ -1059,9 +1059,264 @@ acceptedBreaks:
         new: "method void org.apache.iceberg.io.PositionDeltaWriter<T>::delete(java.lang.CharSequence,\
         \ long, org.apache.iceberg.PartitionSpec, org.apache.iceberg.StructLike)"
         justification: "Removing deprecations for 1.13.0"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method org.apache.iceberg.RewriteTablePathUtil.RewriteResult<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.RewriteTablePathUtil::rewriteDeleteManifest(org.apache.iceberg.ManifestFile,\
+        \ java.util.Set<java.lang.Long>, org.apache.iceberg.io.OutputFile, org.apache.iceberg.io.FileIO,\
+        \ int, java.util.Map<java.lang.Integer, org.apache.iceberg.PartitionSpec>,\
+        \ java.lang.String, java.lang.String, java.lang.String) throws java.io.IOException"
+        new: "method org.apache.iceberg.RewriteTablePathUtil.RewriteResult<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.RewriteTablePathUtil::rewriteDeleteManifest(org.apache.iceberg.ManifestFile,\
+        \ long, java.util.Set<java.lang.Long>, org.apache.iceberg.io.OutputFile, org.apache.iceberg.io.FileIO,\
+        \ int, java.util.Map<java.lang.Integer, org.apache.iceberg.PartitionSpec>,\
+        \ java.lang.String, java.lang.String, java.lang.String, java.util.Map<java.lang.String,\
+        \ java.lang.Long>) throws java.io.IOException"
+        justification: "Add sequence number overload for RewriteTablePath copy plan"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        new: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, java.lang.Long,\
+        \ org.apache.iceberg.Snapshot) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        new: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, java.lang.Long,\
+        \ org.apache.iceberg.Snapshot) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        new: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, java.lang.Long,\
+        \ org.apache.iceberg.Snapshot) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        new: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
+        \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, java.lang.Long,\
+        \ org.apache.iceberg.Snapshot) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseOverwriteFiles"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseReplacePartitions"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseRewriteManifests"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseRowDelta"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.numberOfParametersChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.StreamingDelete"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
       - code: "java.method.removed"
         old: "method java.lang.String org.apache.iceberg.encryption.StandardEncryptionManager::addManifestListKeyMetadata(org.apache.iceberg.encryption.NativeEncryptionKeyMetadata)"
         justification: "Removing deprecations for 1.13.0"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ java.lang.Long, org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ java.lang.Long, org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ java.lang.Long, org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ java.lang.Long, org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ java.lang.Long, org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDataManifests(java.util.Collection<org.apache.iceberg.DataFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDeleteManifests(java.util.Collection<org.apache.iceberg.DeleteFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDeleteManifests(java.util.Collection<org.apache.iceberg.DeleteFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDeleteManifests(java.util.Collection<org.apache.iceberg.DeleteFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDeleteManifests(java.util.Collection<org.apache.iceberg.DeleteFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.List<org.apache.iceberg.ManifestFile> org.apache.iceberg.SnapshotProducer<ThisT>::writeDeleteManifests(java.util.Collection<org.apache.iceberg.DeleteFile>,\
+        \ org.apache.iceberg.PartitionSpec) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.concurrent.ExecutorService org.apache.iceberg.SnapshotProducer<ThisT>::writePool()\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.concurrent.ExecutorService org.apache.iceberg.SnapshotProducer<ThisT>::writePool()\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.concurrent.ExecutorService org.apache.iceberg.SnapshotProducer<ThisT>::writePool()\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.concurrent.ExecutorService org.apache.iceberg.SnapshotProducer<ThisT>::writePool()\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method java.util.concurrent.ExecutorService org.apache.iceberg.SnapshotProducer<ThisT>::writePool()\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestReader<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestReader(org.apache.iceberg.ManifestFile)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.ManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
       - code: "java.method.removed"
         old: "method org.apache.iceberg.MetricsConfig org.apache.iceberg.MetricsConfig::fromProperties(java.util.Map<java.lang.String,\
         \ java.lang.String>)"
@@ -1074,12 +1329,134 @@ acceptedBreaks:
         \ java.lang.String, java.lang.String, java.lang.String) throws java.io.IOException"
         justification: "Removing deprecations for 1.13.0"
       - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DataFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.RollingManifestWriter<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.SnapshotProducer<ThisT>::newRollingDeleteManifestWriter(org.apache.iceberg.PartitionSpec)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.SnapshotSummary.Builder org.apache.iceberg.SnapshotProducer<ThisT>::buildManifestCountSummary(java.util.List<org.apache.iceberg.ManifestFile>,\
+        \ int) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.SnapshotSummary.Builder org.apache.iceberg.SnapshotProducer<ThisT>::buildManifestCountSummary(java.util.List<org.apache.iceberg.ManifestFile>,\
+        \ int) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.SnapshotSummary.Builder org.apache.iceberg.SnapshotProducer<ThisT>::buildManifestCountSummary(java.util.List<org.apache.iceberg.ManifestFile>,\
+        \ int) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.SnapshotSummary.Builder org.apache.iceberg.SnapshotProducer<ThisT>::buildManifestCountSummary(java.util.List<org.apache.iceberg.ManifestFile>,\
+        \ int) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.SnapshotSummary.Builder org.apache.iceberg.SnapshotProducer<ThisT>::buildManifestCountSummary(java.util.List<org.apache.iceberg.ManifestFile>,\
+        \ int) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.encryption.EncryptedOutputFile org.apache.iceberg.SnapshotProducer<ThisT>::newManifestOutputFile()\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.encryption.EncryptedOutputFile org.apache.iceberg.SnapshotProducer<ThisT>::newManifestOutputFile()\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.encryption.EncryptedOutputFile org.apache.iceberg.SnapshotProducer<ThisT>::newManifestOutputFile()\
+        \ @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.encryption.EncryptedOutputFile org.apache.iceberg.SnapshotProducer<ThisT>::newManifestOutputFile()\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method org.apache.iceberg.encryption.EncryptedOutputFile org.apache.iceberg.SnapshotProducer<ThisT>::newManifestOutputFile()\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
         old: "method org.apache.iceberg.rest.RESTTableOperations org.apache.iceberg.rest.RESTSessionCatalog::newTableOps(org.apache.iceberg.rest.RESTClient,\
         \ java.lang.String, java.util.function.Supplier<java.util.Map<java.lang.String,\
         \ java.lang.String>>, java.util.function.Supplier<java.util.Map<java.lang.String,\
         \ java.lang.String>>, org.apache.iceberg.io.FileIO, org.apache.iceberg.TableMetadata,\
         \ java.util.Set<org.apache.iceberg.rest.Endpoint>)"
         justification: "Removing deprecations for 1.13.0"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::setNewDataFilesDataSequenceNumber(long)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::setNewDataFilesDataSequenceNumber(long)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::setNewDataFilesDataSequenceNumber(long)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::setNewDataFilesDataSequenceNumber(long)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNewDeleteFile(org.apache.iceberg.DeleteFile)\
+        \ @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNewDeleteFile(org.apache.iceberg.DeleteFile)\
+        \ @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNewDeleteFile(org.apache.iceberg.DeleteFile)\
+        \ @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.removed"
+        old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNewDeleteFile(org.apache.iceberg.DeleteFile)\
+        \ @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
       - code: "java.method.removed"
         old: "method void org.apache.iceberg.RewriteTablePathUtil::rewritePositionDeleteFile(org.apache.iceberg.DeleteFile,\
         \ org.apache.iceberg.io.OutputFile, org.apache.iceberg.io.FileIO, org.apache.iceberg.PartitionSpec,\
@@ -1098,6 +1475,36 @@ acceptedBreaks:
         old: "method void org.apache.iceberg.io.PositionDeltaWriter<T>::delete(java.lang.CharSequence,\
         \ long, T, org.apache.iceberg.PartitionSpec, org.apache.iceberg.StructLike)"
         justification: "Removing deprecations for 1.13.0"
+      - code: "java.method.returnTypeChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseOverwriteFiles"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseOverwriteFiles"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.returnTypeChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseReplacePartitions"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseReplacePartitions"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.returnTypeChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseRewriteManifests"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseRewriteManifests"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.returnTypeChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.BaseRowDelta"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.BaseRowDelta"
+        justification: "Protected methods in public operations do not carry guarantees"
+      - code: "java.method.returnTypeChanged"
+        old: "method void org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<org.apache.iceberg.ManifestFile>, boolean) @ org.apache.iceberg.StreamingDelete"
+        new: "method boolean org.apache.iceberg.SnapshotProducer<ThisT>::deleteUncommitted(java.util.Collection<org.apache.iceberg.ManifestFile>,\
+        \ java.util.Set<java.lang.String>) @ org.apache.iceberg.StreamingDelete"
+        justification: "Protected methods in public operations do not carry guarantees"
     org.apache.iceberg:iceberg-parquet:
       - code: "java.method.removed"
         old: "method <D, S> org.apache.iceberg.parquet.ParquetFormatModel<D, S, org.apache.iceberg.parquet.ParquetValueReader<?>>\

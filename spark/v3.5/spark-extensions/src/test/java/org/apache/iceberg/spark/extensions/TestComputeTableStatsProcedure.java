@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.apache.iceberg.BlobMetadata;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.StatisticsFile;
 import org.apache.iceberg.Table;
@@ -34,10 +33,8 @@ import org.apache.iceberg.spark.actions.NDVSketchUtil;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -45,7 +42,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureOnEmptyTable() throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     List<Object[]> result =
@@ -53,7 +50,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
     assertThat(result).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithNamedArgs() throws NoSuchTableException, ParseException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -69,7 +66,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
     verifyTableStats(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithPositionalArgs() throws NoSuchTableException, ParseException {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -87,7 +84,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
     verifyTableStats(tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithInvalidColumns() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -102,7 +99,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Can't find column id1");
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithInvalidSnapshot() {
     sql(
         "CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg PARTITIONED BY (data)",
@@ -116,7 +113,7 @@ public class TestComputeTableStatsProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Snapshot not found");
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithInvalidTable() {
     assertThatThrownBy(
             () ->

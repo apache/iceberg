@@ -33,6 +33,7 @@ import org.apache.flink.core.memory.DataInputDeserializer;
 import org.apache.flink.core.memory.DataOutputSerializer;
 import org.apache.iceberg.DataOperations;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
@@ -49,10 +50,11 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
   private final TableLoader tableLoader;
   private final RateLimiterStrategy rateLimiterStrategy;
   private final long maxReadBack;
+  private final String branch;
 
   /**
-   * Creates a {@link org.apache.flink.api.connector.source.Source} which monitors an Iceberg table
-   * for changes.
+   * Creates a {@link org.apache.flink.api.connector.source.Source} which monitors the main branch
+   * of an Iceberg table for changes.
    *
    * @param tableLoader used for accessing the table
    * @param rateLimiterStrategy limits the frequency the table is checked
@@ -60,13 +62,32 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
    */
   public MonitorSource(
       TableLoader tableLoader, RateLimiterStrategy rateLimiterStrategy, long maxReadBack) {
+    this(tableLoader, rateLimiterStrategy, maxReadBack, SnapshotRef.MAIN_BRANCH);
+  }
+
+  /**
+   * Creates a {@link org.apache.flink.api.connector.source.Source} which monitors a branch of an
+   * Iceberg table for changes. A branch which does not exist yet has no changes.
+   *
+   * @param tableLoader used for accessing the table
+   * @param rateLimiterStrategy limits the frequency the table is checked
+   * @param maxReadBack sets the number of snapshots read before stopping change collection
+   * @param branch the branch to monitor
+   */
+  public MonitorSource(
+      TableLoader tableLoader,
+      RateLimiterStrategy rateLimiterStrategy,
+      long maxReadBack,
+      String branch) {
     Preconditions.checkNotNull(tableLoader, "Table loader should no be null");
     Preconditions.checkNotNull(rateLimiterStrategy, "Rate limiter strategy should no be null");
     Preconditions.checkArgument(maxReadBack > 0, "Need to read at least 1 snapshot to work");
+    Preconditions.checkNotNull(branch, "Branch should not be null");
 
     this.tableLoader = tableLoader;
     this.rateLimiterStrategy = rateLimiterStrategy;
     this.maxReadBack = maxReadBack;
+    this.branch = branch;
   }
 
   @Override
@@ -81,12 +102,12 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
 
   @Override
   Iterator<TableChange> createIterator() {
-    return new TableChangeIterator(tableLoader, null, maxReadBack);
+    return new TableChangeIterator(tableLoader, null, maxReadBack, branch);
   }
 
   @Override
   SimpleVersionedSerializer<Iterator<TableChange>> iteratorSerializer() {
-    return new TableChangeIteratorSerializer(tableLoader, maxReadBack);
+    return new TableChangeIteratorSerializer(tableLoader, maxReadBack, branch);
   }
 
   @Override
@@ -96,16 +117,19 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
     return new RateLimitedSourceReader<>(super.createReader(readerContext), rateLimiter);
   }
 
-  /** The Iterator which returns the latest changes on an Iceberg table. */
+  /** The Iterator which returns the latest changes on a branch of an Iceberg table. */
   @VisibleForTesting
   static class TableChangeIterator implements Iterator<TableChange> {
     private Long lastSnapshotId;
     private final long maxReadBack;
+    private final String branch;
     private final Table table;
 
-    TableChangeIterator(TableLoader tableLoader, Long lastSnapshotId, long maxReadBack) {
+    TableChangeIterator(
+        TableLoader tableLoader, Long lastSnapshotId, long maxReadBack, String branch) {
       this.lastSnapshotId = lastSnapshotId;
       this.maxReadBack = maxReadBack;
+      this.branch = branch;
       tableLoader.open();
       this.table = tableLoader.loadTable();
     }
@@ -119,7 +143,7 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
     public TableChange next() {
       try {
         table.refresh();
-        Snapshot currentSnapshot = table.currentSnapshot();
+        Snapshot currentSnapshot = table.snapshot(branch);
         Long current = currentSnapshot != null ? currentSnapshot.snapshotId() : null;
         Long checking = current;
         TableChange event = TableChange.empty();
@@ -154,6 +178,7 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
       return MoreObjects.toStringHelper(this)
           .add("lastSnapshotId", lastSnapshotId)
           .add("maxReadBack", maxReadBack)
+          .add("branch", branch)
           .add("table", table)
           .toString();
     }
@@ -165,10 +190,12 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
     private static final int CURRENT_VERSION = 1;
     private final TableLoader tableLoader;
     private final long maxReadBack;
+    private final String branch;
 
-    TableChangeIteratorSerializer(TableLoader tableLoader, long maxReadBack) {
+    TableChangeIteratorSerializer(TableLoader tableLoader, long maxReadBack, String branch) {
       this.tableLoader = tableLoader;
       this.maxReadBack = maxReadBack;
+      this.branch = branch;
     }
 
     @Override
@@ -197,7 +224,7 @@ public class MonitorSource extends SingleThreadedIteratorSource<TableChange> {
         DataInputDeserializer in = new DataInputDeserializer(serialized);
         long fromStore = in.readLong();
         return new TableChangeIterator(
-            tableLoader, fromStore != -1 ? fromStore : null, maxReadBack);
+            tableLoader, fromStore != -1 ? fromStore : null, maxReadBack, branch);
       } else {
         throw new IOException("Unrecognized version or corrupt state: " + version);
       }

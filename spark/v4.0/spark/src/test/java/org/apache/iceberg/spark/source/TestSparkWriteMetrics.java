@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.spark.source.metrics.AddedDataFiles;
 import org.apache.iceberg.spark.source.metrics.AddedDeleteFiles;
@@ -51,11 +50,9 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.metric.SQLMetric;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import scala.jdk.javaapi.CollectionConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkWriteMetrics extends TestBaseWithCatalog {
 
   @AfterEach
@@ -63,7 +60,7 @@ public class TestSparkWriteMetrics extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void writeMetrics() {
     sql("CREATE TABLE %s (id BIGINT) USING iceberg", tableName);
 
@@ -127,7 +124,7 @@ public class TestSparkWriteMetrics extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void deleteMetrics() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id BIGINT) USING iceberg TBLPROPERTIES ('write.delete.mode'='merge-on-read')",

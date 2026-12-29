@@ -31,8 +31,6 @@ import java.util.stream.IntStream;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.IcebergBuild;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.Namespace;
@@ -67,10 +65,8 @@ import org.apache.spark.sql.types.DataTypes;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestViews extends ExtensionsTestBase {
   private static final Namespace NAMESPACE = Namespace.of("default");
   private static final String SPARK_CATALOG = "spark_catalog";
@@ -100,7 +96,6 @@ public class TestViews extends ExtensionsTestBase {
     spark.conf().unset("spark.sql.catalog.spark_catalog");
   }
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -124,7 +119,7 @@ public class TestViews extends ExtensionsTestBase {
     };
   }
 
-  @TestTemplate
+  @Test
   public void readFromView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("simpleView");
@@ -150,7 +145,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  @TestTemplate
+  @Test
   public void readLegacyViewWithoutSchemaModeAfterTypePromotion()
       throws NoSuchTableException, NoSuchViewException {
     insertRows(3);
@@ -179,7 +174,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("from \"BIGINT\" to \"INT\"");
   }
 
-  @TestTemplate
+  @Test
   public void readViewWithLegacyQueryColumnNamesProperty() throws NoSuchViewException {
     String viewName = viewName("viewWithLegacyQueryColumnNames");
     String query = String.format("SELECT id, data FROM %s", tableName);
@@ -200,7 +195,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sparkView.queryColumnNames()).containsExactly("id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void readViewWithJsonLikeLegacyQueryColumnNamesProperty() throws NoSuchViewException {
     String viewName = viewName("viewWithJsonLikeLegacyQueryColumnNames");
     String query = String.format("SELECT id AS `[\"id\"]` FROM %s", tableName);
@@ -221,7 +216,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sparkView.queryColumnNames()).containsExactly("[\"id\"]");
   }
 
-  @TestTemplate
+  @Test
   public void readViewWithJsonQueryColumnNamesProperty() throws NoSuchViewException {
     String viewName = viewName("viewWithJsonQueryColumnNames");
     String query = String.format("SELECT id, data FROM %s", tableName);
@@ -242,7 +237,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sparkView.queryColumnNames()).containsExactly("id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void readFromTrinoView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("trinoView");
@@ -267,7 +262,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  @TestTemplate
+  @Test
   public void readFromMultipleViews() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("firstView");
@@ -300,7 +295,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(4), row(5), row(6));
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewUsingNonExistingTable() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithNonExistingTable");
@@ -322,7 +317,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("`%s`.`%s`", catalogName, NAMESPACE);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewUsingNonExistingTableColumn() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithNonExistingColumn");
@@ -344,7 +339,7 @@ public class TestViews extends ExtensionsTestBase {
             "A column, variable, or function parameter with name `non_existing` cannot be resolved");
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewUsingInvalidSQL() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithInvalidSQL");
@@ -368,7 +363,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(viewName);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithStaleSchema() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("staleView");
@@ -395,7 +390,158 @@ public class TestViews extends ExtensionsTestBase {
             "A column, variable, or function parameter with name `data` cannot be resolved");
   }
 
-  @TestTemplate
+  @Test
+  public void readFromSelectStarViewAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromSelectStarViewAfterAddingColumnInTheMiddle() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col DOUBLE AFTER id", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterDroppingColumn() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s DROP COLUMN data", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "[INCOMPATIBLE_VIEW_SCHEMA_CHANGE] The SQL query of view `%s`.`%s`.`%s` has an "
+                + "incompatible schema change and column data cannot be resolved. Expected 1 "
+                + "columns named data but got [].\nPlease try to re-create the view by running: "
+                + "CREATE OR REPLACE VIEW %s.%s.%s AS SELECT * FROM %s. SQLSTATE: 51024",
+            catalogName, NAMESPACE, viewName, catalogName, NAMESPACE, viewName, tableName);
+  }
+
+  @Test
+  public void readFromSelectStarViewFailsAfterRenamingColumn() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s RENAME COLUMN data TO payload", tableName);
+
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "[INCOMPATIBLE_VIEW_SCHEMA_CHANGE] The SQL query of view `%s`.`%s`.`%s` has an "
+                + "incompatible schema change and column data cannot be resolved. Expected 1 "
+                + "columns named data but got [].\nPlease try to re-create the view by running: "
+                + "CREATE OR REPLACE VIEW %s.%s.%s AS SELECT * FROM %s. SQLSTATE: 51024",
+            catalogName, NAMESPACE, viewName, catalogName, NAMESPACE, viewName, tableName);
+  }
+
+  @Test
+  public void readFromViewWithExplicitColumnsAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("explicitColumnsView");
+    sql("CREATE VIEW %s AS SELECT id, data FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromSelectStarViewAfterAddingColumnLast() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("selectStarView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s", viewName, tableName);
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromTrinoViewAfterAddingColumnFirst() throws NoSuchTableException {
+    insertRows(10);
+    String viewName = viewName("trinoViewWithoutQueryColumnNames");
+    String sql = String.format("SELECT * FROM %s", tableName);
+
+    viewCatalog()
+        .buildView(TableIdentifier.of(NAMESPACE, viewName))
+        .withQuery("trino", sql)
+        .withDefaultNamespace(NAMESPACE)
+        .withDefaultCatalog(catalogName)
+        .withSchema(schema(sql))
+        .create();
+
+    sql("ALTER TABLE %s ADD COLUMN new_col INT FIRST", tableName);
+
+    assertThat(sql("SELECT * FROM %s", viewName))
+        .containsExactlyInAnyOrderElementsOf(
+            IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> row(i, Integer.toString(i * 2)))
+                .collect(Collectors.toList()));
+  }
+
+  @Test
+  public void readFromSelectStarJoinViewFailsAfterAddingDuplicateColumnName()
+      throws NoSuchTableException {
+    insertRows(1);
+    String otherTable = viewName("other_table");
+    sql(
+        "CREATE TABLE IF NOT EXISTS %s (category STRING)%s",
+        otherTable, catalogName.equals(SPARK_CATALOG) ? " USING iceberg" : "");
+    sql("INSERT INTO %s VALUES ('c')", otherTable);
+    String viewName = viewName("joinView");
+    sql("CREATE VIEW %s AS SELECT * FROM %s CROSS JOIN %s", viewName, tableName, otherTable);
+    assertThat(sql("SELECT * FROM %s", viewName)).containsExactly(row(1, "2", "c"));
+
+    sql("ALTER TABLE %s ADD COLUMN category STRING", tableName);
+    assertThatThrownBy(() -> sql("SELECT * FROM %s", viewName))
+        .isInstanceOf(AnalysisException.class)
+        .hasMessage(
+            "[INCOMPATIBLE_VIEW_SCHEMA_CHANGE] The SQL query of view `%s`.`%s`.`%s` has an "
+                + "incompatible schema change and column category cannot be resolved. Expected 1 "
+                + "columns named category but got [category,category].\nPlease try to re-create "
+                + "the view by running: CREATE OR REPLACE VIEW %s.%s.%s AS SELECT * FROM %s "
+                + "CROSS JOIN %s. SQLSTATE: 51024",
+            catalogName,
+            NAMESPACE,
+            viewName,
+            catalogName,
+            NAMESPACE,
+            viewName,
+            tableName,
+            otherTable);
+  }
+
+  @Test
   public void readFromViewHiddenByTempView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewHiddenByTempView");
@@ -422,7 +568,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrderElementsOf(expected);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithGlobalTempView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithGlobalTempView");
@@ -452,7 +598,7 @@ public class TestViews extends ExtensionsTestBase {
             IntStream.rangeClosed(6, 10).mapToObj(this::row).collect(Collectors.toList()));
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewReferencingAnotherView() throws NoSuchTableException {
     insertRows(10);
     String firstView = viewName("viewBeingReferencedInAnotherView");
@@ -483,7 +629,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(5));
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewReferencingTempView() throws NoSuchTableException {
     insertRows(10);
     String tempView = viewName("tempViewBeingReferencedInAnotherView");
@@ -519,7 +665,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("cannot be found");
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewReferencingAnotherViewHiddenByTempView() throws NoSuchTableException {
     insertRows(10);
     String innerViewName = viewName("inner_view");
@@ -567,7 +713,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrderElementsOf(expectedViewRows);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewReferencingGlobalTempView() throws NoSuchTableException {
     insertRows(10);
     String globalTempView = viewName("globalTempViewBeingReferenced");
@@ -605,7 +751,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("cannot be found");
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewReferencingTempFunction() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewReferencingTempFunction");
@@ -638,7 +784,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("`%s`.`%s`", catalogName, NAMESPACE);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithCTE() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithCTE");
@@ -661,7 +807,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SELECT * FROM %s", viewName)).hasSize(1).containsExactly(row(10, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithGroupByOrdinal() throws NoSuchTableException {
     insertRows(3);
     insertRows(2);
@@ -683,7 +829,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 2L), row(2, 2L), row(3, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithGroupByOrdinal() throws NoSuchTableException {
     insertRows(3);
     insertRows(2);
@@ -695,7 +841,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 2L), row(2, 2L), row(3, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void rewriteFunctionIdentifier() {
     assumeThat(catalogName)
         .as("system namespace doesn't exist in SparkSessionCatalog")
@@ -724,7 +870,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(IcebergBuild.version()));
   }
 
-  @TestTemplate
+  @Test
   public void builtinFunctionIdentifierNotRewritten() {
     String viewName = viewName("builtinFunctionIdentifierNotRewritten");
     String sql = "SELECT trim('  abc   ') AS result";
@@ -743,7 +889,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SELECT * FROM %s", viewName)).hasSize(1).containsExactly(row("abc"));
   }
 
-  @TestTemplate
+  @Test
   public void rewriteFunctionIdentifierWithNamespace() {
     assumeThat(catalogName)
         .as("system namespace doesn't exist in SparkSessionCatalog")
@@ -772,7 +918,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(50, "a"));
   }
 
-  @TestTemplate
+  @Test
   public void fullFunctionIdentifier() {
     assumeThat(catalogName)
         .as("system namespace doesn't exist in SparkSessionCatalog")
@@ -799,7 +945,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(50, "a"));
   }
 
-  @TestTemplate
+  @Test
   public void fullFunctionIdentifierNotRewrittenLoadFailure() {
     String viewName = viewName("fullFunctionIdentifierNotRewrittenLoadFailure");
     String sql = "SELECT spark_catalog.system.bucket(100, 'a') AS bucket_result, 'a' AS value";
@@ -849,7 +995,7 @@ public class TestViews extends ExtensionsTestBase {
     return Spark3Util.loadIcebergCatalog(spark, catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void renameView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("originalView");
@@ -880,7 +1026,7 @@ public class TestViews extends ExtensionsTestBase {
     spark.catalog().uncacheTable(renamedView);
   }
 
-  @TestTemplate
+  @Test
   public void renameViewWithUnresolvableQuery() {
     String viewName = viewName("brokenView");
     String renamedView = viewName("renamedBrokenView");
@@ -893,7 +1039,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(viewCatalog().viewExists(TableIdentifier.of(NAMESPACE, renamedView))).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void renameQualifiedViewToUnqualifiedTargetKeepsSourceNamespace() {
     Namespace sourceNamespace = Namespace.of(viewName("rename_source_ns"));
     Namespace currentNamespace = Namespace.of(viewName("rename_current_ns"));
@@ -921,7 +1067,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(viewCatalog.viewExists(TableIdentifier.of(currentNamespace, renamedView))).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void renameViewHiddenByTempView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("originalView");
@@ -960,7 +1106,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(viewCatalog.viewExists(TableIdentifier.of(NAMESPACE, renamedView))).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void renameViewToDifferentTargetCatalog() {
     String viewName = viewName("originalView");
     String renamedView = viewName("renamedView");
@@ -991,14 +1137,14 @@ public class TestViews extends ExtensionsTestBase {
             "Cannot move view between catalogs: from=%s and to=%s", catalogName, targetCatalog);
   }
 
-  @TestTemplate
+  @Test
   public void renameNonExistingView() {
     assertThatThrownBy(() -> sql("ALTER VIEW non_existing RENAME TO target"))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining("The table or view `non_existing` cannot be found");
   }
 
-  @TestTemplate
+  @Test
   public void renameViewTargetAlreadyExistsAsView() {
     String viewName = viewName("renameViewSource");
     String target = viewName("renameViewTarget");
@@ -1027,7 +1173,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Cannot create view default.%s because it already exists", target);
   }
 
-  @TestTemplate
+  @Test
   public void renameViewTargetAlreadyExistsAsTable() {
     String viewName = viewName("renameViewSource");
     String target = viewName("renameViewTarget");
@@ -1051,7 +1197,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Cannot create view default.%s because it already exists", target);
   }
 
-  @TestTemplate
+  @Test
   public void dropView() {
     String viewName = viewName("viewToBeDropped");
     String sql = String.format("SELECT id FROM %s", tableName);
@@ -1073,14 +1219,14 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(viewCatalog.viewExists(identifier)).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void dropNonExistingView() {
     assertThatThrownBy(() -> sql("DROP VIEW non_existing"))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining("The view %s.%s cannot be found", NAMESPACE, "non_existing");
   }
 
-  @TestTemplate
+  @Test
   public void dropViewIfExists() {
     String viewName = viewName("viewToBeDropped");
     String sql = String.format("SELECT id FROM %s", tableName);
@@ -1105,7 +1251,7 @@ public class TestViews extends ExtensionsTestBase {
   }
 
   /** The purpose of this test is mainly to make sure that normal view deletion isn't messed up */
-  @TestTemplate
+  @Test
   public void dropGlobalTempView() {
     String globalTempView = viewName("globalViewToBeDropped");
     sql("CREATE GLOBAL TEMPORARY VIEW %s AS SELECT id FROM %s", globalTempView, tableName);
@@ -1116,7 +1262,7 @@ public class TestViews extends ExtensionsTestBase {
   }
 
   /** The purpose of this test is mainly to make sure that normal view deletion isn't messed up */
-  @TestTemplate
+  @Test
   public void dropTempView() {
     String tempView = viewName("tempViewToBeDropped");
     sql("CREATE TEMPORARY VIEW %s AS SELECT id FROM %s", tempView, tableName);
@@ -1134,7 +1280,7 @@ public class TestViews extends ExtensionsTestBase {
     return viewName + new Random().nextInt(1000000);
   }
 
-  @TestTemplate
+  @Test
   public void createViewIfNotExists() {
     String viewName = viewName("viewThatAlreadyExists");
     sql("CREATE VIEW %s AS SELECT id FROM %s", viewName, tableName);
@@ -1150,7 +1296,7 @@ public class TestViews extends ExtensionsTestBase {
             () -> sql("CREATE VIEW IF NOT EXISTS %s AS SELECT id FROM %s", viewName, tableName));
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceView() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("simpleView");
@@ -1166,7 +1312,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(4), row(5), row(6));
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceViewDropsOmittedProperties() {
     String viewName = viewName("viewWithReplacedProperties");
     TableIdentifier identifier = TableIdentifier.of(NAMESPACE, viewName);
@@ -1189,14 +1335,14 @@ public class TestViews extends ExtensionsTestBase {
         .doesNotContainKey("drop");
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithInvalidSQL() {
     assertThatThrownBy(() -> sql("CREATE VIEW simpleViewWithInvalidSQL AS invalid SQL"))
         .isInstanceOf(AnalysisException.class)
         .hasMessageContaining("Syntax error");
   }
 
-  @TestTemplate
+  @Test
   public void createViewReferencingTempView() throws NoSuchTableException {
     insertRows(10);
     String tempView = viewName("temporaryViewBeingReferencedInAnotherView");
@@ -1216,7 +1362,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(tempView);
   }
 
-  @TestTemplate
+  @Test
   public void createViewReferencingGlobalTempView() throws NoSuchTableException {
     insertRows(10);
     String globalTempView = viewName("globalTemporaryViewBeingReferenced");
@@ -1242,7 +1388,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(globalTempView);
   }
 
-  @TestTemplate
+  @Test
   public void createViewReferencingTempFunction() {
     String viewName = viewName("viewReferencingTemporaryFunction");
     String functionName = viewName("test_avg_func");
@@ -1262,7 +1408,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(functionName);
   }
 
-  @TestTemplate
+  @Test
   public void createViewReferencingTemporaryVariable() {
     String viewName = viewName("viewReferencingTemporaryVariable");
     String variableName = viewName("temporaryVariable");
@@ -1282,7 +1428,7 @@ public class TestViews extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithoutExplicitAlias() {
     String viewName = viewName("viewWithoutExplicitAlias");
 
@@ -1292,7 +1438,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("without explicitly assigning an alias");
   }
 
-  @TestTemplate
+  @Test
   public void createViewReferencingQualifiedTempFunction() {
     String viewName = viewName("viewReferencingTemporaryFunction");
     String functionName = viewName("test_avg_func_qualified");
@@ -1322,7 +1468,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("`%s`.`%s`", NAMESPACE, functionName);
   }
 
-  @TestTemplate
+  @Test
   public void createViewUsingNonExistingTable() {
     assertThatThrownBy(
             () -> sql("CREATE VIEW viewWithNonExistingTable AS SELECT id FROM non_existing"))
@@ -1330,7 +1476,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("The table or view `non_existing` cannot be found");
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithMismatchedColumnCounts() {
     String viewName = viewName("viewWithMismatchedColumnCounts");
 
@@ -1351,7 +1497,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Data columns: `id`, `data`");
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithColumnAliases() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("viewWithColumnAliases");
@@ -1389,7 +1535,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1), row(2), row(3));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCommaInQueryColumnName() throws NoSuchTableException {
     insertRows(3);
     String viewName = viewName("viewWithCommaInQueryColumnName");
@@ -1403,7 +1549,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SELECT `id,data` FROM %s", viewName)).containsExactly(row(1), row(2), row(3));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithDuplicateColumnNames() {
     assertThatThrownBy(
             () ->
@@ -1414,7 +1560,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("The column `new_id` already exists");
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithDuplicateQueryColumnNames() throws NoSuchTableException {
     insertRows(3);
     String viewName = viewName("viewWithDuplicateQueryColumnNames");
@@ -1432,7 +1578,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactlyInAnyOrder(row(1, 1), row(2, 2), row(3, 3));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCTE() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("simpleViewWithCTE");
@@ -1447,7 +1593,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SELECT * FROM %s", viewName)).hasSize(1).containsExactly(row(10, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithConflictingNamesForCTEAndTempView() throws NoSuchTableException {
     insertRows(10);
     String viewName = viewName("viewWithConflictingNamesForCTEAndTempView");
@@ -1466,7 +1612,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SELECT * FROM %s", viewName)).hasSize(1).containsExactly(row(10, 1L));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCTEReferencingTempView() {
     String viewName = viewName("viewWithCTEReferencingTempView");
     String tempViewInCTE = viewName("tempViewInCTE");
@@ -1487,7 +1633,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(tempViewInCTE);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCTEReferencingTempFunction() {
     String viewName = viewName("viewWithCTEReferencingTempFunction");
     String functionName = viewName("avg_function_in_cte");
@@ -1510,7 +1656,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(functionName);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithNonExistingQueryColumn() {
     assertThatThrownBy(
             () ->
@@ -1522,7 +1668,7 @@ public class TestViews extends ExtensionsTestBase {
             "A column, variable, or function parameter with name `non_existing` cannot be resolved");
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithSubqueryExpressionUsingTempView() {
     String viewName = viewName("viewWithSubqueryExpression");
     String tempView = viewName("simpleTempView");
@@ -1540,7 +1686,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(tempView);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithSubqueryExpressionUsingGlobalTempView() {
     String viewName = viewName("simpleViewWithSubqueryExpression");
     String globalTempView = viewName("simpleGlobalTempView");
@@ -1563,7 +1709,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(globalTempView);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithSubqueryExpressionUsingTempFunction() {
     String viewName = viewName("viewWithSubqueryExpression");
     String functionName = viewName("avg_function_in_subquery");
@@ -1585,7 +1731,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining(functionName);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithSubqueryExpressionInFilterThatIsRewritten()
       throws NoSuchTableException {
     assumeThat(catalogConfig.get(CatalogUtil.ICEBERG_CATALOG_TYPE))
@@ -1616,7 +1762,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(5));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithSubqueryExpressionInQueryThatIsRewritten() throws NoSuchTableException {
     assumeThat(catalogConfig.get(CatalogUtil.ICEBERG_CATALOG_TYPE))
         .as(
@@ -1647,7 +1793,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row(3), row(3), row(3));
   }
 
-  @TestTemplate
+  @Test
   public void describeView() {
     String viewName = viewName("describeView");
 
@@ -1656,7 +1802,7 @@ public class TestViews extends ExtensionsTestBase {
         .containsExactly(row("id", "int", ""), row("data", "string", ""));
   }
 
-  @TestTemplate
+  @Test
   public void describeExtendedView() {
     String viewName = viewName("describeExtendedView");
     String sql = String.format("SELECT id, data FROM %s WHERE id <= 3", tableName);
@@ -1689,7 +1835,7 @@ public class TestViews extends ExtensionsTestBase {
                 ""));
   }
 
-  @TestTemplate
+  @Test
   public void createAndDescribeViewInDefaultNamespace() {
     String viewName = viewName("createViewInDefaultNamespace");
     String sql = String.format("SELECT id, data FROM %s WHERE id <= 3", tableName);
@@ -1719,7 +1865,7 @@ public class TestViews extends ExtensionsTestBase {
                 ""));
   }
 
-  @TestTemplate
+  @Test
   public void createAndDescribeViewWithoutCurrentNamespace() {
     String viewName = viewName("createViewWithoutCurrentNamespace");
     Namespace namespace = Namespace.of("test_namespace");
@@ -1751,7 +1897,7 @@ public class TestViews extends ExtensionsTestBase {
                 ""));
   }
 
-  @TestTemplate
+  @Test
   public void showViewProperties() {
     String viewName = viewName("showViewProps");
 
@@ -1762,7 +1908,7 @@ public class TestViews extends ExtensionsTestBase {
         .contains(row("key1", "val1"), row("key2", "val2"));
   }
 
-  @TestTemplate
+  @Test
   public void showViewPropertiesByKey() {
     String viewName = viewName("showViewPropsByKey");
 
@@ -1781,7 +1927,7 @@ public class TestViews extends ExtensionsTestBase {
                     catalogName, NAMESPACE, viewName)));
   }
 
-  @TestTemplate
+  @Test
   public void redactViewProperties() {
     String viewName = viewName("redactViewProperties");
     String secret = "top-secret";
@@ -1807,7 +1953,7 @@ public class TestViews extends ExtensionsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void showViews() throws NoSuchTableException {
     insertRows(6);
     String sql = String.format("SELECT * from %s", tableName);
@@ -1863,7 +2009,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SHOW VIEWS IN default")).contains(tempView);
   }
 
-  @TestTemplate
+  @Test
   public void showViewsWithCurrentNamespace() {
     String namespaceOne = "show_views_ns1";
     String namespaceTwo = "show_views_ns2";
@@ -1894,7 +2040,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SHOW VIEWS LIKE 'view_two*'")).contains(v2).doesNotContain(v1);
   }
 
-  @TestTemplate
+  @Test
   public void showCreateSimpleView() {
     String viewName = viewName("showCreateSimpleView");
     String sql = String.format("SELECT id, data FROM %s WHERE id <= 3", tableName);
@@ -1916,7 +2062,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SHOW CREATE TABLE %s", viewName)).containsExactly(row(expected));
   }
 
-  @TestTemplate
+  @Test
   public void showCreateComplexView() {
     String viewName = viewName("showCreateComplexView");
     String sql = String.format("SELECT id, data FROM %s WHERE id <= 3", tableName);
@@ -1944,7 +2090,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(sql("SHOW CREATE TABLE %s", viewName)).containsExactly(row(expected));
   }
 
-  @TestTemplate
+  @Test
   public void showCreateViewWithDefaultCollation() {
     String viewName = viewName("showCreateViewWithDefaultCollation");
 
@@ -1964,7 +2110,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(describeOutput).doesNotContain("'collation'");
   }
 
-  @TestTemplate
+  @Test
   public void showCreateMetricViewIsUnsupported() {
     String viewName = viewName("showCreateMetricViewIsUnsupported");
     String query = String.format("SELECT id FROM %s", tableName);
@@ -1984,7 +2130,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("The command is not supported on a metric view");
   }
 
-  @TestTemplate
+  @Test
   public void alterViewSetProperties() {
     String viewName = viewName("viewWithSetProperties");
 
@@ -2020,7 +2166,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(view.currentVersion().versionId()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void alterViewSetReservedProperties() {
     String viewName = viewName("viewWithSetReservedProperties");
 
@@ -2051,7 +2197,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Cannot set reserved property: 'spark.query-column-names'");
   }
 
-  @TestTemplate
+  @Test
   public void alterViewUnsetProperties() {
     String viewName = viewName("viewWithUnsetProperties");
     TableIdentifier identifier = TableIdentifier.of(NAMESPACE, viewName);
@@ -2085,7 +2231,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(view.currentVersion().versionId()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void alterViewUnsetUnknownProperty() {
     String viewName = viewName("viewWithUnsetUnknownProp");
     sql("CREATE VIEW %s AS SELECT id FROM %s WHERE id <= 3", viewName, tableName);
@@ -2099,7 +2245,7 @@ public class TestViews extends ExtensionsTestBase {
             () -> sql("ALTER VIEW %s UNSET TBLPROPERTIES IF EXISTS ('unknown-key')", viewName));
   }
 
-  @TestTemplate
+  @Test
   public void alterViewUnsetReservedProperties() {
     String viewName = viewName("viewWithUnsetReservedProperties");
 
@@ -2133,7 +2279,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Cannot unset reserved property: 'spark.query-column-names'");
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceViewWithColumnAliases() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("viewWithColumnAliases");
@@ -2183,7 +2329,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(second.doc()).isEqualTo("new ID");
   }
 
-  @TestTemplate
+  @Test
   public void alterViewIsNotSupported() throws NoSuchTableException {
     insertRows(6);
     String viewName = viewName("alteredView");
@@ -2201,7 +2347,7 @@ public class TestViews extends ExtensionsTestBase {
             "ALTER VIEW <viewName> AS is not supported. Use CREATE OR REPLACE VIEW instead");
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceViewKeepsViewHistory() {
     String viewName = viewName("viewWithHistoryAfterReplace");
     String sql = String.format("SELECT id, data FROM %s WHERE id <= 3", tableName);
@@ -2240,7 +2386,7 @@ public class TestViews extends ExtensionsTestBase {
                 .asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void replacingTrinoViewShouldFail() {
     String viewName = viewName("trinoView");
     String sql = String.format("SELECT id FROM %s", tableName);
@@ -2263,7 +2409,7 @@ public class TestViews extends ExtensionsTestBase {
                 + "New dialects: [spark]");
   }
 
-  @TestTemplate
+  @Test
   public void replacingTrinoAndSparkViewShouldFail() {
     String viewName = viewName("trinoAndSparkView");
     String sql = String.format("SELECT id FROM %s", tableName);
@@ -2287,7 +2433,7 @@ public class TestViews extends ExtensionsTestBase {
                 + "New dialects: [spark]");
   }
 
-  @TestTemplate
+  @Test
   public void replacingViewWithDialectDropAllowed() {
     String viewName = viewName("trinoView");
     String sql = String.format("SELECT id FROM %s", tableName);
@@ -2336,7 +2482,7 @@ public class TestViews extends ExtensionsTestBase {
         .isEqualTo(ImmutableSQLViewRepresentation.builder().dialect("spark").sql(sql).build());
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithRecursiveCycle() {
     String viewOne = viewName("viewOne");
     String viewTwo = viewName("viewTwo");
@@ -2354,7 +2500,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Recursive view %s detected (cycle: %s)", view1, cycle);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithRecursiveCycleToV1View() {
     assumeThat(catalogName).isNotEqualTo(SPARK_CATALOG);
     String viewOne = viewName("view_one");
@@ -2375,7 +2521,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Recursive view %s detected (cycle: %s)", view1, cycle);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithRecursiveCycleAcrossMultiLevelNamespaceAndV1View() {
     assumeThat(catalogName).isNotEqualTo(SPARK_CATALOG);
     assumeThat(catalogConfig.get(CatalogUtil.ICEBERG_CATALOG_TYPE))
@@ -2416,7 +2562,7 @@ public class TestViews extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithRecursiveCycleInCTE() {
     String viewOne = viewName("viewOne");
     String viewTwo = viewName("viewTwo");
@@ -2441,7 +2587,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Recursive view %s detected (cycle: %s)", view1, cycle);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithRecursiveCycleInSubqueryExpression() {
     String viewOne = viewName("viewOne");
     String viewTwo = viewName("viewTwo");
@@ -2463,7 +2609,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Recursive view %s detected (cycle: %s)", view1, cycle);
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCustomMetadataLocation() {
     String viewName = viewName("v");
     String customMetadataLocation =
@@ -2483,7 +2629,7 @@ public class TestViews extends ExtensionsTestBase {
                 ""));
   }
 
-  @TestTemplate
+  @Test
   public void createViewWithCustomMetadataLocationWithLocation() {
     String viewName = viewName("v");
     String customMetadataLocation =
@@ -2499,7 +2645,7 @@ public class TestViews extends ExtensionsTestBase {
     assertThat(location).isEqualTo(customMetadataLocation);
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithNarrowedSchemaFailsUnderBinding() throws NoSuchTableException {
     insertRows(3);
     String viewName = viewName("narrowedSchemaView");
@@ -2510,7 +2656,7 @@ public class TestViews extends ExtensionsTestBase {
         .hasMessageContaining("Cannot up cast id from \"DOUBLE\" to \"BIGINT\"");
   }
 
-  @TestTemplate
+  @Test
   public void readFromViewWithNarrowedSchemaUnderCompensation() throws NoSuchTableException {
     insertRows(3);
     String viewName = viewName("compensatedSchemaView");

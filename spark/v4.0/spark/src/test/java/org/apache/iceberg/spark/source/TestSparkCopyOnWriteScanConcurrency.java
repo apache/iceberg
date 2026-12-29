@@ -48,7 +48,7 @@ import org.apache.spark.sql.types.DataTypes;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 public class TestSparkCopyOnWriteScanConcurrency extends TestBaseWithCatalog {
@@ -60,7 +60,7 @@ public class TestSparkCopyOnWriteScanConcurrency extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   @Timeout(value = 60, unit = TimeUnit.SECONDS)
   public void concurrentRuntimeFilteringNarrowsSharedScan() throws Exception {
     sql("CREATE TABLE %s (id BIGINT, data STRING) USING iceberg", tableName);

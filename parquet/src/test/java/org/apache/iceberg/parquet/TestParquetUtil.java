@@ -18,9 +18,13 @@
  */
 package org.apache.iceberg.parquet;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.iceberg.Files.localInput;
 import static org.apache.iceberg.Files.localOutput;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MAX_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
 import static org.apache.iceberg.parquet.ParquetWritingTestUtils.createTempFile;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,6 +51,8 @@ import org.apache.iceberg.types.Types;
 import org.apache.parquet.crypto.ParquetCryptoRuntimeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestParquetUtil {
   private static final Schema SCHEMA = new Schema(optional(1, "id", Types.IntegerType.get()));
@@ -77,6 +83,21 @@ class TestParquetUtil {
         encryption.decrypt(EncryptedFiles.encryptedInput(localInput(file), output.keyMetadata()));
     assertThat(input).isInstanceOf(NativeEncryptionInputFile.class);
     assertMetrics(ParquetUtil.fileMetrics(input, MetricsConfig.getDefault()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void timeMillisFileBoundsInMicros(boolean adjustedToUTC) throws IOException {
+    Metrics metrics =
+        ParquetUtil.fileMetrics(
+            writeTimeMillis(temp.toFile(), adjustedToUTC), MetricsConfig.getDefault());
+
+    assertThat(metrics.lowerBounds())
+        .containsEntry(
+            1, Conversions.toByteBuffer(Types.TimeType.get(), MILLISECONDS.toMicros(MIN_MILLIS)));
+    assertThat(metrics.upperBounds())
+        .containsEntry(
+            1, Conversions.toByteBuffer(Types.TimeType.get(), MILLISECONDS.toMicros(MAX_MILLIS)));
   }
 
   private static void write(Parquet.WriteBuilder builder) throws IOException {

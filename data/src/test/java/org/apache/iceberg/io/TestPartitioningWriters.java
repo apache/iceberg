@@ -31,9 +31,6 @@ import java.util.function.Function;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.Schema;
@@ -49,13 +46,13 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.ContentFileUtil;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, fileFormat = {1}")
 public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
 
-  @Parameters(name = "formatVersion = {0}, fileFormat = {1}")
   protected static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {2, FileFormat.AVRO},
@@ -65,7 +62,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
 
   private static final long TARGET_FILE_SIZE = 128L * 1024 * 1024;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private FileFormat fileFormat;
 
   private OutputFileFactory fileFactory = null;
@@ -84,7 +81,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     this.fileFactory = OutputFileFactory.builderFor(table, 1, 1).format(fileFormat).build();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredDataWriterNoRecords() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     ClusteredDataWriter<T> writer =
@@ -97,7 +94,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().dataFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredDataWriterMultiplePartitions() throws IOException {
     table.updateSpec().addField(Expressions.ref("data")).commit();
 
@@ -128,7 +125,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredDataWriterOutOfOrderPartitions() throws IOException {
     table.updateSpec().addField(Expressions.ref("data")).commit();
 
@@ -152,7 +149,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     writer.close();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredEqualityDeleteWriterNoRecords() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -173,7 +170,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredEqualityDeleteWriterMultipleSpecs() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -238,7 +235,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredEqualityDeleteWriterOutOfOrderSpecsAndPartitions() throws IOException {
     List<Integer> equalityFieldIds = ImmutableList.of(table.schema().findField("id").fieldId());
     Schema equalityDeleteRowSchema = table.schema().select("id");
@@ -282,12 +279,12 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     writer.close();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterNoRecordsPartitionGranularity() throws IOException {
     checkClusteredPositionDeleteWriterNoRecords(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterNoRecordsFileGranularity() throws IOException {
     checkClusteredPositionDeleteWriterNoRecords(DeleteGranularity.FILE);
   }
@@ -310,13 +307,13 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterMultipleSpecsPartitionGranularity()
       throws IOException {
     checkClusteredPositionDeleteWriterMultipleSpecs(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterMultipleSpecsFileGranularity() throws IOException {
     checkClusteredPositionDeleteWriterMultipleSpecs(DeleteGranularity.FILE);
   }
@@ -386,13 +383,13 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterOutOfOrderSpecsAndPartitionsPartitionGranularity()
       throws IOException {
     checkClusteredPositionDeleteWriterOutOfOrderSpecsAndPartitions(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterOutOfOrderSpecsAndPartitionsFileGranularity()
       throws IOException {
     checkClusteredPositionDeleteWriterOutOfOrderSpecsAndPartitions(DeleteGranularity.FILE);
@@ -448,12 +445,12 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     writer.close();
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterPartitionGranularity() throws IOException {
     checkClusteredPositionDeleteWriterGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testClusteredPositionDeleteWriterFileGranularity() throws IOException {
     checkClusteredPositionDeleteWriterGranularity(DeleteGranularity.FILE);
   }
@@ -503,7 +500,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutDataWriterNoRecords() throws IOException {
     FileWriterFactory<T> writerFactory = newWriterFactory(table.schema());
     FanoutDataWriter<T> writer =
@@ -516,7 +513,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().dataFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutDataWriterMultiplePartitions() throws IOException {
     table.updateSpec().addField(Expressions.ref("data")).commit();
 
@@ -547,12 +544,12 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterNoRecordsPartitionGranularity() throws IOException {
     checkFanoutPositionOnlyDeleteWriterNoRecords(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterNoRecordsFileGranularity() throws IOException {
     checkFanoutPositionOnlyDeleteWriterNoRecords(DeleteGranularity.FILE);
   }
@@ -575,13 +572,13 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(writer.result().referencesDataFiles()).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterOutOfOrderRecordsPartitionGranularity()
       throws IOException {
     checkFanoutPositionOnlyDeleteWriterOutOfOrderRecords(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterOutOfOrderRecordsFileGranularity()
       throws IOException {
     checkFanoutPositionOnlyDeleteWriterOutOfOrderRecords(DeleteGranularity.FILE);
@@ -657,12 +654,12 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterPartitionGranularity() throws IOException {
     checkFanoutPositionOnlyDeleteWriterGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testFanoutPositionOnlyDeleteWriterFileGranularity() throws IOException {
     checkFanoutPositionOnlyDeleteWriterGranularity(DeleteGranularity.FILE);
   }
@@ -712,7 +709,7 @@ public abstract class TestPartitioningWriters<T> extends WriterTestBase<T> {
     assertThat(actualRowSet("*")).isEqualTo(toSet(expectedRows));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteOfPreviousDeletes() throws IOException {
     assumeThat(format()).isIn(FileFormat.PARQUET, FileFormat.ORC);
 

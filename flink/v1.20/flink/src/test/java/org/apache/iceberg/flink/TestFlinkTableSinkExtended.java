@@ -46,9 +46,6 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
@@ -64,10 +61,12 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * This class tests the more extended features of Flink sink. Extract them separately since it is
@@ -75,7 +74,8 @@ import org.junit.jupiter.api.io.TempDir;
  * types, namespaces, file format, streaming/batch. Those combinations explode exponentially. Each
  * test method in {@link TestFlinkTableSink} runs 21 combinations, which are expensive and slow.
  */
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "isStreamingJob={0}, useV2Sink={1}")
+@MethodSource("parameters")
 public class TestFlinkTableSinkExtended extends SqlBase {
   protected static final String CATALOG = "testhadoop";
   protected static final String DATABASE = "db";
@@ -95,13 +95,12 @@ public class TestFlinkTableSinkExtended extends SqlBase {
 
   private TableEnvironment tEnv;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected boolean isStreamingJob;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected Boolean useV2Sink;
 
-  @Parameters(name = "isStreamingJob={0}, useV2Sink={1}")
   protected static List<Object[]> parameters() {
     return Arrays.asList(
         new Object[] {true, false},
@@ -166,7 +165,7 @@ public class TestFlinkTableSinkExtended extends SqlBase {
     catalog.close();
   }
 
-  @TestTemplate
+  @Test
   public void testUsedFlinkSinkInterface() {
     String dataId = BoundedTableFactory.registerDataSet(Collections.emptyList());
     sql(
@@ -192,7 +191,7 @@ public class TestFlinkTableSinkExtended extends SqlBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testWriteParallelism() {
     List<Row> dataSet =
         IntStream.range(1, 1000)
@@ -232,7 +231,7 @@ public class TestFlinkTableSinkExtended extends SqlBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testHashDistributeMode() throws Exception {
     // Initialize a BoundedSource table to precisely emit those rows in only one checkpoint.
     List<Row> dataSet =
@@ -298,7 +297,7 @@ public class TestFlinkTableSinkExtended extends SqlBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionPartitionColumn() {
     // Range partitioner currently only works with streaming writes (with checkpoints)
     assumeThat(isStreamingJob).isTrue();
