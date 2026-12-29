@@ -21,6 +21,8 @@ package org.apache.iceberg.connect.data;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.ByteBuffer;
+import java.util.function.LongFunction;
+import java.util.stream.Stream;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.FileFormat;
@@ -33,9 +35,14 @@ import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.InclusiveMetricsEvaluator;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Conversions;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestKeyFilters {
 
@@ -85,17 +92,82 @@ public class TestKeyFilters {
     assertThat(mightMatch(bounds, 20, 39)).isTrue();
   }
 
+  private static Stream<Arguments> temporalKeys() {
+    int days = DateTimeUtil.isoDateToDays("2026-01-01");
+    long micros = DateTimeUtil.isoTimestampToMicros("2026-01-01T00:00:00.123456");
+    long nanos = DateTimeUtil.isoTimestampToNanos("2026-01-01T00:00:00.123456789");
+    LongFunction<Object> toDate = offset -> days + (int) offset;
+    LongFunction<Object> toTimestamp = offset -> micros + offset;
+    LongFunction<Object> toTimestampNano = offset -> nanos + offset;
+    return Stream.of(
+        Arguments.of(Types.DateType.get(), toDate),
+        Arguments.of(Types.TimestampType.withoutZone(), toTimestamp),
+        Arguments.of(Types.TimestampNanoType.withoutZone(), toTimestampNano));
+  }
+
+  @ParameterizedTest
+  @MethodSource("temporalKeys")
+  void listsMatchTemporalKeys(Type type, LongFunction<Object> value) {
+    Schema schema = new Schema(Types.NestedField.required(1, "id", type));
+    StructLikeSet keys = StructLikeSet.create(schema.asStruct());
+    keys.add(key(schema, value.apply(10)));
+
+    Expression lists = KeyFilters.keyFilter(schema, keys);
+
+    assertThat(mightMatch(schema, lists, value.apply(0), value.apply(9))).isFalse();
+    assertThat(mightMatch(schema, lists, value.apply(10), value.apply(19))).isTrue();
+    assertThat(mightMatch(schema, lists, value.apply(11), value.apply(19))).isFalse();
+  }
+
+  @ParameterizedTest
+  @MethodSource("temporalKeys")
+  void boundsMatchTemporalKeys(Type type, LongFunction<Object> value) {
+    Schema schema = new Schema(Types.NestedField.required(1, "id", type));
+    StructLikeSet keys = StructLikeSet.create(schema.asStruct());
+    int keyCount = KeyFilters.MAX_LISTED_KEYS + 1;
+    for (long offset = 0; offset < keyCount; offset++) {
+      keys.add(key(schema, value.apply(offset)));
+    }
+
+    Expression bounds = KeyFilters.keyFilter(schema, keys);
+
+    assertThat(mightMatch(schema, bounds, value.apply(-10), value.apply(-1))).isFalse();
+    assertThat(mightMatch(schema, bounds, value.apply(0), value.apply(9))).isTrue();
+    assertThat(mightMatch(schema, bounds, value.apply(keyCount), value.apply(keyCount + 9)))
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @MethodSource("temporalKeys")
+  void partitionFilterMatchesTemporalValues(Type type, LongFunction<Object> value) {
+    Schema schema = new Schema(Types.NestedField.required(1, "id", type));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("id").build();
+
+    Expression filter = KeyFilters.partitionFilter(schema, spec, key(schema, value.apply(10)));
+
+    assertThat(mightMatch(schema, filter, value.apply(10), value.apply(10))).isTrue();
+    assertThat(mightMatch(schema, filter, value.apply(11), value.apply(11))).isFalse();
+  }
+
   private static Record key(long id) {
-    Record key = GenericRecord.create(KEY_SCHEMA);
+    return key(KEY_SCHEMA, id);
+  }
+
+  private static Record key(Schema schema, Object id) {
+    Record key = GenericRecord.create(schema);
     key.set(0, id);
     return key;
   }
 
   /** Evaluates the filter against a data file whose id column spans [lower, upper]. */
   private static boolean mightMatch(Expression filter, long lower, long upper) {
-    ByteBuffer lowerBound = Conversions.toByteBuffer(Types.LongType.get(), lower);
-    ByteBuffer upperBound = Conversions.toByteBuffer(Types.LongType.get(), upper);
-    long rows = upper - lower + 1;
+    return mightMatch(KEY_SCHEMA, filter, lower, upper);
+  }
+
+  private static boolean mightMatch(Schema schema, Expression filter, Object lower, Object upper) {
+    ByteBuffer lowerBound = Conversions.toByteBuffer(schema.findType(1), lower);
+    ByteBuffer upperBound = Conversions.toByteBuffer(schema.findType(1), upper);
+    long rows = 10;
     DataFile file =
         DataFiles.builder(PartitionSpec.unpartitioned())
             .withPath("/data/" + lower + ".parquet")
@@ -111,6 +183,6 @@ public class TestKeyFilters {
                     ImmutableMap.of(1, lowerBound),
                     ImmutableMap.of(1, upperBound)))
             .build();
-    return new InclusiveMetricsEvaluator(KEY_SCHEMA, filter).eval(file);
+    return new InclusiveMetricsEvaluator(schema, filter).eval(file);
   }
 }

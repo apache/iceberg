@@ -23,6 +23,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -32,6 +35,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
@@ -68,6 +72,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ContentFileUtil;
@@ -75,6 +80,9 @@ import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestEqualityDeleteConverter {
 
@@ -97,6 +105,7 @@ public class TestEqualityDeleteConverter {
 
   private InMemoryCatalog catalog;
   private List<Integer> equalityFieldIds;
+  private FileFormat fileFormat;
 
   @BeforeEach
   public void before() {
@@ -104,6 +113,7 @@ public class TestEqualityDeleteConverter {
     catalog.initialize("test_catalog", ImmutableMap.of());
     catalog.createNamespace(NAMESPACE);
     equalityFieldIds = ImmutableList.copyOf(SCHEMA.identifierFieldIds());
+    fileFormat = FileFormat.PARQUET;
   }
 
   @AfterEach
@@ -219,6 +229,90 @@ public class TestEqualityDeleteConverter {
     commit(table, third.dataFiles(), result.dvFiles(), result.rewrittenDvFiles());
 
     assertThat(readRows(table)).isEqualTo(expectedRows);
+  }
+
+  private static Stream<Arguments> temporalKeys() {
+    LocalDate date = LocalDate.parse("2026-01-01");
+    LocalDateTime timestamp = LocalDateTime.parse("2026-01-01T00:00:00.123456");
+    LocalDateTime timestampNano = LocalDateTime.parse("2026-01-01T00:00:00.123456789");
+    OffsetDateTime timestamptz = OffsetDateTime.parse("2026-01-01T00:00:00.123456Z");
+    OffsetDateTime timestamptzNano = OffsetDateTime.parse("2026-01-01T00:00:00.123456789Z");
+    return Stream.of(FileFormat.PARQUET, FileFormat.ORC)
+        .flatMap(
+            format ->
+                Stream.of(
+                    Arguments.of(
+                        format,
+                        Types.DateType.get(),
+                        ImmutableList.of(date, date.plusDays(1), date.plusDays(2))),
+                    Arguments.of(
+                        format,
+                        Types.TimestampType.withoutZone(),
+                        ImmutableList.of(
+                            timestamp, timestamp.plusNanos(1_000), timestamp.plusNanos(2_000))),
+                    Arguments.of(
+                        format,
+                        Types.TimestampType.withZone(),
+                        ImmutableList.of(
+                            timestamptz,
+                            timestamptz.plusNanos(1_000),
+                            timestamptz.plusNanos(2_000))),
+                    Arguments.of(
+                        format,
+                        Types.TimestampNanoType.withoutZone(),
+                        ImmutableList.of(
+                            timestampNano, timestampNano.plusNanos(1), timestampNano.plusNanos(2))),
+                    Arguments.of(
+                        format,
+                        Types.TimestampNanoType.withZone(),
+                        ImmutableList.of(
+                            timestamptzNano,
+                            timestamptzNano.plusNanos(1),
+                            timestamptzNano.plusNanos(2)))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("temporalKeys")
+  void convertsDeletesWithTemporalKeys(FileFormat format, Type keyType, List<Object> ids)
+      throws IOException {
+    this.fileFormat = format;
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", keyType),
+            Types.NestedField.required(2, "category", Types.StringType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    Table table =
+        catalog.createTable(
+            TABLE_IDENTIFIER,
+            schema,
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of("format-version", "3"));
+
+    List<Record> rows = Lists.newArrayList();
+    for (Object id : ids) {
+      Record row = GenericRecord.create(schema);
+      row.setField("id", id);
+      row.setField("category", "a");
+      row.setField("data", "v1");
+      rows.add(row);
+    }
+
+    WriteResult first =
+        write(table, new Object[] {Op.INSERT, rows.get(0)}, new Object[] {Op.INSERT, rows.get(1)});
+    commit(table, first.dataFiles(), first.deleteFiles(), ImmutableList.of());
+    WriteResult second = write(table, new Object[] {Op.INSERT, rows.get(2)});
+    commit(table, second.dataFiles(), second.deleteFiles(), ImmutableList.of());
+    WriteResult third = write(table, new Object[] {Op.DELETE, rows.get(1)});
+
+    EqualityDeleteConverter converter = new EqualityDeleteConverter(table, null);
+    EqualityDeleteConverter.Result result = converter.convert(Arrays.asList(third.deleteFiles()));
+
+    // the second data file starts right after the deleted key and is pruned by its column bounds
+    assertThat(result.plannedDataFiles()).isEqualTo(1);
+
+    commit(table, third.dataFiles(), result.dvFiles(), result.rewrittenDvFiles());
+    assertThat(readRows(table))
+        .containsExactlyInAnyOrder(ids.get(0) + "|a|v1", ids.get(2) + "|a|v1");
   }
 
   @Test
@@ -750,15 +844,13 @@ public class TestEqualityDeleteConverter {
     FileWriterFactory<Record> writerFactory =
         new GenericFileWriterFactory.Builder(table)
             .dataSchema(table.schema())
-            .dataFileFormat(FileFormat.PARQUET)
-            .deleteFileFormat(FileFormat.PARQUET)
+            .dataFileFormat(fileFormat)
+            .deleteFileFormat(fileFormat)
             .equalityFieldIds(equalityFieldIds.stream().mapToInt(Integer::intValue).toArray())
             .equalityDeleteRowSchema(keySchema)
             .build();
     OutputFileFactory fileFactory =
-        OutputFileFactory.builderFor(table, 1, System.nanoTime())
-            .format(FileFormat.PARQUET)
-            .build();
+        OutputFileFactory.builderFor(table, 1, System.nanoTime()).format(fileFormat).build();
     PartitionKey partitionKey = new PartitionKey(table.spec(), table.schema());
     InternalRecordWrapper wrapper = new InternalRecordWrapper(table.schema().asStruct());
 

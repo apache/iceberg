@@ -34,6 +34,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.transforms.Transform;
 import org.apache.iceberg.transforms.UnknownTransform;
 import org.apache.iceberg.types.Comparators;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.StructLikeSet;
 
@@ -68,6 +69,7 @@ final class KeyFilters {
   static Expression partitionFilter(Schema tableSchema, PartitionSpec spec, StructLike partition) {
     Expression filter = Expressions.alwaysTrue();
     List<PartitionField> fields = spec.fields();
+    List<Types.NestedField> partitionFields = spec.partitionType().fields();
     for (int pos = 0; pos < fields.size(); pos++) {
       PartitionField field = fields.get(pos);
       Transform<?, ?> transform = field.transform();
@@ -83,7 +85,10 @@ final class KeyFilters {
       Object value = partition.get(pos, Object.class);
       filter =
           Expressions.and(
-              filter, value == null ? Expressions.isNull(term) : Expressions.equal(term, value));
+              filter,
+              value == null
+                  ? Expressions.isNull(term)
+                  : Expressions.equal(term, literalValue(partitionFields.get(pos).type(), value)));
     }
 
     return filter;
@@ -134,7 +139,7 @@ final class KeyFilters {
         if (value == null) {
           hasNull = true;
         } else {
-          values.add(value);
+          values.add(literalValue(column.type(), value));
         }
       }
 
@@ -192,12 +197,17 @@ final class KeyFilters {
         min == null
             ? Expressions.alwaysFalse()
             : Expressions.and(
-                Expressions.greaterThanOrEqual(lead.name(), min),
-                Expressions.lessThanOrEqual(lead.name(), max));
+                Expressions.greaterThanOrEqual(lead.name(), literalValue(lead.type(), min)),
+                Expressions.lessThanOrEqual(lead.name(), literalValue(lead.type(), max)));
     if (hasNull) {
       filter = Expressions.or(filter, Expressions.isNull(lead.name()));
     }
 
     return filter;
+  }
+
+  private static Object literalValue(Type type, Object value) {
+    // expressions read a plain long as microseconds when the column is a nanosecond timestamp
+    return type.typeId() == Type.TypeID.TIMESTAMP_NANO ? Expressions.nanos((Long) value) : value;
   }
 }
