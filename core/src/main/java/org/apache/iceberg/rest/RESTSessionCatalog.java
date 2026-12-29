@@ -467,11 +467,6 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     }
   }
 
-  private static Map<String, String> snapshotModeToParam(SnapshotMode mode) {
-    return ImmutableMap.of(
-        RESTCatalogProperties.SNAPSHOTS_QUERY_PARAMETER, mode.name().toLowerCase(Locale.US));
-  }
-
   private LoadTableResponse loadInternal(
       SessionContext context,
       TableIdentifier identifier,
@@ -486,13 +481,24 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
         .get(
             paths.table(identifier),
             RESTUtil.merge(
-                snapshotModeToParam(mode),
+                RESTTableOperations.snapshotModeToParam(mode),
                 referencedByParam(
                     loadContext, RESTCatalogProperties.REFERENCED_BY_QUERY_PARAMETER)),
             LoadTableResponse.class,
             headers,
             ErrorHandlers.tableErrorHandler(),
             responseHeaders);
+  }
+
+  private Map<String, String> readQueryParams(LoadContext loadContext) {
+    Map<String, String> referencedBy =
+        referencedByParam(loadContext, RESTCatalogProperties.REFERENCED_BY_QUERY_PARAMETER);
+    if (snapshotMode == SnapshotMode.REFS) {
+      return RESTUtil.merge(
+          RESTTableOperations.snapshotModeToParam(SnapshotMode.REFS), referencedBy);
+    }
+
+    return referencedBy;
   }
 
   /** Keys the encoded chain as either the wire query parameter or the internal client property. */
@@ -590,34 +596,20 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
     AuthSession contextualSession = authManager.contextualSession(context, catalogAuth);
     AuthSession tableSession =
         authManager.tableSession(finalIdentifier, tableConf, contextualSession);
-    TableMetadata tableMetadata;
-
-    if (snapshotMode == SnapshotMode.REFS) {
-      tableMetadata =
-          TableMetadata.buildFrom(response.tableMetadata())
-              .withMetadataLocation(response.metadataLocation())
-              .setPreviousFileLocation(null)
-              .setSnapshotsSupplier(
-                  () ->
-                      loadInternal(
-                              context,
-                              finalIdentifier,
-                              SnapshotMode.ALL,
-                              loadContext,
-                              Map.of(),
-                              h -> {})
-                          .tableMetadata()
-                          .snapshots())
-              .discardChanges()
-              .build();
-    } else {
-      tableMetadata = response.tableMetadata();
-    }
+    RESTClient tableClient = client.withAuthSession(tableSession);
+    Map<String, String> readQueryParams = readQueryParams(loadContext);
+    TableMetadata tableMetadata =
+        RESTTableOperations.withSnapshotsSupplier(
+            response,
+            tableClient,
+            paths.table(finalIdentifier),
+            readQueryParams,
+            Map::of,
+            endpoints);
 
     List<Credential> credentials = response.credentials();
     RemoteSigningConfig remoteSigningConfig = response.remoteSigningConfig();
     Labels labels = response.labels();
-    RESTClient tableClient = client.withAuthSession(tableSession);
     Supplier<BaseTable> tableSupplier =
         createTableSupplier(
             finalIdentifier,
@@ -628,7 +620,8 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
             loadContext,
             credentials,
             remoteSigningConfig,
-            labels);
+            labels,
+            readQueryParams);
 
     String eTag = responseHeaders.getOrDefault(HttpHeaders.ETAG, null);
     if (eTag != null) {
@@ -651,10 +644,8 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       LoadContext loadContext,
       List<Credential> credentials,
       RemoteSigningConfig remoteSigningConfig,
-      Labels labels) {
-    Map<String, String> readQueryParams =
-        referencedByParam(loadContext, RESTCatalogProperties.REFERENCED_BY_QUERY_PARAMETER);
-
+      Labels labels,
+      Map<String, String> readQueryParams) {
     return () -> {
       RESTTableOperations ops =
           newTableOps(

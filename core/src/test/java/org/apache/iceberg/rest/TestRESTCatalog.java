@@ -1321,6 +1321,262 @@ public class TestRESTCatalog extends CatalogTests<RESTCatalog> {
   }
 
   @Test
+  public void refreshPreservesLazySnapshotLoading() throws IOException {
+    RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
+
+    try (RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter)) {
+      catalog.initialize(
+          "test",
+          ImmutableMap.of(
+              CatalogProperties.URI,
+              "ignored",
+              CatalogProperties.FILE_IO_IMPL,
+              "org.apache.iceberg.inmemory.InMemoryFileIO",
+              RESTCatalogProperties.SNAPSHOT_LOADING_MODE,
+              SnapshotMode.REFS.name()));
+
+      if (requiresNamespaceCreate()) {
+        catalog.createNamespace(TABLE.namespace());
+      }
+
+      Table table = catalog.createTable(TABLE, SCHEMA);
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-a.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+      Snapshot firstSnapshot = table.currentSnapshot();
+
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-b.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      Table refsTable = catalog.loadTable(TABLE);
+
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-c.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      refsTable.refresh();
+
+      assertThat(((BaseTable) refsTable).operations().current())
+          .extracting("snapshots")
+          .asInstanceOf(InstanceOfAssertFactories.list(Snapshot.class))
+          .hasSize(1);
+      assertThat(refsTable.currentSnapshot()).isEqualTo(table.currentSnapshot());
+
+      verify(adapter, times(2))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "refs")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+      verify(adapter, times(0))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "all")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+
+      assertThat(refsTable.snapshot(firstSnapshot.snapshotId())).isEqualTo(firstSnapshot);
+      assertThat(refsTable.snapshots()).containsExactlyInAnyOrderElementsOf(table.snapshots());
+      verify(adapter, times(1))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "all")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+    }
+  }
+
+  @Test
+  public void commitUnderRefsModeDoesNotTriggerLazyReloadOnSnapshots() throws IOException {
+    RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
+
+    try (RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter)) {
+      catalog.initialize(
+          "test",
+          ImmutableMap.of(
+              CatalogProperties.URI,
+              "ignored",
+              CatalogProperties.FILE_IO_IMPL,
+              "org.apache.iceberg.inmemory.InMemoryFileIO",
+              RESTCatalogProperties.SNAPSHOT_LOADING_MODE,
+              SnapshotMode.REFS.name()));
+
+      if (requiresNamespaceCreate()) {
+        catalog.createNamespace(TABLE.namespace());
+      }
+
+      Table table = catalog.createTable(TABLE, SCHEMA);
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-a.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-b.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      Table refsTable = catalog.loadTable(TABLE);
+      refsTable
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-c.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      Mockito.clearInvocations(adapter);
+
+      assertThat(refsTable.snapshots()).hasSize(3);
+      verify(adapter, times(0))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "all")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+    }
+  }
+
+  @Test
+  public void refreshUnderAllSnapshotModeLoadsAllSnapshots() throws IOException {
+    RESTCatalogAdapter adapter = Mockito.spy(new RESTCatalogAdapter(backendCatalog));
+
+    try (RESTCatalog catalog =
+        new RESTCatalog(SessionCatalog.SessionContext.createEmpty(), (config) -> adapter)) {
+      catalog.initialize(
+          "test",
+          ImmutableMap.of(
+              CatalogProperties.URI,
+              "ignored",
+              CatalogProperties.FILE_IO_IMPL,
+              "org.apache.iceberg.inmemory.InMemoryFileIO",
+              RESTCatalogProperties.SNAPSHOT_LOADING_MODE,
+              SnapshotMode.ALL.name()));
+
+      if (requiresNamespaceCreate()) {
+        catalog.createNamespace(TABLE.namespace());
+      }
+
+      Table table = catalog.createTable(TABLE, SCHEMA);
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-a.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-b.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      Table loadedTable = catalog.loadTable(TABLE);
+
+      table
+          .newFastAppend()
+          .appendFile(
+              DataFiles.builder(PartitionSpec.unpartitioned())
+                  .withPath("/path/to/data-c.parquet")
+                  .withFileSizeInBytes(10)
+                  .withRecordCount(2)
+                  .build())
+          .commit();
+
+      Mockito.clearInvocations(adapter);
+
+      loadedTable.refresh();
+
+      assertThat(((BaseTable) loadedTable).operations().current())
+          .extracting("snapshots")
+          .asInstanceOf(InstanceOfAssertFactories.list(Snapshot.class))
+          .hasSize(3);
+      assertThat(loadedTable.snapshots()).containsExactlyInAnyOrderElementsOf(table.snapshots());
+
+      verify(adapter, times(1))
+          .execute(
+              matches(HTTPMethod.GET, RESOURCE_PATHS.table(TABLE), Map.of(), Map.of()),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+      verify(adapter, times(0))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "refs")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+      verify(adapter, times(0))
+          .execute(
+              matches(
+                  HTTPMethod.GET,
+                  RESOURCE_PATHS.table(TABLE),
+                  Map.of(),
+                  Map.of("snapshots", "all")),
+              eq(LoadTableResponse.class),
+              any(),
+              any());
+    }
+  }
+
+  @Test
   public void loadTablePropagatesRemoteSigningConfig() throws IOException {
     RemoteSigningConfig signingConfig =
         ImmutableRemoteSigningConfig.builder().putProperties("k", "v").build();
