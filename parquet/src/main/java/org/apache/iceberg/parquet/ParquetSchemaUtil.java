@@ -34,7 +34,6 @@ import org.apache.iceberg.types.Types;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.schema.GroupType;
-import org.apache.parquet.schema.LogicalTypeAnnotation.VariantLogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
@@ -159,9 +158,12 @@ public class ParquetSchemaUtil {
   /**
    * Adds one leaf id under each projected struct that would otherwise retain no file leaf, because
    * its fields are all constants or it has no fields. That leaf's definition level is what still
-   * shows whether the struct is present.
+   * shows whether the struct is present. A projected map that would retain no value leaf keeps its
+   * key instead.
+   *
+   * <p>Each method returns whether a leaf under the type is read.
    */
-  private static class PresenceColumnSelector extends TypeWithSchemaVisitor<Void> {
+  private static class PresenceColumnSelector extends TypeWithSchemaVisitor<Boolean> {
     private final MessageType fileSchema;
     private final Set<Integer> selectedIds;
 
@@ -171,38 +173,60 @@ public class ParquetSchemaUtil {
     }
 
     @Override
-    public Void struct(Types.StructType expected, GroupType struct, List<Void> fields) {
-      // the struct is not projected, so there is nothing to track
-      if (expected == null) {
-        return null;
+    public Boolean struct(Types.StructType expected, GroupType struct, List<Boolean> fields) {
+      boolean readsLeaf = fields.contains(true);
+      // add a presence column only if the struct is projected and no leaf under it is already read
+      if (expected == null || readsLeaf) {
+        return readsLeaf;
       }
 
       String[] path = currentPath();
-      List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
-      // add a presence column only if no real leaf under the struct is already read
-      if (!readsRealLeaf(struct)) {
-        ColumnDescriptor presence = selectPresenceColumn(fileSchema, path, leaves);
-        if (presence != null) {
-          selectedIds.add(leafId(presence));
-        }
+      ColumnDescriptor presence =
+          selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+      if (presence == null) {
+        return false;
       }
 
-      return null;
+      selectedIds.add(leafId(presence));
+      return true;
     }
 
     @Override
-    public Void variant(Types.VariantType expected, GroupType variantGroup, Void result) {
-      return null;
+    public Boolean list(Types.ListType expected, GroupType list, Boolean element) {
+      return element;
     }
 
-    private boolean readsRealLeaf(Type type) {
-      // a variant's leaves have no ids, so its group's id shows whether they are read
-      if (type.isPrimitive()
-          || type.getLogicalTypeAnnotation() instanceof VariantLogicalTypeAnnotation) {
-        return type.getId() != null && selectedIds.contains(type.getId().intValue());
+    @Override
+    public Boolean map(Types.MapType expected, GroupType map, Boolean key, Boolean value) {
+      boolean readsValue = Boolean.TRUE.equals(value);
+      if (expected == null || readsValue) {
+        return readsValue;
       }
 
-      return type.asGroupType().getFields().stream().anyMatch(this::readsRealLeaf);
+      // the map reader always reads the key, so keep the key even if no value leaf is read
+      Type fileKey = map.getType(0).asGroupType().getType(0);
+      if (fileKey.getId() == null) {
+        return false;
+      }
+
+      selectedIds.add(fileKey.getId().intValue());
+      return true;
+    }
+
+    @Override
+    public Boolean variant(Types.VariantType expected, GroupType variantGroup, Boolean result) {
+      // a variant's leaves have no ids, so its group's id shows whether they are read
+      return isSelected(variantGroup);
+    }
+
+    @Override
+    public Boolean primitive(
+        org.apache.iceberg.types.Type.PrimitiveType expected, PrimitiveType primitive) {
+      return isSelected(primitive);
+    }
+
+    private boolean isSelected(Type type) {
+      return type.getId() != null && selectedIds.contains(type.getId().intValue());
     }
   }
 

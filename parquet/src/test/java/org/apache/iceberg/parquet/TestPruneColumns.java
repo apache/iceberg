@@ -401,6 +401,171 @@ public class TestPruneColumns {
         .isEqualTo(struct(Types.optional(PrimitiveTypeName.INT32).id(2).named("pad")));
   }
 
+  @Test
+  public void testUnannotatedVariantDoesNotKeepSibling() {
+    Type variant = buildUnannotatedVariantType(3, "data");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.required(3, "data", VariantType.get()))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(variant), projection);
+    assertThat(actual).isEqualTo(struct(variant));
+  }
+
+  @Test
+  public void testUnannotatedShreddedVariantDoesNotKeepSibling() {
+    Type variant =
+        Types.optionalGroup()
+            .addField(Types.required(PrimitiveTypeName.BINARY).named("metadata"))
+            .addField(Types.optional(PrimitiveTypeName.BINARY).named("value"))
+            .addField(Types.optional(PrimitiveTypeName.INT32).named("typed_value"))
+            .id(3)
+            .named("data");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.required(3, "data", VariantType.get()))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(variant), projection);
+    assertThat(actual).isEqualTo(struct(variant));
+  }
+
+  @Test
+  public void testUnprojectedUnannotatedVariantKeepsPresenceColumn() {
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+
+    MessageType actual =
+        ParquetSchemaUtil.pruneColumns(
+            structWithPad(buildUnannotatedVariantType(3, "data")), projection);
+    assertThat(actual)
+        .isEqualTo(struct(Types.optional(PrimitiveTypeName.INT32).id(2).named("pad")));
+  }
+
+  @Test
+  public void testLeafWithoutIdIsNotPresenceColumn() {
+    Type withoutId = Types.optional(PrimitiveTypeName.INT32).named("no_id");
+    Type withId = Types.optional(PrimitiveTypeName.INT32).id(2).named("pad");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(struct(withoutId, withId), projection);
+    assertThat(actual).isEqualTo(struct(withId));
+  }
+
+  @Test
+  public void testMapWithoutValueLeavesKeepsKey() {
+    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).id(4).named("key"));
+    MessageType fileSchema = struct(map, buildVariantType(7, "sibling"));
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1,
+                "s",
+                StructType.of(
+                    mapWithAddedValueField(),
+                    NestedField.optional(7, "sibling", VariantType.get()))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(fileSchema, projection);
+    assertThat(actual).as("The map reader needs the key column").isEqualTo(fileSchema);
+  }
+
+  @Test
+  public void testMapWithoutValueLeavesDoesNotKeepSibling() {
+    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).id(4).named("key"));
+    Schema projection =
+        new Schema(NestedField.optional(1, "s", StructType.of(mapWithAddedValueField())));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(map), projection);
+    assertThat(actual).isEqualTo(struct(map));
+  }
+
+  @Test
+  public void testMapKeyWithoutIdKeepsPresenceColumn() {
+    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).named("key"));
+    Schema projection =
+        new Schema(NestedField.optional(1, "s", StructType.of(mapWithAddedValueField())));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(map), projection);
+    assertThat(actual)
+        .isEqualTo(struct(Types.optional(PrimitiveTypeName.INT32).id(2).named("pad")));
+  }
+
+  @Test
+  public void testNestedPresenceColumnDoesNotKeepSibling() {
+    Type inner =
+        Types.optionalGroup()
+            .addField(Types.optional(PrimitiveTypeName.INT32).id(4).named("x"))
+            .id(3)
+            .named("inner");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1,
+                "s",
+                StructType.of(
+                    NestedField.optional(
+                        3,
+                        "inner",
+                        StructType.of(NestedField.optional(9, "added", IntegerType.get()))))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(inner), projection);
+    assertThat(actual).isEqualTo(struct(inner));
+  }
+
+  @Test
+  public void testLeafInGroupWithoutIdDoesNotKeepSibling() {
+    Type inner =
+        Types.optionalGroup()
+            .addField(Types.optional(PrimitiveTypeName.INT32).id(4).named("x"))
+            .named("inner");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1,
+                "s",
+                StructType.of(
+                    NestedField.optional(
+                        3,
+                        "inner",
+                        StructType.of(NestedField.optional(4, "x", IntegerType.get()))))));
+
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(inner), projection);
+    assertThat(actual).isEqualTo(struct(inner));
+  }
+
+  private static NestedField mapWithAddedValueField() {
+    return NestedField.optional(
+        3,
+        "m",
+        MapType.ofOptional(
+            4,
+            5,
+            IntegerType.get(),
+            StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+  }
+
+  private static Type mapOfVariantStruct(Type key) {
+    return Types.optionalMap()
+        .key(key)
+        .value(Types.optionalGroup().addField(buildVariantType(6, "data")).id(5).named("value"))
+        .id(3)
+        .named("m");
+  }
+
+  private static Type buildUnannotatedVariantType(int id, String name) {
+    return Types.optionalGroup()
+        .addField(Types.required(PrimitiveTypeName.BINARY).named("metadata"))
+        .addField(Types.required(PrimitiveTypeName.BINARY).named("value"))
+        .id(id)
+        .named(name);
+  }
+
   private static MessageType structWithPad(Type field) {
     return struct(Types.optional(PrimitiveTypeName.INT32).id(2).named("pad"), field);
   }
