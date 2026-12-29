@@ -429,6 +429,9 @@ A region file holds at least all entries of one ordering key, so a low-cardinali
 alone forces very large region files. Ending `ordering-key` with a high-cardinality field, as in
 `[ bucket(256, user_id), user_id ]`, keeps region files bounded.
 
+If each writer or reader handles only some of the keys, `ordering-key` should start with the expression that assigns the
+keys, such as `bucket(256, user_id)`. Each of them then needs only the region files for its own range.
+
 ## Appendix C: Example - Key Lookup Index
 
 Imagine an `events` table that already has a single snapshot (source table snapshot `3055729675574597004`). To speed up
