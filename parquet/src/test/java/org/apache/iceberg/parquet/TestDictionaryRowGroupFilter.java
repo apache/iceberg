@@ -726,7 +726,7 @@ public class TestDictionaryRowGroupFilter {
   }
 
   @Test
-  public void testTimestampMillisDictionaryInMicros() throws IOException {
+  void timestampMillisDictionaryInMicros() throws IOException {
     long millis = -1L;
     long micros = MILLISECONDS.toMicros(millis);
     int rowCount = 32;
@@ -739,7 +739,7 @@ public class TestDictionaryRowGroupFilter {
   }
 
   @Test
-  public void testTimestampMillisOverflowPrunesById() throws IOException {
+  void timestampMillisOverflowPrunesById() throws IOException {
     int rowCount = 32;
     InputFile input = writeTimestampMillisDictionary(Long.MAX_VALUE, rowCount);
 
