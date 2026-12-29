@@ -40,6 +40,7 @@ import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.Collector;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.hadoop.hive.metastore.HiveMetaStoreClient;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DistributionMode;
@@ -286,7 +287,8 @@ public class TestIcebergConnector extends TestBase {
     catalogProps.put("type", "iceberg");
     if (isHiveCatalog()) {
       catalogProps.put("catalog-type", "hive");
-      catalogProps.put(CatalogProperties.URI, CatalogTestBase.getURI(hiveConf));
+      catalogProps.put(
+          CatalogProperties.URI, hiveConf.get(HiveConf.ConfVars.METASTOREURIS.varname));
     } else {
       catalogProps.put("catalog-type", "hadoop");
     }
@@ -321,7 +323,7 @@ public class TestIcebergConnector extends TestBase {
     tableProps.put("catalog-name", catalogName);
     tableProps.put(CatalogProperties.WAREHOUSE_LOCATION, createWarehouse());
     if (isHiveCatalog()) {
-      tableProps.put(CatalogProperties.URI, CatalogTestBase.getURI(hiveConf));
+      tableProps.put(CatalogProperties.URI, hiveConf.get(HiveConf.ConfVars.METASTOREURIS.varname));
     }
     return tableProps;
   }
