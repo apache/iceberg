@@ -138,6 +138,9 @@ Stats-only fields of an index follow the table specification, with the following
 * `type` must be `expr-value`, as an index has no partition spec.
 * `expr` may reference only identity columns, by extract schema field ID, and must be [pure](#pure-expressions).
 
+If an expression has no result for a row, a writer must omit the field's stats for that region file. If the field is in
+`ordering-key`, the snapshot cannot be indexed.
+
 ##### Pure Expressions
 
 An expression is pure if its result depends only on the values of the columns it references. It must not have internal
