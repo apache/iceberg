@@ -49,7 +49,10 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   private final FileIO fileIO;
   private final TableReference tableReference;
 
-  /** Table loaded in doRefresh() for reuse in updateTable() to avoid redundant API call. */
+  /**
+   * Table loaded in doRefresh() for reuse in updateTable() to avoid redundant API call. Concurrent
+   * commits share it, so commits read it once and never modify it, and refreshes only replace it.
+   */
   private volatile Table metastoreTable;
 
   BigQueryTableOperations(
@@ -64,12 +67,12 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   public void doRefresh() {
     // Must default to null.
     String metadataLocation = null;
-    this.metastoreTable = null;
     try {
-      this.metastoreTable = client.load(tableReference);
-      metadataLocation =
-          loadMetadataLocationOrThrow(metastoreTable.getExternalCatalogTableOptions());
+      Table loadedTable = client.load(tableReference);
+      this.metastoreTable = loadedTable;
+      metadataLocation = loadMetadataLocationOrThrow(loadedTable.getExternalCatalogTableOptions());
     } catch (NoSuchTableException e) {
+      this.metastoreTable = null;
       if (currentMetadataLocation() != null) {
         // Re-throws the exception because the table must exist in this case.
         throw e;
@@ -92,7 +95,7 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
       if (base == null) {
         createTable(newMetadataLocation, metadata);
       } else {
-        updateTable(newMetadataLocation, metadata);
+        updateTable(base.metadataFileLocation(), newMetadataLocation, metadata);
       }
       commitStatus = BaseMetastoreOperations.CommitStatus.SUCCESS;
     } catch (CommitFailedException | CommitStateUnknownException e) {
@@ -155,24 +158,39 @@ final class BigQueryTableOperations extends BaseMetastoreTableOperations {
   }
 
   /** Update table properties with concurrent update detection using etag. */
-  private void updateTable(String newMetadataLocation, TableMetadata metadata) {
+  private void updateTable(
+      String baseMetadataLocation, String newMetadataLocation, TableMetadata metadata) {
+    Table loadedTable = metastoreTable;
     Preconditions.checkState(
-        metastoreTable != null,
-        "Table %s must be loaded during refresh before commit",
-        tableName());
+        loadedTable != null, "Table %s must be loaded during refresh before commit", tableName());
 
-    if (metastoreTable.getEtag().isEmpty()) {
+    if (loadedTable.getEtag().isEmpty()) {
       throw new ValidationException(
           "Etag of legacy table %s is empty, manually update the table via the BigQuery API or"
               + " recreate and retry",
           tableName());
     }
-    ExternalCatalogTableOptions options = metastoreTable.getExternalCatalogTableOptions();
-    addConnectionIfProvided(metastoreTable, metadata.properties());
 
-    options.setParameters(buildTableParameters(newMetadataLocation, metadata));
-    client.update(tableReference, metastoreTable);
-    this.metastoreTable = null;
+    // A concurrent refresh may have loaded a newer table whose etag must not guard this commit
+    ExternalCatalogTableOptions loadedOptions = loadedTable.getExternalCatalogTableOptions();
+    String loadedMetadataLocation = loadMetadataLocationOrThrow(loadedOptions);
+    if (!loadedMetadataLocation.equals(baseMetadataLocation)) {
+      throw new CommitFailedException(
+          "Cannot commit: Base metadata location '%s' is not same as the current table metadata"
+              + " location '%s' for %s",
+          baseMetadataLocation, loadedMetadataLocation, tableName());
+    }
+
+    Table table = new Table();
+    table.putAll(loadedTable);
+    table.setExternalCatalogTableOptions(
+        new ExternalCatalogTableOptions()
+            .setStorageDescriptor(loadedOptions.getStorageDescriptor())
+            .setConnectionId(loadedOptions.getConnectionId())
+            .setParameters(buildTableParameters(newMetadataLocation, metadata)));
+    addConnectionIfProvided(table, metadata.properties());
+
+    client.update(tableReference, table);
   }
 
   // To make the table queryable from Hive, the user would likely be setting the HIVE_ENGINE_ENABLED
