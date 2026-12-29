@@ -29,13 +29,11 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.types.TypeUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestEntriesMetadataTable extends TestBase {
 
-  @TestTemplate
+  @Test
   public void entriesTable() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -50,7 +48,7 @@ public class TestEntriesMetadataTable extends TestBase {
         .isEqualTo(expectedSchema.asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableScan() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -73,7 +71,7 @@ public class TestEntriesMetadataTable extends TestBase {
     assertThat(file.file().recordCount()).as("Should contain 2 data file records").isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void splitPlanningWithMetadataSplitSizeProperty() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -103,7 +101,7 @@ public class TestEntriesMetadataTable extends TestBase {
     assertThat(scan.planTasks()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void splitPlanningWithDefaultMetadataSplitSize() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -124,7 +122,7 @@ public class TestEntriesMetadataTable extends TestBase {
     assertThat(scan.planTasks()).hasSize(expectedSplits);
   }
 
-  @TestTemplate
+  @Test
   public void entriesTableWithDeleteManifests() {
     assumeThat(formatVersion).as("Only V2 Tables Support Deletes").isGreaterThanOrEqualTo(2);
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -157,7 +155,7 @@ public class TestEntriesMetadataTable extends TestBase {
         .isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void ignoreResidualsPreservesManifestContentPruning() {
     assumeThat(formatVersion).as("Only V2 Tables Support Deletes").isGreaterThanOrEqualTo(2);
 
@@ -191,7 +189,7 @@ public class TestEntriesMetadataTable extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void invalidContentPredicatesPruneAllManifests() throws IOException {
     assumeThat(formatVersion).as("Only V2+ tables support delete files").isGreaterThanOrEqualTo(2);
 

@@ -21,13 +21,11 @@ package org.apache.iceberg;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.iceberg.expressions.Expressions;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestManifestCleanup extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testDelete() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -48,7 +46,7 @@ public class TestManifestCleanup extends TestBase {
     assertThat(table.currentSnapshot().allManifests(table.io())).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testPartialDelete() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -68,7 +66,7 @@ public class TestManifestCleanup extends TestBase {
     assertThat(s3.allManifests(table.io())).isEqualTo(s2.allManifests(table.io()));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwrite() {
     assertThat(listManifestFiles()).isEmpty();
 

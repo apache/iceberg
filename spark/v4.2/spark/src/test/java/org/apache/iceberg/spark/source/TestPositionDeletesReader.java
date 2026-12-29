@@ -32,9 +32,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.PositionDeletesTable;
@@ -59,11 +56,14 @@ import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.unsafe.types.UTF8String;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestPositionDeletesReader extends TestBase {
   private static final Schema SCHEMA =
       new Schema(
@@ -77,12 +77,11 @@ public class TestPositionDeletesReader extends TestBase {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private int formatVersion;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> parameters() {
-    return org.apache.iceberg.TestHelpers.V2_AND_ABOVE;
+    return org.apache.iceberg.TestHelpers.V2_AND_V3;
   }
 
   @BeforeEach
@@ -116,7 +115,7 @@ public class TestPositionDeletesReader extends TestBase {
     catalog.dropTable(TableIdentifier.of("default", "test"));
   }
 
-  @TestTemplate
+  @Test
   public void readPositionDeletesTableWithNoDeleteFiles() {
     Table positionDeletesTable =
         catalog.loadTable(TableIdentifier.of("default", "test", "position_deletes"));
@@ -124,7 +123,7 @@ public class TestPositionDeletesReader extends TestBase {
     assertThat(positionDeletesTable.newBatchScan().planFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void readPositionDeletesTableWithMultipleDeleteFiles() throws IOException {
     Pair<DeleteFile, CharSequenceSet> posDeletes1 =
         FileHelpers.writeDeleteFile(
@@ -256,7 +255,7 @@ public class TestPositionDeletesReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void readPositionDeletesTableWithDifferentColumnOrdering() throws IOException {
     Pair<DeleteFile, CharSequenceSet> posDeletes1 =
         FileHelpers.writeDeleteFile(

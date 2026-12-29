@@ -20,21 +20,32 @@ package org.apache.iceberg.flink.source.lookup;
 
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import javax.annotation.Nullable;
+import org.apache.flink.table.connector.source.lookup.cache.trigger.CacheReloadTrigger;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.functions.FunctionContext;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.RewriteFiles;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericAppenderHelper;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
@@ -85,7 +96,7 @@ class TestIcebergLookup {
         lookupReader(table, ImmutableList.of(Expressions.equal("category", "B")), false);
 
     List<List<Object>> rows = Lists.newArrayList();
-    try (CloseableIterable<RowData> rowData = reader.read(IcebergLookupReader.CURRENT_SNAPSHOT)) {
+    try (CloseableIterable<RowData> rowData = reader.read(IcebergLookupReader.NO_SNAPSHOT_ID)) {
       for (RowData row : rowData) {
         rows.add(
             ImmutableList.of(
@@ -102,12 +113,12 @@ class TestIcebergLookup {
     List<Expression> filters = ImmutableList.of(Expressions.equal("CATEGORY", "B"));
 
     IcebergLookupReader caseSensitiveReader = lookupReader(table, filters, true);
-    assertThatThrownBy(() -> readIds(caseSensitiveReader, IcebergLookupReader.CURRENT_SNAPSHOT))
+    assertThatThrownBy(() -> readIds(caseSensitiveReader, IcebergLookupReader.NO_SNAPSHOT_ID))
         .as("Case sensitive lookup should reject a filter that doesn't match the column case")
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining("CATEGORY");
 
-    assertThat(readIds(lookupReader(table, filters, false), IcebergLookupReader.CURRENT_SNAPSHOT))
+    assertThat(readIds(lookupReader(table, filters, false), IcebergLookupReader.NO_SNAPSHOT_ID))
         .containsExactly(2L);
   }
 
@@ -123,16 +134,156 @@ class TestIcebergLookup {
     assertThat(readIds(reader, pinnedSnapshot))
         .as("Pinned snapshot should not contain the appended row")
         .containsExactlyInAnyOrder(1L, 2L, 3L);
-    assertThat(readIds(reader, IcebergLookupReader.CURRENT_SNAPSHOT))
+    assertThat(readIds(reader, IcebergLookupReader.NO_SNAPSHOT_ID))
         .as("Current snapshot should contain the appended row")
         .containsExactlyInAnyOrder(1L, 2L, 3L, 6L);
+  }
+
+  @Test
+  void lookupReaderReadsDelta() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(readDeltaIds(reader, firstSnapshot, secondSnapshot))
+        .as("A delta read must only return the rows added in the range")
+        .containsExactly(6L);
+  }
+
+  @Test
+  void lookupReaderDetectsAppendOnlyRange() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(reader.isAppendOnlyRange(firstSnapshot, secondSnapshot))
+        .as("A range that only appends rows can be applied to a loaded cache")
+        .isTrue();
+  }
+
+  @Test
+  void lookupReaderRejectsRangeWithDeletes() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 6L)).commit();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(reader.isAppendOnlyRange(firstSnapshot, table.currentSnapshot().snapshotId()))
+        .as("A range that deletes rows cannot be applied to a loaded cache")
+        .isFalse();
+  }
+
+  @Test
+  void lookupReaderAcceptsRangeAfterExistingDeletes() throws Exception {
+    Table table = createTableWithRecords();
+    addEqualityDelete(table, 2L);
+    long deleteSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long appendSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(reader.isAppendOnlyRange(deleteSnapshot, appendSnapshot))
+        .as("Delete files added before the range do not prevent applying an append")
+        .isTrue();
+  }
+
+  @Test
+  void lookupReaderRejectsRangeThatIsNotAnAncestor() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(reader.isAppendOnlyRange(secondSnapshot, firstSnapshot))
+        .as("A range that goes back in history cannot be applied to a loaded cache")
+        .isFalse();
+  }
+
+  @Test
+  void lookupReaderRejectsRangeStartingAtExpiredSnapshot() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    table.expireSnapshots().expireSnapshotId(firstSnapshot).commit();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(table.snapshot(firstSnapshot)).isNull();
+    assertThat(reader.isAppendOnlyRange(firstSnapshot, secondSnapshot))
+        .as("A range that starts at an expired snapshot cannot be applied to a loaded cache")
+        .isFalse();
+  }
+
+  @Test
+  void lookupReaderAcceptsCompactionRange() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    compactDataFiles(table);
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(reader.isAppendOnlyRange(firstSnapshot, secondSnapshot))
+        .as("A compaction snapshot changes the file layout but not the live rows")
+        .isTrue();
+  }
+
+  @Test
+  void lookupReaderReadsNoRowsFromCompaction() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    compactDataFiles(table);
+    long secondSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(readDeltaIds(reader, firstSnapshot, secondSnapshot))
+        .as("A compaction snapshot contributes no rows to a delta read")
+        .isEmpty();
+  }
+
+  @Test
+  void lookupReaderReadsOnlyAppendedRowsWhenCompactedAfterAppend() throws Exception {
+    Table table = createTableWithRecords();
+    long firstSnapshot = table.currentSnapshot().snapshotId();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    compactDataFiles(table);
+    long lastSnapshot = table.currentSnapshot().snapshotId();
+
+    IcebergLookupReader reader = lookupReader(table, ImmutableList.of(), false);
+
+    assertThat(readDeltaIds(reader, firstSnapshot, lastSnapshot))
+        .as("A delta must read the appended rows once, not the files rewritten by the compaction")
+        .containsExactly(6L);
   }
 
   @Test
   void lookupFunctionReturnsRowsFromCache() throws Exception {
     Table table = createTableWithRecords();
 
-    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false);
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, null);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L)))
@@ -152,7 +303,7 @@ class TestIcebergLookup {
   void lookupFunctionWithMultiColumnKey() throws Exception {
     Table table = createTableWithRecords();
 
-    lookupFunction = newLookupFunction(ID_AND_CATEGORY_KEY_INDEXES, false);
+    lookupFunction = newLookupFunction(ID_AND_CATEGORY_KEY_INDEXES, false, null);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L, "A")))
@@ -172,7 +323,7 @@ class TestIcebergLookup {
   void lookupFunctionLoadsCacheLazily() throws Exception {
     Table table = createTableWithRecords();
 
-    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false);
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, null);
     lookupFunction.open(new FunctionContext(null));
 
     // Nothing is loaded yet, so the first lookup sees the row appended after opening.
@@ -187,7 +338,7 @@ class TestIcebergLookup {
   void lookupFunctionLoadsCacheEagerly() throws Exception {
     Table table = createTableWithRecords();
 
-    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true);
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null);
     lookupFunction.open(new FunctionContext(null));
 
     appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
@@ -202,7 +353,7 @@ class TestIcebergLookup {
   void lookupFunctionHandlesEmptyTable() throws Exception {
     CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
 
-    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true);
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, null);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L))).isEmpty();
@@ -216,7 +367,7 @@ class TestIcebergLookup {
         ImmutableList.of(
             record(1L, "alice", "A"), record(1L, "alice-2", "A"), record(2L, "bob", "B")));
 
-    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false);
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, null);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L)))
@@ -238,7 +389,8 @@ class TestIcebergLookup {
             ID_KEY_INDEXES,
             ImmutableList.of(Expressions.equal("category", "B")),
             true,
-            false);
+            false,
+            null);
     lookupFunction.open(new FunctionContext(null));
 
     assertThat(lookupFunction.lookup(keyRow(1L))).isEmpty();
@@ -247,15 +399,286 @@ class TestIcebergLookup {
         .satisfies(row -> assertRow(row, 2L, "bob", "B"));
   }
 
+  @Test
+  void lookupFunctionReloadsCacheFromTrigger() throws Exception {
+    Table table = CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
+    DataFile initialFile = appendRecords(table, ImmutableList.of(record(1L, "alice", "A")));
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+
+    assertThat(lookupFunction.lookup(keyRow(6L))).isEmpty();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    replaceFile(table, initialFile, ImmutableList.of(record(1L, "alicia", "C")));
+
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A reload must replace the rows cached for an overwritten key")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alicia", "C"));
+  }
+
+  @Test
+  void lookupFunctionAppliesDeltaOnReload() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    deleteDataFilesFromStorage(table);
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("The reload must pick up the appended row")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("An incremental reload must keep the rows loaded before it")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionAppliesDeltaForAlreadyCachedKey() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    deleteDataFilesFromStorage(table);
+    appendRecords(table, ImmutableList.of(record(1L, "alice-2", "A")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("An incremental reload must return both the cached and the appended row")
+        .extracting(row -> row.getString(1).toString())
+        .containsExactlyInAnyOrder("alice", "alice-2");
+    assertThat(lookupFunction.lookup(keyRow(2L)))
+        .as("An incremental reload must keep the rows of keys it did not touch")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 2L, "bob", "B"));
+  }
+
+  @Test
+  void lookupFunctionReloadsFullyWhenRowsAreDeleted() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    reloadTrigger.triggerReload().join();
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+
+    table.newDelete().deleteFromRowFilter(Expressions.equal("id", 6L)).commit();
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("A delete snapshot must be applied by a full reload")
+        .isEmpty();
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A full reload must keep the rows that were not deleted")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionAppliesDeltaAfterCompaction() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    compactDataFiles(table);
+    deleteDataFilesFromStorage(table);
+    reloadTrigger.triggerReload().join();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("An append after a compaction must still be applied incrementally")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("The cache must keep the rows loaded before the compaction")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionFallsBackToFullLoadWhenDeltaFails() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    DataFile appendedFile = appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+
+    DataFile replacementFile =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder)
+            .writeFile(ImmutableList.of(record(6L, "frank", "D")));
+    table.newRewrite().deleteFile(appendedFile).addFile(replacementFile).commit();
+
+    table.io().deleteFile(appendedFile.location());
+
+    assertThatCode(() -> reloadTrigger.triggerReload().join())
+        .as("A failed incremental reload must not fail the reload itself")
+        .doesNotThrowAnyException();
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .as("The failed incremental reload must be replaced by a full load")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A full load must keep the rows that were cached before it")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionLoadsCacheFromEmptyTableAfterAppend() throws Exception {
+    Table table = CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    appendRecords(table, ImmutableList.of(record(1L, "alice", "A")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A cache loaded from an empty table must be rebuilt after the first append")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionWithTriggerLoadsCacheLazily() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    reloadTrigger.triggerReload().join();
+
+    appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+
+    assertThat(lookupFunction.lookup(keyRow(6L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 6L, "frank", "D"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+
+    appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
+    reloadTrigger.triggerReload().join();
+    assertThat(lookupFunction.lookup(keyRow(7L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 7L, "grace", "E"));
+  }
+
+  @Test
+  void lookupFunctionAppliesDeltaOnReloadAfterLazyLoad() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, false, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+
+    deleteDataFilesFromStorage(table);
+    appendRecords(table, ImmutableList.of(record(7L, "grace", "E")));
+    reloadTrigger.triggerReload().join();
+
+    assertThat(lookupFunction.lookup(keyRow(7L)))
+        .as("A reload after the lazy load must pick up the appended row")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 7L, "grace", "E"));
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A reload after the lazy load must keep the rows loaded before it")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionSkipsReloadWhenSnapshotIsUnchanged() throws Exception {
+    Table table = CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
+    DataFile dataFile = appendRecords(table, ImmutableList.of(record(1L, "alice", "A")));
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    table.io().deleteFile(dataFile.location());
+
+    assertThatCode(() -> reloadTrigger.triggerReload().join())
+        .as("A reload without a new snapshot must not read the table")
+        .doesNotThrowAnyException();
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .as("A reload without a new snapshot must keep serving the loaded cache")
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+  }
+
+  @Test
+  void lookupFunctionFailsLookupsWhenReloadFails() throws Exception {
+    Table table = createTableWithRecords();
+    ManualCacheReloadTrigger reloadTrigger = new ManualCacheReloadTrigger();
+
+    lookupFunction = newLookupFunction(ID_KEY_INDEXES, true, reloadTrigger);
+    lookupFunction.open(new FunctionContext(null));
+
+    assertThat(lookupFunction.lookup(keyRow(1L)))
+        .singleElement()
+        .satisfies(row -> assertRow(row, 1L, "alice", "A"));
+
+    DataFile dataFile = appendRecords(table, ImmutableList.of(record(6L, "frank", "D")));
+    table.io().deleteFile(dataFile.location());
+
+    assertThatThrownBy(() -> reloadTrigger.triggerReload().join())
+        .isInstanceOf(CompletionException.class)
+        .hasMessageContaining(dataFile.location());
+
+    assertThatThrownBy(() -> lookupFunction.lookup(keyRow(1L)))
+        .as("A failed reload must fail the lookup instead of serving the previous cache")
+        .isInstanceOf(IOException.class)
+        .hasMessageContaining("Lookup cache reload failed");
+  }
+
   private IcebergFullCachingLookupFunction newLookupFunction(
-      int[] lookupKeyIndexes, boolean eagerLoad) {
+      int[] lookupKeyIndexes, boolean eagerLoad, @Nullable CacheReloadTrigger reloadTrigger) {
     return new IcebergFullCachingLookupFunction(
         CATALOG_EXTENSION.tableLoader().clone(),
         ROW_TYPE,
         lookupKeyIndexes,
         ImmutableList.of(),
         false,
-        eagerLoad);
+        eagerLoad,
+        reloadTrigger);
   }
 
   private static IcebergLookupReader lookupReader(
@@ -266,11 +689,22 @@ class TestIcebergLookup {
 
   private static List<Long> readIds(IcebergLookupReader reader, long snapshotId)
       throws IOException {
-    List<Long> ids = Lists.newArrayList();
     try (CloseableIterable<RowData> rows = reader.read(snapshotId)) {
-      for (RowData row : rows) {
-        ids.add(row.isNullAt(0) ? null : row.getLong(0));
-      }
+      return collectIds(rows);
+    }
+  }
+
+  private static List<Long> readDeltaIds(
+      IcebergLookupReader reader, long fromExclusive, long toInclusive) throws IOException {
+    try (CloseableIterable<RowData> rows = reader.readDelta(fromExclusive, toInclusive)) {
+      return collectIds(rows);
+    }
+  }
+
+  private static List<Long> collectIds(CloseableIterable<RowData> rows) {
+    List<Long> ids = Lists.newArrayList();
+    for (RowData row : rows) {
+      ids.add(row.isNullAt(0) ? null : row.getLong(0));
     }
 
     return ids;
@@ -285,8 +719,60 @@ class TestIcebergLookup {
     return table;
   }
 
-  private void appendRecords(Table table, List<Record> records) throws Exception {
-    new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder).appendToTable(records);
+  private DataFile appendRecords(Table table, List<Record> records) throws Exception {
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder);
+    DataFile dataFile = helper.writeFile(records);
+    helper.appendToTable(dataFile);
+    return dataFile;
+  }
+
+  private void replaceFile(Table table, DataFile oldFile, List<Record> records) throws Exception {
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder);
+    table.newOverwrite().deleteFile(oldFile).addFile(helper.writeFile(records)).commit();
+  }
+
+  private void deleteDataFilesFromStorage(Table table) throws Exception {
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      for (FileScanTask task : tasks) {
+        table.io().deleteFile(task.file().location());
+      }
+    }
+  }
+
+  private void compactDataFiles(Table table) throws Exception {
+    List<DataFile> oldFiles = Lists.newArrayList();
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      for (FileScanTask task : tasks) {
+        oldFiles.add(task.file());
+      }
+    }
+
+    List<Record> records = Lists.newArrayList();
+    try (CloseableIterable<Record> rows = IcebergGenerics.read(table).build()) {
+      rows.forEach(records::add);
+    }
+
+    GenericAppenderHelper helper =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryFolder);
+    RewriteFiles rewrite = table.newRewrite();
+    oldFiles.forEach(rewrite::deleteFile);
+    rewrite.addFile(helper.writeFile(records)).commit();
+  }
+
+  private void addEqualityDelete(Table table, long id) throws Exception {
+    Schema deleteSchema = SCHEMA.select("id");
+    GenericRecord deleteRecord = GenericRecord.create(deleteSchema);
+    deleteRecord.setField("id", id);
+
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(
+            table,
+            table.io().newOutputFile(temporaryFolder.resolve("equality-delete.parquet").toString()),
+            ImmutableList.of(deleteRecord),
+            deleteSchema);
+    table.newRowDelta().addDeletes(deleteFile).commit();
   }
 
   private static GenericRecord record(Long id, String data, String category) {
@@ -314,5 +800,21 @@ class TestIcebergLookup {
     assertThat(row.getLong(0)).isEqualTo(id);
     assertThat(row.getString(1)).hasToString(data);
     assertThat(row.getString(2)).hasToString(category);
+  }
+
+  private static class ManualCacheReloadTrigger implements CacheReloadTrigger {
+    private Context context;
+
+    @Override
+    public void open(Context reloadContext) {
+      this.context = reloadContext;
+    }
+
+    @Override
+    public void close() {}
+
+    CompletableFuture<Void> triggerReload() {
+      return context.triggerReload();
+    }
   }
 }

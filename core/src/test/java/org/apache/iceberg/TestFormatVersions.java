@@ -23,10 +23,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFormatVersions extends TestBase {
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return TestHelpers.ALL_VERSIONS.stream()
         // skip the latest supported format version
@@ -34,12 +33,12 @@ public class TestFormatVersions extends TestBase {
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultFormatVersion() {
     assertThat(table.ops().current().formatVersion()).isEqualTo(formatVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testFormatVersionUpgrade() {
     TableOperations ops = table.ops();
     int newFormatVersion = formatVersion + 1;
@@ -58,7 +57,7 @@ public class TestFormatVersions extends TestBase {
     assertThat(ops.current().formatVersion()).isEqualTo(newFormatVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testFormatVersionUpgradeToLatest() {
     TableOperations ops = table.ops();
 
@@ -78,7 +77,7 @@ public class TestFormatVersions extends TestBase {
         .isEqualTo(TableMetadata.SUPPORTED_TABLE_FORMAT_VERSION);
   }
 
-  @TestTemplate
+  @Test
   public void testFormatVersionDowngrade() {
     TableOperations ops = table.ops();
     int newFormatVersion = formatVersion + 1;
@@ -93,7 +92,7 @@ public class TestFormatVersions extends TestBase {
     assertThat(ops.current().formatVersion()).isEqualTo(newFormatVersion);
   }
 
-  @TestTemplate
+  @Test
   public void testFormatVersionUpgradeNotSupported() {
     TableOperations ops = table.ops();
     TableMetadata base = ops.current();

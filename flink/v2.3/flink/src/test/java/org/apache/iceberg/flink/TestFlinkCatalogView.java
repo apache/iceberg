@@ -32,7 +32,6 @@ import org.apache.flink.table.catalog.ObjectPath;
 import org.apache.flink.table.catalog.exceptions.TableAlreadyExistException;
 import org.apache.flink.table.catalog.exceptions.TableNotExistException;
 import org.apache.flink.types.Row;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -43,7 +42,7 @@ import org.apache.iceberg.view.View;
 import org.apache.iceberg.view.ViewProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestFlinkCatalogView extends CatalogTestBase {
 
@@ -58,7 +57,6 @@ public class TestFlinkCatalogView extends CatalogTestBase {
   private static final Schema PROJECTED_VIEW_SCHEMA =
       new Schema(Types.NestedField.optional(1, "id", Types.LongType.get()));
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     return Arrays.asList(
         new Object[] {CatalogType.HIVE, Namespace.empty()},
@@ -109,13 +107,13 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     return Lists.newArrayList(Row.of(1L, "a"), Row.of(2L, "b"), Row.of(3L, "c"));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectFromView() {
     createView("flink", "SELECT id, data FROM test_table");
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectFromProjectedView() {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -127,14 +125,14 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         Lists.newArrayList(Row.of(1L), Row.of(2L), Row.of(3L)), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectFromViewWithQualifiedQuery() {
     createView(
         "flink", String.format("SELECT id, data FROM %s.%s.test_table", catalogName, DATABASE));
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSelectViewFromDifferentDatabase() {
     // unqualified references in the stored SQL must resolve against the view's own database,
     // not the session's current database (Flink expands views with the view's schema path)
@@ -150,7 +148,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testViewReferencingAnotherView() {
     createView("flink", "SELECT id, data FROM test_table");
     viewCatalog()
@@ -163,7 +161,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         Lists.newArrayList(Row.of(1L), Row.of(2L), Row.of(3L)), sql("SELECT * FROM second_view"));
   }
 
-  @TestTemplate
+  @Test
   public void testSqlForFallsBackToAnotherDialect() throws Exception {
     // BaseView#sqlFor returns the first SQL representation when no "flink" one exists,
     // e.g. a view created by Spark
@@ -181,7 +179,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSqlForPrefersExactDialectMatch() throws Exception {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -201,7 +199,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testViewCommentAndProperties() throws Exception {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -220,7 +218,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .doesNotContainKey(ViewProperties.COMMENT);
   }
 
-  @TestTemplate
+  @Test
   public void testListViews() throws Exception {
     assertThat(sql("SHOW VIEWS")).isEmpty();
     createView("flink", "SELECT id, data FROM test_table");
@@ -229,7 +227,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .containsExactly(VIEW_NAME);
   }
 
-  @TestTemplate
+  @Test
   public void testListTablesIncludesViews() {
     createView("flink", "SELECT id, data FROM test_table");
     // Flink's Catalog#listTables contract covers both tables and views
@@ -237,7 +235,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertThat(sql("SHOW VIEWS")).containsExactly(Row.of(VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testTableExistsForView() {
     createView("flink", "SELECT id, data FROM test_table");
     Catalog flinkCatalog = getTableEnv().getCatalog(catalogName).get();
@@ -246,7 +244,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertThat(flinkCatalog.tableExists(new ObjectPath(DATABASE, "nonexistent"))).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testViewNotExist() {
     assertThatThrownBy(
             () ->
@@ -261,7 +259,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("Object 'nonexistent' not found");
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataTableNotRoutedToViewPath() {
     createView("flink", "SELECT id, data FROM test_table");
     // metadata table access must keep working and never hit the view branch
@@ -282,7 +280,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testDescribeView() {
     createView("flink", "SELECT id, data FROM test_table");
     assertThat(sql("DESCRIBE %s", VIEW_NAME))
@@ -290,7 +288,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .containsExactly("id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void testViewWithDifferentDefaultNamespaceIsRejected() {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -305,7 +303,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("some_other_db");
   }
 
-  @TestTemplate
+  @Test
   public void testViewWithDifferentDefaultCatalogIsRejected() {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -321,7 +319,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("some_other_catalog");
   }
 
-  @TestTemplate
+  @Test
   public void testViewWithMatchingDefaultsIsReadable() {
     viewCatalog()
         .buildView(TableIdentifier.of(icebergNamespace, VIEW_NAME))
@@ -334,7 +332,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewViaSql() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
 
@@ -353,7 +351,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .containsExactly("id", "data");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewWithCommentAndColumnList() {
     sql(
         "CREATE VIEW %s (view_id, view_data) COMMENT 'a view comment' AS SELECT id, data FROM %s",
@@ -366,7 +364,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .containsExactly("view_id", "view_data");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewIfNotExists() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
     // IF NOT EXISTS is silent
@@ -383,7 +381,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining(VIEW_NAME);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewOverExistingTableFails() {
     assertThatThrownBy(() -> sql("CREATE VIEW %s AS SELECT id FROM %s", TABLE_NAME, TABLE_NAME))
         .hasMessageContaining("Could not execute CreateTable")
@@ -395,7 +393,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertSameElements(expectedRows(), sql("SELECT * FROM %s", TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewWithMetadataTableNameFails() {
     assertThatThrownBy(() -> sql("CREATE VIEW shadow$snapshots AS SELECT id FROM %s", TABLE_NAME))
         .hasMessageContaining("Could not execute CreateTable")
@@ -407,7 +405,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertThat(sql("SHOW VIEWS")).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewWithUnqualifiedCrossDatabaseReference() {
     // the stored expanded query fully qualifies the reference at creation time, so the view
     // resolves against the table the creator saw, regardless of the reader's session database
@@ -432,7 +430,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewWithQualifiedCrossDatabaseReference() {
     // an explicitly qualified reference is stored as written, so it resolves the same way from
     // any session
@@ -455,7 +453,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateViewNotSupportedByCatalog() {
     // a catalog without view support (HadoopCatalog) rejects CREATE VIEW with a clear error
     String noViewCatalog = catalogName + "_noviews";
@@ -479,7 +477,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDropView() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
     assertThat(sql("SHOW VIEWS")).containsExactly(Row.of(VIEW_NAME));
@@ -489,7 +487,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertThat(viewCatalog().viewExists(TableIdentifier.of(icebergNamespace, VIEW_NAME))).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testDropViewIfExists() {
     sql("DROP VIEW IF EXISTS nonexistent_view");
     assertThatThrownBy(() -> sql("DROP VIEW nonexistent_view"))
@@ -499,7 +497,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("does not exist");
   }
 
-  @TestTemplate
+  @Test
   public void testDropNonexistentViewThroughCatalogApi() {
     // SQL never reaches the catalog for a missing object; the catalog API reports it itself
     assertThatThrownBy(
@@ -512,7 +510,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("nonexistent_view");
   }
 
-  @TestTemplate
+  @Test
   public void testRenameView() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
     sql("ALTER VIEW %s RENAME TO renamed_view", VIEW_NAME);
@@ -521,7 +519,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertSameElements(expectedRows(), sql("SELECT * FROM renamed_view"));
   }
 
-  @TestTemplate
+  @Test
   public void testRenameViewToMetadataTableNameFails() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
 
@@ -536,7 +534,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
     assertThat(sql("SHOW VIEWS")).containsExactly(Row.of(VIEW_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testRenameViewToExistingObjectFails() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
     viewCatalog()
@@ -553,7 +551,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("second_view");
   }
 
-  @TestTemplate
+  @Test
   public void testAlterViewAsIsRejected() {
     sql("CREATE VIEW %s AS SELECT id, data FROM %s", VIEW_NAME, TABLE_NAME);
     assertThatThrownBy(() -> sql("ALTER VIEW %s AS SELECT id FROM %s", VIEW_NAME, TABLE_NAME))
@@ -562,7 +560,7 @@ public class TestFlinkCatalogView extends CatalogTestBase {
         .hasMessageContaining("Altering a view is not supported");
   }
 
-  @TestTemplate
+  @Test
   public void testGetViewViaCatalogApi() throws Exception {
     createView("flink", "SELECT id, data FROM test_table");
 

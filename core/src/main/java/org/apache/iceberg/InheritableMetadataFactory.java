@@ -38,6 +38,7 @@ class InheritableMetadataFactory {
         manifest.partitionSpecId(),
         manifest.snapshotId(),
         manifest.sequenceNumber(),
+        manifest.timestampMicros(),
         manifest.path());
   }
 
@@ -50,13 +51,19 @@ class InheritableMetadataFactory {
     private final int specId;
     private final long snapshotId;
     private final long sequenceNumber;
+    private final Long snapshotTimestampMicros;
     private final String manifestLocation;
 
     private BaseInheritableMetadata(
-        int specId, long snapshotId, long sequenceNumber, String manifestLocation) {
+        int specId,
+        long snapshotId,
+        long sequenceNumber,
+        Long snapshotTimestampMicros,
+        String manifestLocation) {
       this.specId = specId;
       this.snapshotId = snapshotId;
       this.sequenceNumber = sequenceNumber;
+      this.snapshotTimestampMicros = snapshotTimestampMicros;
       this.manifestLocation = manifestLocation;
     }
 
@@ -85,6 +92,11 @@ class InheritableMetadataFactory {
         file.setSpecId(specId);
         file.setDataSequenceNumber(manifestEntry.dataSequenceNumber());
         file.setFileSequenceNumber(manifestEntry.fileSequenceNumber());
+        // the snapshot timestamp is not persisted in v1-v3 manifests and is always inherited
+        if (file.content() == FileContent.DATA) {
+          file.setLastUpdatedTimestampMicros(snapshotTimestampMicros);
+        }
+
         file.setManifestLocation(manifestLocation);
       }
 

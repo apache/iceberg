@@ -185,7 +185,7 @@ public class ConvertEqualityDeletes {
               .getSideOutput(EqualityConvertPlanner.CLEAR_BROADCAST_STREAM)
               .broadcast(EqualityConvertPKIndex.CLEAR_BROADCAST_DESCRIPTOR);
 
-      // PKIndex (p=N): keyed by full PK, phase-aware buffering.
+      // PKIndex (p=N): keyed by full PK, rows tagged with their phase.
       SingleOutputStreamOperator<DVPosition> dvPositions =
           setSlotSharingGroup(
               index

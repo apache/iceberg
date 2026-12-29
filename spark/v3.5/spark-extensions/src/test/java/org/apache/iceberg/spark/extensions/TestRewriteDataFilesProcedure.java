@@ -32,7 +32,6 @@ import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.EnvironmentContext;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionStatistics;
 import org.apache.iceberg.PartitionStatsHandler;
 import org.apache.iceberg.SnapshotSummary;
@@ -60,10 +59,8 @@ import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
 
   private static final String QUOTED_SPECIAL_CHARS_TABLE_NAME = "`table:with.special:chars`";
@@ -80,7 +77,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName(QUOTED_SPECIAL_CHARS_TABLE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterCaseSensitivity() {
     createTable();
     insertData(10);
@@ -103,7 +100,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderSortExpression() {
     List<ExtendedParser.RawOrderField> order =
         ExtendedParser.parseSortOrder(spark, "c1, zorder(c2, c3)");
@@ -114,14 +111,14 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertThat(order.get(1).term()).as("Second field should be zorder").isInstanceOf(Zorder.class);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesInEmptyTable() {
     createTable();
     List<Object[]> output = sql("CALL %s.system.rewrite_data_files('%s')", catalogName, tableIdent);
     assertEquals("Procedure output must match", ImmutableList.of(row(0, 0, 0L, 0, 0)), output);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesOnPartitionTable() {
     createPartitionTable();
     // create 5 files for each partition (c2 = 'foo' and c2 = 'bar')
@@ -145,7 +142,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionStatsIncrementalCompute() throws IOException {
     createPartitionTable();
     // create 5 files for each partition (c2 = 'foo' and c2 = 'bar')
@@ -191,7 +188,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesOnNonPartitionTable() {
     createTable();
     // create 10 files under non-partitioned table
@@ -215,7 +212,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithOptions() {
     createTable();
     // create 10 files under non-partitioned table
@@ -237,7 +234,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithSortStrategy() {
     createTable();
     // create 10 files under non-partitioned table
@@ -265,7 +262,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithSortStrategyAndMultipleShufflePartitionsPerFile() {
     createTable();
     insertData(10 /* file count */);
@@ -300,7 +297,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Should have expected rows", expectedRows, sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithZOrder() {
     createTable();
     // create 10 files under non-partitioned table
@@ -341,7 +338,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Should have expected rows", expectedRows, sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithZOrderNullBinaryColumn() {
     sql("CREATE TABLE %s (c1 int, c2 string, c3 binary) USING iceberg", tableName);
 
@@ -376,7 +373,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
             row(1, "foo", null));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithZOrderAndMultipleShufflePartitionsPerFile() {
     createTable();
     insertData(10 /* file count */);
@@ -412,7 +409,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Should have expected rows", expectedRows, sql("SELECT * FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithFilter() {
     createTable();
     // create 10 files under non-partitioned table
@@ -440,7 +437,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithDeterministicTrueFilter() {
     createTable();
     // create 10 files under non-partitioned table
@@ -464,7 +461,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithDeterministicFalseFilter() {
     createTable();
     // create 10 files under non-partitioned table
@@ -483,7 +480,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithFilterOnPartitionTable() {
     createPartitionTable();
     // create 5 files for each partition (c2 = 'foo' and c2 = 'bar')
@@ -511,7 +508,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithFilterOnOnBucketExpression() {
     // currently spark session catalog only resolve to v1 functions instead of desired v2 functions
     // https://github.com/apache/spark/blob/branch-3.4/sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/analysis/Analyzer.scala#L2070-L2083
@@ -543,7 +540,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithInFilterOnPartitionTable() {
     createPartitionTable();
     // create 5 files for each partition (c2 = 'foo' and c2 = 'bar')
@@ -571,7 +568,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithAllPossibleFilters() {
     createPartitionTable();
     // create 5 files for each partition (c2 = 'foo' and c2 = 'bar')
@@ -638,7 +635,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     //     " where => 'c2 like \"%s\"')", catalogName, tableIdent, "%car%");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithPossibleV2Filters() {
     // currently spark session catalog only resolve to v1 functions instead of desired v2 functions
     // https://github.com/apache/spark/blob/branch-3.4/sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/analysis/Analyzer.scala#L2070-L2083
@@ -671,7 +668,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         catalogName, tableIdent, catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesWithInvalidInputs() {
     createTable();
     // create 2 files under non-partitioned table
@@ -769,7 +766,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
             "Cannot mix identity sort columns and a Zorder sort expression:" + " c1,zorder(c2,c3)");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidCasesForRewriteDataFiles() {
     assertThatThrownBy(
             () -> sql("CALL %s.system.rewrite_data_files('n', table => 't')", catalogName))
@@ -800,7 +797,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testBinPackTableWithSpecialChars() {
     assumeThat(catalogName).isEqualTo(SparkCatalogConfig.HADOOP.catalogName());
 
@@ -835,7 +832,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertThat(SparkTableCache.get().size()).as("Table cache must be empty").isZero();
   }
 
-  @TestTemplate
+  @Test
   public void testSortTableWithSpecialChars() {
     assumeThat(catalogName).isEqualTo(SparkCatalogConfig.HADOOP.catalogName());
 
@@ -875,7 +872,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertThat(SparkTableCache.get().size()).as("Table cache must be empty").isZero();
   }
 
-  @TestTemplate
+  @Test
   public void testZOrderTableWithSpecialChars() {
     assumeThat(catalogName).isEqualTo(SparkCatalogConfig.HADOOP.catalogName());
 
@@ -915,7 +912,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertThat(SparkTableCache.get().size()).as("Table cache must be empty").isZero();
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultSortOrder() {
     createTable();
     // add a default sort order for a table
@@ -948,7 +945,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertEquals("Data after compaction should not change", expectedRecords, actualRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteWithUntranslatedOrUnconvertedFilter() {
     createTable();
     assertThatThrownBy(
@@ -968,7 +965,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         .hasMessageContaining("Cannot convert Spark filter");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesSummary() {
     createTable();
     // create 10 files under non-partitioned table
@@ -984,7 +981,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
             EnvironmentContext.ENGINE_VERSION, v -> assertThat(v).startsWith("3.5"));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesPreservesLineage() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 int, c2 string, c3 string) USING iceberg TBLPROPERTIES('format-version' = '3')",
@@ -1109,7 +1106,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     return rowsToJava(spark.sql("SELECT * FROM " + table + " order by c1, c2, c3").collectAsList());
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesOnBranch() {
     createTable();
     insertData(10);
@@ -1163,7 +1160,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         .isEqualTo(mainSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesToNullBranchFails() {
     createTable();
     insertData(10);
@@ -1176,7 +1173,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         .hasMessage("Invalid branch name: null");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataFilesOnBranchWithFilter() {
     createPartitionTable();
     insertData(10);
@@ -1231,7 +1228,7 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
         .isEqualTo(mainSnapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void testBranchCompactionDoesNotAffectMain() {
     createTable();
     // create 10 files under non-partitioned table

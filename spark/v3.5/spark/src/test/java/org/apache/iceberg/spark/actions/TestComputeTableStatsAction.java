@@ -29,7 +29,6 @@ import java.io.IOException;
 import java.util.List;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StatisticsFile;
@@ -56,10 +55,8 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.apache.spark.sql.types.StructType;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestComputeTableStatsAction extends CatalogTestBase {
   private static final Types.StructType LEAF_STRUCT_TYPE =
       Types.StructType.of(
@@ -82,7 +79,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testLoadingTableDirectly() {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     sql("INSERT into %s values(1, 'abcd')", tableName);
@@ -96,7 +93,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
     assertThat(statisticsFile.blobMetadata()).hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsAction() throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
@@ -138,7 +135,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsActionWithoutExplicitColumns()
       throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
@@ -178,7 +175,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsForInvalidColumns() throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     // Append data to create snapshot
@@ -190,7 +187,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
         .hasMessageStartingWith("Can't find column id1 in table");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWithNoSnapshots() throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
@@ -199,7 +196,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
     assertThat(result.statisticsFile()).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWithNullValues() throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -234,7 +231,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWithSnapshotHavingDifferentSchemas()
       throws NoSuchTableException, ParseException {
     SparkActions actions = SparkActions.get();
@@ -265,7 +262,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
         .hasMessageStartingWith("Can't find column data in table");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWhenSnapshotIdNotSpecified()
       throws NoSuchTableException, ParseException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
@@ -292,7 +289,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWithNestedSchema()
       throws NoSuchTableException, ParseException, IOException {
     List<Record> records = Lists.newArrayList(createNestedRecord());
@@ -319,7 +316,7 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsWithNoComputableColumns() throws IOException {
     List<Record> records = Lists.newArrayList(createNestedRecord());
     Table table =
@@ -335,48 +332,48 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
         .hasMessage("No columns found to compute stats");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnByteColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("byte_col", "TINYINT");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnShortColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("short_col", "SMALLINT");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnIntColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("int_col", "INT");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnLongColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("long_col", "BIGINT");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnTimestampColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("timestamp_col", "TIMESTAMP");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnTimestampNtzColumn()
       throws NoSuchTableException, ParseException {
     testComputeTableStats("timestamp_col", "TIMESTAMP_NTZ");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnDateColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("date_col", "DATE");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnDecimalColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("decimal_col", "DECIMAL(20, 2)");
   }
 
-  @TestTemplate
+  @Test
   public void testComputeTableStatsOnBinaryColumn() throws NoSuchTableException, ParseException {
     testComputeTableStats("binary_col", "BINARY");
   }

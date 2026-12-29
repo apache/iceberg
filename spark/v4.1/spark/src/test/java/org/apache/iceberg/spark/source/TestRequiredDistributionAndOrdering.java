@@ -21,7 +21,6 @@ package org.apache.iceberg.spark.source;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -31,10 +30,8 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
 
   @AfterEach
@@ -42,7 +39,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testDefaultLocalSort() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -71,7 +68,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionColumnsArePrependedForRangeDistribution() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -107,7 +104,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSortOrderIncludesPartitionColumns() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -139,7 +136,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDisabledDistributionAndOrdering() {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -174,7 +171,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
                 + "and by partition within each spec. Either cluster the incoming records or switch to fanout writers.");
   }
 
-  @TestTemplate
+  @Test
   public void testHashDistribution() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -210,7 +207,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSortBucketTransformsWithoutExtensions() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, c3 STRING) "
@@ -236,7 +233,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
     assertEquals("Rows must match", expected, sql("SELECT * FROM %s ORDER BY c1", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testRangeDistributionWithQuotedColumnsNames() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, `c.3` STRING) "
@@ -272,7 +269,7 @@ public class TestRequiredDistributionAndOrdering extends CatalogTestBase {
         sql("SELECT count(*) FROM %s", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testHashDistributionWithQuotedColumnsNames() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (c1 INT, c2 STRING, `c``3` STRING) "

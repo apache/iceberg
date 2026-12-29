@@ -46,8 +46,6 @@ import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.MetadataTableUtils;
 import org.apache.iceberg.MetricsUtil;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
@@ -70,18 +68,20 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
+@ParameterizedClass(name = "catalogType={0}, baseNamespace={1}, isPartition={2}")
 public class TestFlinkMetaDataTable extends CatalogTestBase {
   private static final String TABLE_NAME = "test_table";
   private final FileFormat format = FileFormat.AVRO;
   private @TempDir Path temp;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private Boolean isPartition;
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}, isPartition={2}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
 
@@ -129,7 +129,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     super.clean();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshots() {
     String sql = String.format("SELECT * FROM %s$snapshots ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -153,7 +153,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testHistory() {
     String sql = String.format("SELECT * FROM %s$history ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -177,7 +177,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifests() {
     String sql = String.format("SELECT * FROM %s$manifests ", TABLE_NAME);
     List<Row> result = sql(sql);
@@ -213,7 +213,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testAllManifests() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 
@@ -251,7 +251,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnPartitionedTable() throws IOException {
     assumeThat(isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -334,7 +334,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     assumeThat(isPartition).isTrue();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -431,7 +431,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles.get(1), actualFiles.get(1));
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesUnpartitioned() throws Exception {
     assumeThat(isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -505,7 +505,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testAllFilesPartitioned() throws Exception {
     assumeThat(!isPartition).isFalse();
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
@@ -590,7 +590,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     TestHelpers.assertEquals(filesTableSchema, expectedFiles, actualFiles);
   }
 
-  @TestTemplate
+  @Test
   public void testMetadataLogEntries() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 
@@ -612,6 +612,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     assertThat(metadataLog.getField("latest_snapshot_id")).isNull();
     assertThat(metadataLog.getField("latest_schema_id")).isNull();
     assertThat(metadataLog.getField("latest_sequence_number")).isNull();
+    assertThat(metadataLog.getField("properties")).isEqualTo(tableMetadata.properties());
 
     metadataLog = metadataLogs.get(1);
     assertThat(metadataLog.getField("timestamp"))
@@ -621,6 +622,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     assertThat(metadataLog.getField("latest_schema_id")).isEqualTo(parentSnapshot.schemaId());
     assertThat(metadataLog.getField("latest_sequence_number"))
         .isEqualTo(parentSnapshot.sequenceNumber());
+    assertThat(metadataLog.getField("properties")).isEqualTo(tableMetadata.properties());
     assertThat(metadataLog.getField("latest_snapshot_id")).isEqualTo(parentSnapshot.snapshotId());
 
     metadataLog = metadataLogs.get(2);
@@ -632,6 +634,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     assertThat(metadataLog.getField("latest_schema_id")).isEqualTo(currentSnapshot.schemaId());
     assertThat(metadataLog.getField("latest_sequence_number"))
         .isEqualTo(currentSnapshot.sequenceNumber());
+    assertThat(metadataLog.getField("properties")).isEqualTo(tableMetadata.properties());
 
     // test filtering
     List<Row> metadataLogWithFilters =
@@ -650,6 +653,7 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
         .isEqualTo(tableMetadata.currentSnapshot().schemaId());
     assertThat(metadataLog.getField("latest_sequence_number"))
         .isEqualTo(tableMetadata.currentSnapshot().sequenceNumber());
+    assertThat(metadataLog.getField("properties")).isEqualTo(tableMetadata.properties());
 
     // test projection
     List<String> metadataFiles =
@@ -665,7 +669,24 @@ public class TestFlinkMetaDataTable extends CatalogTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
+  public void testMetadataLogEntriesPropertyHistory() {
+    sql("ALTER TABLE %s SET ('key'='v0')", TABLE_NAME);
+    sql("INSERT INTO %s VALUES (5, 'c', 30)", TABLE_NAME);
+    sql("ALTER TABLE %s SET ('key'='v1')", TABLE_NAME);
+    sql("INSERT INTO %s VALUES (6, 'd', 40)", TABLE_NAME);
+
+    List<Row> propertyHistory =
+        sql(
+            "SELECT properties['key'] FROM %s$metadata_log_entries "
+                + "WHERE properties['key'] IN ('v0', 'v1')",
+            TABLE_NAME);
+    assertThat(propertyHistory)
+        .extracting(row -> row.getField(0))
+        .containsExactly("v0", "v0", "v1", "v1");
+  }
+
+  @Test
   public void testSnapshotReferencesMetatable() {
     Table table = validationCatalog.loadTable(TableIdentifier.of(icebergNamespace, TABLE_NAME));
 

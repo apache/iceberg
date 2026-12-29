@@ -30,25 +30,20 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TestBase;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.Tasks;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCommitService extends TestBase {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(1);
   }
 
-  @TestTemplate
+  @Test
   public void testCommittedResultsCorrectly() {
     CustomCommitService commitService = new CustomCommitService(table, 5, 10000);
     commitService.start();
@@ -63,7 +58,7 @@ public class TestCommitService extends TestBase {
     assertThat(actual).isEqualTo(expected);
   }
 
-  @TestTemplate
+  @Test
   public void testAbortFileGroupsAfterTimeout() {
     CustomCommitService commitService = new CustomCommitService(table, 5, 200);
     commitService.start();

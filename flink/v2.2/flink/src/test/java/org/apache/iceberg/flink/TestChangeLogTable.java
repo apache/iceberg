@@ -27,9 +27,6 @@ import org.apache.flink.types.Row;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
@@ -45,15 +42,18 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.util.StructLikeSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * In this test case, we mainly cover the impact of primary key selection, multiple operations
  * within a single transaction, and multiple operations between different txn on the correctness of
  * the data.
  */
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "PartitionedTable={0}")
+@MethodSource("parameters")
 public class TestChangeLogTable extends ChangeLogTableTestBase {
   private static final Configuration CONF = new Configuration();
   private static final String SOURCE_TABLE = "default_catalog.default_database.source_change_logs";
@@ -65,7 +65,6 @@ public class TestChangeLogTable extends ChangeLogTableTestBase {
 
   @Parameter private boolean partitioned;
 
-  @Parameters(name = "PartitionedTable={0}")
   public static Iterable<Object[]> parameters() {
     return ImmutableList.of(new Object[] {true}, new Object[] {false});
   }
@@ -97,7 +96,7 @@ public class TestChangeLogTable extends ChangeLogTableTestBase {
     BoundedTableFactory.clearDataSets();
   }
 
-  @TestTemplate
+  @Test
   public void testSqlChangeLogOnIdKey() throws Exception {
     List<List<Row>> inputRowsPerCheckpoint =
         ImmutableList.of(
@@ -129,7 +128,7 @@ public class TestChangeLogTable extends ChangeLogTableTestBase {
         TABLE_NAME, ImmutableList.of("id"), inputRowsPerCheckpoint, expectedRecordsPerCheckpoint);
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnDataKey() throws Exception {
     List<List<Row>> elementsPerCheckpoint =
         ImmutableList.of(
@@ -156,7 +155,7 @@ public class TestChangeLogTable extends ChangeLogTableTestBase {
     testSqlChangeLog(TABLE_NAME, ImmutableList.of("data"), elementsPerCheckpoint, expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testChangeLogOnIdDataKey() throws Exception {
     List<List<Row>> elementsPerCheckpoint =
         ImmutableList.of(
@@ -185,7 +184,7 @@ public class TestChangeLogTable extends ChangeLogTableTestBase {
         TABLE_NAME, ImmutableList.of("data", "id"), elementsPerCheckpoint, expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testPureInsertOnIdKey() throws Exception {
     List<List<Row>> elementsPerCheckpoint =
         ImmutableList.of(

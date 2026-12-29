@@ -28,11 +28,14 @@ import java.io.File;
 import java.util.List;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("formatVersions")
 public class TestPartitionSpecInfo {
 
   @TempDir private File tableDir;
@@ -41,7 +44,6 @@ public class TestPartitionSpecInfo {
       new Schema(
           required(1, "id", Types.IntegerType.get()), required(2, "data", Types.StringType.get()));
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> formatVersions() {
     return ALL_VERSIONS;
   }
@@ -53,7 +55,7 @@ public class TestPartitionSpecInfo {
     TestTables.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testSpecIsUnpartitionedForVoidTranforms() {
     PartitionSpec spec =
         PartitionSpec.builderFor(schema).alwaysNull("id").alwaysNull("data").build();
@@ -61,7 +63,7 @@ public class TestPartitionSpecInfo {
     assertThat(spec.isUnpartitioned()).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testSpecInfoUnpartitionedTable() {
     PartitionSpec spec = PartitionSpec.unpartitioned();
     TestTables.TestTable table = TestTables.create(tableDir, "test", schema, spec, formatVersion);
@@ -74,7 +76,7 @@ public class TestPartitionSpecInfo {
         .doesNotContainKey(Integer.MAX_VALUE);
   }
 
-  @TestTemplate
+  @Test
   public void testSpecInfoPartitionedTable() {
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("data").build();
     TestTables.TestTable table = TestTables.create(tableDir, "test", schema, spec, formatVersion);
@@ -86,7 +88,7 @@ public class TestPartitionSpecInfo {
         .doesNotContainKey(Integer.MAX_VALUE);
   }
 
-  @TestTemplate
+  @Test
   public void testSpecInfoPartitionedTableCaseInsensitive() {
     PartitionSpec spec =
         PartitionSpec.builderFor(schema).caseSensitive(false).identity("DATA").build();
@@ -99,7 +101,7 @@ public class TestPartitionSpecInfo {
         .doesNotContainKey(Integer.MAX_VALUE);
   }
 
-  @TestTemplate
+  @Test
   public void testSpecInfoPartitionedTableCaseSensitiveFails() {
     assertThatIllegalArgumentException()
         .isThrownBy(
@@ -109,7 +111,7 @@ public class TestPartitionSpecInfo {
         .withMessage("Cannot find source column: DATA");
   }
 
-  @TestTemplate
+  @Test
   public void testColumnDropWithPartitionSpecEvolution() {
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("id").build();
     TestTables.TestTable table = TestTables.create(tableDir, "test", schema, spec, formatVersion);
@@ -132,7 +134,7 @@ public class TestPartitionSpecInfo {
     assertThat(table.schema().asStruct()).isEqualTo(expectedSchema.asStruct());
   }
 
-  @TestTemplate
+  @Test
   public void testSpecInfoPartitionSpecEvolutionForV1Table() {
     PartitionSpec spec = PartitionSpec.builderFor(schema).bucket("data", 4).build();
     TestTables.TestTable table = TestTables.create(tableDir, "test", schema, spec, formatVersion);

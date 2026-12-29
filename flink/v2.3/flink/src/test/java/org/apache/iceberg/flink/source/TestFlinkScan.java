@@ -35,9 +35,6 @@ import org.apache.flink.types.Row;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -56,12 +53,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format={0}")
+@MethodSource("fileFormat")
 public abstract class TestFlinkScan {
   @RegisterExtension
   protected static MiniClusterExtension miniClusterExtension =
@@ -75,7 +75,6 @@ public abstract class TestFlinkScan {
 
   @Parameter protected FileFormat fileFormat;
 
-  @Parameters(name = "format={0}")
   public static Collection<FileFormat> fileFormat() {
     return Arrays.asList(FileFormat.AVRO, FileFormat.PARQUET, FileFormat.ORC);
   }
@@ -97,7 +96,7 @@ public abstract class TestFlinkScan {
 
   protected abstract List<Row> run() throws Exception;
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTable() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -106,7 +105,7 @@ public abstract class TestFlinkScan {
     TestHelpers.assertRecords(run(), expectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTable() throws Exception {
     Table table =
         CATALOG_EXTENSION
@@ -119,7 +118,7 @@ public abstract class TestFlinkScan {
     TestHelpers.assertRecords(run(), expectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testProjection() throws Exception {
     Table table =
         CATALOG_EXTENSION
@@ -131,7 +130,7 @@ public abstract class TestFlinkScan {
     assertRows(runWithProjection("data"), Row.of(inputRecords.get(0).get(0)));
   }
 
-  @TestTemplate
+  @Test
   public void testIdentityPartitionProjections() throws Exception {
     Schema logSchema =
         new Schema(
@@ -205,7 +204,7 @@ public abstract class TestFlinkScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotReads() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -232,7 +231,7 @@ public abstract class TestFlinkScan {
         TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testTagReads() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -261,7 +260,7 @@ public abstract class TestFlinkScan {
         runWithOptions(ImmutableMap.of("tag", "t1")), expectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testBranchReads() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -297,7 +296,7 @@ public abstract class TestFlinkScan {
     TestHelpers.assertRecords(run(), mainExpectedRecords, TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalReadViaTag() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -375,7 +374,7 @@ public abstract class TestFlinkScan {
         .hasMessage("END_SNAPSHOT_ID and END_TAG cannot both be set.");
   }
 
-  @TestTemplate
+  @Test
   public void testIncrementalRead() throws Exception {
     Table table =
         CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, TestFixtures.SCHEMA);
@@ -410,7 +409,7 @@ public abstract class TestFlinkScan {
         TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterExpPartition() throws Exception {
     Table table =
         CATALOG_EXTENSION
@@ -455,19 +454,19 @@ public abstract class TestFlinkScan {
     TestHelpers.assertRecords(actual, expectedRecords.subList(1, 3), TestFixtures.SCHEMA);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterExp() throws Exception {
     testFilterExp(Expressions.greaterThanOrEqual("data", "b"), "where data>='b'", true);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterExpCaseInsensitive() throws Exception {
     // sqlFilter does not support case-insensitive filtering:
     // https://issues.apache.org/jira/browse/FLINK-16175
     testFilterExp(Expressions.greaterThanOrEqual("DATA", "b"), "where data>='b'", false);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionTypes() throws Exception {
     Schema typesSchema =
         new Schema(
@@ -510,7 +509,7 @@ public abstract class TestFlinkScan {
     TestHelpers.assertRecords(run(), records, typesSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testCustomizedFlinkDataTypes() throws Exception {
     Schema schema =
         new Schema(

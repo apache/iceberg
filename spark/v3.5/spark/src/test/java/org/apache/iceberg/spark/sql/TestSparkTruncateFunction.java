@@ -23,15 +23,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.relocated.com.google.common.io.BaseEncoding;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkTruncateFunction extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -39,7 +36,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
     sql("USE %s", catalogName);
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateTinyInt() {
     assertThat(scalarSql("SELECT system.truncate(10, 0Y)")).isEqualTo((byte) 0);
     assertThat(scalarSql("SELECT system.truncate(10, 1Y)")).isEqualTo((byte) 0);
@@ -60,7 +57,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateSmallInt() {
     assertThat(scalarSql("SELECT system.truncate(10, 0S)")).isEqualTo((short) 0);
     assertThat(scalarSql("SELECT system.truncate(10, 1S)")).isEqualTo((short) 0);
@@ -81,7 +78,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateInt() {
     assertThat(scalarSql("SELECT system.truncate(10, 0)")).isEqualTo(0);
     assertThat(scalarSql("SELECT system.truncate(10, 1)")).isEqualTo(0);
@@ -103,7 +100,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateBigInt() {
     assertThat(scalarSql("SELECT system.truncate(10, 0L)")).isEqualTo(0L);
     assertThat(scalarSql("SELECT system.truncate(10, 1L)")).isEqualTo(0L);
@@ -124,7 +121,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateDecimal() {
     // decimal truncation works by applying the decimal scale to the width: ie 10 scale 2 = 0.10
     assertThat(scalarSql("SELECT system.truncate(10, CAST(%s as DECIMAL(9, 2)))", "12.34"))
@@ -165,7 +162,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
   }
 
   @SuppressWarnings("checkstyle:AvoidEscapedUnicodeCharacters")
-  @TestTemplate
+  @Test
   public void testTruncateString() {
     assertThat(scalarSql("SELECT system.truncate(5, 'abcdefg')"))
         .as("Should system.truncate strings longer than length")
@@ -222,7 +219,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isEqualTo("测试ra");
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateBinary() {
     assertThat((byte[]) scalarSql("SELECT system.truncate(10, X'0102030405060708090a0b0c0d0e0f')"))
         .isEqualTo(new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
@@ -248,7 +245,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testTruncateUsingDataframeForWidthWithVaryingWidth() {
     // This situation is atypical but allowed. Typically, width is static as data is partitioned on
     // one width.
@@ -266,7 +263,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isEqualTo(rumRows);
   }
 
-  @TestTemplate
+  @Test
   public void testWidthAcceptsShortAndByte() {
     assertThat(scalarSql("SELECT system.truncate(5S, 1L)"))
         .as("Short types should be usable for the width field")
@@ -277,7 +274,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
         .isEqualTo(0);
   }
 
-  @TestTemplate
+  @Test
   public void testWrongNumberOfArguments() {
     assertThatThrownBy(() -> scalarSql("SELECT system.truncate()"))
         .isInstanceOf(AnalysisException.class)
@@ -295,7 +292,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
             "Function 'truncate' cannot process input: (int, bigint, int): Wrong number of inputs (expected width and value)");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTypesCannotBeUsedForWidth() {
     assertThatThrownBy(
             () -> scalarSql("SELECT system.truncate(CAST('12.34' as DECIMAL(9, 2)), 10)"))
@@ -323,7 +320,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
             "Function 'truncate' cannot process input: (interval day to second, int): Expected truncation width to be tinyint, shortint or int");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidTypesForTruncationColumn() {
     assertThatThrownBy(() -> scalarSql("SELECT system.truncate(10, cast(12.3456 as float))"))
         .isInstanceOf(AnalysisException.class)
@@ -365,7 +362,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
             "Function 'truncate' cannot process input: (int, interval day to second): Expected truncation col to be tinyint, shortint, int, bigint, decimal, string, or binary");
   }
 
-  @TestTemplate
+  @Test
   public void testMagicFunctionsResolveForTinyIntAndSmallIntWidths() {
     // Magic functions have staticinvoke in the explain output. Nonmagic calls use
     // applyfunctionexpression instead.
@@ -383,7 +380,7 @@ public class TestSparkTruncateFunction extends TestBaseWithCatalog {
             "staticinvoke(class org.apache.iceberg.spark.functions.TruncateFunction$TruncateBigInt");
   }
 
-  @TestTemplate
+  @Test
   public void testThatMagicFunctionsAreInvoked() {
     // Magic functions have `staticinvoke` in the explain output.
     // Non-magic calls have `applyfunctionexpression` instead.
