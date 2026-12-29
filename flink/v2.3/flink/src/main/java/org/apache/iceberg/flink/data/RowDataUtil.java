@@ -42,7 +42,7 @@ public class RowDataUtil {
   private RowDataUtil() {}
 
   /**
-   * Converts Flink timestamp data to nanoseconds, rejecting values outside the long range.
+   * Converts Flink timestamp data to nanoseconds since the epoch.
    *
    * @throws ArithmeticException if the nanosecond value overflows a long
    */
