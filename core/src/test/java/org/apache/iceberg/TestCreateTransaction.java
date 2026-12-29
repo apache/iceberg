@@ -29,13 +29,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestCreateTransaction extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testCreateTransaction() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_create", SCHEMA, unpartitioned());
 
@@ -55,7 +53,7 @@ public class TestCreateTransaction extends TestBase {
     assertThat(meta.snapshots()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTransactionAndUpdateSchema() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_create", SCHEMA, unpartitioned());
 
@@ -89,7 +87,7 @@ public class TestCreateTransaction extends TestBase {
     assertThat(meta.snapshots()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testCreateAndAppendWithTransaction() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_append", SCHEMA, unpartitioned());
 
@@ -115,7 +113,7 @@ public class TestCreateTransaction extends TestBase {
     validateSnapshot(null, meta.currentSnapshot(), FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateAndAppendWithTable() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_append", SCHEMA, unpartitioned());
 
@@ -145,7 +143,7 @@ public class TestCreateTransaction extends TestBase {
     validateSnapshot(null, meta.currentSnapshot(), FILE_A, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateAndUpdatePropertiesWithTransaction() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_properties", SCHEMA, unpartitioned());
 
@@ -171,7 +169,7 @@ public class TestCreateTransaction extends TestBase {
     assertThat(meta.properties()).hasSize(1).containsEntry("test-property", "test-value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateAndUpdatePropertiesWithTable() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_properties", SCHEMA, unpartitioned());
 
@@ -199,7 +197,7 @@ public class TestCreateTransaction extends TestBase {
     assertThat(meta.properties()).hasSize(1).containsEntry("test-property", "test-value");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateDetectsUncommittedChange() throws IOException {
     Transaction txn =
         TestTables.beginCreate(tableDir, "uncommitted_change", SCHEMA, unpartitioned());
@@ -214,7 +212,7 @@ public class TestCreateTransaction extends TestBase {
         .hasMessage("Cannot create new DeleteFiles: last operation has not committed");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateDetectsUncommittedChangeOnCommit() throws IOException {
     Transaction txn =
         TestTables.beginCreate(tableDir, "uncommitted_change", SCHEMA, unpartitioned());
@@ -229,7 +227,7 @@ public class TestCreateTransaction extends TestBase {
         .hasMessage("Cannot commit transaction: last operation has not committed");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTransactionConflict() throws IOException {
     Transaction txn = TestTables.beginCreate(tableDir, "test_conflict", SCHEMA, SPEC);
 

@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.SnapshotRef;
@@ -38,10 +36,8 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.extensions.IcebergParseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestBranchDDL extends ExtensionsTestBase {
 
   @BeforeEach
@@ -54,7 +50,6 @@ public class TestBranchDDL extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -65,7 +60,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
     };
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranch() throws NoSuchTableException {
     Table table = insertRows();
     long snapshotId = table.currentSnapshot().snapshotId();
@@ -93,7 +88,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
         .hasMessage("Ref b1 already exists");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchOnEmptyTable() {
     String branchName = "b1";
     sql("ALTER TABLE %s CREATE BRANCH %s", tableName, "b1");
@@ -119,7 +114,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchUseDefaultConfig() throws NoSuchTableException {
     Table table = insertRows();
     String branchName = "b1";
@@ -136,7 +131,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchUseCustomMinSnapshotsToKeep() throws NoSuchTableException {
     Integer minSnapshotsToKeep = 2;
     Table table = insertRows();
@@ -156,7 +151,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchUseCustomMaxSnapshotAge() throws NoSuchTableException {
     long maxSnapshotAge = 2L;
     Table table = insertRows();
@@ -177,7 +172,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchIfNotExists() throws NoSuchTableException {
     long maxSnapshotAge = 2L;
     Table table = insertRows();
@@ -200,7 +195,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchUseCustomMinSnapshotsToKeepAndMaxSnapshotAge()
       throws NoSuchTableException {
     Integer minSnapshotsToKeep = 2;
@@ -231,7 +226,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
         .hasMessageContaining("no viable alternative at input 'WITH SNAPSHOT RETENTION'");
   }
 
-  @TestTemplate
+  @Test
   public void testCreateBranchUseCustomMaxRefAge() throws NoSuchTableException {
     long maxRefAge = 10L;
     Table table = insertRows();
@@ -268,7 +263,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
         .hasMessageContaining("mismatched input 'SECONDS' expecting {'DAYS', 'HOURS', 'MINUTES'}");
   }
 
-  @TestTemplate
+  @Test
   public void testDropBranch() throws NoSuchTableException {
     insertRows();
 
@@ -288,14 +283,14 @@ public class TestBranchDDL extends ExtensionsTestBase {
     assertThat(table.refs()).doesNotContainKey(branchName);
   }
 
-  @TestTemplate
+  @Test
   public void testDropBranchDoesNotExist() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s DROP BRANCH %s", tableName, "nonExistingBranch"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Branch does not exist: nonExistingBranch");
   }
 
-  @TestTemplate
+  @Test
   public void testDropBranchFailsForTag() throws NoSuchTableException {
     String tagName = "b1";
     Table table = insertRows();
@@ -306,21 +301,21 @@ public class TestBranchDDL extends ExtensionsTestBase {
         .hasMessage("Ref b1 is a tag not a branch");
   }
 
-  @TestTemplate
+  @Test
   public void testDropBranchNonConformingName() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s DROP BRANCH %s", tableName, "123"))
         .isInstanceOf(IcebergParseException.class)
         .hasMessageContaining("no viable alternative at input '123'");
   }
 
-  @TestTemplate
+  @Test
   public void testDropMainBranchFails() {
     assertThatThrownBy(() -> sql("ALTER TABLE %s DROP BRANCH main", tableName))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot remove main branch");
   }
 
-  @TestTemplate
+  @Test
   public void testDropBranchIfExists() {
     String branchName = "nonExistingBranch";
     Table table = validationCatalog.loadTable(tableIdent);
@@ -339,7 +334,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
     return validationCatalog.loadTable(tableIdent);
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplace() throws NoSuchTableException {
     Table table = insertRows();
     long first = table.currentSnapshot().snapshotId();
@@ -355,7 +350,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
     assertThat(table.refs().get(branchName).snapshotId()).isEqualTo(second);
   }
 
-  @TestTemplate
+  @Test
   public void testCreateOrReplaceBranchOnEmptyTable() {
     String branchName = "b1";
     sql("ALTER TABLE %s CREATE OR REPLACE BRANCH %s", tableName, "b1");
@@ -382,7 +377,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void createOrReplaceWithNonExistingBranch() throws NoSuchTableException {
     Table table = insertRows();
     String branchName = "b1";
@@ -396,7 +391,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
     assertThat(table.refs().get(branchName).snapshotId()).isEqualTo(snapshotId);
   }
 
-  @TestTemplate
+  @Test
   public void replaceBranch() throws NoSuchTableException {
     Table table = insertRows();
     long first = table.currentSnapshot().snapshotId();
@@ -422,7 +417,7 @@ public class TestBranchDDL extends ExtensionsTestBase {
             });
   }
 
-  @TestTemplate
+  @Test
   public void replaceBranchDoesNotExist() throws NoSuchTableException {
     Table table = insertRows();
 

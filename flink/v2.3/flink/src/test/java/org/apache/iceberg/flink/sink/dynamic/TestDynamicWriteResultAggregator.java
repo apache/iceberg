@@ -64,7 +64,8 @@ class TestDynamicWriteResultAggregator {
     CATALOG_EXTENSION.catalog().createTable(TableIdentifier.of("table2"), new Schema());
 
     DynamicWriteResultAggregator aggregator =
-        new DynamicWriteResultAggregator(CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize);
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
         testHarness = new OneInputStreamOperatorTestHarness<>(aggregator)) {
@@ -107,7 +108,8 @@ class TestDynamicWriteResultAggregator {
     // Disable caching of ManifestOutputFileFactory.
     final int zeroCacheSize = 0;
     DynamicWriteResultAggregator aggregator =
-        new DynamicWriteResultAggregator(CATALOG_EXTENSION.catalogLoader(), zeroCacheSize);
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), zeroCacheSize, "sinkId");
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
         testHarness = new OneInputStreamOperatorTestHarness<>(aggregator)) {
@@ -161,7 +163,7 @@ class TestDynamicWriteResultAggregator {
         testHarness =
             new OneInputStreamOperatorTestHarness<>(
                 new DynamicWriteResultAggregator(
-                    CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize))) {
+                    CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId"))) {
       testHarness.open();
 
       TableKey tableKey = new TableKey("table", "branch");
@@ -211,6 +213,21 @@ class TestDynamicWriteResultAggregator {
       assertThat(dynamicCommittable.operatorId())
           .isEqualTo(testHarness.getOperator().getOperatorID().toString());
     }
+  }
+
+  @Test
+  void closesCatalogOnClose() throws Exception {
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    OneInputStreamOperatorTestHarness<
+            CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
+        testHarness =
+            new OneInputStreamOperatorTestHarness<>(
+                new DynamicWriteResultAggregator(catalog.loader(), cacheMaximumSize, "sinkId"));
+    testHarness.open();
+
+    testHarness.close();
+
+    assertThat(catalog.closeCount()).isEqualTo(1);
   }
 
   private static Set<String> getManifestPaths(

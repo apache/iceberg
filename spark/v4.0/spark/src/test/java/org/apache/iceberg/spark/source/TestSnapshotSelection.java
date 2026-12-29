@@ -29,9 +29,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -51,14 +48,16 @@ import org.apache.spark.sql.RowFactory;
 import org.apache.spark.sql.SparkSession;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "properties = {0}")
+@MethodSource("parameters")
 public class TestSnapshotSelection {
 
-  @Parameters(name = "properties = {0}")
   public static Object[] parameters() {
     return new Object[][] {
       {
@@ -83,7 +82,7 @@ public class TestSnapshotSelection {
 
   private static SparkSession spark = null;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private Map<String, String> properties;
 
   @BeforeAll
@@ -103,7 +102,7 @@ public class TestSnapshotSelection {
     currentSpark.stop();
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionById() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -150,7 +149,7 @@ public class TestSnapshotSelection {
         .isEqualTo(firstBatchRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByTimestamp() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -202,7 +201,7 @@ public class TestSnapshotSelection {
         .isEqualTo(firstBatchRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByInvalidSnapshotId() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -217,7 +216,7 @@ public class TestSnapshotSelection {
         .hasMessage("Cannot find snapshot with ID -10");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByInvalidTimestamp() {
     long timestamp = System.currentTimeMillis();
 
@@ -237,7 +236,7 @@ public class TestSnapshotSelection {
         .hasMessageContaining("Cannot find a snapshot older than");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionBySnapshotIdAndTimestamp() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -269,7 +268,7 @@ public class TestSnapshotSelection {
         .hasMessageContaining("tag");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByTag() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -305,7 +304,7 @@ public class TestSnapshotSelection {
         .isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByBranch() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -341,7 +340,7 @@ public class TestSnapshotSelection {
         .isEqualTo(expectedRecords);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByBranchAndTagFails() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -372,7 +371,7 @@ public class TestSnapshotSelection {
         .hasMessageStartingWith("Can specify only one of snapshot-id");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByTimestampAndBranchOrTagFails() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -415,7 +414,7 @@ public class TestSnapshotSelection {
         .hasMessageStartingWith("Can specify only one of snapshot-id");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByBranchWithSchemaChange() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -472,7 +471,7 @@ public class TestSnapshotSelection {
             new SimpleRecord(1, null), new SimpleRecord(2, null), new SimpleRecord(3, null));
   }
 
-  @TestTemplate
+  @Test
   public void testWritingToBranchAfterSchemaChange() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 
@@ -546,7 +545,7 @@ public class TestSnapshotSelection {
         .containsAll(records);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotSelectionByTagWithSchemaChange() {
     String tableLocation = temp.resolve("iceberg-table").toFile().toString();
 

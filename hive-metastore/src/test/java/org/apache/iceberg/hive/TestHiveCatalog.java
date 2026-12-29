@@ -94,6 +94,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -994,6 +995,54 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
     }
   }
 
+  @ParameterizedTest
+  @FieldSource("org.apache.iceberg.TestHelpers#ALL_VERSIONS")
+  void formatVersionInTableParametersOnCreate(int formatVersion) throws Exception {
+    Schema schema = getTestSchema();
+    TableIdentifier tableIdentifier = TableIdentifier.of(DB_NAME, "tbl");
+    String location = temp.resolve("tbl").toUri().toString();
+
+    try {
+      catalog
+          .buildTable(tableIdentifier, schema)
+          .withLocation(location)
+          .withProperty(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion))
+          .create();
+
+      assertThat(hmsTableParameters())
+          .containsEntry(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion));
+    } finally {
+      catalog.dropTable(tableIdentifier);
+    }
+  }
+
+  @Test
+  void formatVersionInTableParametersOnUpgrade() throws Exception {
+    Schema schema = getTestSchema();
+    TableIdentifier tableIdentifier = TableIdentifier.of(DB_NAME, "tbl");
+    String location = temp.resolve("tbl").toString();
+    int upgradedFormatVersion = 3;
+
+    try {
+      catalog
+          .buildTable(tableIdentifier, schema)
+          .withLocation(location)
+          .withProperty(TableProperties.FORMAT_VERSION, "2")
+          .create();
+
+      catalog
+          .loadTable(tableIdentifier)
+          .updateProperties()
+          .set(TableProperties.FORMAT_VERSION, String.valueOf(upgradedFormatVersion))
+          .commit();
+
+      assertThat(hmsTableParameters())
+          .containsEntry(TableProperties.FORMAT_VERSION, String.valueOf(upgradedFormatVersion));
+    } finally {
+      catalog.dropTable(tableIdentifier);
+    }
+  }
+
   @Test
   public void testSnapshotStatsTableProperties() throws Exception {
     Schema schema = getTestSchema();
@@ -1319,6 +1368,40 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
     } finally {
       catalog.dropTable(t1);
       catalog.dropTable(t2);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void listTablesExcludesViews(boolean listAllTables) throws TException {
+    catalog.setListAllTables(listAllTables);
+    Namespace ns = Namespace.of(DB_NAME);
+    TableIdentifier icebergTable = TableIdentifier.of(ns, "iceberg_tbl");
+    TableIdentifier managedTable = TableIdentifier.of(ns, "managed_tbl");
+    TableIdentifier externalTable = TableIdentifier.of(ns, "external_tbl");
+
+    catalog.createTable(icebergTable, getTestSchema());
+    HIVE_METASTORE_EXTENSION
+        .metastoreClient()
+        .createTable(createNonIcebergTable(managedTable.name(), TableType.MANAGED_TABLE));
+    HIVE_METASTORE_EXTENSION
+        .metastoreClient()
+        .createTable(createNonIcebergTable(externalTable.name(), TableType.EXTERNAL_TABLE));
+    HIVE_METASTORE_EXTENSION
+        .metastoreClient()
+        .createTable(createNonIcebergTable("hive_view", TableType.VIRTUAL_VIEW));
+    catalog
+        .buildView(TableIdentifier.of(ns, "iceberg_view"))
+        .withSchema(getTestSchema())
+        .withDefaultNamespace(ns)
+        .withQuery("hive", "select * from iceberg_tbl")
+        .create();
+
+    if (listAllTables) {
+      assertThat(catalog.listTables(ns))
+          .containsExactlyInAnyOrder(icebergTable, managedTable, externalTable);
+    } else {
+      assertThat(catalog.listTables(ns)).containsExactly(icebergTable);
     }
   }
 

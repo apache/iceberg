@@ -22,7 +22,6 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
-import org.apache.iceberg.CatalogProperties;
 
 public final class RESTCatalogProperties {
 
@@ -69,6 +68,11 @@ public final class RESTCatalogProperties {
       "rest-scan-planning.poll-num-retries";
   public static final int REST_SCAN_PLANNING_POLL_NUM_RETRIES_DEFAULT = 10;
 
+  // Allow requesting delegated storage access while using a client-side KMS.
+  public static final String ENCRYPTION_ACCESS_DELEGATION_ENABLED =
+      "rest.encryption.access-delegation-enabled";
+  public static final boolean ENCRYPTION_ACCESS_DELEGATION_ENABLED_DEFAULT = false;
+
   // Properties that control the behaviour of the table cache used for freshness-aware table
   // loading.
   public static final String TABLE_CACHE_EXPIRE_AFTER_WRITE_MS =
@@ -107,22 +111,6 @@ public final class RESTCatalogProperties {
                   .collect(Collectors.joining(", "))));
     }
   }
-
-  /**
-   * The base URI of the remote signer endpoint. Optional, defaults to {@link
-   * CatalogProperties#URI}.
-   *
-   * @deprecated since 1.12.0, will be removed in 1.13.0; there is no replacement
-   */
-  @Deprecated public static final String SIGNER_URI = "signer.uri";
-
-  /**
-   * The endpoint path of the remote signer endpoint. If remote signing has been requested, this
-   * must be set.
-   *
-   * @deprecated since 1.12.0, will be removed in 1.13.0; there is no replacement
-   */
-  @Deprecated public static final String SIGNER_ENDPOINT = "signer.endpoint";
 
   /**
    * The remote signing endpoint path, as computed by {@link

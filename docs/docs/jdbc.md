@@ -35,6 +35,7 @@ the JDBC catalog allows arbitrary configurations through:
 | -------------------- | --------------------------------- | ------------------------------------------------------ |
 | uri                  |                                   | the JDBC connection string |
 | jdbc.<property_key\> |                                   | any key value pairs to configure the JDBC connection |
+| jdbc.metadata-refresh-max-retries | 20                      | number of times to retry reading table or view metadata during a refresh |
 
 ### Examples
 
@@ -65,5 +66,5 @@ properties.put(JdbcCatalog.PROPERTY_PREFIX + "user", "admin");
 properties.put(JdbcCatalog.PROPERTY_PREFIX + "password", "pass");
 properties.put(CatalogProperties.WAREHOUSE_LOCATION, "s3://warehouse/path");
 Configuration hadoopConf = new Configuration(); // configs if you use HadoopFileIO
-JdbcCatalog catalog = CatalogUtil.buildIcebergCatalog("test_jdbc_catalog", properties, hadoopConf);
+Catalog catalog = CatalogUtil.buildIcebergCatalog("test_jdbc_catalog", properties, hadoopConf);
 ```

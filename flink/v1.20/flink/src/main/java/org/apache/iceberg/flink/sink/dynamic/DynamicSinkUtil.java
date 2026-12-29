@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.flink.sink.dynamic;
 
+import java.io.Closeable;
 import java.util.Collections;
 import java.util.Set;
 import javax.annotation.Nullable;
@@ -69,6 +70,26 @@ class DynamicSinkUtil {
     }
 
     return schema.identifierFieldNames();
+  }
+
+  static Set<Integer> distributionFieldIds(Set<String> distributionFields, Schema schema) {
+    Set<Integer> distributionFieldIds = Sets.newHashSetWithExpectedSize(distributionFields.size());
+    for (String distributionField : distributionFields) {
+      Types.NestedField field = schema.findField(distributionField);
+      Preconditions.checkNotNull(
+          field,
+          "Missing distribution field '%s'. Expected distribution field '%s' to exist in the table schema.",
+          distributionField,
+          distributionField);
+      distributionFieldIds.add(field.fieldId());
+    }
+
+    return distributionFieldIds;
+  }
+
+  @Nullable
+  static Closeable closeable(@Nullable Object obj) {
+    return obj instanceof Closeable closeable ? closeable : null;
   }
 
   static int safeAbs(int input) {

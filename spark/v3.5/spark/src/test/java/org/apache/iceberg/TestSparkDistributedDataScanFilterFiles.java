@@ -28,13 +28,15 @@ import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
+@MethodSource("parameters")
 public class TestSparkDistributedDataScanFilterFiles
     extends FilterFilesTestBase<BatchScan, ScanTask, ScanTaskGroup<ScanTask>> {
 
-  @Parameters(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
   public static Object[] parameters() {
     return new Object[][] {
       new Object[] {1, LOCAL, LOCAL},
@@ -50,10 +52,10 @@ public class TestSparkDistributedDataScanFilterFiles
 
   private static SparkSession spark = null;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private PlanningMode dataMode;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode deleteMode;
 
   @BeforeAll

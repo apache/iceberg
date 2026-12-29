@@ -37,7 +37,6 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
@@ -65,7 +64,7 @@ import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.catalyst.parser.ParseException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOperationsTestBase {
   static final Function<StructLike, StructLike> BUCKET_PARTITION_GENERATOR =
@@ -88,11 +87,6 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
           createRecord(SCHEMA, 103, "d", 3L, 1L),
           createRecord(SCHEMA, 104, "e", 4L, 1L));
 
-  @Parameters(
-      name =
-          "catalogName = {0}, implementation = {1}, config = {2},"
-              + " format = {3}, vectorized = {4}, distributionMode = {5},"
-              + " fanout = {6}, branch = {7}, planningMode = {8}, formatVersion = {9}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -168,7 +162,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
     sql("DROP TABLE IF EXISTS source");
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoWithBothMatchedAndNonMatched()
       throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
@@ -215,7 +209,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
     assertAddedRowLineage(row(updateSnapshot.sequenceNumber(), 200, "f"), newRow);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoWithBothMatchedAndNonMatchedPartitioned()
       throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", "PARTITIONED BY (bucket(2, id))", null);
@@ -264,7 +258,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
     assertAddedRowLineage(row(updateSnapshot.sequenceNumber(), 200, "f"), newRow);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoWithOnlyNonMatched()
       throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data string", null);
@@ -311,7 +305,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
     assertAddedRowLineage(row(updateSnapshot.sequenceNumber(), 200, "f"), newRow);
   }
 
-  @TestTemplate
+  @Test
   public void testMergeIntoWithOnlyMatched()
       throws IOException, NoSuchTableException, ParseException {
     createAndInitTable("id INT, data STRING", null);
@@ -343,7 +337,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testMergeMatchedDelete() throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
     createBranchIfNeeded();
@@ -364,7 +358,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWhenNotMatchedBySource()
       throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
@@ -395,7 +389,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWhenNotMatchedBySourceDelete()
       throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
@@ -423,7 +417,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testUpdate() throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
     createBranchIfNeeded();
@@ -444,7 +438,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testDelete() throws NoSuchTableException, ParseException, IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     createAndInitTable("id int, data STRING", null);
@@ -464,7 +458,7 @@ public abstract class TestRowLevelOperationsWithLineage extends SparkRowLevelOpe
         rowsWithLineage());
   }
 
-  @TestTemplate
+  @Test
   public void testMergeWithManyRecords() throws NoSuchTableException, ParseException, IOException {
     createAndInitTable("id INT, data STRING", null);
     createBranchIfNeeded();

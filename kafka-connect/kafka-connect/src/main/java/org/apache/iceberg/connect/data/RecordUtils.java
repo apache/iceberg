@@ -24,8 +24,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.events.TableReference;
 import org.apache.iceberg.data.GenericFileWriterFactory;
@@ -35,7 +37,6 @@ import org.apache.iceberg.io.OutputFileFactory;
 import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.io.UnpartitionedWriter;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.primitives.Ints;
@@ -48,10 +49,10 @@ import org.apache.kafka.connect.data.Struct;
 class RecordUtils {
 
   @SuppressWarnings("unchecked")
-  static Object extractFromRecordValue(Object recordValue, String fieldName) {
-    List<String> fields = Splitter.on('.').splitToList(fieldName);
+  static Object extractFromRecordValue(
+      Object recordValue, List<String> fields, IcebergSinkConfig config) {
     if (recordValue instanceof Struct) {
-      return valueFromStruct((Struct) recordValue, fields);
+      return valueFromStruct((Struct) recordValue, fields, config.replaceNullWithDefault());
     } else if (recordValue instanceof Map) {
       return valueFromMap((Map<String, ?>) recordValue, fields);
     } else {
@@ -60,25 +61,28 @@ class RecordUtils {
     }
   }
 
-  private static Object valueFromStruct(Struct parent, List<String> fields) {
+  private static Object valueFromStruct(
+      Struct parent, List<String> fields, boolean replaceNullWithDefault) {
     Struct struct = parent;
     for (int idx = 0; idx < fields.size() - 1; idx++) {
-      Object value = fieldValueFromStruct(struct, fields.get(idx));
+      Object value = fieldValueFromStruct(struct, fields.get(idx), replaceNullWithDefault);
       if (value == null) {
         return null;
       }
       Preconditions.checkState(value instanceof Struct, "Expected a struct type");
       struct = (Struct) value;
     }
-    return fieldValueFromStruct(struct, fields.get(fields.size() - 1));
+    return fieldValueFromStruct(struct, fields.get(fields.size() - 1), replaceNullWithDefault);
   }
 
-  private static Object fieldValueFromStruct(Struct struct, String fieldName) {
+  private static Object fieldValueFromStruct(
+      Struct struct, String fieldName, boolean replaceNullWithDefault) {
     Field structField = struct.schema().field(fieldName);
     if (structField == null) {
       return null;
     }
-    return struct.get(structField);
+    // Struct.get() substitutes the schema default value when the stored value is null
+    return replaceNullWithDefault ? struct.get(structField) : struct.getWithoutDefault(fieldName);
   }
 
   @SuppressWarnings("unchecked")
@@ -93,6 +97,42 @@ class RecordUtils {
       map = (Map<String, ?>) value;
     }
     return map.get(fields.get(fields.size() - 1));
+  }
+
+  static Set<Integer> idColumnFieldIds(
+      Schema schema, List<String> idCols, boolean caseInsensitive, TableIdentifier tableId) {
+    Set<Integer> fieldIds = Sets.newHashSet();
+    for (String colName : idCols) {
+      // exact match first: caseInsensitiveFindField indexes every name and throws on any
+      // case collision in the schema, even when this column is unambiguous
+      NestedField field = schema.findField(colName);
+      if (field == null && caseInsensitive) {
+        try {
+          field = schema.caseInsensitiveFindField(colName);
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              String.format(
+                  "Cannot resolve ID column %s case-insensitively (table: %s): %s",
+                  colName, tableId, e.getMessage()),
+              e);
+        }
+      }
+
+      if (field == null) {
+        throw new IllegalArgumentException(
+            String.format(
+                "ID column not found: %s (table: %s, top-level columns: %s)",
+                colName,
+                tableId,
+                schema.columns().stream()
+                    .map(NestedField::name)
+                    .collect(Collectors.joining(", "))));
+      }
+
+      fieldIds.add(field.fieldId());
+    }
+
+    return fieldIds;
   }
 
   public static TaskWriter<Record> createTableWriter(
@@ -117,16 +157,8 @@ class RecordUtils {
     List<String> idCols = config.tableConfig(tableReference.identifier().toString()).idColumns();
     if (!idCols.isEmpty()) {
       identifierFieldIds =
-          idCols.stream()
-              .map(
-                  colName -> {
-                    NestedField field = table.schema().findField(colName);
-                    if (field == null) {
-                      throw new IllegalArgumentException("ID column not found: " + colName);
-                    }
-                    return field.fieldId();
-                  })
-              .collect(Collectors.toSet());
+          idColumnFieldIds(
+              table.schema(), idCols, config.schemaCaseInsensitive(), tableReference.identifier());
     }
 
     FileWriterFactory<Record> writerFactory;

@@ -36,9 +36,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileGenerationUtil;
 import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.HasTableOperations;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -55,11 +52,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}")
+@MethodSource("parameters")
 public class TestDeleteReachableFilesAction extends TestBase {
   private static final HadoopTables TABLES = new HadoopTables(new Configuration());
   private static final Schema SCHEMA =
@@ -119,9 +119,8 @@ public class TestDeleteReachableFilesAction extends TestBase {
   @TempDir private File tableDir;
   @Parameter private int formatVersion;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Integer> parameters() {
-    return TestHelpers.V2_AND_ABOVE;
+    return TestHelpers.V2_AND_V3;
   }
 
   private Table table;
@@ -171,7 +170,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
         .isEqualTo(expectedOtherFilesDeleted);
   }
 
-  @TestTemplate
+  @Test
   public void dataFilesCleanupWithParallelTasks() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -221,7 +220,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(4L, 0, 0, 6L, 4L, 6, result);
   }
 
-  @TestTemplate
+  @Test
   public void testWithExpiringDanglingStageCommit() {
     table.location();
     // `A` commit
@@ -239,7 +238,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(3L, 0, 0, 3L, 3L, 5, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFileActionOnEmptyTable() {
     DeleteReachableFiles.Result result =
         sparkActions().deleteReachableFiles(metadataLocation(table)).io(table.io()).execute();
@@ -247,7 +246,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(0, 0, 0, 0, 0, 2, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFilesActionWithReducedVersionsTable() {
     table.updateProperties().set(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, "2").commit();
     table.newAppend().appendFile(FILE_A).commit();
@@ -267,7 +266,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(4, 0, 0, 5, 5, 8, result);
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFilesAction() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -278,7 +277,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(2, 0, 0, 2, 2, 4, baseRemoveFilesSparkAction.execute());
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeleteFiles() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -291,7 +290,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(2, 1, 0, 3, 3, 5, baseRemoveFilesSparkAction.execute());
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteFiles() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -304,7 +303,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(2, 0, 1, 3, 3, 5, baseRemoveFilesSparkAction.execute());
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFilesActionWithDefaultIO() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -317,7 +316,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(2, 0, 0, 2, 2, 4, baseRemoveFilesSparkAction.execute());
   }
 
-  @TestTemplate
+  @Test
   public void testUseLocalIterator() {
     table.newFastAppend().appendFile(FILE_A).commit();
 
@@ -348,7 +347,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testIgnoreMetadataFilesNotFound() {
     table.updateProperties().set(TableProperties.METADATA_PREVIOUS_VERSIONS_MAX, "1").commit();
 
@@ -369,7 +368,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
     checkRemoveFilesResults(1, 0, 0, 1, 1, 4, res);
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyIOThrowsException() {
     DeleteReachableFiles baseRemoveFilesSparkAction =
         sparkActions().deleteReachableFiles(metadataLocation(table)).io(null);
@@ -379,7 +378,7 @@ public class TestDeleteReachableFilesAction extends TestBase {
         .hasMessage("File IO cannot be null");
   }
 
-  @TestTemplate
+  @Test
   public void testRemoveFilesActionWhenGarbageCollectionDisabled() {
     table.updateProperties().set(TableProperties.GC_ENABLED, "false").commit();
 

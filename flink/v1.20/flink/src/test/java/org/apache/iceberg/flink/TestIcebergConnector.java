@@ -43,9 +43,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hive.metastore.HiveMetaStoreClient;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DistributionMode;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -58,26 +55,28 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Types;
 import org.apache.thrift.TException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "catalogName = {0}, properties = {1}, isStreaming = {2}")
+@MethodSource("parameters")
 public class TestIcebergConnector extends TestBase {
 
   private static final String TABLE_NAME = "test_table";
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private String catalogName;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private Map<String, String> properties;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean isStreaming;
 
   private volatile TableEnvironment tEnv;
 
-  @Parameters(name = "catalogName = {0}, properties = {1}, isStreaming = {2}")
   public static Iterable<Object[]> parameters() {
     return Lists.newArrayList(
         // Create iceberg table in the hadoop catalog and default database.
@@ -262,12 +261,12 @@ public class TestIcebergConnector extends TestBase {
         .containsExactlyInAnyOrder(Row.of(1L, "AAA"), Row.of(2L, "BBB"), Row.of(3L, "CCC"));
   }
 
-  @TestTemplate
+  @Test
   public void testCreateTableUnderDefaultDatabase() {
     testCreateConnectorTable();
   }
 
-  @TestTemplate
+  @Test
   public void testCatalogDatabaseConflictWithFlinkDatabase() {
     sql("CREATE DATABASE IF NOT EXISTS `%s`", databaseName());
     sql("USE `%s`", databaseName());
@@ -279,7 +278,7 @@ public class TestIcebergConnector extends TestBase {
         .hasMessageStartingWith("Could not execute CreateTable in path");
   }
 
-  @TestTemplate
+  @Test
   public void testConnectorTableInIcebergCatalog() {
     // Create the catalog properties
     Map<String, String> catalogProps = Maps.newHashMap();
@@ -352,7 +351,7 @@ public class TestIcebergConnector extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateDynamicIcebergSink() throws DatabaseAlreadyExistException {
     Map<String, String> tableProps = createTableProps();
     Map<String, String> dynamicTableProps = Maps.newHashMap(tableProps);
@@ -399,7 +398,7 @@ public class TestIcebergConnector extends TestBase {
         .containsExactlyInAnyOrder(Row.of(1L, "AAA"), Row.of(2L, "BBB"), Row.of(3L, "CCC"));
   }
 
-  @TestTemplate
+  @Test
   public void testMissingDynamicRecordGeneratorImpl() throws DatabaseAlreadyExistException {
     Map<String, String> tableProps = createTableProps();
     tableProps.put("use-dynamic-iceberg-sink", "true");
