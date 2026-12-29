@@ -19,6 +19,7 @@
 package org.apache.iceberg.rest;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -47,6 +48,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.rest.RESTCatalogProperties.SnapshotMode;
 import org.apache.iceberg.rest.requests.UpdateTableRequest;
 import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
@@ -206,7 +208,8 @@ class RESTTableOperations implements TableOperations {
             readQueryParams,
             LoadTableResponse.class,
             readHeaders,
-            ErrorHandlers.tableErrorHandler()));
+            ErrorHandlers.tableErrorHandler()),
+        true);
   }
 
   @Override
@@ -298,7 +301,7 @@ class RESTTableOperations implements TableOperations {
     // all future commits should be simple commits
     this.updateType = UpdateType.SIMPLE;
 
-    updateCurrentMetadata(response);
+    updateCurrentMetadata(response, false);
   }
 
   /**
@@ -448,17 +451,68 @@ class RESTTableOperations implements TableOperations {
     encryptionManager = null;
   }
 
-  private TableMetadata updateCurrentMetadata(LoadTableResponse response) {
+  private TableMetadata updateCurrentMetadata(
+      LoadTableResponse response, boolean attachSnapshotsSupplier) {
     // LoadTableResponse is used to deserialize the response, but config is not allowed by the REST
     // spec so it can be
     // safely ignored. there is no requirement to update config on refresh or commit.
     if (current == null
         || !Objects.equals(current.metadataFileLocation(), response.metadataLocation())) {
-      this.current = checkUUID(current, response.tableMetadata());
+      TableMetadata newMetadata = checkUUID(current, response.tableMetadata());
+      this.current =
+          attachSnapshotsSupplier
+              ? withSnapshotsSupplier(
+                  response, client, path, readQueryParams, readHeaders, endpoints)
+              : newMetadata;
       encryptionPropsFromMetadata(current);
     }
 
     return current;
+  }
+
+  static Map<String, String> snapshotModeToParam(SnapshotMode mode) {
+    return ImmutableMap.of(
+        RESTCatalogProperties.SNAPSHOTS_QUERY_PARAMETER, mode.name().toLowerCase(Locale.ROOT));
+  }
+
+  static TableMetadata withSnapshotsSupplier(
+      LoadTableResponse response,
+      RESTClient client,
+      String path,
+      Map<String, String> readQueryParams,
+      Supplier<Map<String, String>> readHeaders,
+      Set<Endpoint> endpoints) {
+    if (!isRefsSnapshotMode(readQueryParams)) {
+      return response.tableMetadata();
+    }
+
+    Map<String, String> allSnapshotsParams =
+        RESTUtil.merge(readQueryParams, snapshotModeToParam(SnapshotMode.ALL));
+    return TableMetadata.buildFrom(response.tableMetadata())
+        .withMetadataLocation(response.metadataLocation())
+        .setPreviousFileLocation(null)
+        .setSnapshotsSupplier(
+            () -> {
+              Endpoint.check(endpoints, Endpoint.V1_LOAD_TABLE);
+              return client
+                  .get(
+                      path,
+                      allSnapshotsParams,
+                      LoadTableResponse.class,
+                      readHeaders,
+                      ErrorHandlers.tableErrorHandler())
+                  .tableMetadata()
+                  .snapshots();
+            })
+        .discardChanges()
+        .build();
+  }
+
+  private static boolean isRefsSnapshotMode(Map<String, String> queryParams) {
+    return queryParams != null
+        && SnapshotMode.REFS
+            .name()
+            .equalsIgnoreCase(queryParams.get(RESTCatalogProperties.SNAPSHOTS_QUERY_PARAMETER));
   }
 
   private static TableMetadata checkUUID(TableMetadata currentMetadata, TableMetadata newMetadata) {
