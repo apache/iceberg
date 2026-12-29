@@ -231,6 +231,30 @@ public class TestEqualityDeleteConverter {
     assertThat(readRows(table)).isEqualTo(expectedRows);
   }
 
+  @Test
+  void unpartitionedDeletesApplyToDataFilesOfOtherSpecs() throws IOException {
+    Table table = createTable(PartitionSpec.builderFor(SCHEMA).identity("category").build());
+    WriteResult first =
+        write(
+            table,
+            insert(1L, "a", "v1"),
+            insert(2L, "a", "v1"),
+            insert(3L, "b", "v1"),
+            insert(4L, "b", "v1"));
+    assertThat(first.dataFiles()).hasSize(2);
+    commit(table, first.dataFiles(), first.deleteFiles(), ImmutableList.of());
+
+    table.updateSpec().removeField("category").commit();
+    assertThat(table.spec().isUnpartitioned()).isTrue();
+    WriteResult second = write(table, delete(1L, "a"), delete(3L, "b"));
+
+    EqualityDeleteConverter converter = new EqualityDeleteConverter(table, null);
+    EqualityDeleteConverter.Result result = converter.convert(Arrays.asList(second.deleteFiles()));
+    commit(table, second.dataFiles(), result.dvFiles(), result.rewrittenDvFiles());
+
+    assertThat(readRows(table)).containsExactlyInAnyOrder("2|a|v1", "4|b|v1");
+  }
+
   private static Stream<Arguments> temporalKeys() {
     LocalDate date = LocalDate.parse("2026-01-01");
     LocalDateTime timestamp = LocalDateTime.parse("2026-01-01T00:00:00.123456");
