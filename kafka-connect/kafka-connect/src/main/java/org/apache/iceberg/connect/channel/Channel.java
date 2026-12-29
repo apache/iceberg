@@ -21,7 +21,6 @@ package org.apache.iceberg.connect.channel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.connect.IcebergSinkConfig;
@@ -226,14 +225,10 @@ abstract class Channel {
     }
   }
 
-  protected Map<Integer, Long> committedControlTopicOffsets(Set<Integer> partitions) {
-    Set<TopicPartition> topicPartitions =
-        partitions.stream()
-            .map(partition -> new TopicPartition(controlTopic, partition))
-            .collect(Collectors.toSet());
+  protected Map<Integer, Long> committedControlTopicOffsets() {
     Map<Integer, Long> result = Maps.newHashMap();
     consumer
-        .committed(topicPartitions)
+        .committed(consumer.assignment())
         .forEach(
             (topicPartition, metadata) -> {
               if (metadata != null) {

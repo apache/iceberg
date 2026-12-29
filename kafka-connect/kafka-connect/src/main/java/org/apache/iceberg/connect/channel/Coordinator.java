@@ -241,7 +241,7 @@ class Coordinator extends Channel {
 
   private Map<Integer, Long> groupOffsets() {
     try {
-      return committedControlTopicOffsets(controlTopicOffsets().keySet());
+      return committedControlTopicOffsets();
     } catch (KafkaException e) {
       LOG.warn("Unable to fetch committed offsets of the coordinator group", e);
       return Map.of();
