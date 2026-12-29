@@ -21,6 +21,7 @@ package org.apache.iceberg.connect.channel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.connect.IcebergSinkConfig;
@@ -223,6 +224,23 @@ abstract class Channel {
     } catch (Exception e) {
       LOG.warn("Error aborting producer transaction", e);
     }
+  }
+
+  protected Map<Integer, Long> committedControlTopicOffsets(Set<Integer> partitions) {
+    Set<TopicPartition> topicPartitions =
+        partitions.stream()
+            .map(partition -> new TopicPartition(controlTopic, partition))
+            .collect(Collectors.toSet());
+    Map<Integer, Long> result = Maps.newHashMap();
+    consumer
+        .committed(topicPartitions)
+        .forEach(
+            (topicPartition, metadata) -> {
+              if (metadata != null) {
+                result.put(topicPartition.partition(), metadata.offset());
+              }
+            });
+    return result;
   }
 
   void start() {
