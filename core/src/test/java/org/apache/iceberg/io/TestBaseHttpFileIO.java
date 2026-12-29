@@ -54,6 +54,7 @@ class TestBaseHttpFileIO {
   static void startServer() throws IOException {
     server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     server.createContext("/object", TestBaseHttpFileIO::handle);
+    server.createContext("/object/missing", TestBaseHttpFileIO::respondMissing);
     server.start();
     url =
         String.format(
@@ -153,6 +154,16 @@ class TestBaseHttpFileIO {
   }
 
   @Test
+  void failedRequestKeepsConnection() throws IOException {
+    try (LoopbackFileIO io = new LoopbackFileIO()) {
+      assertThat(io.newInputFile(url.replace("/object", "/object/missing")).exists()).isFalse();
+      assertThat(read(io.newInputFile(url, DATA.length))).isEqualTo(DATA);
+    }
+
+    assertThat(CLIENT_PORTS).hasSize(1);
+  }
+
+  @Test
   void newInputFileAfterCloseFails() {
     LoopbackFileIO io = new LoopbackFileIO();
     io.close();
@@ -198,31 +209,14 @@ class TestBaseHttpFileIO {
 
   private static void handle(HttpExchange exchange) throws IOException {
     CLIENT_PORTS.add(exchange.getRemoteAddress().getPort());
-    String range = exchange.getRequestHeaders().getFirst("Range");
-    if (range == null || !range.startsWith("bytes=") || range.startsWith("bytes=-")) {
-      exchange.sendResponseHeaders(400, -1);
-      exchange.close();
-      return;
-    }
+    TestHttpInputFile.serveRange(exchange, DATA);
+  }
 
-    String spec = range.substring("bytes=".length());
-    int start = Integer.parseInt(spec.substring(0, spec.indexOf('-')));
-    if (start >= DATA.length) {
-      exchange.getResponseHeaders().set("Content-Range", "bytes */" + DATA.length);
-      exchange.sendResponseHeaders(416, -1);
-      exchange.close();
-      return;
-    }
-
-    int end = Math.min(Integer.parseInt(spec.substring(spec.indexOf('-') + 1)), DATA.length - 1);
-    int length = end - start + 1;
-    exchange
-        .getResponseHeaders()
-        .set(
-            "Content-Range", String.format(Locale.ROOT, "bytes %d-%d/%d", start, end, DATA.length));
-    exchange.sendResponseHeaders(206, length);
+  private static void respondMissing(HttpExchange exchange) throws IOException {
+    CLIENT_PORTS.add(exchange.getRemoteAddress().getPort());
+    exchange.sendResponseHeaders(404, DATA.length);
     try (OutputStream out = exchange.getResponseBody()) {
-      out.write(DATA, start, length);
+      out.write(DATA);
     }
   }
 
@@ -252,7 +246,7 @@ class TestBaseHttpFileIO {
   private static class LoopbackFileIO extends LocalFileIO {
     @Override
     protected boolean isPresigned(String location) {
-      return location.startsWith(url) || super.isPresigned(location);
+      return location.startsWith("http://127.0.0.1") || super.isPresigned(location);
     }
   }
 }

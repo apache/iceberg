@@ -29,7 +29,6 @@ import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsIntegTestUtil;
 import org.apache.iceberg.io.IOUtil;
 import org.apache.iceberg.io.InputFile;
-import org.apache.iceberg.io.RangeReadable;
 import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.AfterAll;
@@ -129,9 +128,7 @@ public class TestS3FileIOLivePresignedUrls {
     assertThat(inputFile.location()).isEqualTo(url);
 
     byte[] actual = new byte[expected.length];
-    try (SeekableInputStream stream = inputFile.newStream()) {
-      ((RangeReadable) stream).readFully(0, actual, 0, expected.length);
-    }
+    IOUtil.readFully(inputFile, 0, actual, 0, expected.length);
 
     assertThat(actual).isEqualTo(expected);
   }

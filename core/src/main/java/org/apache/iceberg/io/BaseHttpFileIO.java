@@ -41,7 +41,7 @@ public abstract class BaseHttpFileIO implements FileIO {
   private static final int SOCKET_TIMEOUT_MS = 30_000;
 
   private transient boolean httpClientClosed = false;
-  private transient volatile CloseableHttpClient httpClient;
+  private transient CloseableHttpClient httpClient;
 
   @Override
   public final InputFile newInputFile(String path) {
@@ -133,20 +133,13 @@ public abstract class BaseHttpFileIO implements FileIO {
     }
   }
 
-  private CloseableHttpClient httpClient() {
-    CloseableHttpClient client = httpClient;
-    if (client == null) {
-      synchronized (this) {
-        client = httpClient;
-        if (client == null) {
-          Preconditions.checkState(!httpClientClosed, "Cannot read over HTTP: FileIO is closed");
-          client = newHttpClient();
-          this.httpClient = client;
-        }
-      }
+  private synchronized CloseableHttpClient httpClient() {
+    if (httpClient == null) {
+      Preconditions.checkState(!httpClientClosed, "Cannot read over HTTP: FileIO is closed");
+      this.httpClient = newHttpClient();
     }
 
-    return client;
+    return httpClient;
   }
 
   static CloseableHttpClient newHttpClient() {

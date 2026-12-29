@@ -28,17 +28,18 @@ import javax.net.ssl.SSLException;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
+import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.HttpException;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.NoHttpResponseException;
 import org.apache.hc.core5.http.io.HttpClientResponseHandler;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.iceberg.exceptions.ForbiddenException;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.metrics.MetricsContext;
-import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.Tasks;
 
 abstract class BaseHttpFile {
@@ -62,10 +63,6 @@ abstract class BaseHttpFile {
   private final MetricsContext metrics;
 
   BaseHttpFile(CloseableHttpClient client, String location, String url, MetricsContext metrics) {
-    Preconditions.checkNotNull(client, "Invalid http client: null");
-    Preconditions.checkNotNull(location, "Invalid location: null");
-    Preconditions.checkNotNull(url, "Invalid url: null");
-    Preconditions.checkNotNull(metrics, "Invalid metrics context: null");
     this.client = client;
     this.location = location;
     this.url = url;
@@ -91,8 +88,8 @@ abstract class BaseHttpFile {
   /**
    * Sends a range GET for this file, retrying transient failures, and returns the handler's result.
    *
-   * <p>The handler must fully consume a response entity for the connection to be reused; any entity
-   * it leaves unread is discarded rather than downloaded.
+   * <p>What the handler leaves unread is read so the connection can be reused, except for a 200
+   * response, which can carry the whole object and is discarded instead.
    */
   <T> T rangeGet(String range, HttpClientResponseHandler<T> handler) throws IOException {
     AtomicReference<T> result = new AtomicReference<>();
@@ -118,7 +115,12 @@ abstract class BaseHttpFile {
     CloseableHttpResponse response =
         CloseableHttpResponse.adapt(client.executeOpen(null, request, null));
     try {
-      return handler.handleResponse(response);
+      T result = handler.handleResponse(response);
+      if (response.getCode() != HttpStatus.SC_OK) {
+        EntityUtils.consumeQuietly(response.getEntity());
+      }
+
+      return result;
     } catch (HttpException e) {
       throw new IOException("Invalid HTTP response for " + redact(url), e);
     } finally {
@@ -136,7 +138,9 @@ abstract class BaseHttpFile {
   }
 
   /** Throws the exception for an HTTP status the caller does not handle. */
-  <T> T throwForStatus(int statusCode) throws IOException {
+  <T> T throwForStatus(ClassicHttpResponse response) throws IOException {
+    EntityUtils.consumeQuietly(response.getEntity());
+    int statusCode = response.getCode();
     if (statusCode == HttpStatus.SC_NOT_FOUND) {
       throw new NotFoundException("Location does not exist: %s", redact(url));
     } else if (statusCode == HttpStatus.SC_FORBIDDEN) {
@@ -156,10 +160,6 @@ abstract class BaseHttpFile {
    * credentials those components carry.
    */
   static String redact(String url) {
-    if (url == null) {
-      return "null";
-    }
-
     int end = url.length();
     int query = url.indexOf('?');
     if (query >= 0) {

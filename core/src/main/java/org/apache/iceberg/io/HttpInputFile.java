@@ -19,15 +19,16 @@
 package org.apache.iceberg.io;
 
 import java.io.IOException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
-import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.metrics.MetricsContext;
-import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
 /**
  * An {@link InputFile} backed by an HTTP URL, typically a pre-signed object-store URL that encodes
@@ -40,6 +41,7 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
   static final int CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
   static final long UNKNOWN_LENGTH = -1L;
   private static final String FIRST_BYTE = "bytes=0-0";
+  private static final Pattern CONTENT_RANGE_TOTAL = Pattern.compile("/\\s*(\\d{1,18})\\s*$");
 
   private final int chunkSize;
 
@@ -63,9 +65,8 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
       int chunkSize,
       MetricsContext metrics) {
     super(client, location, url, metrics);
-    Preconditions.checkArgument(chunkSize > 0, "Invalid chunk size: %s (must be > 0)", chunkSize);
     this.chunkSize = chunkSize;
-    this.length = length;
+    this.length = length > 0 ? length : UNKNOWN_LENGTH;
   }
 
   @Override
@@ -91,20 +92,10 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
   @Override
   public boolean exists() {
     try {
-      return rangeGet(
-          FIRST_BYTE,
-          response ->
-              switch (response.getCode()) {
-                  // 416 means the object exists but is empty
-                case HttpStatus.SC_PARTIAL_CONTENT, HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE ->
-                    consumed(response, true);
-                case HttpStatus.SC_OK -> true;
-                case HttpStatus.SC_NOT_FOUND -> false;
-                default -> throwForStatus(response.getCode());
-              });
-    } catch (IOException e) {
-      throw new RuntimeIOException(
-          e, "Failed to check existence of %s", BaseHttpFile.redact(location()));
+      fetchContentLength();
+      return true;
+    } catch (NotFoundException e) {
+      return false;
     }
   }
 
@@ -114,10 +105,11 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
           FIRST_BYTE,
           response ->
               switch (response.getCode()) {
+                  // 416 means the object exists but is empty
                 case HttpStatus.SC_PARTIAL_CONTENT, HttpStatus.SC_REQUESTED_RANGE_NOT_SATISFIABLE ->
-                    consumed(response, parseTotalFromContentRange(response));
-                case HttpStatus.SC_OK -> parseLengthFrom200(response);
-                default -> throwForStatus(response.getCode());
+                    parseTotalFromContentRange(response);
+                case HttpStatus.SC_OK -> response.getEntity().getContentLength();
+                default -> throwForStatus(response);
               });
     } catch (IOException e) {
       throw new RuntimeIOException(
@@ -125,58 +117,15 @@ class HttpInputFile extends BaseHttpFile implements InputFile {
     }
   }
 
-  /** Reads the rest of a small response body so its connection can be reused. */
-  private static <T> T consumed(ClassicHttpResponse response, T value) throws IOException {
-    EntityUtils.consume(response.getEntity());
-    return value;
-  }
-
   static long parseTotalFromContentRange(ClassicHttpResponse response) {
     Header contentRange = response.getFirstHeader(HttpHeaders.CONTENT_RANGE);
     if (contentRange != null) {
-      long total = parseTotalFromContentRange(contentRange.getValue());
-      if (total >= 0) {
-        return total;
+      Matcher total = CONTENT_RANGE_TOTAL.matcher(contentRange.getValue());
+      if (total.find()) {
+        return Long.parseLong(total.group(1));
       }
     }
 
     return UNKNOWN_LENGTH;
-  }
-
-  private static long parseLengthFrom200(ClassicHttpResponse response) {
-    long contentLength =
-        response.getEntity() != null ? response.getEntity().getContentLength() : UNKNOWN_LENGTH;
-    if (contentLength >= 0) {
-      return contentLength;
-    }
-
-    Header header = response.getFirstHeader(HttpHeaders.CONTENT_LENGTH);
-    if (header != null) {
-      try {
-        return Long.parseLong(header.getValue());
-      } catch (NumberFormatException e) {
-        // fall through to UNKNOWN_LENGTH
-      }
-    }
-
-    return UNKNOWN_LENGTH;
-  }
-
-  private static long parseTotalFromContentRange(String contentRange) {
-    int slash = contentRange.lastIndexOf('/');
-    if (slash < 0) {
-      return UNKNOWN_LENGTH;
-    }
-
-    String totalStr = contentRange.substring(slash + 1).trim();
-    if ("*".equals(totalStr)) {
-      return UNKNOWN_LENGTH;
-    }
-
-    try {
-      return Long.parseLong(totalStr);
-    } catch (NumberFormatException e) {
-      return UNKNOWN_LENGTH;
-    }
   }
 }

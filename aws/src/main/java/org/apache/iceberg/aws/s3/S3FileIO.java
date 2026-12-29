@@ -35,7 +35,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
@@ -56,6 +55,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
@@ -70,6 +70,7 @@ import org.apache.iceberg.util.ThreadPools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.http.auth.aws.signer.SignerConstant;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Delete;
@@ -104,7 +105,7 @@ public class S3FileIO extends BaseHttpFileIO
   private static final String DEFAULT_METRICS_IMPL =
       "org.apache.iceberg.hadoop.HadoopMetricsContext";
   private static final String ROOT_PREFIX = "s3";
-  private static final String SIGNATURE_PARAM = "X-Amz-Signature=";
+  private static final String SIGNATURE_PARAM = SignerConstant.X_AMZ_SIGNATURE + "=";
   private static volatile ScheduledExecutorService executorService;
 
   private String credential = null;
@@ -222,14 +223,33 @@ public class S3FileIO extends BaseHttpFileIO
    * <p>The paths are grouped by bucket, and deletion is triggered when we either reach the
    * configured batch size or have a final remainder batch for each bucket.
    *
+   * <p>Pre-signed URLs are read-only, so they are skipped and counted as failed deletions.
+   *
    * @param paths paths to delete
    */
   @Override
   public void deleteFiles(Iterable<String> paths) throws BulkDeletionFailureException {
+    // checked as the paths are read, so they are not iterated an extra time
+    Set<String> skippedPaths = Sets.newHashSet();
+    Iterable<String> deletablePaths =
+        Iterables.filter(paths, path -> !skipPresigned(path, skippedPaths));
     S3FileIOProperties s3FileIOProperties = clientForStoragePath(ROOT_PREFIX).s3FileIOProperties();
-    int untaggedPresignedPaths = 0;
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
-      untaggedPresignedPaths = tagFilesToDelete(paths, s3FileIOProperties.deleteTags());
+      Tasks.foreach(deletablePaths)
+          .noRetry()
+          .executeWith(executorService())
+          .suppressFailureWhenFinished()
+          .onFailure(
+              (path, exc) ->
+                  LOG.warn(
+                      "Failed to add delete tags: {} to {}",
+                      s3FileIOProperties.deleteTags(),
+                      path,
+                      exc))
+          .run(
+              path ->
+                  tagFileToDelete(
+                      clientForStoragePath(path), path, s3FileIOProperties.deleteTags()));
     }
 
     int totalFailedDeletions = 0;
@@ -237,12 +257,7 @@ public class S3FileIO extends BaseHttpFileIO
       SetMultimap<String, String> bucketToObjects =
           Multimaps.newSetMultimap(Maps.newHashMap(), Sets::newHashSet);
       List<Future<List<String>>> deletionTasks = Lists.newArrayList();
-      for (String path : paths) {
-        if (warnIfPresigned("delete", path)) {
-          totalFailedDeletions += 1;
-          continue;
-        }
-
+      for (String path : deletablePaths) {
         PrefixedS3Client client = clientForStoragePath(path);
         S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
         String bucket = location.bucket();
@@ -281,42 +296,24 @@ public class S3FileIO extends BaseHttpFileIO
           throw new RuntimeException("Interrupted when waiting for deletions to complete", e);
         }
       }
-
-    } else {
-      totalFailedDeletions = untaggedPresignedPaths;
     }
 
+    totalFailedDeletions += skippedPaths.size();
     if (totalFailedDeletions > 0) {
       throw new BulkDeletionFailureException(totalFailedDeletions);
     }
   }
 
-  private int tagFilesToDelete(Iterable<String> paths, Set<Tag> deleteTags) {
-    AtomicInteger presignedPaths = new AtomicInteger();
-    Tasks.foreach(paths)
-        .noRetry()
-        .executeWith(executorService())
-        .suppressFailureWhenFinished()
-        .onFailure(
-            (path, exc) -> LOG.warn("Failed to add delete tags: {} to {}", deleteTags, path, exc))
-        .run(
-            path -> {
-              if (warnIfPresigned("tag", path)) {
-                presignedPaths.incrementAndGet();
-              } else {
-                tagFileToDelete(clientForStoragePath(path), path, deleteTags);
-              }
-            });
-    return presignedPaths.get();
-  }
-
-  private boolean warnIfPresigned(String operation, String path) {
+  private boolean skipPresigned(String path, Set<String> skippedPaths) {
     try {
-      checkNotPresigned(operation, path);
+      checkNotPresigned("delete", path);
       return false;
     } catch (UnsupportedOperationException e) {
-      // the exception names the file without the signature that the path contains
-      LOG.warn("Skipping a file in bulk delete", e);
+      if (skippedPaths.add(path)) {
+        // the exception names the file without the signature that the path contains
+        LOG.warn("Skipping a file in bulk delete", e);
+      }
+
       return true;
     }
   }
