@@ -30,6 +30,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchViewException;
 import org.apache.iceberg.io.FileIO;
@@ -122,7 +123,7 @@ public class JdbcViewOperations extends BaseViewOperations {
         String oldMetadataLocation = base.metadataFileLocation();
         // Start atomic update
         LOG.debug("Committing existing view: {}", viewName());
-        updateView(newMetadataLocation, oldMetadataLocation);
+        updateView(newMetadataLocation, oldMetadataLocation, metadata);
       } else {
         // view does not exist, create it
         LOG.debug("Committing new view: {}", viewName());
@@ -174,7 +175,8 @@ public class JdbcViewOperations extends BaseViewOperations {
     }
   }
 
-  private void updateView(String newMetadataLocation, String oldMetadataLocation)
+  private void updateView(
+      String newMetadataLocation, String oldMetadataLocation, ViewMetadata metadata)
       throws SQLException, InterruptedException {
     int updatedRecords =
         JdbcUtil.updateView(
@@ -182,10 +184,36 @@ public class JdbcViewOperations extends BaseViewOperations {
 
     if (updatedRecords == 1) {
       LOG.debug("Successfully committed to existing view: {}", viewIdentifier);
-    } else {
-      throw new CommitFailedException(
-          "Failed to update view %s from catalog %s", viewIdentifier, catalogName);
+      return;
     }
+
+    // zero rows is either a concurrent commit or a replay of this commit's own update after the
+    // connection pool reconnected, so look for the new location before failing
+    switch (checkCommitStatusStrict(
+        viewName(),
+        newMetadataLocation,
+        metadata.properties(),
+        () -> checkCurrentMetadataLocation(newMetadataLocation))) {
+      case SUCCESS ->
+          LOG.info("Commit to {} was already applied, treating it as successful", viewIdentifier);
+      case UNKNOWN ->
+          throw new CommitStateUnknownException(
+              new CommitFailedException(
+                  "Failed to update view %s from catalog %s", viewIdentifier, catalogName));
+      case FAILURE ->
+          throw new CommitFailedException(
+              "Failed to update view %s from catalog %s", viewIdentifier, catalogName);
+    }
+  }
+
+  private boolean checkCurrentMetadataLocation(String newMetadataLocation) {
+    ViewMetadata metadata = refresh();
+    if (metadata == null) {
+      // View creation may not have registered metadata yet.
+      return false;
+    }
+
+    return newMetadataLocation.equals(metadata.metadataFileLocation());
   }
 
   private void createView(String newMetadataLocation) throws SQLException, InterruptedException {
