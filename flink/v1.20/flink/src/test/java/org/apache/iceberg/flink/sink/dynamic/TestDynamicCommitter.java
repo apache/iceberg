@@ -28,6 +28,7 @@ import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import org.apache.flink.api.common.JobID;
 import org.apache.flink.api.connector.sink2.Committer.CommitRequest;
 import org.apache.flink.api.connector.sink2.mocks.MockCommitRequest;
@@ -50,6 +51,7 @@ import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.UpdateProperties;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.common.DynFields;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.flink.sink.CommitSummary;
 import org.apache.iceberg.io.WriteResult;
@@ -1023,6 +1025,46 @@ class TestDynamicCommitter {
                 .build());
   }
 
+  @Test
+  void testReplacePartitionsWithDeleteFilesFails() throws Exception {
+    Table table = catalog.loadTable(TableIdentifier.of(TABLE1));
+    DynamicCommitter dynamicCommitter =
+        new DynamicCommitter(
+            CATALOG_EXTENSION.catalog(),
+            Maps.newHashMap(),
+            true,
+            1,
+            "sinkId",
+            new DynamicCommitterMetrics(new UnregisteredMetricsGroup()));
+    DynamicWriteResultAggregator aggregator =
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
+    OneInputStreamOperatorTestHarness aggregatorHarness =
+        new OneInputStreamOperatorTestHarness(aggregator);
+    aggregatorHarness.open();
+    Map<Integer, Collection<WriteResult>> writeResultBySpec =
+        Map.of(
+            DATA_FILE.specId(),
+            Lists.newArrayList(
+                WriteResult.builder().addDataFiles(DATA_FILE).addDeleteFiles(DELETE_FILE).build()));
+    byte[][] manifests = aggregator.writeToManifests(TABLE1, writeResultBySpec, 0);
+    CommitRequest<DynamicCommittable> request =
+        new MockCommitRequest<>(
+            new DynamicCommittable(
+                new TableKey(TABLE1, "branch"),
+                manifests,
+                JobID.generate().toHexString(),
+                "sinkId",
+                new OperatorID().toHexString(),
+                1));
+
+    assertThatThrownBy(() -> dynamicCommitter.commit(Sets.newHashSet(request)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot overwrite partitions with delete files.");
+    table.refresh();
+    assertThat(table.snapshots()).isEmpty();
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void testThrowsValidationExceptionOnDuplicateCommit(boolean overwriteMode) throws Exception {
@@ -1176,6 +1218,27 @@ class TestDynamicCommitter {
         .containsEntry("total-records", "66");
   }
 
+  @Test
+  void closesCatalogOnClose() throws Exception {
+    CloseCountingCatalog closeCountingCatalog = new CloseCountingCatalog();
+
+    createCommitter(closeCountingCatalog).close();
+
+    assertThat(closeCountingCatalog.closeCount()).isEqualTo(1);
+  }
+
+  @Test
+  void shutsDownWorkerPoolWhenClosingCatalogFails() {
+    DynamicCommitter committer = createCommitter(new CloseCountingCatalog().failOnClose());
+
+    assertThatThrownBy(committer::close)
+        .isInstanceOf(IOException.class)
+        .hasMessage("Failed to close catalog");
+    DynFields.BoundField<ExecutorService> workerPool =
+        DynFields.builder().hiddenImpl(DynamicCommitter.class, "workerPool").build(committer);
+    assertThat(workerPool.get().isShutdown()).isTrue();
+  }
+
   private DynamicWriteResultAggregator openAggregator() throws Exception {
     DynamicWriteResultAggregator aggregator =
         new DynamicWriteResultAggregator(
@@ -1187,8 +1250,12 @@ class TestDynamicCommitter {
   }
 
   private static DynamicCommitter createCommitter() {
+    return createCommitter(CATALOG_EXTENSION.catalog());
+  }
+
+  private static DynamicCommitter createCommitter(Catalog catalog) {
     return new DynamicCommitter(
-        CATALOG_EXTENSION.catalog(),
+        catalog,
         Maps.newHashMap(),
         false,
         1,

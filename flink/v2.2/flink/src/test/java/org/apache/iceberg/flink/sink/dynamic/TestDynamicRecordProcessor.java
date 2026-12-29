@@ -22,6 +22,7 @@ import static org.apache.iceberg.TestHelpers.waitUntilAfter;
 import static org.apache.iceberg.flink.TestFixtures.DATABASE;
 import static org.apache.iceberg.flink.TestFixtures.TABLE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Collections;
 import org.apache.flink.configuration.Configuration;
@@ -36,6 +37,8 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.flink.CatalogLoader;
+import org.apache.iceberg.flink.FlinkWriteOptions;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -159,10 +162,43 @@ class TestDynamicRecordProcessor {
     }
   }
 
+  @Test
+  void rejectsUpsertRecordInOverwriteMode() throws Exception {
+    DynamicRecord record = recordWithDistributionMode(SCHEMA, DistributionMode.NONE);
+    record.setUpsertMode(true);
+
+    try (OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
+        ProcessFunctionTestHarnesses.forProcessFunction(processorWithOverwriteMode())) {
+      assertThatThrownBy(() -> harness.processElement(record, 0L))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage(
+              "Cannot overwrite partitions with delete files: "
+                  + "upsert mode is not supported with overwrite mode.");
+      assertThat(harness.extractOutputValues()).isEmpty();
+    }
+  }
+
+  @Test
+  void closesCatalogOnClose() throws Exception {
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    OneInputStreamOperatorTestHarness<DynamicRecord, DynamicRecordInternal> harness =
+        ProcessFunctionTestHarnesses.forProcessFunction(
+            processorWithoutImmediateUpdate(catalog.loader()));
+
+    harness.close();
+
+    assertThat(catalog.closeCount()).isEqualTo(1);
+  }
+
   private static DynamicRecordProcessor<DynamicRecord> processorWithoutImmediateUpdate() {
+    return processorWithoutImmediateUpdate(CATALOG_EXTENSION.catalogLoader());
+  }
+
+  private static DynamicRecordProcessor<DynamicRecord> processorWithoutImmediateUpdate(
+      CatalogLoader catalogLoader) {
     return new DynamicRecordProcessor<>(
         (input, out) -> out.collect(input),
-        CATALOG_EXTENSION.catalogLoader(),
+        catalogLoader,
         TableCreator.DEFAULT,
         new FlinkDynamicSinkConf(
             ImmutableMap.of(
@@ -172,6 +208,16 @@ class TestDynamicRecordProcessor {
                 String.valueOf(CACHE_REFRESH_MS)),
             new Configuration()),
         Collections.emptyMap(),
+        new Configuration());
+  }
+
+  private static DynamicRecordProcessor<DynamicRecord> processorWithOverwriteMode() {
+    return new DynamicRecordProcessor<>(
+        (input, out) -> out.collect(input),
+        CATALOG_EXTENSION.catalogLoader(),
+        TableCreator.DEFAULT,
+        new FlinkDynamicSinkConf(Collections.emptyMap(), new Configuration()),
+        ImmutableMap.of(FlinkWriteOptions.OVERWRITE_MODE.key(), "true"),
         new Configuration());
   }
 
