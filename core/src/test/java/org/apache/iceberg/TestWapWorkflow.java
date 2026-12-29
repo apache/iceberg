@@ -295,6 +295,7 @@ public class TestWapWorkflow extends TestBase {
 
   @Test
   public void testWithTwoPhaseCherryPicking() {
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
 
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -329,9 +330,8 @@ public class TestWapWorkflow extends TestBase {
     table.manageSnapshots().cherrypick(wap1Snapshot.snapshotId()).commit();
     base = readMetadata();
 
-    // check if the effective current snapshot is set to the new snapshot created
-    //   as a result of the cherry-pick operation
-    assertThat(base.currentSnapshot().snapshotId()).isEqualTo(parentSnapshot.snapshotId() + 1);
+    // check if the effective current snapshot is fast-forwarded to the first WAP snapshot
+    assertThat(base.currentSnapshot().snapshotId()).isEqualTo(wap1Snapshot.snapshotId());
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
     assertThat(
             SnapshotChanges.builderFor(table)
@@ -355,7 +355,7 @@ public class TestWapWorkflow extends TestBase {
     // check if the effective current snapshot is set to the new snapshot created
     //   as a result of the cherry-pick operation
     assertThat(base.currentSnapshot().snapshotId())
-        .isEqualTo(parentSnapshot.snapshotId() + 1 /* one fast-forwarded snapshot */ + 1);
+        .isNotIn(parentSnapshot.snapshotId(), wap2Snapshot.snapshotId());
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(3);
     assertThat(
             SnapshotChanges.builderFor(table)

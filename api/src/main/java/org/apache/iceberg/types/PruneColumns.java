@@ -25,7 +25,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types.ListType;
 import org.apache.iceberg.types.Types.MapType;
-import org.apache.iceberg.types.Types.StructType;
 
 class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
   private final Set<Integer> selected;
@@ -52,7 +51,16 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
 
   @Override
   public Type struct(Types.StructType struct, List<Type> fieldResults) {
-    List<Types.NestedField> fields = struct.fields();
+    return project(struct, fieldResults);
+  }
+
+  @Override
+  public Type file(Types.FileType file, List<Type> fieldResults) {
+    return project(file, fieldResults);
+  }
+
+  private Type project(Type.NestedType type, List<Type> fieldResults) {
+    List<Types.NestedField> fields = type.fields();
     List<Types.NestedField> selectedFields = Lists.newArrayListWithExpectedSize(fields.size());
     boolean sameTypes = true;
 
@@ -79,7 +87,7 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
 
     if (!selectedFields.isEmpty()) {
       if (selectedFields.size() == fields.size() && sameTypes) {
-        return struct;
+        return type;
       } else {
         return Types.StructType.of(selectedFields);
       }
@@ -93,7 +101,7 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
     if (selected.contains(field.fieldId())) {
       if (selectFullTypes) {
         return field.type();
-      } else if (field.type().isStructType()) {
+      } else if (field.type().isStructType() || field.type().isFileType()) {
         return projectSelectedStruct(fieldResult);
       } else {
         Preconditions.checkArgument(
@@ -117,8 +125,8 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
     if (selected.contains(list.elementId())) {
       if (selectFullTypes) {
         return list;
-      } else if (list.elementType().isStructType()) {
-        StructType projectedStruct = projectSelectedStruct(elementResult);
+      } else if (list.elementType().isStructType() || list.elementType().isFileType()) {
+        Type projectedStruct = projectSelectedStruct(elementResult);
         return projectList(list, projectedStruct);
       } else {
         Preconditions.checkArgument(
@@ -139,7 +147,7 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
     if (selected.contains(map.valueId())) {
       if (selectFullTypes) {
         return map;
-      } else if (map.valueType().isStructType()) {
+      } else if (map.valueType().isStructType() || map.valueType().isFileType()) {
         Type projectedStruct = projectSelectedStruct(valueResult);
         return projectMap(map, projectedStruct);
       } else {
@@ -198,17 +206,18 @@ class PruneColumns extends TypeUtil.SchemaVisitor<Type> {
    * subfields. If no subfields are selected we return an empty struct.
    *
    * @param projectedField subfields already selected in this projection
-   * @return projected struct
+   * @return projected struct, or the file when all of a selected file's fields are projected
    */
-  private StructType projectSelectedStruct(Type projectedField) {
-    Preconditions.checkArgument(projectedField == null || projectedField.isStructType());
+  private Type projectSelectedStruct(Type projectedField) {
+    Preconditions.checkArgument(
+        projectedField == null || projectedField.isStructType() || projectedField.isFileType());
     // the struct was selected, ensure at least an empty struct is returned
     if (projectedField == null) {
       // no sub-fields were selected but the struct was, return an empty struct
       return Types.StructType.of();
     } else {
       // sub-fields were selected so return the projected struct
-      return projectedField.asStructType();
+      return projectedField;
     }
   }
 }

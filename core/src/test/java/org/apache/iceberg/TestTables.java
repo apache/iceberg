@@ -27,6 +27,7 @@ import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.FileIO;
@@ -414,7 +415,12 @@ public class TestTables {
     @Override
     public void deleteFile(String path) {
       String localPath = path.startsWith("file:") ? path.replaceFirst("file:", "") : path;
-      if (!new File(localPath).delete()) {
+      File file = new File(localPath);
+      if (!file.delete()) {
+        if (!file.exists()) {
+          throw new NotFoundException("File does not exist: %s", path);
+        }
+
         throw new RuntimeIOException("Failed to delete file: " + path);
       }
     }

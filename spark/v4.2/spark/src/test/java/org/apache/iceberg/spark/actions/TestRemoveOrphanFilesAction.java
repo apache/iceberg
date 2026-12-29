@@ -545,7 +545,8 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
     List<ThreeColumnRecord> records = Lists.newArrayList();
-    for (int i = 0; i < 100; i++) {
+    // exceed MAX_DRIVER_LISTING_DIRECT_SUB_DIRS (10) so partitions are listed on executors
+    for (int i = 0; i < 20; i++) {
       records.add(new ThreeColumnRecord(i, String.valueOf(i), String.valueOf(i)));
     }
 
@@ -576,7 +577,8 @@ public abstract class TestRemoveOrphanFilesAction extends TestBase {
     Table table = TABLES.create(SCHEMA, SPEC, properties, tableLocation);
 
     List<ThreeColumnRecord> records = Lists.newArrayList();
-    for (int i = 0; i < 100; i++) {
+    // 12 leaf dirs per c2 value exceed MAX_DRIVER_LISTING_DIRECT_SUB_DIRS (10)
+    for (int i = 0; i < 36; i++) {
       records.add(new ThreeColumnRecord(i, String.valueOf(i % 3), String.valueOf(i)));
     }
 

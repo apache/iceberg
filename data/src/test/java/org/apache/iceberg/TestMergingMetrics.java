@@ -181,7 +181,7 @@ public abstract class TestMergingMetrics<T> {
   private void assertNaNCountMatch(
       Long expected, Map<Integer, Long> nanValueCount, Types.NestedField field) {
     assertThat(nanValueCount)
-        .as(String.format("NaN count for field %s does not match expected", field.name()))
+        .as("NaN count for field %s does not match expected", field.name())
         .containsEntry(field.fieldId(), expected);
   }
 
@@ -190,7 +190,7 @@ public abstract class TestMergingMetrics<T> {
     ByteBuffer byteBuffer = boundMap.get(field.fieldId());
     Type type = SCHEMA.findType(field.fieldId());
     assertThat(byteBuffer == null ? null : Conversions.<T>fromByteBuffer(type, byteBuffer))
-        .as(String.format("Bound value for field %s must match", field.name()))
+        .as("Bound value for field %s must match", field.name())
         .isEqualTo(expected);
   }
 

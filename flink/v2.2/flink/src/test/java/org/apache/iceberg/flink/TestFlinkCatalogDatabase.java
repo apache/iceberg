@@ -108,8 +108,7 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThatThrownBy(() -> dropDatabase(flinkDatabase, true))
         .cause()
         .isInstanceOf(DatabaseNotEmptyException.class)
-        .hasMessage(
-            String.format("Database %s in catalog %s is not empty.", DATABASE, catalogName));
+        .hasMessage("Database %s in catalog %s is not empty.", DATABASE, catalogName);
     sql("DROP TABLE %s.tl", flinkDatabase);
   }
 
@@ -246,8 +245,6 @@ public class TestFlinkCatalogDatabase extends CatalogTestBase {
     assertThatThrownBy(() -> sql("CREATE DATABASE %s WITH ('prop'='value')", flinkDatabase))
         .cause()
         .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage(
-            String.format(
-                "Cannot create namespace %s: metadata is not supported", icebergNamespace));
+        .hasMessage("Cannot create namespace %s: metadata is not supported", icebergNamespace);
   }
 }

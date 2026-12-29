@@ -40,9 +40,7 @@ public class TestGCPProperties {
             () ->
                 new GCPProperties(ImmutableMap.of(GCS_OAUTH2_TOKEN, "oauth", GCS_NO_AUTH, "true")))
         .withMessage(
-            String.format(
-                "Invalid auth settings: must not configure %s and %s",
-                GCS_NO_AUTH, GCS_OAUTH2_TOKEN));
+            "Invalid auth settings: must not configure %s and %s", GCS_NO_AUTH, GCS_OAUTH2_TOKEN);
 
     GCPProperties gcpProperties =
         new GCPProperties(ImmutableMap.of(GCS_OAUTH2_TOKEN, "oauth", GCS_NO_AUTH, "false"));
@@ -75,9 +73,8 @@ public class TestGCPProperties {
                     ImmutableMap.of(
                         GCS_ENCRYPTION_KEY, "csek", GCS_KMS_KEY_NAME, "projects/p/cryptoKeys/k")))
         .withMessage(
-            String.format(
-                "Invalid encryption settings: must not configure both %s (CSEK) and %s (CMEK)",
-                GCS_ENCRYPTION_KEY, GCS_KMS_KEY_NAME));
+            "Invalid encryption settings: must not configure both %s (CSEK) and %s (CMEK)",
+            GCS_ENCRYPTION_KEY, GCS_KMS_KEY_NAME);
   }
 
   @Test

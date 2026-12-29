@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.parquet;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.apache.iceberg.avro.AvroSchemaUtil.convert;
 import static org.apache.iceberg.expressions.Expressions.and;
 import static org.apache.iceberg.expressions.Expressions.equal;
@@ -37,6 +38,8 @@ import static org.apache.iceberg.expressions.Expressions.notStartsWith;
 import static org.apache.iceberg.expressions.Expressions.or;
 import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.apache.iceberg.expressions.Expressions.truncate;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.MIN_MILLIS;
+import static org.apache.iceberg.parquet.ParquetWritingTestUtils.writeTimeMillis;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -84,7 +87,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.Parameter;
 import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @ParameterizedClass(name = "writerVersion={0}")
 @MethodSource("parameters")
@@ -689,6 +694,30 @@ public class TestDictionaryRowGroupFilter {
         new ParquetDictionaryRowGroupFilter(SCHEMA, greaterThanOrEqual("id", INT_MAX_VALUE - 4))
             .shouldRead(parquetSchema, rowGroupMetadata, dictionaryStore);
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  public void testTimeMillisDictionaryInMicros(boolean adjustedToUTC) throws IOException {
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(
+            ParquetIO.file(writeTimeMillis(temp.toFile(), adjustedToUTC, writerVersion)))) {
+      MessageType fileSchema = reader.getFileMetaData().getSchema();
+      Schema schema = ParquetSchemaUtil.convert(fileSchema);
+      BlockMetaData rowGroup = reader.getRowGroups().get(0);
+      long minMicros = MILLISECONDS.toMicros(MIN_MILLIS);
+
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, equal("t", minMicros))
+                  .shouldRead(fileSchema, rowGroup, reader.getDictionaryReader(rowGroup)))
+          .as("Should read: time is in the dictionary")
+          .isTrue();
+      assertThat(
+              new ParquetDictionaryRowGroupFilter(schema, equal("t", minMicros - 1))
+                  .shouldRead(fileSchema, rowGroup, reader.getDictionaryReader(rowGroup)))
+          .as("Should skip: time is not in the dictionary")
+          .isFalse();
+    }
   }
 
   @Test

@@ -113,6 +113,7 @@ public class TestIcebergFilesCommitter extends TestBase {
         .set(DEFAULT_FILE_FORMAT, format.name())
         .set(FLINK_MANIFEST_LOCATION, flinkManifestFolder.getAbsolutePath())
         .set(MAX_CONTINUOUS_EMPTY_COMMITS, "1")
+        .set("random-snapshot-ids", "true")
         .commit();
   }
 

@@ -109,6 +109,7 @@ Notes:
 
 - When `stagingBranch` and `targetBranch` are different, the converter reads eq-deletes from the staging branch and commits the resolved data files and DVs to the target branch. The staging branch itself is not modified by this task.
 - When `stagingBranch` and `targetBranch` are equal, the converter operates in-place: it acts as an equality-delete-to-DV compaction on that single branch. On cold start it walks the entire branch history so eq-deletes committed before the converter started are still picked up. Pure-insert snapshots on the shared branch are skipped without running a full cycle.
+- A standalone maintenance job only monitors the main branch by default. When the staging branch is not `main`, set `TableMaintenance.Builder#branch` to the staging branch, so the commits of the writer trigger the task. The job can start before the first commit of the writer creates the branch.
 - Only one **oldest unprocessed** staging snapshot is processed per trigger. If the writer produces staging snapshots faster than the converter can process them, they queue up on the staging branch. Configure `scheduleOnInterval` / `scheduleOnEqDeleteFileCount` / `scheduleOnCommitCount` (and `TableMaintenance.rateLimit`) accordingly to keep up with the ingestion rate.
 
 **State and restart**
@@ -239,6 +240,7 @@ env.execute("Table Maintenance Job");
 | `lockCheckDelay(Duration)` | Delay for checking lock availability | 30 seconds |
 | `parallelism(int)` | Default parallelism for maintenance tasks | System default |
 | `maxReadBack(int)` | Max snapshots to check during initialization | 100 |
+| `branch(String)` | Branch monitored for changes. Only commits to this branch trigger the tasks. A branch which does not exist yet has no changes. Tasks don't inherit the branch, configure it on each task | `main` |
 
 #### Maintenance Task Common Options
 

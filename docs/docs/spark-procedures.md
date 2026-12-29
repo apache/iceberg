@@ -377,6 +377,45 @@ List all the files that are candidates for removal using prefix listing.
 CALL catalog_name.system.remove_orphan_files(table => 'db.sample', prefix_listing => true);
 ```
 
+### `repair_table`
+
+Repair manifest entries whose record count or file size disagrees with the file they describe, for example because a faulty writer recorded the wrong values. With `repair_column_metrics`, it also repairs the entries' column-level metrics. The data and delete files are not changed. Only the manifests that contain an incorrect entry are rewritten, and the repaired entries keep their snapshot IDs and sequence numbers.
+
+This procedure runs in parallel using a Spark job that checks every live data and delete file in the current snapshot. Deletion vectors are not checked, and files that can't be read are skipped with a warning in the log. Their entries are left as they are.
+
+!!! info
+    This procedure invalidates all cached Spark plans that reference the affected table, except in a dry run.
+
+#### Usage
+
+| Argument Name | Required? | Default | Type | Description |
+|---------------|-----------|---------|------|-------------|
+| `table`       | ✔️  |  | string | Name of the table to repair |
+| `dry_run`     |    | false | boolean | When true, report what would be repaired without changing the table |
+| `repair_column_metrics` |    | false | boolean | When true, also repair column-level metrics: column sizes, value and null counts, and lower and upper bounds |
+
+!!! warning
+    Column-level metrics are recomputed with the table's current metrics config, so if that config changed after a data or equality delete file was written, `repair_column_metrics` replaces the file's metrics even when they match the config it was written with. NaN counts, the bounds of float, double, geometry and geography columns, and the column metrics of Avro files are not repaired.
+
+#### Output
+
+| Output Name | Type | Description |
+| ------------|------|-------------|
+| `repaired_manifests_count` | int | Number of manifests which were repaired by this command |
+| `repaired_entries_count` | long | Number of manifest entries which were repaired by this command |
+
+#### Examples
+
+Repair the record counts and file sizes in table `db.sample`.
+```sql
+CALL catalog_name.system.repair_table('db.sample');
+```
+
+Report what a repair that includes column metrics would change in table `db.sample`, without committing it.
+```sql
+CALL catalog_name.system.repair_table(table => 'db.sample', dry_run => true, repair_column_metrics => true);
+```
+
 ### `rewrite_data_files`
 
 Iceberg tracks each data file in a table. More data files leads to more metadata stored in manifest files, and small data files causes an unnecessary amount of metadata and less efficient queries from file open costs.

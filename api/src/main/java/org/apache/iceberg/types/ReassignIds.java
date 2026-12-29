@@ -65,9 +65,43 @@ class ReassignIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
     throw new IllegalArgumentException("Field " + name + " not found in source schema");
   }
 
+  private void validateFileFields(Types.StructType struct, Types.FileType file) {
+    List<Types.NestedField> fileFields = file.fields();
+    List<Types.NestedField> fields = struct.fields();
+    Preconditions.checkArgument(
+        fields.size() == fileFields.size(),
+        "Cannot read a file column as a struct: expected %s fields, found %s",
+        fileFields.size(),
+        fields.size());
+
+    for (int i = 0; i < fields.size(); i += 1) {
+      Types.NestedField field = fields.get(i);
+      Types.NestedField fileField = fileFields.get(i);
+      Preconditions.checkArgument(
+          caseSensitive
+              ? field.name().equals(fileField.name())
+              : field.name().equalsIgnoreCase(fileField.name()),
+          "Cannot read a file column as a struct: expected field %s, found %s",
+          fileField.name(),
+          field.name());
+      Preconditions.checkArgument(
+          field.type().equals(fileField.type()),
+          "Cannot read a file column as a struct: field %s must be %s, not %s",
+          fileField.name(),
+          fileField.type(),
+          field.type());
+    }
+  }
+
   @Override
   public Type struct(Types.StructType struct, Iterable<Type> fieldTypes) {
     Preconditions.checkNotNull(sourceType, "Evaluation must start with a schema.");
+    if (sourceType.isFileType()) {
+      // Fallback for engines which can return a Struct but not a File
+      validateFileFields(struct, sourceType.asFileType());
+      return sourceType;
+    }
+
     Preconditions.checkArgument(sourceType.isStructType(), "Not a struct: %s", sourceType);
 
     Types.StructType sourceStruct = sourceType.asStructType();
@@ -166,6 +200,8 @@ class ReassignIds extends TypeUtil.CustomOrderSchemaVisitor<Type> {
 
   @Override
   public Type file(Types.FileType file, Iterable<Type> fieldTypes) {
+    Preconditions.checkArgument(sourceType.isFileType(), "Not a file: %s", sourceType);
+
     // nested fields are rebuilt from the id assigned to the field that holds this type
     return file;
   }

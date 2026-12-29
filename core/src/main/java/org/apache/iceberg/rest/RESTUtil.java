@@ -444,9 +444,10 @@ public class RESTUtil {
           Preconditions.checkArgument(
               NO_ACCESS_DELEGATION.equalsIgnoreCase(mechanism),
               "Cannot request access delegation with a client-side KMS: "
-                  + "header.%s=%s (must be none or unset)",
+                  + "header.%s=%s (must be none or unset, or set %s=true)",
               header.getKey(),
-              header.getValue());
+              header.getValue(),
+              RESTCatalogProperties.ENCRYPTION_ACCESS_DELEGATION_ENABLED);
         }
       }
     }

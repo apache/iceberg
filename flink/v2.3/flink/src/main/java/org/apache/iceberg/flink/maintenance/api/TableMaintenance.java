@@ -42,6 +42,7 @@ import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.DataStreamUtils;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.maintenance.operator.LockRemover;
 import org.apache.iceberg.flink.maintenance.operator.LockRemoverOperatorFactory;
@@ -158,6 +159,7 @@ public class TableMaintenance {
     private Duration lockCheckDelay = Duration.ofSeconds(LOCK_CHECK_DELAY_SECOND_DEFAULT);
     private int parallelism = ExecutionConfig.PARALLELISM_DEFAULT;
     private int maxReadBack = MAX_READ_BACK_DEFAULT;
+    private String branch = SnapshotRef.MAIN_BRANCH;
 
     private Builder(
         StreamExecutionEnvironment env,
@@ -239,6 +241,22 @@ public class TableMaintenance {
       Preconditions.checkArgument(
           inputStream == null, "Can't set maxReadBack when change stream is provided");
       this.maxReadBack = newMaxReadBack;
+      return this;
+    }
+
+    /**
+     * Branch monitored for changes by the embedded {@link MonitorSource}. Only commits to this
+     * branch trigger the tasks. A branch which does not exist yet has no changes. Tasks don't
+     * inherit the branch, configure it on each task. Defaults to the main branch. Only available
+     * when the {@link TableMaintenance#forTable(StreamExecutionEnvironment, TableLoader)} is used.
+     *
+     * @param newBranch the branch to monitor
+     */
+    public Builder branch(String newBranch) {
+      Preconditions.checkArgument(
+          inputStream == null, "Can't set branch when change stream is provided");
+      Preconditions.checkNotNull(newBranch, "Branch should not be null");
+      this.branch = newBranch;
       return this;
     }
 
@@ -383,7 +401,8 @@ public class TableMaintenance {
             new MonitorSource(
                 loader,
                 RateLimiterStrategy.perSecond(monitorRatePerSecond(rateLimit.toMillis())),
-                maxReadBack);
+                maxReadBack,
+                branch);
         return setSlotSharingGroup(
             env.fromSource(
                     source,

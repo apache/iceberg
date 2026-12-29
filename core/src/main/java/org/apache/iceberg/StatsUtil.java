@@ -70,16 +70,16 @@ class StatsUtil {
   static final String UPPER_BOUND_NAME = "upper_bound";
 
   // Offsets used within geo_lower struct
-  private static final int GEO_LOWER_X_OFFSET = 10;
-  private static final int GEO_LOWER_Y_OFFSET = 11;
-  private static final int GEO_LOWER_Z_OFFSET = 12;
-  private static final int GEO_LOWER_M_OFFSET = 13;
+  static final int GEO_LOWER_X_OFFSET = 10;
+  static final int GEO_LOWER_Y_OFFSET = 11;
+  static final int GEO_LOWER_Z_OFFSET = 12;
+  static final int GEO_LOWER_M_OFFSET = 13;
 
   // Offsets used within geo_upper struct
-  private static final int GEO_UPPER_X_OFFSET = 14;
-  private static final int GEO_UPPER_Y_OFFSET = 15;
-  private static final int GEO_UPPER_Z_OFFSET = 16;
-  private static final int GEO_UPPER_M_OFFSET = 17;
+  static final int GEO_UPPER_X_OFFSET = 14;
+  static final int GEO_UPPER_Y_OFFSET = 15;
+  static final int GEO_UPPER_Z_OFFSET = 16;
+  static final int GEO_UPPER_M_OFFSET = 17;
 
   private static final Map<Integer, Integer> METADATA_ID_TO_BASE_ID =
       ImmutableMap.of(
@@ -212,8 +212,9 @@ class StatsUtil {
     return statId >= baseId && statId < (baseId + NUM_RESERVED_FIELD_STATS_IDS);
   }
 
-  private static boolean isFloatingPoint(Type type) {
-    return type.typeId() == Type.TypeID.FLOAT || type.typeId() == Type.TypeID.DOUBLE;
+  /** Lower and upper bounds are excluded for vector type. */
+  static boolean typeHasBounds(Type type) {
+    return type.typeId() != Type.TypeID.VECTOR;
   }
 
   private static boolean isVariableLength(Type type) {
@@ -277,7 +278,7 @@ class StatsUtil {
 
     List<Types.NestedField> fields = Lists.newArrayList();
 
-    if (mode.hasBounds()) {
+    if (mode.hasBounds() && typeHasBounds(type)) {
       fields.add(lowerBoundField(type, baseId));
       fields.add(upperBoundField(type, baseId));
     }
@@ -296,7 +297,7 @@ class StatsUtil {
             Types.LongType.get(),
             "Number of null values"));
 
-    if (isFloatingPoint(type)) {
+    if (TypeUtil.isFloatingPoint(type)) {
       fields.add(
           optional(
               baseId + NAN_VALUE_COUNT_OFFSET,

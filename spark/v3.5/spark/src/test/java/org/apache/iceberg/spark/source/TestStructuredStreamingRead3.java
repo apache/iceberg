@@ -170,15 +170,16 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @AfterEach
-  public void stopStreams() throws TimeoutException {
+  public void stopStreamsAndRemoveTables() throws TimeoutException {
+    // stop streams first, or the async planner's metastore polling can block DROP TABLE
+    stopStreams();
+    sql("DROP TABLE IF EXISTS %s", tableName);
+  }
+
+  private void stopStreams() throws TimeoutException {
     for (StreamingQuery query : spark.streams().active()) {
       query.stop();
     }
-  }
-
-  @AfterEach
-  public void removeTables() {
-    sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
   @Test
@@ -987,9 +988,8 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
     assertThatThrownBy(restartedQuery::processAllAvailable)
         .hasCauseInstanceOf(IllegalStateException.class)
         .hasMessageContaining(
-            String.format(
-                "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
-                firstSnapshotid));
+            "Cannot load current offset at snapshot %d, the snapshot was expired or removed",
+            firstSnapshotid);
   }
 
   @Test

@@ -20,17 +20,27 @@ package org.apache.iceberg.aliyun.oss;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.aliyun.oss.OSS;
+import com.aliyun.oss.OSSErrorCode;
+import com.aliyun.oss.OSSException;
+import com.aliyun.oss.model.GetObjectRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.io.ByteStreams;
 import org.junit.jupiter.api.Test;
 
 public class TestOSSInputStream extends AliyunOSSTestBase {
+  private static final int EOF = -1;
+
   private final Random random = ThreadLocalRandom.current();
 
   @Test
@@ -93,6 +103,40 @@ public class TestOSSInputStream extends AliyunOSSTestBase {
   }
 
   @Test
+  public void testReadSingleEOF() throws Exception {
+    OSSURI uri = new OSSURI(location("read-single-eof.dat"));
+    byte[] data = new byte[] {1, 2};
+
+    writeOSSData(uri, data);
+
+    try (SeekableInputStream in = new OSSInputStream(ossClient().get(), uri)) {
+      assertThat(in.read()).isEqualTo(1);
+      assertThat(in.read()).isEqualTo(2);
+      assertThat(in.read()).isEqualTo(EOF);
+      assertThat(in.getPos()).isEqualTo(data.length);
+    }
+  }
+
+  @Test
+  public void testReadBufferedEOF() throws Exception {
+    OSSURI uri = new OSSURI(location("read-buffered-eof.dat"));
+    int dataSize = 8;
+    byte[] expected = randomData(dataSize);
+    byte[] actual = new byte[dataSize + 1];
+
+    writeOSSData(uri, expected);
+
+    try (SeekableInputStream in = new OSSInputStream(ossClient().get(), uri)) {
+      int bytesRead = in.read(actual, 0, actual.length);
+      assertThat(bytesRead).isEqualTo(dataSize);
+      assertThat(Arrays.copyOfRange(actual, 0, bytesRead)).isEqualTo(expected);
+
+      assertThat(in.read(actual, 0, actual.length)).isEqualTo(EOF);
+      assertThat(in.getPos()).isEqualTo(dataSize);
+    }
+  }
+
+  @Test
   public void testClose() throws Exception {
     OSSURI uri = new OSSURI(location("closed.dat"));
     SeekableInputStream closed = new OSSInputStream(ossClient().get(), uri);
@@ -116,6 +160,31 @@ public class TestOSSInputStream extends AliyunOSSTestBase {
       assertThat(actual)
           .as("Should have expected seeking stream")
           .isEqualTo(Arrays.copyOfRange(expected, expected.length / 2, expected.length));
+    }
+  }
+
+  @Test
+  void missingObjectThrowsNotFoundException() throws Exception {
+    OSSURI uri = new OSSURI(location("missing.dat"));
+
+    try (SeekableInputStream in = new OSSInputStream(ossClient().get(), uri)) {
+      assertThatThrownBy(in::read)
+          .isInstanceOf(NotFoundException.class)
+          .hasMessage("Location does not exist: %s", uri)
+          .hasCauseInstanceOf(OSSException.class);
+    }
+  }
+
+  @Test
+  void nonNoSuchKeyErrorPropagatesOSSException() throws Exception {
+    OSSURI uri = new OSSURI(location("denied.dat"));
+    OSS mockClient = mock(OSS.class);
+    OSSException accessDenied = mock(OSSException.class);
+    when(accessDenied.getErrorCode()).thenReturn(OSSErrorCode.ACCESS_DENIED);
+    when(mockClient.getObject(any(GetObjectRequest.class))).thenThrow(accessDenied);
+
+    try (SeekableInputStream in = new OSSInputStream(mockClient, uri)) {
+      assertThatThrownBy(in::read).isSameAs(accessDenied);
     }
   }
 

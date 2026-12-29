@@ -21,7 +21,7 @@ title: "Flink Writes"
 
 Iceberg support batch and streaming writes with [Apache Flink](https://flink.apache.org/)'s DataStream API and Table API.
 
-The Flink Iceberg sink guarantees exactly-once semantics.
+Flink Iceberg sinks guarantee exactly-once semantics with aligned checkpoints. Sink creation throws an exception if unaligned checkpointing is enabled.
 
 ## Writing with SQL
 

@@ -19,7 +19,6 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
@@ -38,7 +37,6 @@ import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
-import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.broadcast.Broadcast;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.InputPartition;
@@ -46,9 +44,8 @@ import org.apache.spark.sql.connector.read.PartitionReaderFactory;
 
 class SparkBatch implements Batch {
 
-  private final JavaSparkContext sparkContext;
-  private final Table table;
   private final Supplier<FileIO> fileIO;
+  private final SparkScanBroadcasts broadcasts;
   private final SparkReadConf readConf;
   private final Types.StructType groupingKeyType;
   private final List<? extends ScanTaskGroup<?>> taskGroups;
@@ -56,21 +53,19 @@ class SparkBatch implements Batch {
   private final boolean caseSensitive;
   private final boolean localityEnabled;
   private final boolean executorCacheLocalityEnabled;
-  private final int scanHashCode;
+  private final ScanIdentity scanIdentity;
   private final boolean cacheDeleteFilesOnExecutors;
 
   SparkBatch(
-      JavaSparkContext sparkContext,
-      Table table,
       Supplier<FileIO> fileIO,
+      SparkScanBroadcasts broadcasts,
       SparkReadConf readConf,
       Types.StructType groupingKeyType,
       List<? extends ScanTaskGroup<?>> taskGroups,
       Schema projection,
-      int scanHashCode) {
-    this.sparkContext = sparkContext;
-    this.table = table;
+      ScanIdentity scanIdentity) {
     this.fileIO = fileIO;
+    this.broadcasts = broadcasts;
     this.readConf = readConf;
     this.groupingKeyType = groupingKeyType;
     this.taskGroups = taskGroups;
@@ -78,17 +73,15 @@ class SparkBatch implements Batch {
     this.caseSensitive = readConf.caseSensitive();
     this.localityEnabled = readConf.localityEnabled();
     this.executorCacheLocalityEnabled = readConf.executorCacheLocalityEnabled();
-    this.scanHashCode = scanHashCode;
+    this.scanIdentity = scanIdentity;
     this.cacheDeleteFilesOnExecutors = readConf.cacheDeleteFilesOnExecutors();
   }
 
   @Override
   public InputPartition[] planInputPartitions() {
     // broadcast the table metadata as input partitions will be sent to executors
-    Broadcast<Table> tableBroadcast =
-        sparkContext.broadcast(SerializableTableWithSize.copyOf(table));
-    Broadcast<FileIO> fileIOBroadcast =
-        sparkContext.broadcast(SerializableFileIOWithSize.wrap(fileIO.get()));
+    Broadcast<Table> tableBroadcast = broadcasts.table();
+    Broadcast<FileIO> fileIOBroadcast = broadcasts.fileIO();
     String projectionString = SchemaParser.toJson(projection);
     String[][] locations = computePreferredLocations();
 
@@ -147,8 +140,8 @@ class SparkBatch implements Batch {
 
   // conditions for using Parquet batch reads:
   // - Parquet vectorization is enabled
-  // - only primitives, variant, or metadata columns are projected, excluding geometry
-  //   and geography which are primitives with no Arrow vector yet
+  // - only primitives, variant, metadata columns, or structs of these with no nested variant are
+  //   projected, excluding geometry and geography which are primitives with no Arrow vector yet
   // - all tasks are of FileScanTask type and read only Parquet files
   private boolean useParquetBatchReads() {
     return readConf.parquetVectorizationEnabled()
@@ -182,7 +175,17 @@ class SparkBatch implements Batch {
       return false;
     }
 
+    if (type.isStructType()) {
+      return supportsParquetBatchReads(type.asStructType());
+    }
+
     return type.isPrimitiveType() || type.isVariantType();
+  }
+
+  // a variant child cannot supply struct nulls yet, so structs holding one use the row reader
+  private boolean supportsParquetBatchReads(Types.StructType struct) {
+    return struct.fields().stream()
+        .allMatch(child -> !child.type().isVariantType() && supportsParquetBatchReads(child));
   }
 
   // conditions for using ORC batch reads:
@@ -218,11 +221,11 @@ class SparkBatch implements Batch {
     }
 
     SparkBatch that = (SparkBatch) o;
-    return table.name().equals(that.table.name()) && scanHashCode == that.scanHashCode;
+    return scanIdentity.equals(that.scanIdentity);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(table.name(), scanHashCode);
+    return scanIdentity.hashCode();
   }
 }

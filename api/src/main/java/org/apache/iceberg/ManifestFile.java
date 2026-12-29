@@ -231,7 +231,7 @@ public interface ManifestFile {
   }
 
   /** Returns the microsecond timestamp of the snapshot that added the manifest file. */
-  default Long snapshotTimestampMicros() {
+  default Long timestampMicros() {
     return null;
   }
 

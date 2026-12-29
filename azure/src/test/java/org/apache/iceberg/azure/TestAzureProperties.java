@@ -200,16 +200,14 @@ public class TestAzureProperties {
                     ImmutableMap.of(
                         ADLS_SHARED_KEY_ACCOUNT_KEY, "not-really-base64-encoded-key-here")))
         .withMessage(
-            String.format(
-                "Azure authentication: shared-key requires both %s and %s",
-                ADLS_SHARED_KEY_ACCOUNT_NAME, ADLS_SHARED_KEY_ACCOUNT_KEY));
+            "Azure authentication: shared-key requires both %s and %s",
+            ADLS_SHARED_KEY_ACCOUNT_NAME, ADLS_SHARED_KEY_ACCOUNT_KEY);
     assertThatIllegalArgumentException()
         .isThrownBy(
             () -> new AzureProperties(ImmutableMap.of(ADLS_SHARED_KEY_ACCOUNT_NAME, "account")))
         .withMessage(
-            String.format(
-                "Azure authentication: shared-key requires both %s and %s",
-                ADLS_SHARED_KEY_ACCOUNT_NAME, ADLS_SHARED_KEY_ACCOUNT_KEY));
+            "Azure authentication: shared-key requires both %s and %s",
+            ADLS_SHARED_KEY_ACCOUNT_NAME, ADLS_SHARED_KEY_ACCOUNT_KEY);
 
     AzureProperties props =
         new AzureProperties(

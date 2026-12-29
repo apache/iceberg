@@ -49,12 +49,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestExpressionHelpers {
   private final UnboundPredicate<?> pred = lessThan("x", 7);
@@ -143,57 +147,57 @@ public class TestExpressionHelpers {
     assertThat(not(not(pred))).as("not(not(pred)) => pred").isEqualTo(pred);
   }
 
-  @Test
-  public void testRewriteNot() {
+  private static Stream<Arguments> rewriteNotCases() {
+    // (rewritten pred, original pred) pairs
+    return Stream.of(
+        Arguments.of(isNull("a"), isNull("a")),
+        Arguments.of(notNull("a"), not(isNull("a"))),
+        Arguments.of(notNull("a"), notNull("a")),
+        Arguments.of(isNull("a"), not(notNull("a"))),
+        Arguments.of(equal("a", 5), equal("a", 5)),
+        Arguments.of(notEqual("a", 5), not(equal("a", 5))),
+        Arguments.of(notEqual("a", 5), notEqual("a", 5)),
+        Arguments.of(equal("a", 5), not(notEqual("a", 5))),
+        Arguments.of(in("a", 5, 6), in("a", 5, 6)),
+        Arguments.of(notIn("a", 5, 6), not(in("a", 5, 6))),
+        Arguments.of(notIn("a", 5, 6), notIn("a", 5, 6)),
+        Arguments.of(in("a", 5, 6), not(notIn("a", 5, 6))),
+        Arguments.of(lessThan("a", 5), lessThan("a", 5)),
+        Arguments.of(greaterThanOrEqual("a", 5), not(lessThan("a", 5))),
+        Arguments.of(greaterThanOrEqual("a", 5), greaterThanOrEqual("a", 5)),
+        Arguments.of(lessThan("a", 5), not(greaterThanOrEqual("a", 5))),
+        Arguments.of(lessThanOrEqual("a", 5), lessThanOrEqual("a", 5)),
+        Arguments.of(greaterThan("a", 5), not(lessThanOrEqual("a", 5))),
+        Arguments.of(greaterThan("a", 5), greaterThan("a", 5)),
+        Arguments.of(lessThanOrEqual("a", 5), not(greaterThan("a", 5))),
+        Arguments.of(or(equal("a", 5), isNull("a")), or(equal("a", 5), isNull("a"))),
+        Arguments.of(and(notEqual("a", 5), notNull("a")), not(or(equal("a", 5), isNull("a")))),
+        Arguments.of(and(notEqual("a", 5), notNull("a")), and(notEqual("a", 5), notNull("a"))),
+        Arguments.of(or(equal("a", 5), isNull("a")), not(and(notEqual("a", 5), notNull("a")))),
+        Arguments.of(or(equal("a", 5), notNull("a")), or(equal("a", 5), not(isNull("a")))),
+        Arguments.of(startsWith("s", "hello"), not(notStartsWith("s", "hello"))),
+        Arguments.of(notStartsWith("s", "world"), not(startsWith("s", "world"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("rewriteNotCases")
+  public void rewriteNotRewritesPredicate(Expression expected, Expression original) {
     StructType struct =
         StructType.of(
             NestedField.optional(1, "a", Types.IntegerType.get()),
             NestedField.optional(2, "s", Types.StringType.get()));
-    Expression[][] expressions =
-        new Expression[][] {
-          // (rewritten pred, original pred) pairs
-          {isNull("a"), isNull("a")},
-          {notNull("a"), not(isNull("a"))},
-          {notNull("a"), notNull("a")},
-          {isNull("a"), not(notNull("a"))},
-          {equal("a", 5), equal("a", 5)},
-          {notEqual("a", 5), not(equal("a", 5))},
-          {notEqual("a", 5), notEqual("a", 5)},
-          {equal("a", 5), not(notEqual("a", 5))},
-          {in("a", 5, 6), in("a", 5, 6)},
-          {notIn("a", 5, 6), not(in("a", 5, 6))},
-          {notIn("a", 5, 6), notIn("a", 5, 6)},
-          {in("a", 5, 6), not(notIn("a", 5, 6))},
-          {lessThan("a", 5), lessThan("a", 5)},
-          {greaterThanOrEqual("a", 5), not(lessThan("a", 5))},
-          {greaterThanOrEqual("a", 5), greaterThanOrEqual("a", 5)},
-          {lessThan("a", 5), not(greaterThanOrEqual("a", 5))},
-          {lessThanOrEqual("a", 5), lessThanOrEqual("a", 5)},
-          {greaterThan("a", 5), not(lessThanOrEqual("a", 5))},
-          {greaterThan("a", 5), greaterThan("a", 5)},
-          {lessThanOrEqual("a", 5), not(greaterThan("a", 5))},
-          {or(equal("a", 5), isNull("a")), or(equal("a", 5), isNull("a"))},
-          {and(notEqual("a", 5), notNull("a")), not(or(equal("a", 5), isNull("a")))},
-          {and(notEqual("a", 5), notNull("a")), and(notEqual("a", 5), notNull("a"))},
-          {or(equal("a", 5), isNull("a")), not(and(notEqual("a", 5), notNull("a")))},
-          {or(equal("a", 5), notNull("a")), or(equal("a", 5), not(isNull("a")))},
-          {startsWith("s", "hello"), not(notStartsWith("s", "hello"))},
-          {notStartsWith("s", "world"), not(startsWith("s", "world"))}
-        };
 
-    for (Expression[] pair : expressions) {
-      // unbound rewrite
-      assertThat(rewriteNot(pair[1]))
-          .as(String.format("rewriteNot(%s) should be %s", pair[1], pair[0]))
-          .hasToString(pair[0].toString());
+    // unbound rewrite
+    assertThat(rewriteNot(original))
+        .as("rewriteNot(%s) should be %s", original, expected)
+        .hasToString(expected.toString());
 
-      // bound rewrite
-      Expression expectedBound = Binder.bind(struct, pair[0]);
-      Expression toRewriteBound = Binder.bind(struct, pair[1]);
-      assertThat(rewriteNot(toRewriteBound))
-          .as(String.format("rewriteNot(%s) should be %s", toRewriteBound, expectedBound))
-          .hasToString(expectedBound.toString());
-    }
+    // bound rewrite
+    Expression expectedBound = Binder.bind(struct, expected);
+    Expression toRewriteBound = Binder.bind(struct, original);
+    assertThat(rewriteNot(toRewriteBound))
+        .as("rewriteNot(%s) should be %s", toRewriteBound, expectedBound)
+        .hasToString(expectedBound.toString());
   }
 
   @Test
