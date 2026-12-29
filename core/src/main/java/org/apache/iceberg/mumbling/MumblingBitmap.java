@@ -53,6 +53,7 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
   private static final int VERSION = 1;
   private static final int HEADER_SIZE = 6;
   private static final int DENSE_CONTAINER_BIT = 0b0010_0000;
+  private static final int SPARSE_LENGTH_MASK = 0b0001_1111;
   private static final int DENSE_CONTAINER_SIZE = 32;
   private static final int MAX_SPARSE_CARDINALITY = 31;
   private static final int MAX_CONTAINER_COUNT = 8_192;
@@ -544,7 +545,7 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
   }
 
   private static boolean isDense(int descriptor) {
-    return (descriptor & 0xFF) == DENSE_CONTAINER_BIT;
+    return (descriptor & ~SPARSE_LENGTH_MASK) == DENSE_CONTAINER_BIT;
   }
 
   private static boolean isSparse(int descriptor) {
@@ -572,6 +573,8 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
    *
    * <p>For example, descriptorsToOffsets(0, [1, 1, 2]) produces [0, 1, 2, 4].
    *
+   * <p>Dense descriptors are replaced with the dense container size.
+   *
    * @param baseOffset initial offset of the first container
    * @param descriptors an array of descriptor bytes
    * @param offsets output array of offsets
@@ -586,6 +589,8 @@ class MumblingBitmap implements ManifestBitmap, Iterable<Integer> {
     offsets[0] = baseOffset;
     for (int i = 0; i < descriptors.length; i += 1) {
       if (isDense(descriptors[i])) {
+        // the spec requires ignoring the low bits of a dense descriptor
+        descriptors[i] = DENSE_CONTAINER_SIZE;
         offsets[i + 1] = offsets[i] + DENSE_CONTAINER_SIZE;
       } else if (isSparse(descriptors[i])) {
         offsets[i + 1] = offsets[i] + descriptors[i];
