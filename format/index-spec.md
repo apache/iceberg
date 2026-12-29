@@ -145,7 +145,8 @@ If an expression has no result for a row, a writer must omit the field's stats f
 
 An expression is pure if its result depends only on the values of the columns it references. It must not have internal
 state or hidden inputs, such as the current time, random values, session settings, or other tables. The same input
-values must always produce the same result, in every engine and for every version of the functions it uses.
+values and types must always produce the same result and result type, in every engine and for every version of the
+functions it uses.
 
 Expressions should avoid floating point arithmetic where possible, because rounding, evaluation order, and math
 libraries can produce different results in different engines.
