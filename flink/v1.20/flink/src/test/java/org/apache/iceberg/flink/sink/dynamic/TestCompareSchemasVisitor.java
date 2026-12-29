@@ -33,6 +33,12 @@ import org.junit.jupiter.api.Test;
 
 class TestCompareSchemasVisitor {
 
+  private static final boolean CASE_SENSITIVE = true;
+  private static final boolean CASE_INSENSITIVE = false;
+
+  private static final boolean DROP_COLUMNS = true;
+  private static final boolean PRESERVE_COLUMNS = false;
+
   @Test
   void testEmptyStructSame() {
     // Empty structs (for example an Avro zero-field marker record) must compare SAME
@@ -83,12 +89,6 @@ class TestCompareSchemasVisitor {
                 PRESERVE_COLUMNS))
         .isEqualTo(CompareSchemasVisitor.Result.DATA_CONVERSION_NEEDED);
   }
-
-  private static final boolean CASE_SENSITIVE = true;
-  private static final boolean CASE_INSENSITIVE = false;
-
-  private static final boolean DROP_COLUMNS = true;
-  private static final boolean PRESERVE_COLUMNS = false;
 
   @Test
   void testSchema() {
