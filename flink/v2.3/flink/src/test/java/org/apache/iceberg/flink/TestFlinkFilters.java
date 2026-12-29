@@ -347,6 +347,30 @@ public class TestFlinkFilters {
   }
 
   @Test
+  public void testRejectsDoubleLiteralForDecimalColumn() {
+    assertThat(
+            FlinkFilters.convert(
+                resolve(Expressions.$("field8").isGreater(Expressions.lit(1.555D)))))
+        .isEmpty();
+
+    assertThat(
+            FlinkFilters.convert(resolve(Expressions.lit(1.555D).isLess(Expressions.$("field8")))))
+        .isEmpty();
+  }
+
+  @Test
+  public void testRejectsDecimalLiteralWithDeclaredScaleMismatch() {
+    assertThat(
+            FlinkFilters.convert(
+                resolve(
+                    Expressions.$("field8")
+                        .isEqual(
+                            Expressions.lit(
+                                new BigDecimal("1.55"), DataTypes.DECIMAL(10, 1).notNull())))))
+        .isEmpty();
+  }
+
+  @Test
   public void testAllowsMatchingDecimalScale() {
     assertGreaterThanConversion("field8", new BigDecimal("1.50"), new BigDecimal("1.50"));
   }

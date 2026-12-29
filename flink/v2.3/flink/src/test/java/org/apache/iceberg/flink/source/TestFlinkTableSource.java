@@ -71,13 +71,13 @@ public class TestFlinkTableSource extends TableSourceTestBase {
   public void testFloatColumnDoubleLiteralFilter() {
     String table = "numeric_filter_regression";
 
-    sql("CREATE TABLE %s (i INT, f FLOAT)", table);
+    sql("CREATE TABLE %s (f FLOAT)", table);
 
     try {
-      sql("INSERT INTO %s VALUES (7, CAST(0.1 AS FLOAT)), (6, CAST(0.0 AS FLOAT))", table);
+      sql("INSERT INTO %s VALUES (CAST(0.1 AS FLOAT)), (CAST(0.0 AS FLOAT))", table);
 
       assertThat(sql("SELECT * FROM %s WHERE f > CAST(0.1 AS DOUBLE)", table))
-          .containsExactlyInAnyOrder(Row.of(7, 0.1f));
+          .containsExactlyInAnyOrder(Row.of(0.1f));
     } finally {
       sql("DROP TABLE IF EXISTS %s", table);
     }
@@ -99,12 +99,20 @@ public class TestFlinkTableSource extends TableSourceTestBase {
   public void testTinyIntLiteralFilter() {
     assertThat(sql("SELECT * FROM %s WHERE id > CAST(1 AS TINYINT)", TABLE_NAME))
         .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should contain the push down filter")
+        .asString()
+        .isEqualTo("ref(name=\"id\") > 1");
   }
 
   @Test
   public void testSmallIntLiteralFilter() {
     assertThat(sql("SELECT * FROM %s WHERE id > CAST(1 AS SMALLINT)", TABLE_NAME))
         .containsExactlyInAnyOrder(Row.of(2, "b", 20.0), Row.of(3, null, 30.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should contain the push down filter")
+        .asString()
+        .isEqualTo("ref(name=\"id\") > 1");
   }
 
   @Test
@@ -141,6 +149,10 @@ public class TestFlinkTableSource extends TableSourceTestBase {
           .containsExactly(Row.of(new BigDecimal("1.50")));
       assertThat(sql("SELECT * FROM %s WHERE x = 1.50", table))
           .containsExactly(Row.of(new BigDecimal("1.50")));
+      assertThat(lastScanEvent.filter())
+          .as("Should contain the push down filter")
+          .asString()
+          .isEqualTo("ref(name=\"x\") == 1.50");
       assertThat(sql("SELECT * FROM %s WHERE x <> 1.5", table))
           .containsExactly(Row.of(new BigDecimal("2.50")));
     } finally {
