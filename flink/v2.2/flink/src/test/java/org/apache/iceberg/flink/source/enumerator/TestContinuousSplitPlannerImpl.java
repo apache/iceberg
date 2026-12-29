@@ -839,6 +839,31 @@ public class TestContinuousSplitPlannerImpl {
     assertThat(discoveredFiles).containsExactlyElementsOf(expectedFiles);
   }
 
+  @Test
+  public void testEmptyPositionFailsWhenInitialSnapshotExpired() throws Exception {
+    ScanContext scanContext =
+        ScanContext.builder()
+            .startingStrategy(StreamingStartingStrategy.TABLE_SCAN_THEN_INCREMENTAL)
+            .maxPlanningSnapshotCount(1)
+            .build();
+    ContinuousSplitPlannerImpl splitPlanner =
+        new ContinuousSplitPlannerImpl(TABLE_RESOURCE.tableLoader().clone(), scanContext, null);
+
+    ContinuousEnumerationResult emptyResult = splitPlanner.planSplits(null);
+    assertThat(emptyResult.toPosition().isEmpty()).isTrue();
+
+    appendTwoSnapshots();
+    appendSnapshot(2L, 2);
+    TABLE_RESOURCE.table().expireSnapshots().expireSnapshotId(snapshot1.snapshotId()).commit();
+
+    assertThatThrownBy(() -> splitPlanner.planSplits(emptyResult.toPosition()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot plan incremental scan from empty position because snapshot %s "
+                + "(parent of oldest available snapshot %s) has expired",
+            snapshot1.snapshotId(), snapshot2.snapshotId());
+  }
+
   private Snapshot appendSnapshot(long seed, int numRecords) throws Exception {
     List<Record> batch = RandomGenericData.generate(TestFixtures.SCHEMA, numRecords, seed);
     DataFile dataFile = dataAppender.writeFile(null, batch);
