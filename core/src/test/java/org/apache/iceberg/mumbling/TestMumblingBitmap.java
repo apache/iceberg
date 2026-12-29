@@ -38,6 +38,8 @@ import org.apache.iceberg.mumbling.MumblingBitmap.Mutable;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestMumblingBitmap {
   private static final int HEADER_SIZE = 6;
@@ -86,13 +88,6 @@ class TestMumblingBitmap {
 
   @Test
   public void testInvalidDescriptor() {
-    ByteBuffer descriptor33 =
-        ByteBuffer.wrap(
-            new byte[] {0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, 0b0010_0001});
-    assertThatThrownBy(() -> new MumblingBitmap(descriptor33).descriptors())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Invalid descriptor, not sparse or dense: 33");
-
     ByteBuffer descriptor64 =
         ByteBuffer.wrap(
             new byte[] {0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, 0b0100_0000});
@@ -106,6 +101,23 @@ class TestMumblingBitmap {
     assertThatThrownBy(() -> new MumblingBitmap(descriptor128).descriptors())
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Invalid descriptor, not sparse or dense: 128");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0b0010_0001, 0b0011_1111})
+  void readDenseDescriptorWithLowBitsSet(int descriptor) {
+    MumblingBitmap bitmap = new MumblingBitmap(denseContainerWithDescriptor(descriptor));
+
+    assertThat(bitmap).containsExactlyElementsOf(bitmap(dense(DENSE_CONTAINER)));
+    assertSet(bitmap, 0, DENSE_CONTAINER);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0b0010_0001, 0b0011_1111})
+  void rewriteDenseDescriptorWithLowBitsSet(int descriptor) {
+    MumblingBitmap bitmap = new MumblingBitmap(denseContainerWithDescriptor(descriptor));
+
+    assertThat(bitmap.asMutable().buffer()).isEqualTo(build(dense(DENSE_CONTAINER)));
   }
 
   @Test
@@ -1534,6 +1546,16 @@ class TestMumblingBitmap {
             .isTrue();
       }
     }
+  }
+
+  private static ByteBuffer denseContainerWithDescriptor(int descriptor) {
+    int cardinality = Iterables.size(bitmap(dense(DENSE_CONTAINER)));
+    byte[] prefix = {
+      0x01, (byte) cardinality, 0x00, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, (byte) descriptor
+    };
+    ByteBuffer buffer = ByteBuffer.allocate(prefix.length + DENSE_CONTAINER.length);
+    buffer.put(prefix).put(DENSE_CONTAINER).flip();
+    return buffer;
   }
 
   /** Copy into a buffer with garbage padding outside of position and limit. */
