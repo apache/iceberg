@@ -222,9 +222,11 @@ public class Avro {
     }
 
     static class Context {
-      // the range of sync intervals that Avro's DataFileWriter accepts
+      // the smallest sync interval that Avro accepts
       private static final int MIN_SYNC_INTERVAL = 32;
-      private static final int MAX_SYNC_INTERVAL = 1 << 30;
+      // Avro readers by default reject compressed blocks that decompress to more than 200 MB or a
+      // quarter of the maximum heap, whichever is smaller
+      private static final int MAX_SYNC_INTERVAL = 16 * 1024 * 1024;
 
       private final CodecFactory codec;
       private final int syncInterval;

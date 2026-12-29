@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -37,6 +38,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.avro.DataWriter;
+import org.apache.iceberg.data.avro.PlannedDataReader;
 import org.apache.iceberg.deletes.EqualityDeleteWriter;
 import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
@@ -62,11 +64,12 @@ class TestAvroSyncInterval {
   private static final int RECORD_BYTES = 40_000;
   private static final int LARGE_SYNC_INTERVAL = 256 * 1024;
   private static final int MIN_SYNC_INTERVAL = 32;
-  private static final int MAX_SYNC_INTERVAL = 1 << 30;
+  private static final int MAX_SYNC_INTERVAL = 16 * 1024 * 1024;
 
   // a block ends with the record that fills it up to the sync interval
   private static final long DEFAULT_BLOCK_RECORDS = 64_000 / RECORD_BYTES + 1;
   private static final long LARGE_BLOCK_RECORDS = LARGE_SYNC_INTERVAL / RECORD_BYTES + 1;
+  private static final long MAX_BLOCK_RECORDS = MAX_SYNC_INTERVAL / RECORD_BYTES + 1;
 
   // a multiple of both, so that every block is full
   private static final int NUM_RECORDS = (int) (2 * DEFAULT_BLOCK_RECORDS * LARGE_BLOCK_RECORDS);
@@ -93,6 +96,8 @@ class TestAvroSyncInterval {
 
   @Test
   void defaultSyncInterval() throws IOException {
+    assertThat(Avro.WriteBuilder.Context.dataContext(ImmutableMap.of()).syncInterval())
+        .isEqualTo(64_000);
     assertBlockRecords(ImmutableMap.of(), DEFAULT_BLOCK_RECORDS, DEFAULT_BLOCK_RECORDS);
   }
 
@@ -110,6 +115,30 @@ class TestAvroSyncInterval {
         .as("Records per block of a data file")
         .hasSize(NUM_RECORDS)
         .containsOnly(1L);
+  }
+
+  @Test
+  void maxSyncInterval() throws IOException {
+    // one record more than a block holds, so that the sync interval ends the first block
+    List<Record> written = Collections.nCopies((int) MAX_BLOCK_RECORDS + 1, records.get(0));
+    Map<String, String> config =
+        ImmutableMap.of(
+            AVRO_SYNC_INTERVAL_BYTES, String.valueOf(MAX_SYNC_INTERVAL), AVRO_COMPRESSION, "zstd");
+
+    OutputFile file = newOutputFile("max.avro");
+    try (FileAppender<Record> writer = newDataWriter(file, config)) {
+      writer.addAll(written);
+    }
+
+    InputFile input = file.toInputFile();
+    assertThat(input.getLength()).as("Should be compressed").isLessThan(MAX_SYNC_INTERVAL);
+    assertThat(readBlockRecordCounts(input))
+        .as("Records per block of a data file")
+        .containsExactly(MAX_BLOCK_RECORDS, 1L);
+    try (AvroIterable<Record> reader =
+        Avro.read(input).project(SCHEMA).createResolvingReader(PlannedDataReader::create).build()) {
+      assertThat(reader).containsExactlyElementsOf(written);
+    }
   }
 
   @ParameterizedTest
