@@ -42,6 +42,7 @@ import static org.apache.iceberg.expressions.Expressions.truncate;
 import static org.apache.iceberg.expressions.Expressions.year;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -121,6 +122,202 @@ public class SparkV2Filters {
     }
 
     return expression;
+  }
+
+  /**
+   * Converts predicates preserving SQL NULL semantics, or returns null if unsupported.
+   *
+   * <p>The result must only match rows for which the Spark predicate evaluates to TRUE.
+   */
+  public static Expression convertExact(Predicate[] predicates) {
+    Expression result = Expressions.alwaysTrue();
+    for (Predicate predicate : predicates) {
+      Expression converted = convertExact(predicate);
+      if (converted == null) {
+        return null;
+      }
+
+      result = and(result, converted);
+    }
+
+    return result;
+  }
+
+  public static Expression convertExact(Predicate predicate) {
+    return convertPreservingNulls(predicate, false, false);
+  }
+
+  /** Converts a predicate for pruning only. Spark must still evaluate the original predicate. */
+  public static Expression convertForPruning(Predicate predicate) {
+    return convertPreservingNulls(predicate, false, true);
+  }
+
+  // Push negation through the Spark tree before adding NULL guards to its leaves.
+  private static Expression convertPreservingNulls(
+      Predicate predicate, boolean negated, boolean forPruning) {
+    return switch (predicate.name()) {
+      case AND, OR -> {
+        Expression left = convertPreservingNulls(childAtIndex(predicate, 0), negated, forPruning);
+        Expression right = convertPreservingNulls(childAtIndex(predicate, 1), negated, forPruning);
+        if (left == null || right == null) {
+          yield null;
+        }
+
+        yield predicate.name().equals(AND) != negated ? and(left, right) : or(left, right);
+      }
+      case NOT -> convertPreservingNulls(((Not) predicate).child(), !negated, forPruning);
+      case EQ, EQ_NULL_SAFE, NOT_EQ, LT, LT_EQ, GT, GT_EQ ->
+          convertExactComparison(predicate, negated, forPruning);
+      case IN -> convertExactIn(predicate, negated, forPruning);
+      case STARTS_WITH -> {
+        if (!isRef(leftChild(predicate)) || !isLiteral(rightChild(predicate))) {
+          yield null;
+        }
+
+        if (convertLiteral(rightChild(predicate)) == null) {
+          yield Expressions.alwaysFalse();
+        }
+
+        Expression prefix = convert(predicate);
+        yield negated ? and(notNull(toTerm(leftChild(predicate))), not(prefix)) : prefix;
+      }
+      case TRUE, FALSE, IS_NULL, NOT_NULL -> {
+        Expression converted = convert(predicate);
+        yield converted == null ? null : negated ? not(converted) : converted;
+      }
+      default -> null;
+    };
+  }
+
+  private static Expression convertExactComparison(
+      Predicate predicate, boolean negated, boolean forPruning) {
+    Pair<UnboundTerm<Object>, Object> children = predicateChildren(predicate);
+    if (children == null) {
+      return null;
+    }
+
+    Object value = children.second();
+    boolean nullSafe = predicate.name().equals(EQ_NULL_SAFE);
+    if (value == null && !nullSafe) {
+      // Neither an ordinary comparison to NULL nor its negation can be TRUE.
+      return Expressions.alwaysFalse();
+    }
+
+    if (isFloatingZero(value)) {
+      return forPruning ? convertZeroComparison(predicate, children, negated) : null;
+    }
+
+    if (!isSupportedComparisonLiteral(predicate, value)) {
+      return null;
+    }
+
+    Expression comparison = convert(predicate);
+    Expression result = negated ? not(comparison) : comparison;
+    if (nullSafe) {
+      return result;
+    }
+
+    // Equality and IS_NAN reject NULL; ranges can bind to an out-of-range constant.
+    Operation op = negated ? comparison.op().negate() : comparison.op();
+    UnboundTerm<Object> term = children.first();
+    return switch (op) {
+      case EQ, IS_NAN -> result;
+        // Spark orders NaN above non-NaN values, but Iceberg range metrics may prune NaNs.
+      case GT, GT_EQ ->
+          and(
+              notNull(term),
+              value instanceof Float || value instanceof Double ? or(result, isNaN(term)) : result);
+      default -> and(notNull(term), result);
+    };
+  }
+
+  private static boolean isSupportedComparisonLiteral(Predicate predicate, Object value) {
+    // Iceberg does not support NaN range literals.
+    Operation op = FILTERS.get(predicate.name());
+    return !NaNUtil.isNaN(value) || op == Operation.EQ || op == Operation.NOT_EQ;
+  }
+
+  private static Expression convertZeroComparison(
+      Predicate predicate, Pair<UnboundTerm<Object>, Object> children, boolean negated) {
+    Operation op = convert(predicate).op();
+    UnboundTerm<Object> term = children.first();
+    Expression result = zeroComparison(term, children.second(), negated ? op.negate() : op);
+    return predicate.name().equals(EQ_NULL_SAFE) && negated
+        ? or(isNull(term), result)
+        : and(notNull(term), result);
+  }
+
+  private static Expression zeroComparison(UnboundTerm<Object> term, Object value, Operation op) {
+    Object negativeZero = value instanceof Float ? (Object) Float.valueOf(-0.0F) : -0.0D;
+    Object positiveZero = value instanceof Float ? (Object) Float.valueOf(0.0F) : 0.0D;
+
+    // Spark equates signed zeros and orders NaN above non-NaN values.
+    // Use both zero bounds for pruning; Spark still evaluates the original predicate.
+    return switch (op) {
+      case EQ -> and(greaterThanOrEqual(term, negativeZero), lessThanOrEqual(term, positiveZero));
+      case NOT_EQ ->
+          or(lessThan(term, negativeZero), or(greaterThan(term, positiveZero), isNaN(term)));
+      case LT -> lessThan(term, negativeZero);
+      case LT_EQ -> lessThanOrEqual(term, positiveZero);
+      case GT -> or(greaterThan(term, positiveZero), isNaN(term));
+      case GT_EQ -> or(greaterThanOrEqual(term, negativeZero), isNaN(term));
+      default -> throw new IllegalArgumentException("Invalid zero comparison: " + op);
+    };
+  }
+
+  private static Expression convertExactIn(
+      Predicate predicate, boolean negated, boolean forPruning) {
+    // NULL IN () depends on Spark's legacy empty-list behavior.
+    if (predicate.children().length <= 1 || !isSupportedInPredicate(predicate)) {
+      return null;
+    }
+
+    UnboundTerm<Object> term = toTerm(childAtIndex(predicate, 0));
+    if (term == null) {
+      return null;
+    }
+
+    List<Object> values =
+        Arrays.stream(predicate.children())
+            .skip(1)
+            .map(value -> convertLiteral((Literal<?>) value))
+            .collect(Collectors.toList());
+    if (negated && values.contains(null)) {
+      return Expressions.alwaysFalse();
+    }
+
+    List<Object> nonNullValues = values.stream().filter(Objects::nonNull).toList();
+    if (nonNullValues.isEmpty()) {
+      return Expressions.alwaysFalse();
+    } else if (nonNullValues.stream().anyMatch(NaNUtil::isNaN)) {
+      return null;
+    }
+
+    Object zero =
+        nonNullValues.stream().filter(SparkV2Filters::isFloatingZero).findFirst().orElse(null);
+    if (zero != null) {
+      return forPruning ? convertInWithZero(term, nonNullValues, zero, negated) : null;
+    }
+
+    return negated ? and(notNull(term), notIn(term, nonNullValues)) : in(term, nonNullValues);
+  }
+
+  private static Expression convertInWithZero(
+      UnboundTerm<Object> term, List<Object> values, Object zero, boolean negated) {
+    List<Object> otherValues = values.stream().filter(value -> !isFloatingZero(value)).toList();
+    Expression zeroFilter = zeroComparison(term, zero, negated ? Operation.NOT_EQ : Operation.EQ);
+    if (otherValues.isEmpty()) {
+      return and(notNull(term), zeroFilter);
+    }
+
+    return negated
+        ? and(notNull(term), and(zeroFilter, notIn(term, otherValues)))
+        : or(and(notNull(term), zeroFilter), in(term, otherValues));
+  }
+
+  private static boolean isFloatingZero(Object value) {
+    return (value instanceof Float || value instanceof Double)
+        && ((Number) value).doubleValue() == 0.0;
   }
 
   @SuppressWarnings({"checkstyle:CyclomaticComplexity", "checkstyle:MethodLength"})

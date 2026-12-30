@@ -36,6 +36,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Types;
@@ -43,6 +44,7 @@ import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.variants.ShreddedObject;
 import org.apache.iceberg.variants.VariantMetadata;
 import org.apache.iceberg.variants.Variants;
+import org.apache.spark.sql.connector.read.SupportsReportStatistics;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.execution.datasources.v2.BatchScanExec;
 import org.apache.spark.sql.types.DataTypes;
@@ -212,6 +214,40 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         "EndsWith(dep, d5) AND id IN (1,5)" /* Spark post scan filter */,
         "dep IS NOT NULL, id IN (1, 5)" /* Iceberg scan filters */,
         ImmutableList.of(row(5, 500, "d5")));
+  }
+
+  @Test
+  public void testFilterPushdownWithNegatedPredicatesOnNullPartition() {
+    sql(
+        "CREATE TABLE %s (id INT, salary INT, dep STRING)"
+            + "USING iceberg "
+            + "PARTITIONED BY (dep)",
+        tableName);
+    sql(
+        "ALTER TABLE %s SET TBLPROPERTIES ('%s'='none')",
+        tableName, TableProperties.DEFAULT_WRITE_METRICS_MODE);
+    configurePlanningMode(planningMode);
+
+    sql("INSERT INTO %s VALUES (1, 100, 'd1')", tableName);
+    sql("INSERT INTO %s VALUES (2, 200, 'd2')", tableName);
+    sql("INSERT INTO %s VALUES (3, 300, null)", tableName);
+
+    for (String predicate :
+        ImmutableList.of(
+            "dep != 'd1' OR dep != 'd2'",
+            "dep = 'd1' OR dep != 'd2'",
+            "NOT (dep = 'd1' AND dep IS NULL)",
+            "NOT (dep <=> 'd1')",
+            "NOT (dep IN ('d1', NULL) AND dep = 'd1')",
+            "dep IS NULL OR dep = 'd1'",
+            "dep NOT LIKE 'd1%' OR dep = 'd1'")) {
+      List<Object[]> expected =
+          sql(
+              "SELECT * FROM VALUES (1, 100, 'd1'), (2, 200, 'd2'), (3, 300, NULL)"
+                  + " AS source(id, salary, dep) WHERE %s ORDER BY id",
+              predicate);
+      checkNoPostScanFilter(predicate, expected);
+    }
   }
 
   @Test
@@ -761,6 +797,59 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         "salary = double('-infinity')" /* query predicate */,
         "salary IS NOT NULL, salary = -Infinity" /* Iceberg scan filters */,
         ImmutableList.of(row(4, Double.NEGATIVE_INFINITY)));
+
+    checkNoPostScanFilter(
+        "salary > 100.5", ImmutableList.of(row(2, Double.NaN), row(3, Double.POSITIVE_INFINITY)));
+  }
+
+  @Test
+  public void testFloatingPointZeroPruning() {
+    sql("CREATE TABLE %s (id INT, d DOUBLE, f FLOAT) USING iceberg", tableName);
+    configurePlanningMode(planningMode);
+
+    // Separate files make an incorrectly pruned signed zero or NaN observable.
+    sql("INSERT INTO %s VALUES (1, double('-0.0'), float('-0.0'))", tableName);
+    sql("INSERT INTO %s VALUES (2, double('0.0'), float('0.0'))", tableName);
+    sql("INSERT INTO %s VALUES (3, -1.0, -1.0)", tableName);
+    sql("INSERT INTO %s VALUES (4, 1.0, 1.0)", tableName);
+    sql("INSERT INTO %s VALUES (5, double('NaN'), float('NaN'))", tableName);
+    sql("INSERT INTO %s VALUES (6, null, null)", tableName);
+
+    withSQLConf(
+        ImmutableMap.of("spark.sql.adaptive.enabled", "false"),
+        () -> {
+          for (String column : List.of("d", "f")) {
+            for (String comparison :
+                List.of("= 0", ">= 0", "<= 0", "> 0", "< 0", "<> 0", "IN (0, 1)")) {
+              String predicate = column + " " + comparison;
+              List<Object[]> expected =
+                  sql(
+                      "SELECT id FROM VALUES (1, double('-0.0'), float('-0.0')), "
+                          + "(2, double('0.0'), float('0.0')), (3, -1.0D, -1.0F), "
+                          + "(4, 1.0D, 1.0F), (5, double('NaN'), float('NaN')), (6, null, null)"
+                          + " AS source(id, d, f) WHERE %s ORDER BY id",
+                      predicate);
+              SparkPlan plan =
+                  executeAndKeepPlan(
+                      () ->
+                          assertEquals(
+                              predicate,
+                              expected,
+                              sql("SELECT id FROM %s WHERE %s ORDER BY id", tableName, predicate)));
+              List<SparkPlan> leaves =
+                  JavaConverters.seqAsJavaListConverter(plan.collectLeaves()).asJava();
+              assertThat(leaves).singleElement().isInstanceOf(BatchScanExec.class);
+              BatchScanExec scan = (BatchScanExec) leaves.get(0);
+              assertThat(
+                      ((SupportsReportStatistics) scan.scan())
+                          .estimateStatistics()
+                          .numRows()
+                          .getAsLong())
+                  .as("Metrics should prune non-null files for %s", predicate)
+                  .isLessThan(5L);
+            }
+          }
+        });
   }
 
   @Test
@@ -906,6 +995,17 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
       String predicate, String icebergFilters, List<Object[]> expectedRows) {
 
     checkFilters(predicate, null, icebergFilters, expectedRows);
+  }
+
+  private void checkNoPostScanFilter(String predicate, List<Object[]> expectedRows) {
+    Action check =
+        () ->
+            assertEquals(
+                "Rows must match",
+                expectedRows,
+                sql("SELECT * FROM %s WHERE %s ORDER BY id", tableName, predicate));
+    String planAsString = executeAndKeepPlan(check).toString();
+    assertThat(planAsString).as("Should be no post scan filter").doesNotContain("Filter ");
   }
 
   private void setSmallSplitSize() {
