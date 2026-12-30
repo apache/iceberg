@@ -264,7 +264,8 @@ public class PropertyUtil {
         continue;
       }
 
-      Types.NestedField field = oldSchema.findField(entry.getKey().substring(prefix.length()));
+      String column = entry.getKey().substring(prefix.length());
+      Types.NestedField field = oldSchema.findField(column);
       if (field == null) {
         continue;
       }
@@ -274,7 +275,11 @@ public class PropertyUtil {
       if (!oldName.equals(newName)) {
         updated.remove(entry.getKey());
         if (newName != null) {
-          renamed.put(prefix + newName, entry.getValue());
+          if (oldName.equals(column)) {
+            renamed.put(prefix + newName, entry.getValue());
+          } else {
+            renamed.putIfAbsent(prefix + newName, entry.getValue());
+          }
         }
       }
     }

@@ -30,6 +30,7 @@ import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestPropertyUtil {
   private static final Schema SCHEMA =
@@ -109,5 +110,28 @@ public class TestPropertyUtil {
     Map<String, String> result = PropertyUtil.applySchemaChanges(properties, SCHEMA, renamed);
 
     assertThat(result).isEqualTo(Map.of(prefix + "ID", "true"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void applySchemaChangesPrefersFullNameOverShortName(boolean fullNameFirst) {
+    String prefix = TableProperties.PARQUET_BLOOM_FILTER_COLUMN_ENABLED_PREFIX;
+    Types.ListType listOfStructs =
+        Types.ListType.ofOptional(
+            2, Types.StructType.of(optional(3, "x", Types.IntegerType.get())));
+    Schema schema = new Schema(optional(1, "items", listOfStructs));
+    Schema renamed = new Schema(optional(1, "renamed", listOfStructs));
+    Map<String, String> properties = Maps.newLinkedHashMap();
+    if (fullNameFirst) {
+      properties.put(prefix + "items.element.x", "true");
+      properties.put(prefix + "items.x", "false");
+    } else {
+      properties.put(prefix + "items.x", "false");
+      properties.put(prefix + "items.element.x", "true");
+    }
+
+    Map<String, String> result = PropertyUtil.applySchemaChanges(properties, schema, renamed);
+
+    assertThat(result).isEqualTo(Map.of(prefix + "renamed.element.x", "true"));
   }
 }
