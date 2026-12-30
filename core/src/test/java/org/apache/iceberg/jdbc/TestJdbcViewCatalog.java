@@ -317,4 +317,35 @@ public class TestJdbcViewCatalog extends ViewCatalogTests<JdbcCatalog> {
     assertThat(currentMetadataLocation).doesNotExist();
     assertThat(catalog.viewExists(identifier)).isFalse();
   }
+
+  @Test
+  public void replayedUpdateIsTreatedAsCommitted() {
+    TableIdentifier identifier = TableIdentifier.of("namespace1", "view");
+    catalog.createNamespace(identifier.namespace());
+    catalog
+        .buildView(identifier)
+        .withQuery("spark", "select * from tbl")
+        .withSchema(SCHEMA)
+        .withDefaultNamespace(identifier.namespace())
+        .create();
+
+    try (MockedStatic<JdbcUtil> mockedStatic =
+        Mockito.mockStatic(JdbcUtil.class, Mockito.CALLS_REAL_METHODS)) {
+      mockedStatic
+          .when(() -> JdbcUtil.updateView(any(), any(), any(), any(), any()))
+          .thenAnswer(
+              invocation -> {
+                invocation.callRealMethod();
+                return 0;
+              });
+      catalog
+          .buildView(identifier)
+          .withQuery("spark", "select id from tbl")
+          .withSchema(SCHEMA)
+          .withDefaultNamespace(identifier.namespace())
+          .replace();
+    }
+
+    assertThat(catalog.loadView(identifier).sqlFor("spark").sql()).isEqualTo("select id from tbl");
+  }
 }
