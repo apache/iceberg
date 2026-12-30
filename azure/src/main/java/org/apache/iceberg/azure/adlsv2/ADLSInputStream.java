@@ -167,6 +167,12 @@ class ADLSInputStream extends SeekableInputStream implements RangeReadable {
     }
 
     // close the stream and open at desired position
+    if (stream != null) {
+      InputStream previous = stream;
+      this.stream = null;
+      previous.close();
+    }
+
     this.pos = next;
     openStream();
   }
