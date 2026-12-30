@@ -26,7 +26,10 @@ import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
 import org.apache.spark.sql.catalyst.plans.logical.RowLevelWrite
 import org.apache.spark.sql.catalyst.plans.logical.V2WriteCommand
 import org.apache.spark.sql.catalyst.rules.Rule
+import org.apache.spark.sql.catalyst.streaming.WriteToStream
+import org.apache.spark.sql.catalyst.streaming.WriteToStreamStatement
 import org.apache.spark.sql.connector.catalog.Identifier
+import org.apache.spark.sql.connector.catalog.Table
 import org.apache.spark.sql.connector.write.RowLevelOperation
 import org.apache.spark.sql.connector.write.RowLevelOperationInfoImpl
 import org.apache.spark.sql.connector.write.RowLevelOperationTable
@@ -74,6 +77,15 @@ case class ResolveBranch(spark: SparkSession) extends Rule[LogicalPlan] {
       }
       w.withNewTable(newTarget)
 
+    // streaming write operations
+    case w: WriteToStreamStatement =>
+      val newSink = resolveStreamingSinkBranch(w.sink)
+      if (newSink ne w.sink) w.copy(sink = newSink) else w
+
+    case w: WriteToStream =>
+      val newSink = resolveStreamingSinkBranch(w.sink)
+      if (newSink ne w.sink) w.copy(sink = newSink) else w
+
     // scan operations
     // branch selector is added to identifier to ensure further refreshes point to correct branch
     case r @ DataSourceV2Relation(table: SparkTable, _, _, Some(ident), options, None) =>
@@ -92,6 +104,16 @@ case class ResolveBranch(spark: SparkSession) extends Rule[LogicalPlan] {
       } else {
         r
       }
+  }
+
+  private def resolveStreamingSinkBranch(sink: Table): Table = {
+    sink match {
+      case table: SparkTable =>
+        val branch =
+          SparkTableUtil.determineWriteBranch(spark, table, CaseInsensitiveStringMap.empty())
+        if (table.branch != branch) table.copyWithBranch(branch) else table
+      case other => other
+    }
   }
 
   private def transformPreservingType[T <: LogicalPlan](plan: T)(
