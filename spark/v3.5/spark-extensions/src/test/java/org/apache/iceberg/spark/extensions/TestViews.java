@@ -66,6 +66,7 @@ public class TestViews extends ExtensionsTestBase {
   private static final Namespace NAMESPACE = Namespace.of("default");
   private static final String SPARK_CATALOG = "spark_catalog";
   private final String tableName = "table";
+  private final List<String> tempFunctions = Lists.newArrayList();
 
   @BeforeEach
   @Override
@@ -82,6 +83,9 @@ public class TestViews extends ExtensionsTestBase {
 
   @AfterEach
   public void removeTable() {
+    // temp functions outlive a single test run, so drop them to avoid name collisions
+    tempFunctions.forEach(name -> sql("DROP TEMPORARY FUNCTION IF EXISTS %s", name));
+    tempFunctions.clear();
     sql("USE %s", catalogName);
     sql("DROP TABLE IF EXISTS %s.%s", NAMESPACE, tableName);
 
@@ -761,9 +765,7 @@ public class TestViews extends ExtensionsTestBase {
     String viewName = viewName("viewReferencingTempFunction");
     String functionName = viewName("test_avg");
     String sql = String.format("SELECT %s(id) FROM %s", functionName, tableName);
-    sql(
-        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
-        functionName);
+    createTempFunction(functionName);
 
     ViewCatalog viewCatalog = viewCatalog();
     Schema schema = tableCatalog().loadTable(TableIdentifier.of(NAMESPACE, tableName)).schema();
@@ -1265,6 +1267,13 @@ public class TestViews extends ExtensionsTestBase {
     return spark.sessionState().catalogManager().v1SessionCatalog();
   }
 
+  private void createTempFunction(String functionName) {
+    sql(
+        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
+        functionName);
+    tempFunctions.add(functionName);
+  }
+
   private String viewName(String viewName) {
     return viewName + new Random().nextInt(1000000);
   }
@@ -1354,9 +1363,7 @@ public class TestViews extends ExtensionsTestBase {
     String viewName = viewName("viewReferencingTemporaryFunction");
     String functionName = viewName("test_avg_func");
 
-    sql(
-        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
-        functionName);
+    createTempFunction(functionName);
 
     // creating a view that references a TEMP FUNCTION shouldn't be possible
     assertThatThrownBy(
@@ -1372,9 +1379,7 @@ public class TestViews extends ExtensionsTestBase {
     String viewName = viewName("viewReferencingTemporaryFunction");
     String functionName = viewName("test_avg_func_qualified");
 
-    sql(
-        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
-        functionName);
+    createTempFunction(functionName);
 
     // TEMP Function can't be referenced using catalog.schema.name
     assertThatThrownBy(
@@ -1554,9 +1559,7 @@ public class TestViews extends ExtensionsTestBase {
                 + "SELECT avg, count(1) AS count FROM avg_data GROUP BY max",
             functionName, tableName);
 
-    sql(
-        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
-        functionName);
+    createTempFunction(functionName);
 
     assertThatThrownBy(() -> sql("CREATE VIEW %s AS %s", viewName, sql))
         .isInstanceOf(AnalysisException.class)
@@ -1622,9 +1625,7 @@ public class TestViews extends ExtensionsTestBase {
             "SELECT * FROM %s WHERE id < (SELECT %s(id) FROM %s)",
             tableName, functionName, tableName);
 
-    sql(
-        "CREATE TEMPORARY FUNCTION %s AS 'org.apache.hadoop.hive.ql.udf.generic.GenericUDAFAverage'",
-        functionName);
+    createTempFunction(functionName);
 
     assertThatThrownBy(() -> sql("CREATE VIEW %s AS %s", viewName, sql))
         .isInstanceOf(AnalysisException.class)
