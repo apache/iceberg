@@ -21,6 +21,7 @@ package org.apache.iceberg.jdbc;
 import java.sql.DataTruncation;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLRecoverableException;
 import java.sql.SQLTimeoutException;
 import java.sql.SQLTransientConnectionException;
 import java.sql.SQLWarning;
@@ -30,6 +31,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NoSuchViewException;
 import org.apache.iceberg.io.FileIO;
@@ -176,9 +178,15 @@ public class JdbcViewOperations extends BaseViewOperations {
 
   private void updateView(String newMetadataLocation, String oldMetadataLocation)
       throws SQLException, InterruptedException {
-    int updatedRecords =
-        JdbcUtil.updateView(
-            connections, catalogName, viewIdentifier, newMetadataLocation, oldMetadataLocation);
+    int updatedRecords;
+    try {
+      updatedRecords =
+          JdbcUtil.updateView(
+              connections, catalogName, viewIdentifier, newMetadataLocation, oldMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (updatedRecords == 1) {
       LOG.debug("Successfully committed to existing view: {}", viewIdentifier);
@@ -205,9 +213,15 @@ public class JdbcViewOperations extends BaseViewOperations {
       throw new AlreadyExistsException("View already exists: %s", viewIdentifier);
     }
 
-    int insertRecord =
-        JdbcUtil.doCommitCreateView(
-            connections, catalogName, namespace, viewIdentifier, newMetadataLocation);
+    int insertRecord;
+    try {
+      insertRecord =
+          JdbcUtil.doCommitCreateView(
+              connections, catalogName, namespace, viewIdentifier, newMetadataLocation);
+    } catch (SQLRecoverableException e) {
+      throw new CommitStateUnknownException(
+          "Failed to commit: recoverable database connection error", e);
+    }
 
     if (insertRecord == 1) {
       LOG.debug("Successfully committed to new view: {}", viewIdentifier);
