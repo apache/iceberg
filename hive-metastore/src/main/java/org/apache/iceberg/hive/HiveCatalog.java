@@ -90,6 +90,9 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
   // MetastoreConf is not available with current Hive version
   static final String HIVE_CONF_CATALOG = "metastore.catalog.default";
 
+  // Hive Metastore can't clear a database's description or location once set
+  private static final List<String> UNCLEARABLE_PROPERTIES = List.of("comment", "location");
+
   private static final Logger LOG = LoggerFactory.getLogger(HiveCatalog.class);
 
   private String name;
@@ -637,6 +640,10 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
         "Setting %s and %s has to be performed together or not at all",
         HMS_DB_OWNER_TYPE,
         HMS_DB_OWNER);
+    checkNotCleared(
+        UNCLEARABLE_PROPERTIES.stream()
+            .filter(key -> properties.containsKey(key) && isBlank(properties.get(key)))
+            .collect(Collectors.toList()));
     Map<String, String> parameter = Maps.newHashMap();
 
     parameter.putAll(loadNamespaceMetadata(namespace));
@@ -657,6 +664,8 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
         "Removing %s and %s has to be performed together or not at all",
         HMS_DB_OWNER_TYPE,
         HMS_DB_OWNER);
+    checkNotCleared(
+        UNCLEARABLE_PROPERTIES.stream().filter(properties::contains).collect(Collectors.toList()));
     Map<String, String> parameter = Maps.newHashMap();
 
     parameter.putAll(loadNamespaceMetadata(namespace));
@@ -668,6 +677,17 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
 
     // Always successful, otherwise exception is thrown
     return true;
+  }
+
+  private static void checkNotCleared(List<String> keys) {
+    Preconditions.checkArgument(
+        keys.isEmpty(),
+        "Cannot remove namespace properties in Hive Metastore: %s",
+        String.join(", ", keys));
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
   }
 
   private void alterHiveDataBase(Namespace namespace, Database database) {

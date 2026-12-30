@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.hadoop.hive.metastore.TableType;
@@ -94,7 +95,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -906,6 +909,59 @@ public class TestHiveCatalog extends CatalogTests<HiveCatalog> {
 
     assertThat(database.getOwnerName()).isEqualTo(expectedOwnerPostRemove);
     assertThat(database.getOwnerType()).isEqualTo(expectedOwnerTypePostRemove);
+  }
+
+  private static Stream<Arguments> removeCommentOrLocationCases() {
+    return Stream.of(
+        Arguments.of(ImmutableSet.of("comment"), "comment"),
+        Arguments.of(ImmutableSet.of("location"), "location"),
+        Arguments.of(ImmutableSet.of("location", "owner", "comment"), "comment, location"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("removeCommentOrLocationCases")
+  void removeCommentOrLocation(Set<String> keys, String expectedKeys) {
+    Namespace namespace = Namespace.of("remove_comment_or_location");
+    catalog.createNamespace(namespace, META);
+    Map<String, String> before = catalog.loadNamespaceMetadata(namespace);
+
+    assertThatThrownBy(() -> catalog.removeProperties(namespace, keys))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot remove namespace properties in Hive Metastore: %s", expectedKeys);
+    assertThat(catalog.loadNamespaceMetadata(namespace)).isEqualTo(before);
+  }
+
+  private static Stream<Arguments> blankCommentOrLocationCases() {
+    return Stream.of("comment", "location")
+        .flatMap(key -> Stream.of("", "  ", null).map(value -> Arguments.of(key, value)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("blankCommentOrLocationCases")
+  void setBlankCommentOrLocation(String key, String value) {
+    Namespace namespace = Namespace.of("blank_comment_or_location");
+    catalog.createNamespace(namespace, META);
+    Map<String, String> before = catalog.loadNamespaceMetadata(namespace);
+    Map<String, String> properties = Maps.newHashMap();
+    properties.put(key, value);
+
+    assertThatThrownBy(() -> catalog.setProperties(namespace, properties))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot remove namespace properties in Hive Metastore: %s", key);
+    assertThat(catalog.loadNamespaceMetadata(namespace)).isEqualTo(before);
+  }
+
+  @Test
+  void setNewCommentAndLocation() {
+    Namespace namespace = Namespace.of("new_comment_and_location");
+    catalog.createNamespace(namespace, META);
+
+    // Hive 2 ignores changes to the comment and location, so only check that the call succeeds
+    assertThat(
+            catalog.setProperties(
+                namespace,
+                ImmutableMap.of("comment", "example-comment", "location", temp.toUri().toString())))
+        .isTrue();
   }
 
   @Test
