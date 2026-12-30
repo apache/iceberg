@@ -68,6 +68,12 @@ public class TestIcebergSinkConfig {
     result = IcebergSinkConfig.stringToList("", ",");
     assertThat(result).isEmpty();
 
+    result = IcebergSinkConfig.stringToList("   ", ",");
+    assertThat(result).isEmpty();
+
+    result = IcebergSinkConfig.stringToList(",one,, ,two, ", ",");
+    assertThat(result).containsExactly("one", "two");
+
     result = IcebergSinkConfig.stringToList("one ", ",");
     assertThat(result).contains("one");
 
@@ -76,8 +82,11 @@ public class TestIcebergSinkConfig {
 
     result = IcebergSinkConfig.stringToList("bucket(id, 4)", ",");
     assertThat(result).contains("bucket(id", "4)");
+  }
 
-    result =
+  @Test
+  public void testStringWithParensToList() {
+    List<String> result =
         IcebergSinkConfig.stringToList("bucket(id, 4)", IcebergSinkConfig.COMMA_NO_PARENS_REGEX);
     assertThat(result).contains("bucket(id, 4)");
 
@@ -85,10 +94,12 @@ public class TestIcebergSinkConfig {
         IcebergSinkConfig.stringToList(
             "bucket(id, 4), type", IcebergSinkConfig.COMMA_NO_PARENS_REGEX);
     assertThat(result).contains("bucket(id, 4)", "type");
-  }
 
-  @Test
-  public void testStringWithParensToList() {}
+    result =
+        IcebergSinkConfig.stringToList(
+            "bucket(id, 4), , type, ", IcebergSinkConfig.COMMA_NO_PARENS_REGEX);
+    assertThat(result).containsExactly("bucket(id, 4)", "type");
+  }
 
   @Test
   public void testCheckClassName() {
