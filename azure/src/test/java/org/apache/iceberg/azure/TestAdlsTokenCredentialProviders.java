@@ -97,7 +97,9 @@ public class TestAdlsTokenCredentialProviders {
         ImmutableMap.of(AzureProperties.ADLS_TOKEN_CREDENTIAL_PROVIDER, "java.lang.String");
     assertThatIllegalArgumentException()
         .isThrownBy(() -> AdlsTokenCredentialProviders.from(properties))
-        .withMessageContaining("java.lang.String does not implement AdlsTokenCredentialProvider");
+        .withMessage(
+            "Implementation class %s does not implement %s",
+            String.class.getName(), AdlsTokenCredentialProvider.class.getName());
   }
 
   @Test
