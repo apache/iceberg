@@ -24,6 +24,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.apache.iceberg.expressions.Bound;
 import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
@@ -167,7 +168,7 @@ class ExpressionToSearchArgument
         this.builder.lessThan(
             idToColumnName.get(expr.ref().fieldId()),
             type(expr.ref().type()),
-            literal(expr.ref().type(), lit.value()));
+            replaceZero(literal(expr.ref().type(), lit.value()), -0.0D));
   }
 
   @Override
@@ -176,7 +177,7 @@ class ExpressionToSearchArgument
         this.builder.lessThanEquals(
             idToColumnName.get(expr.ref().fieldId()),
             type(expr.ref().type()),
-            literal(expr.ref().type(), lit.value()));
+            replaceZero(literal(expr.ref().type(), lit.value()), 0.0D));
   }
 
   @Override
@@ -189,7 +190,7 @@ class ExpressionToSearchArgument
             .lessThanEquals(
                 idToColumnName.get(expr.ref().fieldId()),
                 type(expr.ref().type()),
-                literal(expr.ref().type(), lit.value()))
+                replaceZero(literal(expr.ref().type(), lit.value()), 0.0D))
             .end();
   }
 
@@ -203,17 +204,22 @@ class ExpressionToSearchArgument
             .lessThan(
                 idToColumnName.get(expr.ref().fieldId()),
                 type(expr.ref().type()),
-                literal(expr.ref().type(), lit.value()))
+                replaceZero(literal(expr.ref().type(), lit.value()), -0.0D))
             .end();
   }
 
   @Override
   public <T> Action eq(Bound<T> expr, Literal<T> lit) {
-    return () ->
-        this.builder.equals(
-            idToColumnName.get(expr.ref().fieldId()),
-            type(expr.ref().type()),
-            literal(expr.ref().type(), lit.value()));
+    return () -> {
+      String column = idToColumnName.get(expr.ref().fieldId());
+      PredicateLeaf.Type type = type(expr.ref().type());
+      Object value = literal(expr.ref().type(), lit.value());
+      if (isZero(value)) {
+        this.builder.in(column, type, -0.0D, 0.0D);
+      } else {
+        this.builder.equals(column, type, value);
+      }
+    };
   }
 
   @Override
@@ -239,7 +245,11 @@ class ExpressionToSearchArgument
         this.builder.in(
             idToColumnName.get(expr.ref().fieldId()),
             type(expr.ref().type()),
-            literalSet.stream().map(lit -> literal(expr.ref().type(), lit)).toArray(Object[]::new));
+            literalSet.stream()
+                .map(lit -> literal(expr.ref().type(), lit))
+                .flatMap(value -> isZero(value) ? Stream.of(-0.0D, 0.0D) : Stream.of(value))
+                .distinct()
+                .toArray(Object[]::new));
   }
 
   @Override
@@ -317,6 +327,15 @@ class ExpressionToSearchArgument
         throw new UnsupportedOperationException(
             "Type " + icebergType + " not supported in ORC SearchArguments");
     }
+  }
+
+  private static Object replaceZero(Object value, double zero) {
+    return isZero(value) ? zero : value;
+  }
+
+  // ORC orders -0.0 before 0.0 but may record either one as the min or max of a column with both
+  private static boolean isZero(Object value) {
+    return value instanceof Double number && number == 0.0D;
   }
 
   private <T> Object literal(Type icebergType, T icebergLiteral) {

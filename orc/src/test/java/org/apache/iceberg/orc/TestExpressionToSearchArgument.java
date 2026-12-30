@@ -554,4 +554,76 @@ public class TestExpressionToSearchArgument {
   private static Stream<Types.TimestampNanoType> timestampNanoTypes() {
     return Stream.of(Types.TimestampNanoType.withoutZone(), Types.TimestampNanoType.withZone());
   }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {0.0, -0.0})
+  public void testSignedZeroBounds(double zero) {
+    Schema schema =
+        new Schema(
+            required(1, "lt", Types.DoubleType.get()),
+            required(2, "ltEq", Types.DoubleType.get()),
+            required(3, "gt", Types.DoubleType.get()),
+            required(4, "gtEq", Types.FloatType.get()));
+    Expression expr =
+        and(
+            and(lessThan("lt", zero), lessThanOrEqual("ltEq", zero)),
+            and(greaterThan("gt", zero), greaterThanOrEqual("gtEq", zero)));
+    SearchArgument expected =
+        SearchArgumentFactory.newBuilder()
+            .startAnd()
+            .lessThan("`lt`", Type.FLOAT, -0.0)
+            .lessThanEquals("`ltEq`", Type.FLOAT, 0.0)
+            .startNot()
+            .lessThanEquals("`gt`", Type.FLOAT, 0.0)
+            .end()
+            .startNot()
+            .lessThan("`gtEq`", Type.FLOAT, -0.0)
+            .end()
+            .end()
+            .build();
+
+    SearchArgument actual =
+        ExpressionToSearchArgument.convert(
+            Binder.bind(schema.asStruct(), expr, true), ORCSchemaUtil.convert(schema));
+    assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {0.0, -0.0})
+  public void testSignedZeroEquality(double zero) {
+    Schema schema =
+        new Schema(
+            required(1, "eq", Types.DoubleType.get()),
+            required(2, "notEq", Types.FloatType.get()),
+            required(3, "in", Types.DoubleType.get()),
+            required(4, "notIn", Types.DoubleType.get()));
+    Expression expr =
+        and(
+            and(equal("eq", zero), notEqual("notEq", zero)),
+            and(in("in", zero, 77.0), notIn("notIn", 0.0, -0.0)));
+    SearchArgument expected =
+        SearchArgumentFactory.newBuilder()
+            .startAnd()
+            .in("`eq`", Type.FLOAT, -0.0, 0.0)
+            .startOr()
+            .isNull("`notEq`", Type.FLOAT)
+            .startNot()
+            .in("`notEq`", Type.FLOAT, -0.0, 0.0)
+            .end()
+            .end()
+            .in("`in`", Type.FLOAT, -0.0, 0.0, 77.0)
+            .startOr()
+            .isNull("`notIn`", Type.FLOAT)
+            .startNot()
+            .in("`notIn`", Type.FLOAT, -0.0, 0.0)
+            .end()
+            .end()
+            .end()
+            .build();
+
+    SearchArgument actual =
+        ExpressionToSearchArgument.convert(
+            Binder.bind(schema.asStruct(), expr, true), ORCSchemaUtil.convert(schema));
+    assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
 }
