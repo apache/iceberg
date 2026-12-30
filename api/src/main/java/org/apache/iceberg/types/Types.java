@@ -1128,6 +1128,8 @@ public class Types {
     private transient Map<String, NestedField> fieldsByName = null;
     private transient Map<String, NestedField> fieldsByLowerCaseName = null;
     private transient Map<Integer, NestedField> fieldsById = null;
+    // 0 means not computed, which is also the value after deserialization
+    private transient int hashCode = 0;
 
     private StructType(List<NestedField> fields) {
       Preconditions.checkNotNull(fields, "Field list cannot be null");
@@ -1212,7 +1214,13 @@ public class Types {
 
     @Override
     public int hashCode() {
-      return Objects.hash(NestedField.class, Arrays.hashCode(fields));
+      int hash = hashCode;
+      if (hash == 0) {
+        hash = Objects.hash(NestedField.class, Arrays.hashCode(fields));
+        this.hashCode = hash;
+      }
+
+      return hash;
     }
 
     private List<NestedField> lazyFieldList() {
