@@ -109,13 +109,16 @@ of the following:
 
 Identity columns must follow these rules:
 
-* **Nesting** -- The source field of a top-level column may be nested in a struct, but not in a list or map. The source
-  field of a nested column must be a direct child of the source field of its parent column.
+* **Nesting** -- The source field of a top-level column may be nested in a struct or `file`, but not in a list or map.
+  The source field of a nested column must be a direct child of the source field of its parent column.
+* **File** -- A `file` column has a single entry in `identity-fields`. Its sub-fields are implicit, and their field IDs
+  are assigned by offset from the field ID of the column, as in the [table specification](spec.md#file-type). The source
+  field of a sub-field is the sub-field of the source `file` with the same offset.
 * **Type** -- A column must have the type of its source field, except that structs contain only the fields that are
   mapped.
 * **Nullability** -- A column must be optional if its source field is optional. A top-level column must also be optional
-  if its source field is nested in an optional struct. A column must be required if its source field is a metadata
-  column, so a snapshot in which that metadata column is null cannot be indexed.
+  if its source field is nested in an optional struct or in a `file`. A column must be required if its source field is a
+  metadata column, so a snapshot in which that metadata column is null cannot be indexed.
 
 ##### Extract Schema Evolution
 
@@ -143,7 +146,8 @@ Stats-only fields track statistics for derived values that are not stored in reg
 Readers can use these statistics to prune region files.
 
 Stats-only fields of an index follow the table specification, with the following additional constraints:
-* `field-id` must be unique across extract schema field IDs and other stats-only field IDs.
+* `field-id` must be unique across extract schema field IDs, including those of `file` sub-fields, and other stats-only
+  field IDs.
 * `type` must be `expr-value`, as an index has no partition spec.
 * `expr` may reference only identity columns that are not nested in a list or map, by extract schema field ID, and must
   be [pure](#pure-expressions).
