@@ -133,8 +133,8 @@ public interface ContentFile<F> {
    *
    * <p>An equality delete file may contain additional data fields that are not used by equality
    * comparison. The subset of columns in a delete file to be used in equality comparison are
-   * tracked by ID. Extra columns can be used to reconstruct changes and metrics from extra columns
-   * are used during job planning.
+   * tracked by ID. Extra columns can be used to reconstruct changes. Metrics from extra columns are
+   * not used during job planning.
    *
    * @return IDs of the fields used in equality comparison with the records in this delete file
    */

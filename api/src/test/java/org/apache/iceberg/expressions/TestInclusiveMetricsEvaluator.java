@@ -45,10 +45,12 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers.Row;
 import org.apache.iceberg.TestHelpers.TestDataFile;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
@@ -1062,5 +1064,56 @@ public class TestInclusiveMetricsEvaluator<F> {
     assertThat(shouldRead)
         .as("Should read: file has NaN values which match NOT IN predicate")
         .isTrue();
+  }
+
+  @Test
+  public void equalityDeleteIgnoresNonKeyColumnStats() {
+    DataFile file = equalityDeleteFile(ImmutableList.of(1));
+
+    assertThat(new InclusiveMetricsEvaluator(SCHEMA, lessThan("required", "aaa")).eval(file))
+        .as("Stats of a column outside the equality fields must not prune the file")
+        .isTrue();
+  }
+
+  @Test
+  public void equalityDeleteKeyColumnStatsPrune() {
+    DataFile file = equalityDeleteFile(ImmutableList.of(1));
+
+    assertThat(new InclusiveMetricsEvaluator(SCHEMA, lessThan("id", 5)).eval(file))
+        .as("Stats of an equality field must still prune the file")
+        .isFalse();
+  }
+
+  @Test
+  public void equalityDeleteWithoutFieldIdsIsNotPruned() {
+    DataFile file = equalityDeleteFile(ImmutableList.of());
+
+    assertThat(new InclusiveMetricsEvaluator(SCHEMA, lessThan("id", 5)).eval(file))
+        .as("Equality delete without equality field IDs must not be pruned")
+        .isTrue();
+  }
+
+  private static DataFile equalityDeleteFile(List<Integer> equalityFieldIds) {
+    return new TestDataFile(
+        "eq-delete.parquet",
+        Row.of(),
+        10,
+        ImmutableMap.of(1, 10L, 3, 10L),
+        ImmutableMap.of(1, 0L, 3, 0L),
+        null,
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), 10), 3, toByteBuffer(StringType.get(), "bbb")),
+        ImmutableMap.of(
+            1, toByteBuffer(IntegerType.get(), 20), 3, toByteBuffer(StringType.get(), "eee"))) {
+      @Override
+      public FileContent content() {
+        return FileContent.EQUALITY_DELETES;
+      }
+
+      @Override
+      public List<Integer> equalityFieldIds() {
+        return equalityFieldIds;
+      }
+    };
   }
 }
