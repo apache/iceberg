@@ -1433,10 +1433,16 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
       return io;
     }
 
-    return newFileIO(
-        context,
-        tableFileIOProperties(tableIdentifier, tableConf, loadContext, remoteSigningConfig),
-        storageCredentials);
+    Map<String, String> ioProperties =
+        tableFileIOProperties(tableIdentifier, tableConf, loadContext, remoteSigningConfig);
+    if (!storageCredentials.isEmpty() && endpoints.contains(Endpoint.V1_TABLE_CREDENTIALS)) {
+      ioProperties.put(
+          RESTCatalogProperties.CREDENTIALS_ENDPOINT,
+          RESTUtil.resolveEndpoint(
+              properties().get(CatalogProperties.URI), paths.credentials(tableIdentifier)));
+    }
+
+    return newFileIO(context, ioProperties, storageCredentials);
   }
 
   private Map<String, String> tableFileIOProperties(
@@ -1457,7 +1463,9 @@ public class RESTSessionCatalog extends BaseViewSessionCatalog
           RemoteSigningConfigParser.toJson(remoteSigningConfig));
     }
 
-    return fullConf.buildKeepingLast();
+    Map<String, String> ioProperties = Maps.newHashMap(fullConf.buildKeepingLast());
+    ioProperties.remove(RESTCatalogProperties.CREDENTIALS_ENDPOINT);
+    return ioProperties;
   }
 
   private static Map<String, String> scanFileIOProperties(
