@@ -55,6 +55,10 @@ class SparkColumnarReaderFactory implements PartitionReaderFactory {
         inputPartition.getClass().getName());
 
     SparkInputPartition partition = (SparkInputPartition) inputPartition;
+    Preconditions.checkState(
+        !SparkOrderingUtil.needsMerging(partition.taskGroup()),
+        "Cannot use vectorized reads for a task group that must be merged in sort order: %s tasks",
+        partition.taskGroup().tasks().size());
 
     if (partition.allTasksOfType(FileScanTask.class)) {
       return new BatchDataReader(partition, parquetConf, orcConf);
