@@ -19,12 +19,22 @@
 package org.apache.iceberg.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 
 public class TestByteBuffers {
+  @Test
+  public void testReuseWithMismatchedCapacity() {
+    ByteBuffer buffer = ByteBuffer.allocate(8);
+    assertThatThrownBy(() -> ByteBuffers.reuse(buffer, 12))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot use a buffer whose capacity (8) is not equal to the requested length (12)");
+  }
+
   @Test
   public void testReadByteUnsigned() {
     ByteBuffer buffer = ByteBuffer.wrap(new byte[] {(byte) 0xFF});
