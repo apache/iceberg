@@ -347,7 +347,20 @@ public class TestExpressionBinding {
     BoundExtract<?> boundExtract = (BoundExtract<?>) pred.term();
     assertThat(boundExtract.ref().fieldId()).isEqualTo(4);
     assertThat(boundExtract.path()).isEqualTo("$['event_id']");
+    assertThat(boundExtract.fields()).containsExactly("event_id");
     assertThat(boundExtract.type()).isEqualTo(Types.LongType.get());
+  }
+
+  @Test
+  public void testExtractExpressionBindingFields() {
+    Expression root = Binder.bind(STRUCT, lessThan(extract("var", "$", "long"), 100));
+    BoundExtract<?> rootExtract = (BoundExtract<?>) TestHelpers.assertAndUnwrap(root).term();
+    assertThat(rootExtract.fields()).isEmpty();
+
+    Expression nested = Binder.bind(STRUCT, lessThan(extract("var", "$.event.id", "long"), 100));
+    BoundExtract<?> nestedExtract = (BoundExtract<?>) TestHelpers.assertAndUnwrap(nested).term();
+    assertThat(nestedExtract.fields()).containsExactly("event", "id");
+    assertThat(nestedExtract.path()).isEqualTo("$['event']['id']");
   }
 
   @Test

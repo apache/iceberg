@@ -21,6 +21,7 @@ package org.apache.iceberg.parquet;
 import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -28,6 +29,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Bound;
+import org.apache.iceberg.expressions.BoundExtract;
 import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
 import org.apache.iceberg.expressions.Expression;
@@ -35,16 +37,22 @@ import org.apache.iceberg.expressions.ExpressionVisitors;
 import org.apache.iceberg.expressions.ExpressionVisitors.BoundExpressionVisitor;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
+import org.apache.iceberg.expressions.VariantExpressionUtil;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Comparators;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.util.BinaryUtil;
+import org.apache.iceberg.variants.PhysicalType;
+import org.apache.iceberg.variants.Variants;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
+import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 
@@ -78,7 +86,26 @@ public class ParquetMetricsRowGroupFilter {
   private static final boolean ROWS_MIGHT_MATCH = true;
   private static final boolean ROWS_CANNOT_MATCH = false;
 
+  /**
+   * Statistics, value count, and value conversion of a column chunk. A null value count means that
+   * the column is not in the file.
+   */
+  private record ColumnMetrics(
+      Statistics<?> stats, Long valueCount, Function<Object, Object> conversion) {
+    @SuppressWarnings("unchecked")
+    private <T> T min() {
+      return (T) conversion.apply(stats.genericGetMin());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T max() {
+      return (T) conversion.apply(stats.genericGetMax());
+    }
+  }
+
   private class MetricsEvalVisitor extends BoundExpressionVisitor<Boolean> {
+    private MessageType parquetSchema = null;
+    private List<ColumnChunkMetaData> chunks = null;
     private Map<Integer, Statistics<?>> stats = null;
     private Map<Integer, Long> valueCounts = null;
     private Map<Integer, Function<Object, Object>> conversions = null;
@@ -87,6 +114,9 @@ public class ParquetMetricsRowGroupFilter {
       if (rowGroup.getRowCount() <= 0) {
         return ROWS_CANNOT_MATCH;
       }
+
+      this.parquetSchema = fileSchema;
+      this.chunks = rowGroup.getColumns();
 
       int columnCount = rowGroup.getColumns().size();
       this.stats = Maps.newHashMapWithExpectedSize(columnCount);
@@ -134,6 +164,10 @@ public class ParquetMetricsRowGroupFilter {
     @Override
     @SuppressWarnings("unchecked")
     public <T> Boolean predicate(BoundPredicate<T> pred) {
+      if (pred.term() instanceof BoundExtract) {
+        return extractPredicate(pred, (BoundExtract<T>) pred.term());
+      }
+
       if (pred.term() instanceof BoundReference) {
         int id = ((BoundReference<T>) pred.term()).fieldId();
         Types.NestedField field = schema.findField(id);
@@ -159,19 +193,158 @@ public class ParquetMetricsRowGroupFilter {
       return super.predicate(pred);
     }
 
+    /**
+     * Evaluates a predicate on a variant extract using the metrics of the shredded column of the
+     * path, with the same rules as a predicate on a regular column.
+     */
+    private <T> boolean extractPredicate(BoundPredicate<T> pred, BoundExtract<T> extract) {
+      ColumnMetrics column = shreddedColumn(extract);
+      if (column == null) {
+        return ROWS_MIGHT_MATCH;
+      }
+
+      if (pred.isUnaryPredicate()) {
+        switch (pred.op()) {
+          case IS_NULL:
+            return isNull(column);
+          case NOT_NULL:
+            return notNull(column);
+          case IS_NAN:
+            return isNaN(column);
+          default:
+            return ROWS_MIGHT_MATCH;
+        }
+      } else if (pred.isLiteralPredicate()) {
+        Literal<T> lit = pred.asLiteralPredicate().literal();
+        switch (pred.op()) {
+          case LT:
+            return lt(column, lit);
+          case LT_EQ:
+            return ltEq(column, lit);
+          case GT:
+            return gt(column, lit);
+          case GT_EQ:
+            return gtEq(column, lit);
+          case EQ:
+            return eq(column, lit);
+          case STARTS_WITH:
+            return startsWith(column, lit);
+          case NOT_STARTS_WITH:
+            return notStartsWith(column, lit);
+          default:
+            return ROWS_MIGHT_MATCH;
+        }
+      } else if (pred.isSetPredicate() && pred.op() == Expression.Operation.IN) {
+        return in(column, pred.asSetPredicate().literalSet(), extract.comparator());
+      }
+
+      return ROWS_MIGHT_MATCH;
+    }
+
+    /**
+     * Returns the metrics of the shredded {@code typed_value} column of an extract's path, or null
+     * if they cannot be used for the extract.
+     *
+     * <p>Only top-level variant columns are handled. The typed metrics are used only when the
+     * shredded type is cast to the extract type without conversion and the {@code value} column
+     * next to {@code typed_value} is absent or holds only nulls and variant nulls. A value that
+     * does not fit the shredded type is stored in that {@code value} column and is not covered by
+     * the typed metrics. The {@code value} columns of the objects on the path do not matter: an
+     * object never stores a shredded field in its {@code value}, and a non-object value on the path
+     * extracts as null.
+     */
+    private ColumnMetrics shreddedColumn(BoundExtract<?> extract) {
+      GroupType variant = topLevelGroup(extract.ref().fieldId());
+      if (variant == null) {
+        return null;
+      }
+
+      List<String> fieldPath = ParquetVariantUtil.shreddedFieldPath(variant, extract.fields());
+      if (fieldPath == null) {
+        return null;
+      }
+
+      List<String> path = Lists.newArrayList(variant.getName());
+      path.addAll(fieldPath);
+      GroupType field = parquetSchema.getType(path.toArray(new String[0])).asGroupType();
+      org.apache.parquet.schema.Type typedValue =
+          ParquetSchemaUtil.fieldType(field, ParquetVariantVisitor.TYPED_VALUE);
+      if (typedValue == null || !typedValue.isPrimitive()) {
+        return null;
+      }
+
+      PrimitiveType primitive = typedValue.asPrimitiveType();
+      PhysicalType physicalType = ParquetVariantUtil.convert(primitive);
+      if (physicalType == null
+          || !VariantExpressionUtil.castsWithoutConversion(
+              physicalType, ParquetVariantUtil.scale(primitive), extract.type())) {
+        return null;
+      }
+
+      if (ParquetSchemaUtil.hasField(field, ParquetVariantVisitor.VALUE)) {
+        ColumnChunkMetaData valueChunk = chunk(path, ParquetVariantVisitor.VALUE);
+        if (valueChunk == null || !hasOnlyNullVariants(valueChunk)) {
+          return null;
+        }
+      }
+
+      ColumnChunkMetaData typedChunk = chunk(path, ParquetVariantVisitor.TYPED_VALUE);
+      if (typedChunk == null) {
+        return null;
+      }
+
+      return new ColumnMetrics(
+          typedChunk.getStatistics(),
+          typedChunk.getValueCount(),
+          ParquetConversions.converterFromParquet(primitive, extract.type()));
+    }
+
+    private GroupType topLevelGroup(int id) {
+      if (schema.asStruct().field(id) == null) {
+        return null;
+      }
+
+      for (org.apache.parquet.schema.Type field : parquetSchema.getFields()) {
+        if (field.getId() != null && field.getId().intValue() == id && !field.isPrimitive()) {
+          return field.asGroupType();
+        }
+      }
+
+      return null;
+    }
+
+    private ColumnChunkMetaData chunk(List<String> path, String name) {
+      List<String> columnPath = Lists.newArrayList(path);
+      columnPath.add(name);
+      ColumnPath target = ColumnPath.get(columnPath.toArray(new String[0]));
+      for (ColumnChunkMetaData chunk : chunks) {
+        if (target.equals(chunk.getPath())) {
+          return chunk;
+        }
+      }
+
+      return null;
+    }
+
+    private ColumnMetrics column(int id) {
+      return new ColumnMetrics(stats.get(id), valueCounts.get(id), conversions.get(id));
+    }
+
     @Override
     public <T> Boolean isNull(BoundReference<T> ref) {
       // no need to check whether the field is required because binding evaluates that case
       // if the column has no null values, the expression cannot match
-      int id = ref.fieldId();
+      return isNull(column(ref.fieldId()));
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private boolean isNull(ColumnMetrics column) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_MIGHT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty() && colStats.getNumNulls() == 0) {
         // there are stats and no values are null => all values are non-null
         return ROWS_CANNOT_MATCH;
@@ -193,13 +366,17 @@ public class ParquetMetricsRowGroupFilter {
         return ROWS_MIGHT_MATCH;
       }
 
-      Long valueCount = valueCounts.get(id);
+      return notNull(column(id));
+    }
+
+    private boolean notNull(ColumnMetrics column) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && valueCount - colStats.getNumNulls() == 0) {
         // (num nulls == value count) => all values are null => no non-null values
         return ROWS_CANNOT_MATCH;
@@ -210,15 +387,17 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean isNaN(BoundReference<T> ref) {
-      int id = ref.fieldId();
+      return isNaN(column(ref.fieldId()));
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private boolean isNaN(ColumnMetrics column) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && valueCount - colStats.getNumNulls() == 0) {
         // (num nulls == value count) => all values are null => no nan values
         return ROWS_CANNOT_MATCH;
@@ -234,15 +413,17 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean lt(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
+      return lt(column(ref.fieldId()), lit);
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private <T> boolean lt(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -252,7 +433,7 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T lower = min(colStats, id);
+        T lower = column.min();
         int cmp = lit.comparator().compare(lower, lit.value());
         if (cmp >= 0) {
           return ROWS_CANNOT_MATCH;
@@ -264,15 +445,17 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean ltEq(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
+      return ltEq(column(ref.fieldId()), lit);
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private <T> boolean ltEq(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -282,7 +465,7 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T lower = min(colStats, id);
+        T lower = column.min();
         int cmp = lit.comparator().compare(lower, lit.value());
         if (cmp > 0) {
           return ROWS_CANNOT_MATCH;
@@ -294,15 +477,17 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean gt(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
+      return gt(column(ref.fieldId()), lit);
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private <T> boolean gt(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -312,7 +497,7 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T upper = max(colStats, id);
+        T upper = column.max();
         int cmp = lit.comparator().compare(upper, lit.value());
         if (cmp <= 0) {
           return ROWS_CANNOT_MATCH;
@@ -324,15 +509,17 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean gtEq(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
+      return gtEq(column(ref.fieldId()), lit);
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private <T> boolean gtEq(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -342,7 +529,7 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T upper = max(colStats, id);
+        T upper = column.max();
         int cmp = lit.comparator().compare(upper, lit.value());
         if (cmp < 0) {
           return ROWS_CANNOT_MATCH;
@@ -362,13 +549,17 @@ public class ParquetMetricsRowGroupFilter {
         return ROWS_MIGHT_MATCH;
       }
 
-      Long valueCount = valueCounts.get(id);
+      return eq(column(id), lit);
+    }
+
+    private <T> boolean eq(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -378,13 +569,13 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T lower = min(colStats, id);
+        T lower = column.min();
         int cmp = lit.comparator().compare(lower, lit.value());
         if (cmp > 0) {
           return ROWS_CANNOT_MATCH;
         }
 
-        T upper = max(colStats, id);
+        T upper = column.max();
         cmp = lit.comparator().compare(upper, lit.value());
         if (cmp < 0) {
           return ROWS_CANNOT_MATCH;
@@ -411,13 +602,17 @@ public class ParquetMetricsRowGroupFilter {
         return ROWS_MIGHT_MATCH;
       }
 
-      Long valueCount = valueCounts.get(id);
+      return in(column(id), literalSet, ref.comparator());
+    }
+
+    private <T> boolean in(ColumnMetrics column, Set<T> literalSet, Comparator<T> comparator) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
-      Statistics<?> colStats = stats.get(id);
+      Statistics<?> colStats = column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -434,19 +629,19 @@ public class ParquetMetricsRowGroupFilter {
           return ROWS_MIGHT_MATCH;
         }
 
-        T lower = min(colStats, id);
+        T lower = column.min();
         literals =
             literals.stream()
-                .filter(v -> ref.comparator().compare(lower, v) <= 0)
+                .filter(v -> comparator.compare(lower, v) <= 0)
                 .collect(Collectors.toList());
         if (literals.isEmpty()) { // if all values are less than lower bound, rows cannot match.
           return ROWS_CANNOT_MATCH;
         }
 
-        T upper = max(colStats, id);
+        T upper = column.max();
         literals =
             literals.stream()
-                .filter(v -> ref.comparator().compare(upper, v) >= 0)
+                .filter(v -> comparator.compare(upper, v) >= 0)
                 .collect(Collectors.toList());
         if (literals
             .isEmpty()) { // if all remaining values are greater than upper bound, rows cannot
@@ -467,16 +662,18 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean startsWith(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
+      return startsWith(column(ref.fieldId()), lit);
+    }
 
-      Long valueCount = valueCounts.get(id);
+    private <T> boolean startsWith(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
       if (valueCount == null) {
         // the column is not present and is all nulls
         return ROWS_CANNOT_MATCH;
       }
 
       @SuppressWarnings("unchecked")
-      Statistics<Binary> colStats = (Statistics<Binary>) stats.get(id);
+      Statistics<Binary> colStats = (Statistics<Binary>) column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (allNulls(colStats, valueCount)) {
           return ROWS_CANNOT_MATCH;
@@ -516,8 +713,11 @@ public class ParquetMetricsRowGroupFilter {
 
     @Override
     public <T> Boolean notStartsWith(BoundReference<T> ref, Literal<T> lit) {
-      int id = ref.fieldId();
-      Long valueCount = valueCounts.get(id);
+      return notStartsWith(column(ref.fieldId()), lit);
+    }
+
+    private <T> boolean notStartsWith(ColumnMetrics column, Literal<T> lit) {
+      Long valueCount = column.valueCount();
 
       if (valueCount == null) {
         // the column is not present and is all nulls
@@ -525,7 +725,7 @@ public class ParquetMetricsRowGroupFilter {
       }
 
       @SuppressWarnings("unchecked")
-      Statistics<Binary> colStats = (Statistics<Binary>) stats.get(id);
+      Statistics<Binary> colStats = (Statistics<Binary>) column.stats();
       if (colStats != null && !colStats.isEmpty()) {
         if (mayContainNull(colStats)) {
           return ROWS_MIGHT_MATCH;
@@ -578,16 +778,6 @@ public class ParquetMetricsRowGroupFilter {
       return ROWS_MIGHT_MATCH;
     }
 
-    @SuppressWarnings("unchecked")
-    private <T> T min(Statistics<?> statistics, int id) {
-      return (T) conversions.get(id).apply(statistics.genericGetMin());
-    }
-
-    @SuppressWarnings("unchecked")
-    private <T> T max(Statistics<?> statistics, int id) {
-      return (T) conversions.get(id).apply(statistics.genericGetMax());
-    }
-
     @Override
     public <T> Boolean handleNonReference(Bound<T> term) {
       return ROWS_MIGHT_MATCH;
@@ -628,5 +818,22 @@ public class ParquetMetricsRowGroupFilter {
 
   private static boolean mayContainNull(Statistics statistics) {
     return !statistics.isNumNullsSet() || statistics.getNumNulls() > 0;
+  }
+
+  /**
+   * Returns whether every entry of a variant {@code value} column chunk is null or a variant null.
+   * Missing or empty statistics are unknown and return false.
+   */
+  private static boolean hasOnlyNullVariants(ColumnChunkMetaData chunk) {
+    Statistics<?> statistics = chunk.getStatistics();
+    if (statistics == null || statistics.isEmpty()) {
+      return false;
+    } else if (statistics.hasNonNullValue()) {
+      return !nullMinMax(statistics)
+          && Variants.isNull(ByteBuffer.wrap(statistics.getMinBytes()))
+          && Variants.isNull(ByteBuffer.wrap(statistics.getMaxBytes()));
+    } else {
+      return allNulls(statistics, chunk.getValueCount());
+    }
   }
 }

@@ -18,17 +18,22 @@
  */
 package org.apache.iceberg.expressions;
 
+import java.util.Collections;
+import java.util.List;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Type;
 
 public class BoundExtract<T> implements BoundTerm<T> {
   private final BoundReference<?> ref;
+  private final List<String> fields;
   private final String path;
   private final Type type;
 
   BoundExtract(BoundReference<?> ref, String path, Type type) {
     this.ref = ref;
-    this.path = PathUtil.toNormalizedPath(PathUtil.parse(path));
+    this.fields = Lists.newArrayList(PathUtil.parse(path));
+    this.path = PathUtil.toNormalizedPath(fields);
     this.type = type;
   }
 
@@ -39,6 +44,11 @@ public class BoundExtract<T> implements BoundTerm<T> {
 
   public String path() {
     return path;
+  }
+
+  /** Returns the unescaped field names of the path, from the outermost to the innermost. */
+  public List<String> fields() {
+    return Collections.unmodifiableList(fields);
   }
 
   @Override
