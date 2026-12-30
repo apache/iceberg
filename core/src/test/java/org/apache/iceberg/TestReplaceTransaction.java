@@ -425,6 +425,46 @@ public class TestReplaceTransaction extends TestBase {
     validateSnapshot(null, meta.currentSnapshot(), FILE_A, FILE_B);
   }
 
+  @Test
+  public void testReplaceWithIncompatibleTypeAssignsFreshFieldId() {
+    table.newAppend().appendFile(FILE_A).commit();
+
+    Schema current = table.schema();
+    int idFieldId = current.findField("id").fieldId();
+    int dataFieldId = current.findField("data").fieldId();
+
+    Schema replacement =
+        new Schema(
+            required(idFieldId, "id", Types.IntegerType.get()),
+            required(dataFieldId, "data", Types.DateType.get()));
+
+    TestTables.beginReplace(tableDir, "test", replacement, unpartitioned()).commitTransaction();
+    table.refresh();
+
+    assertThat(table.schema().findField("id").fieldId()).isEqualTo(idFieldId);
+    assertThat(table.schema().findField("data").fieldId()).isNotEqualTo(dataFieldId);
+  }
+
+  @Test
+  public void testReplaceWithPromotedTypeKeepsFieldId() {
+    table.newAppend().appendFile(FILE_A).commit();
+
+    Schema current = table.schema();
+    int idFieldId = current.findField("id").fieldId();
+    int dataFieldId = current.findField("data").fieldId();
+
+    Schema replacement =
+        new Schema(
+            required(idFieldId, "id", Types.LongType.get()),
+            required(dataFieldId, "data", Types.StringType.get()));
+
+    TestTables.beginReplace(tableDir, "test", replacement, unpartitioned()).commitTransaction();
+    table.refresh();
+
+    assertThat(table.schema().findField("id").fieldId()).isEqualTo(idFieldId);
+    assertThat(table.schema().findField("data").fieldId()).isEqualTo(dataFieldId);
+  }
+
   private static Schema assignFreshIds(Schema schema) {
     AtomicInteger lastColumnId = new AtomicInteger(0);
     return TypeUtil.assignFreshIds(schema, lastColumnId::incrementAndGet);
