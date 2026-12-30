@@ -60,6 +60,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
 import org.apache.iceberg.relocated.com.google.common.collect.SetMultimap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.rest.CredentialRefresh;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.SerializableSupplier;
@@ -388,6 +389,10 @@ public class S3FileIO
 
   @VisibleForTesting
   PrefixedS3Client clientForStoragePath(String storagePath) {
+    String refreshPrefix = properties.get(CredentialRefresh.STORAGE_PREFIX);
+    Preconditions.checkArgument(
+        refreshPrefix == null || storagePath.startsWith(refreshPrefix),
+        "S3 path is outside the registered credential scope");
     PrefixedS3Client client;
     String matchingPrefix = ROOT_PREFIX;
 

@@ -41,7 +41,10 @@ class SparkScanBroadcasts {
 
   synchronized Broadcast<Table> table() {
     if (tableBroadcast == null) {
-      this.tableBroadcast = sparkContext.broadcast(SerializableTableWithSize.copyOf(table));
+      FileIO executorIO =
+          SparkDriverCredentials.executorFileIO(sparkContext.getConf(), table, table.io());
+      this.tableBroadcast =
+          sparkContext.broadcast(SerializableTableWithSize.copyOf(table, executorIO));
     }
 
     return tableBroadcast;
@@ -49,7 +52,9 @@ class SparkScanBroadcasts {
 
   synchronized Broadcast<FileIO> fileIO() {
     if (fileIOBroadcast == null) {
-      this.fileIOBroadcast = sparkContext.broadcast(SerializableFileIOWithSize.wrap(fileIO.get()));
+      FileIO executorIO =
+          SparkDriverCredentials.executorFileIO(sparkContext.getConf(), table, fileIO.get());
+      this.fileIOBroadcast = sparkContext.broadcast(SerializableFileIOWithSize.wrap(executorIO));
     }
 
     return fileIOBroadcast;

@@ -74,6 +74,10 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
   private transient volatile Map<Integer, SortOrder> lazySortOrders = null;
 
   protected SerializableTable(Table table) {
+    this(table, table.io());
+  }
+
+  protected SerializableTable(Table table, FileIO fileIO) {
     this.name = table.name();
     this.location = table.location();
     this.metadataFileLocation = metadataFileLocation(table);
@@ -89,7 +93,7 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
     table
         .sortOrders()
         .forEach((id, order) -> sortOrderAsJsonMap.put(id, SortOrderParser.toJson(order)));
-    this.io = table.io();
+    this.io = fileIO;
     this.encryption = table.encryption();
     this.locationProviderTry = Try.of(table::locationProvider);
     this.refs = SerializableMap.copyOf(table.refs());
@@ -446,7 +450,11 @@ public class SerializableTable implements Table, HasTableOperations, Serializabl
     private final String baseTableName;
 
     protected SerializableMetadataTable(BaseMetadataTable metadataTable) {
-      super(metadataTable);
+      this(metadataTable, metadataTable.io());
+    }
+
+    protected SerializableMetadataTable(BaseMetadataTable metadataTable, FileIO fileIO) {
+      super(metadataTable, fileIO);
       this.type = metadataTable.metadataTableType();
       this.baseTableName = metadataTable.table().name();
     }
