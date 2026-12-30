@@ -21,12 +21,15 @@ package org.apache.iceberg.flink.sink.dynamic;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import org.apache.flink.core.memory.DataOutputViewStreamWrapper;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.flink.sink.WriteResultSerializer;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.Test;
@@ -58,11 +61,35 @@ class TestDynamicWriteResultSerializer {
     DynamicWriteResult copy =
         serializer.deserialize(serializer.getVersion(), serializer.serialize(dynamicWriteResult));
 
+    assertThat(copy.key()).isEqualTo(TABLE_KEY);
+    assertThat(copy.specId()).isEqualTo(1);
     assertThat(copy.writeResult().dataFiles()).hasSize(1);
     DataFile dataFile = copy.writeResult().dataFiles()[0];
     // DataFile doesn't implement equals, but we can still do basic checks
     assertThat(dataFile.path()).isEqualTo("/path/to/data-1.parquet");
     assertThat(dataFile.recordCount()).isEqualTo(42L);
+  }
+
+  @Test
+  void testDeserializeV1() throws IOException {
+    WriteResult writeResult = WriteResult.builder().addDataFiles(DATA_FILE).build();
+
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    DataOutputViewStreamWrapper view = new DataOutputViewStreamWrapper(out);
+    view.writeUTF("table");
+    view.writeUTF("branch");
+    view.writeInt(3);
+    view.writeInt(7);
+    view.writeBoolean(true);
+    view.writeInt(0);
+    view.write(new WriteResultSerializer().serialize(writeResult));
+
+    DynamicWriteResult copy = new DynamicWriteResultSerializer().deserialize(1, out.toByteArray());
+
+    assertThat(copy.key()).isEqualTo(TABLE_KEY);
+    assertThat(copy.specId()).isEqualTo(7);
+    assertThat(copy.writeResult().dataFiles()).hasSize(1);
+    assertThat(copy.writeResult().dataFiles()[0].path()).isEqualTo("/path/to/data-1.parquet");
   }
 
   @Test
