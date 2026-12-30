@@ -264,7 +264,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
   protected record NewSnapshotMetadata(
       String manifestListLocation,
       String rootManifestLocation,
-      long rootFileSize,
+      Long rootFileSize,
       Long assignedRowIds,
       Set<String> manifestLocations) {
     private String rootLocation() {
@@ -321,7 +321,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
     Long assignedRowIds = base.formatVersion() >= 3 ? writer.nextRowId() - base.nextRowId() : null;
 
     return new NewSnapshotMetadata(
-        manifestList.location(), null, writer.length(), assignedRowIds, manifestLocations);
+        manifestList.location(), null, null, assignedRowIds, manifestLocations);
   }
 
   @Override
@@ -377,6 +377,7 @@ abstract class SnapshotProducer<ThisT> implements SnapshotUpdate<ThisT> {
         base.currentSchemaId(),
         result.manifestListLocation(),
         result.rootManifestLocation(),
+        result.rootFileSize(),
         nextRowId,
         assignedRows,
         manifestListEncryptionKeys != null ? manifestListEncryptionKeys.fileKey().keyId() : null);
