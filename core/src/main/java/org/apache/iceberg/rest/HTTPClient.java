@@ -23,9 +23,11 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +47,7 @@ import org.apache.hc.client5.http.io.HttpClientConnectionManager;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
+import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
@@ -63,7 +66,10 @@ import org.apache.iceberg.common.DynConstructors;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.base.Splitter;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.HTTPRequest.HTTPMethod;
 import org.apache.iceberg.rest.auth.AuthSession;
@@ -100,6 +106,10 @@ public class HTTPClient extends BaseHTTPClient {
   @VisibleForTesting static final String REST_SOCKET_TIMEOUT_MS = "rest.client.socket-timeout-ms";
 
   static final String REST_TLS_CONFIGURER = "rest.client.tls.configurer-impl";
+  static final String REST_TLS_PROFILES_PREFIX = "rest.client.tls.profiles.";
+  static final String TLS_PROFILE_HOSTS = "hosts";
+  static final String TLS_PROFILE_CONFIGURER = "configurer-impl";
+  private static final int DEFAULT_HTTPS_PORT = 443;
 
   private final URI baseUri;
   private final CloseableHttpClient httpClient;
@@ -426,7 +436,16 @@ public class HTTPClient extends BaseHTTPClient {
     }
   }
 
+  @VisibleForTesting
   static HttpClientConnectionManager configureConnectionManager(Map<String, String> properties) {
+    return configureConnectionManager(
+        properties, loadTlsConfigurer(properties), loadTlsProfiles(properties));
+  }
+
+  private static HttpClientConnectionManager configureConnectionManager(
+      Map<String, String> properties,
+      TLSConfigurer defaultTlsConfigurer,
+      Map<HttpHost, TLSConfigurer> tlsConfigurersByTarget) {
     PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder =
         PoolingHttpClientConnectionManagerBuilder.create();
     ConnectionConfig connectionConfig = configureConnectionConfig(properties);
@@ -447,32 +466,44 @@ public class HTTPClient extends BaseHTTPClient {
                 REST_MAX_CONNECTIONS_PER_ROUTE,
                 REST_MAX_CONNECTIONS_PER_ROUTE_DEFAULT));
 
-    TLSConfigurer tlsConfigurer = loadTlsConfigurer(properties);
-    if (tlsConfigurer != null) {
-      HostnameVerifier customVerifier = tlsConfigurer.hostnameVerifier();
-      HostnameVerificationPolicy verificationPolicy =
-          customVerifier != null
-              ? HostnameVerificationPolicy.CLIENT
-              : HostnameVerificationPolicy.BUILTIN;
+    if (!tlsConfigurersByTarget.isEmpty()) {
+      TlsSocketStrategy fallback =
+          defaultTlsConfigurer != null
+              ? tlsSocketStrategy(defaultTlsConfigurer)
+              : DefaultClientTlsStrategy.createSystemDefault();
+      Map<HttpHost, TlsSocketStrategy> strategiesByTarget = Maps.newHashMap();
+      tlsConfigurersByTarget.forEach(
+          (target, configurer) -> strategiesByTarget.put(target, tlsSocketStrategy(configurer)));
       connectionManagerBuilder.setTlsSocketStrategy(
-          new DefaultClientTlsStrategy(
-              tlsConfigurer.sslContext(),
-              tlsConfigurer.supportedProtocols(),
-              tlsConfigurer.supportedCipherSuites(),
-              SSLBufferMode.STATIC,
-              verificationPolicy,
-              customVerifier));
+          new HostDispatchingTlsStrategy(fallback, strategiesByTarget));
+    } else if (defaultTlsConfigurer != null) {
+      connectionManagerBuilder.setTlsSocketStrategy(tlsSocketStrategy(defaultTlsConfigurer));
     }
 
     return connectionManagerBuilder.build();
   }
 
+  private static TlsSocketStrategy tlsSocketStrategy(TLSConfigurer tlsConfigurer) {
+    HostnameVerifier customVerifier = tlsConfigurer.hostnameVerifier();
+    HostnameVerificationPolicy verificationPolicy =
+        customVerifier != null
+            ? HostnameVerificationPolicy.CLIENT
+            : HostnameVerificationPolicy.BUILTIN;
+    return new DefaultClientTlsStrategy(
+        tlsConfigurer.sslContext(),
+        tlsConfigurer.supportedProtocols(),
+        tlsConfigurer.supportedCipherSuites(),
+        SSLBufferMode.STATIC,
+        verificationPolicy,
+        customVerifier);
+  }
+
   private static TLSConfigurer loadTlsConfigurer(Map<String, String> properties) {
     String impl = properties.get(REST_TLS_CONFIGURER);
-    if (impl == null) {
-      return null;
-    }
+    return impl != null ? loadTlsConfigurer(impl, properties) : null;
+  }
 
+  private static TLSConfigurer loadTlsConfigurer(String impl, Map<String, String> properties) {
     DynConstructors.Ctor<TLSConfigurer> ctor;
     try {
       ctor =
@@ -500,6 +531,92 @@ public class HTTPClient extends BaseHTTPClient {
     configurer.initialize(properties);
 
     return configurer;
+  }
+
+  /**
+   * Loads the TLS configurers of the profiles under {@link #REST_TLS_PROFILES_PREFIX}, keyed by
+   * {@link HostDispatchingTlsStrategy#target(String, int)}.
+   */
+  @VisibleForTesting
+  static Map<HttpHost, TLSConfigurer> loadTlsProfiles(Map<String, String> properties) {
+    Map<String, Map<String, String>> profiles = Maps.newTreeMap();
+    PropertyUtil.propertiesWithPrefix(properties, REST_TLS_PROFILES_PREFIX)
+        .forEach(
+            (key, value) -> {
+              int dot = key.indexOf('.');
+              Preconditions.checkArgument(
+                  dot > 0 && dot < key.length() - 1,
+                  "Invalid TLS profile property: %s%s",
+                  REST_TLS_PROFILES_PREFIX,
+                  key);
+              profiles
+                  .computeIfAbsent(key.substring(0, dot), name -> Maps.newHashMap())
+                  .put(key.substring(dot + 1), value);
+            });
+
+    Map<HttpHost, String> profilesByTarget = Maps.newHashMap();
+    ImmutableMap.Builder<HttpHost, TLSConfigurer> configurersByTarget = ImmutableMap.builder();
+    profiles.forEach(
+        (name, profileProperties) -> {
+          String hosts = profileProperties.get(TLS_PROFILE_HOSTS);
+          Preconditions.checkArgument(
+              !Strings.isNullOrEmpty(hosts),
+              "Invalid TLS profile %s: missing %s%s.%s",
+              name,
+              REST_TLS_PROFILES_PREFIX,
+              name,
+              TLS_PROFILE_HOSTS);
+          String impl = profileProperties.get(TLS_PROFILE_CONFIGURER);
+          Preconditions.checkArgument(
+              !Strings.isNullOrEmpty(impl),
+              "Invalid TLS profile %s: missing %s%s.%s",
+              name,
+              REST_TLS_PROFILES_PREFIX,
+              name,
+              TLS_PROFILE_CONFIGURER);
+
+          List<HttpHost> targets = Lists.newArrayList();
+          for (String host : Splitter.on(',').trimResults().omitEmptyStrings().split(hosts)) {
+            HttpHost target = parseTlsTarget(name, host);
+            String previous = profilesByTarget.put(target, name);
+            Preconditions.checkArgument(
+                previous == null,
+                "Invalid TLS profiles: %s and %s both configure %s",
+                previous,
+                name,
+                host);
+            targets.add(target);
+          }
+
+          Preconditions.checkArgument(
+              !targets.isEmpty(), "Invalid TLS profile %s: no hosts in %s", name, hosts);
+          TLSConfigurer configurer = loadTlsConfigurer(impl, profileProperties);
+          targets.forEach(target -> configurersByTarget.put(target, configurer));
+        });
+
+    return configurersByTarget.build();
+  }
+
+  private static HttpHost parseTlsTarget(String profile, String hostAndPort) {
+    URI uri;
+    try {
+      uri = new URI("https://" + hostAndPort);
+    } catch (URISyntaxException e) {
+      throw new IllegalArgumentException(
+          String.format("Invalid host in TLS profile %s: %s", profile, hostAndPort), e);
+    }
+
+    Preconditions.checkArgument(
+        uri.getHost() != null
+            && uri.getRawUserInfo() == null
+            && uri.getRawPath().isEmpty()
+            && uri.getRawQuery() == null
+            && uri.getRawFragment() == null,
+        "Invalid host in TLS profile %s: %s",
+        profile,
+        hostAndPort);
+    int port = uri.getPort() != -1 ? uri.getPort() : DEFAULT_HTTPS_PORT;
+    return HostDispatchingTlsStrategy.target(uri.getHost(), port);
   }
 
   @VisibleForTesting
@@ -538,6 +655,8 @@ public class HTTPClient extends BaseHTTPClient {
     private HttpHost proxy;
     private CredentialsProvider proxyCredentialsProvider;
     private AuthSession authSession;
+    private TLSConfigurer tlsConfigurer;
+    private final Map<HttpHost, TLSConfigurer> tlsConfigurersByTarget = Maps.newHashMap();
 
     private Builder(Map<String, String> properties) {
       this.properties = properties;
@@ -569,6 +688,48 @@ public class HTTPClient extends BaseHTTPClient {
       Preconditions.checkNotNull(
           credentialsProvider, "Invalid credentials provider for http client proxy: null");
       this.proxyCredentialsProvider = credentialsProvider;
+      return this;
+    }
+
+    /**
+     * Sets the TLS configurer for all hosts that have no host-specific TLS configurer.
+     *
+     * <p>Takes precedence over {@code rest.client.tls.configurer-impl}. The configurer is used as
+     * is; it is not initialized with the client properties.
+     *
+     * @param configurer the TLS configurer
+     * @return this for method chaining
+     */
+    public Builder withTLSConfigurer(TLSConfigurer configurer) {
+      Preconditions.checkArgument(configurer != null, "Invalid TLS configurer: null");
+      this.tlsConfigurer = configurer;
+      return this;
+    }
+
+    /**
+     * Sets the TLS configurer for connections to the given host and port.
+     *
+     * <p>Takes precedence over a TLS profile configured for the same host and port. Hostnames are
+     * matched case-insensitively. The configurer is used as is; it is not initialized with the
+     * client properties.
+     *
+     * @param hostname the target hostname or IP address; IPv6 literals must be enclosed in brackets
+     * @param port the target port
+     * @param configurer the TLS configurer
+     * @return this for method chaining
+     */
+    public Builder withTLSConfigurer(String hostname, int port, TLSConfigurer configurer) {
+      Preconditions.checkArgument(
+          !Strings.isNullOrEmpty(hostname), "Invalid hostname for TLS configurer: %s", hostname);
+      Preconditions.checkArgument(
+          hostname.indexOf(':') < 0 || hostname.startsWith("["),
+          "Invalid hostname for TLS configurer, IPv6 literals must be enclosed in brackets: %s",
+          hostname);
+      Preconditions.checkArgument(
+          port > 0 && port <= 65535, "Invalid port for TLS configurer: %s", port);
+      Preconditions.checkArgument(
+          configurer != null, "Invalid TLS configurer for %s:%s: null", hostname, port);
+      tlsConfigurersByTarget.put(HostDispatchingTlsStrategy.target(hostname, port), configurer);
       return this;
     }
 
@@ -634,8 +795,19 @@ public class HTTPClient extends BaseHTTPClient {
           baseHeaders,
           mapper,
           properties,
-          configureConnectionManager(properties),
+          configureConnectionManager(
+              properties, resolveTlsConfigurer(), resolveTlsConfigurersByTarget()),
           authSession);
+    }
+
+    private TLSConfigurer resolveTlsConfigurer() {
+      return tlsConfigurer != null ? tlsConfigurer : loadTlsConfigurer(properties);
+    }
+
+    private Map<HttpHost, TLSConfigurer> resolveTlsConfigurersByTarget() {
+      Map<HttpHost, TLSConfigurer> resolved = Maps.newHashMap(loadTlsProfiles(properties));
+      resolved.putAll(tlsConfigurersByTarget);
+      return resolved;
     }
   }
 }
