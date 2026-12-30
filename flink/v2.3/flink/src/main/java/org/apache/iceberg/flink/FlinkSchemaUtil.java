@@ -134,7 +134,8 @@ public class FlinkSchemaUtil {
   /**
    * Convert a Flink {@link TableSchema} to a {@link Schema} based on the given schema.
    *
-   * <p>This conversion does not assign new ids; it uses ids from the base schema.
+   * <p>The base schema supplies field IDs and documentation. Initial and write defaults are
+   * preserved when the primitive type matches or can be promoted to the requested type.
    *
    * <p>Data types, field order, and nullability will match the Flink type. This conversion may
    * return a schema that is not compatible with base schema.
@@ -152,10 +153,7 @@ public class FlinkSchemaUtil {
     Types.StructType struct = convert(flinkSchema).asStruct();
     // reassign ids to match the base schema
     Schema schema = TypeUtil.reassignIds(new Schema(struct.fields()), baseSchema);
-    // reassign doc to match the base schema
-    schema = TypeUtil.reassignDoc(schema, baseSchema);
 
-    // fix types that can't be represented in Flink (UUID)
     Schema fixedSchema = FlinkFixupTypes.fixup(schema, baseSchema);
     if (flinkSchema.getPrimaryKey().isPresent()) {
       return freshIdentifierFieldIds(fixedSchema, flinkSchema.getPrimaryKey().get().getColumns());
@@ -167,7 +165,8 @@ public class FlinkSchemaUtil {
   /**
    * Convert a Flink {@link ResolvedSchema} to a {@link Schema} based on the given schema.
    *
-   * <p>This conversion does not assign new ids; it uses ids from the base schema.
+   * <p>The base schema supplies field IDs and documentation. Initial and write defaults are
+   * preserved when the primitive type matches or can be promoted to the requested type.
    *
    * <p>Data types, field order, and nullability will match the Flink type. This conversion may
    * return a schema that is not compatible with base schema.
@@ -182,10 +181,7 @@ public class FlinkSchemaUtil {
     Types.StructType struct = convert(flinkSchema).asStruct();
     // reassign ids to match the base schema
     Schema schema = TypeUtil.reassignIds(new Schema(struct.fields()), baseSchema);
-    // reassign doc to match the base schema
-    schema = TypeUtil.reassignDoc(schema, baseSchema);
 
-    // fix types that can't be represented in Flink (UUID)
     Schema fixedSchema = FlinkFixupTypes.fixup(schema, baseSchema);
     return flinkSchema
         .getPrimaryKey()
