@@ -22,6 +22,7 @@ import static org.apache.iceberg.TableProperties.MANIFEST_MERGE_ENABLED;
 import static org.apache.iceberg.TableProperties.SNAPSHOT_ID_INHERITANCE_ENABLED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.exceptions.CommitFailedException;
@@ -41,6 +43,8 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestRewriteManifests extends TestBase {
@@ -1721,5 +1725,56 @@ public class TestRewriteManifests extends TestBase {
                 + " manifests matching this partitionSpecId "
                 + toBeMatchedPartitionSpecId)
         .isEqualTo(numberOfManifestWithPartitionSpecID);
+  }
+
+  @Test
+  public void testRewriteManifestsAfterDroppingPartitionSourceColumn() throws IOException {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "part", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "data", Types.StringType.get()));
+    PartitionSpec byPart = PartitionSpec.builderFor(schema).identity("part").build();
+    Table droppedTable =
+        TestTables.create(
+            temp.resolve("dropped-source").toFile(),
+            "dropped-source",
+            schema,
+            byPart,
+            formatVersion);
+
+    DataFile part10 = newDataFileOf(byPart, "part=10");
+    DataFile part20 = newDataFileOf(byPart, "part=20");
+    droppedTable.newAppend().appendFile(part10).commit();
+    droppedTable.newAppend().appendFile(part20).commit();
+
+    droppedTable.updateSpec().removeField("part").addField("data").commit();
+    droppedTable.updateSchema().deleteColumn("part").commit();
+
+    droppedTable.rewriteManifests().clusterBy(file -> "file").commit();
+    assertThat(droppedTable.currentSnapshot().dataManifests(droppedTable.io())).hasSize(1);
+
+    // the rewritten manifest must keep the partition values of the spec whose source was dropped
+    Map<String, Object> partitionByDataFile = Maps.newHashMap();
+    for (ManifestFile manifest : droppedTable.currentSnapshot().dataManifests(droppedTable.io())) {
+      try (ManifestReader<DataFile> reader =
+          ManifestFiles.read(manifest, droppedTable.io(), droppedTable.specs())) {
+        for (DataFile dataFile : reader) {
+          partitionByDataFile.put(dataFile.location(), dataFile.partition().get(0, Object.class));
+        }
+      }
+    }
+
+    assertThat(partitionByDataFile)
+        .containsOnly(entry(part10.location(), 10), entry(part20.location(), 20));
+  }
+
+  private static DataFile newDataFileOf(PartitionSpec spec, String partitionPath) {
+    return DataFiles.builder(spec)
+        .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
+        .withFileSizeInBytes(10)
+        .withPartitionPath(partitionPath)
+        .withRecordCount(1)
+        .build();
   }
 }

@@ -18,17 +18,41 @@
  */
 package org.apache.iceberg;
 
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
+import java.util.stream.Stream;
+import org.apache.iceberg.TestHelpers.RoundTripSerializer;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestTransformSerialization extends PartitionSpecTestBase {
+  // the source column of the partition field, ID 2, is not in the schema of the spec
+  private static final PartitionSpec DROPPED_SOURCE_SPEC =
+      PartitionSpec.builderFor(new Schema(required(1, "id", Types.IntegerType.get())))
+          .add(2, 1000, "part", Transforms.identity())
+          .build(true)
+          .withDroppedSourceTypes(ImmutableMap.of(2, Types.LongType.get()));
+
+  private static Stream<Arguments> serializersAndSpecs() {
+    return TestHelpers.serializers()
+        .flatMap(
+            serializer ->
+                Stream.concat(Arrays.stream(SPECS), Stream.of(DROPPED_SOURCE_SPEC))
+                    .map(spec -> Arguments.of(serializer.get()[0], spec)));
+  }
+
   @ParameterizedTest
-  @FieldSource("SPECS")
-  public void transforms(PartitionSpec spec) throws Exception {
-    assertThat(TestHelpers.roundTripSerialize(spec))
-        .as("Deserialization should produce equal partition spec")
-        .isEqualTo(spec);
+  @MethodSource("serializersAndSpecs")
+  public void transforms(RoundTripSerializer<PartitionSpec> serializer, PartitionSpec spec)
+      throws Exception {
+    PartitionSpec result = serializer.apply(spec);
+    assertThat(result).as("Deserialization should produce equal partition spec").isEqualTo(spec);
+    assertThat(result.partitionType()).isEqualTo(spec.partitionType());
   }
 }

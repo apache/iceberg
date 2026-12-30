@@ -23,6 +23,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,13 +75,40 @@ public class PartitionSpec implements Serializable {
   private transient volatile StructType lazyRawPartitionType = null;
   private transient volatile List<PartitionField> fieldList = null;
   private final int lastAssignedFieldId;
+  // types of source fields that are no longer in the schema, from older schemas of the table;
+  // a modifiable map for Kryo serde
+  private final Map<Integer, Type> droppedSourceTypes;
 
   private PartitionSpec(
       Schema schema, int specId, List<PartitionField> fields, int lastAssignedFieldId) {
+    this(
+        schema,
+        specId,
+        fields.toArray(new PartitionField[0]),
+        lastAssignedFieldId,
+        Maps.newHashMap());
+  }
+
+  private PartitionSpec(
+      Schema schema,
+      int specId,
+      PartitionField[] fields,
+      int lastAssignedFieldId,
+      Map<Integer, Type> droppedSourceTypes) {
     this.schema = schema;
     this.specId = specId;
-    this.fields = fields.toArray(new PartitionField[0]);
+    this.fields = fields;
     this.lastAssignedFieldId = lastAssignedFieldId;
+    this.droppedSourceTypes = droppedSourceTypes;
+  }
+
+  PartitionSpec withDroppedSourceTypes(Map<Integer, Type> sourceTypes) {
+    return new PartitionSpec(
+        schema, specId, fields, lastAssignedFieldId, Maps.newHashMap(sourceTypes));
+  }
+
+  Map<Integer, Type> droppedSourceTypes() {
+    return Collections.unmodifiableMap(droppedSourceTypes);
   }
 
   /** Returns the {@link Schema} for this spec. */
@@ -199,6 +227,10 @@ public class PartitionSpec implements Serializable {
 
   private Type resultType(PartitionField field) {
     Type sourceType = schema.findType(field.sourceId());
+    if (sourceType == null) {
+      sourceType = droppedSourceTypes.get(field.sourceId());
+    }
+
     if (sourceType == null) {
       // When the source field has been dropped, the source type has been lost
       // Transforms with a fixed result type still work, so use unknown for source
