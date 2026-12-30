@@ -62,6 +62,7 @@ import org.apache.iceberg.relocated.com.google.common.util.concurrent.ThreadFact
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.Tasks;
 import org.apache.kafka.clients.admin.MemberDescription;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.connect.errors.ConnectException;
 import org.apache.kafka.connect.sink.SinkTaskContext;
 import org.slf4j.Logger;
@@ -82,6 +83,7 @@ class Coordinator extends Channel {
   private final String snapshotOffsetsProp;
   private final ExecutorService exec;
   private final CommitState commitState;
+  private final RolledBackOffsetsDetector rolledBackOffsetsDetector;
   private final AtomicLong partialCommitFailures = new AtomicLong();
   private volatile boolean terminated;
   private final String taskId;
@@ -120,6 +122,7 @@ class Coordinator extends Channel {
                 .setNameFormat("iceberg-committer" + "-%d")
                 .build());
     this.commitState = new CommitState(config);
+    this.rolledBackOffsetsDetector = new RolledBackOffsetsDetector(config, clientFactory);
     this.taskId = config.connectorName() + "-" + config.taskId();
   }
 
@@ -204,13 +207,19 @@ class Coordinator extends Channel {
     Map<TableReference, List<Envelope>> commitMap = commitState.tableCommitMap();
     OffsetDateTime validThroughTs = commitState.validThroughTs(partialCommit);
 
+    Map<Integer, Long> groupOffsets = commitMap.isEmpty() ? Map.of() : groupOffsets();
+
     Tasks.foreach(commitMap.entrySet())
         .executeWith(exec)
         .stopOnFailure()
         .run(
             entry ->
                 commitToTable(
-                    entry.getKey(), entry.getValue(), controlTopicOffsets(), validThroughTs));
+                    entry.getKey(),
+                    entry.getValue(),
+                    controlTopicOffsets(),
+                    groupOffsets,
+                    validThroughTs));
 
     // we should only get here if all tables committed successfully...
     commitConsumerOffsets();
@@ -230,6 +239,15 @@ class Coordinator extends Channel {
         validThroughTs);
   }
 
+  private Map<Integer, Long> groupOffsets() {
+    try {
+      return committedControlTopicOffsets();
+    } catch (KafkaException e) {
+      LOG.warn("Unable to fetch committed offsets of the coordinator group", e);
+      return Map.of();
+    }
+  }
+
   private String offsetsToJson(Map<Integer, Long> offsets) {
     try {
       return MAPPER.writeValueAsString(offsets);
@@ -243,6 +261,7 @@ class Coordinator extends Channel {
       TableReference tableReference,
       List<Envelope> envelopeList,
       Map<Integer, Long> controlTopicOffsets,
+      Map<Integer, Long> groupOffsets,
       OffsetDateTime validThroughTs) {
     TableIdentifier tableIdentifier = tableReference.identifier();
     Table table;
@@ -268,6 +287,7 @@ class Coordinator extends Channel {
     // records for other partitions.  Merge the updated topic partitions with the last committed
     // offsets.
     Map<Integer, Long> committedOffsets = lastCommittedOffsetsForTable(table, branch);
+    rolledBackOffsetsDetector.check(tableReference, table, committedOffsets, groupOffsets);
     Map<Integer, Long> mergedOffsets =
         Stream.of(committedOffsets, controlTopicOffsets)
             .flatMap(map -> map.entrySet().stream())
@@ -339,6 +359,8 @@ class Coordinator extends Channel {
         deleteFiles.forEach(deltaOp::addDeletes);
         deltaOp.commit();
       }
+
+      rolledBackOffsetsDetector.committed(tableReference, table, mergedOffsets);
 
       Long snapshotId = latestSnapshot(table, branch).snapshotId();
       Event event =

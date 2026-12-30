@@ -225,6 +225,19 @@ abstract class Channel {
     }
   }
 
+  protected Map<Integer, Long> committedControlTopicOffsets() {
+    Map<Integer, Long> result = Maps.newHashMap();
+    consumer
+        .committed(consumer.assignment())
+        .forEach(
+            (topicPartition, metadata) -> {
+              if (metadata != null) {
+                result.put(topicPartition.partition(), metadata.offset());
+              }
+            });
+    return result;
+  }
+
   void start() {
     consumer.subscribe(ImmutableList.of(controlTopic));
 
