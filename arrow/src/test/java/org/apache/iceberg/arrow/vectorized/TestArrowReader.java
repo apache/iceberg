@@ -44,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.BitVector;
 import org.apache.arrow.vector.DateDayVector;
@@ -84,10 +86,12 @@ import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.parquet.ParquetUtil;
+import org.apache.iceberg.parquet.TypeWithSchemaVisitor;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -819,6 +823,220 @@ public class TestArrowReader {
     }
 
     assertThat(actualValues).containsExactlyInAnyOrderElementsOf(allExpectedValues);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  public void testDictionaryEncodedGetArrowVectorDoesNotLeakMemory(boolean reuseContainers)
+      throws Exception {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "dict_str", Types.StringType.get()),
+            Types.NestedField.required(2, "plain_int", Types.IntegerType.get()));
+    File parquetFile = writeDictionaryEncodedParquetFile(schema, 40);
+
+    try (RootAllocator allocator = new RootAllocator(Long.MAX_VALUE);
+        AutoCloseable closeChildren =
+            () ->
+                Lists.newArrayList(allocator.getChildAllocators())
+                    .forEach(BufferAllocator::close)) {
+      int rowsRead = 0;
+      try (CloseableIterable<ColumnarBatch> batches =
+          newArrowBatchReader(parquetFile, schema, 10, reuseContainers, allocator)) {
+        for (ColumnarBatch batch : batches) {
+          assertThat(batch.column(0).getFieldVector()).isInstanceOf(IntVector.class);
+
+          VectorSchemaRoot root = batch.createVectorSchemaRootFromVectors();
+          assertThat(allocator.getAllocatedMemory()).isPositive();
+          VarCharVector strVector = (VarCharVector) root.getVector("dict_str");
+          IntVector intVector = (IntVector) root.getVector("plain_int");
+          for (int i = 0; i < batch.numRows(); i += 1) {
+            assertThat(new String(strVector.get(i), StandardCharsets.UTF_8))
+                .isEqualTo("dict-value-" + ((rowsRead + i) % 2));
+            assertThat(intVector.get(i)).isEqualTo(rowsRead + i);
+          }
+
+          rowsRead += batch.numRows();
+        }
+      }
+
+      assertThat(rowsRead).isEqualTo(40);
+      assertThat(allocator.getAllocatedMemory())
+          .as("All direct memory should be released after closing the reader")
+          .isZero();
+    }
+  }
+
+  @Test
+  public void testDictionaryEncodedGetArrowVectorCachesDecodedVector() throws Exception {
+    Schema schema = new Schema(Types.NestedField.required(1, "dict_str", Types.StringType.get()));
+    File parquetFile = writeDictionaryEncodedParquetFile(schema, 20);
+
+    try (RootAllocator allocator = new RootAllocator(Long.MAX_VALUE);
+        AutoCloseable closeChildren =
+            () ->
+                Lists.newArrayList(allocator.getChildAllocators())
+                    .forEach(BufferAllocator::close)) {
+      try (CloseableIterable<ColumnarBatch> batches =
+          newArrowBatchReader(parquetFile, schema, 20, false, allocator)) {
+        for (ColumnarBatch batch : batches) {
+          ColumnVector column = batch.column(0);
+          assertThat(column.getFieldVector()).isInstanceOf(IntVector.class);
+
+          long allocatedBeforeDecode = allocator.getAllocatedMemory();
+          FieldVector first = column.getArrowVector();
+          long allocatedAfterFirst = allocator.getAllocatedMemory();
+          FieldVector second = column.getArrowVector();
+
+          assertThat(first).isInstanceOf(VarCharVector.class);
+          assertThat(allocatedAfterFirst).isGreaterThan(allocatedBeforeDecode);
+          assertThat(second).isSameAs(first);
+          assertThat(allocator.getAllocatedMemory()).isEqualTo(allocatedAfterFirst);
+
+          column.close();
+          assertThat(allocator.getAllocatedMemory())
+              .as("All direct memory should be released after closing the column vector")
+              .isZero();
+        }
+      }
+
+      assertThat(allocator.getAllocatedMemory()).isZero();
+    }
+  }
+
+  @Test
+  public void testColumnarBatchCloseReleasesDecodedVectors() throws Exception {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "dict_str", Types.StringType.get()),
+            Types.NestedField.required(2, "plain_int", Types.IntegerType.get()));
+    File parquetFile = writeDictionaryEncodedParquetFile(schema, 20);
+
+    try (RootAllocator allocator = new RootAllocator(Long.MAX_VALUE);
+        AutoCloseable closeChildren =
+            () ->
+                Lists.newArrayList(allocator.getChildAllocators())
+                    .forEach(BufferAllocator::close)) {
+      try (CloseableIterable<ColumnarBatch> batches =
+          newArrowBatchReader(parquetFile, schema, 20, false, allocator)) {
+        for (ColumnarBatch batch : batches) {
+          assertThat(batch.column(0).getFieldVector()).isInstanceOf(IntVector.class);
+          VectorSchemaRoot root = batch.createVectorSchemaRootFromVectors();
+          assertThat(root.getVector("dict_str")).isInstanceOf(VarCharVector.class);
+          assertThat(root.getVector("plain_int")).isInstanceOf(IntVector.class);
+          assertThat(allocator.getAllocatedMemory()).isPositive();
+
+          batch.close();
+          assertThat(allocator.getAllocatedMemory())
+              .as("All direct memory should be released after closing the columnar batch")
+              .isZero();
+
+          batch.close();
+        }
+      }
+
+      assertThat(allocator.getAllocatedMemory()).isZero();
+    }
+  }
+
+  @Test
+  public void testColumnVectorDoubleCloseIsSafe() throws Exception {
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "dict_str", Types.StringType.get()),
+            Types.NestedField.required(2, "plain_int", Types.IntegerType.get()));
+    File parquetFile = writeDictionaryEncodedParquetFile(schema, 20);
+
+    try (RootAllocator allocator = new RootAllocator(Long.MAX_VALUE);
+        AutoCloseable closeChildren =
+            () ->
+                Lists.newArrayList(allocator.getChildAllocators())
+                    .forEach(BufferAllocator::close)) {
+      try (CloseableIterable<ColumnarBatch> batches =
+          newArrowBatchReader(parquetFile, schema, 20, false, allocator)) {
+        for (ColumnarBatch batch : batches) {
+          ColumnVector dictColumn = batch.column(0);
+          ColumnVector plainColumn = batch.column(1);
+
+          assertThat(dictColumn.getArrowVector()).isInstanceOf(VarCharVector.class);
+          assertThat(plainColumn.getArrowVector()).isInstanceOf(IntVector.class);
+          assertThat(allocator.getAllocatedMemory()).isPositive();
+
+          dictColumn.close();
+          dictColumn.close();
+          plainColumn.close();
+          plainColumn.close();
+
+          assertThat(allocator.getAllocatedMemory()).isZero();
+        }
+      }
+
+      assertThat(allocator.getAllocatedMemory()).isZero();
+    }
+  }
+
+  private File writeDictionaryEncodedParquetFile(Schema schema, int numRows) throws IOException {
+    File parquetFile = File.createTempFile("dict-leak-test", ".parquet", tempDir);
+    assertThat(parquetFile.delete()).isTrue();
+
+    List<GenericRecord> records = Lists.newArrayListWithCapacity(numRows);
+    for (int i = 0; i < numRows; i += 1) {
+      GenericRecord record = GenericRecord.create(schema);
+      record.setField("dict_str", "dict-value-" + (i % 2));
+      if (schema.findField("plain_int") != null) {
+        record.setField("plain_int", i);
+      }
+
+      records.add(record);
+    }
+
+    try (FileAppender<GenericRecord> appender =
+        Parquet.write(Files.localOutput(parquetFile))
+            .schema(schema)
+            .createWriterFunc(GenericParquetWriter::create)
+            .build()) {
+      appender.addAll(records);
+    }
+
+    try (ParquetFileReader reader =
+        ParquetFileReader.open(
+            HadoopInputFile.fromPath(new Path(parquetFile.toURI()), new Configuration()))) {
+      assertThat(reader.getFooter().getBlocks())
+          .flatExtracting(BlockMetaData::getColumns)
+          .filteredOn(col -> col.getPath().toDotString().equals("dict_str"))
+          .noneMatch(ParquetUtil::hasNonDictionaryPages);
+    }
+
+    return parquetFile;
+  }
+
+  private CloseableIterable<ColumnarBatch> newArrowBatchReader(
+      File parquetFile,
+      Schema schema,
+      int batchSize,
+      boolean reuseContainers,
+      BufferAllocator allocator) {
+    Parquet.ReadBuilder readBuilder =
+        Parquet.read(Files.localInput(parquetFile))
+            .project(schema)
+            .recordsPerBatch(batchSize)
+            .createBatchedReaderFunc(
+                fileSchema ->
+                    TypeWithSchemaVisitor.visit(
+                        schema.asStruct(),
+                        fileSchema,
+                        new VectorizedReaderBuilder(
+                            schema,
+                            fileSchema,
+                            true,
+                            ImmutableMap.of(),
+                            ArrowBatchReader::new,
+                            allocator)));
+    if (reuseContainers) {
+      readBuilder.reuseContainers();
+    }
+
+    return readBuilder.build();
   }
 
   private static Stream<Arguments> rejectedUnsignedIntegerCases() {
