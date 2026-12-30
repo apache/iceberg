@@ -1573,6 +1573,14 @@ public class TableMetadata implements Serializable {
       PartitionSpec.checkCompatibility(specsById.get(defaultSpecId), schema);
       SortOrder.checkCompatibility(sortOrdersById.get(defaultSortOrderId), schema);
 
+      // check only properties set in this builder, against the final format version, so a table
+      // upgraded to v3 in the same commit is accepted and an older table that already has them
+      // can still commit
+      Map<String, String> setProperties = Maps.newHashMap();
+      changes(MetadataUpdate.SetProperties.class).forEach(u -> setProperties.putAll(u.updated()));
+      setProperties.keySet().retainAll(properties.keySet());
+      EncryptionUtil.checkCompatibility(setProperties, formatVersion);
+
       List<MetadataLogEntry> metadataHistory;
       if (base == null) {
         metadataHistory = Lists.newArrayList();
