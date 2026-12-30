@@ -72,14 +72,12 @@ public class ValueArray implements VariantArray, Serializable {
   private static class SerializationState {
     private final List<VariantValue> elements;
     private final int numElements;
-    private final boolean isLarge;
     private final int dataSize;
     private final int offsetSize;
 
     private SerializationState(List<VariantValue> elements) {
       this.elements = elements;
       this.numElements = elements.size();
-      this.isLarge = numElements > 0xFF;
 
       int totalDataSize = 0;
       for (VariantValue value : elements) {
@@ -91,20 +89,12 @@ public class ValueArray implements VariantArray, Serializable {
     }
 
     private int size() {
-      return 1 /* header */
-          + (isLarge ? 4 : 1) /* num elements size */
-          + (1 + numElements) * offsetSize /* offset list size */
-          + dataSize;
+      return VariantUtil.arrayHeaderSize(numElements, offsetSize) + dataSize;
     }
 
     private int writeTo(ByteBuffer buffer, int offset) {
-      int offsetListOffset =
-          offset + 1 /* header size */ + (isLarge ? 4 : 1) /* num elements size */;
+      int offsetListOffset = VariantUtil.writeArrayHeader(buffer, offset, numElements, offsetSize);
       int dataOffset = offsetListOffset + ((1 + numElements) * offsetSize);
-      byte header = VariantUtil.arrayHeader(isLarge, offsetSize);
-
-      ByteBuffers.writeByte(buffer, header, offset);
-      ByteBuffers.writeLittleEndianUnsigned(buffer, numElements, offset + 1, isLarge ? 4 : 1);
 
       // Insert element offsets
       int nextValueOffset = 0;

@@ -161,6 +161,43 @@ class VariantUtil {
     return (byte) ((isLarge ? 0b10000 : 0) | (offsetSize - 1) << 2 | 0b11);
   }
 
+  static int objectHeaderSize(int numElements, int fieldIdSize, int offsetSize) {
+    return 1
+        + numElementsSize(numElements)
+        + numElements * fieldIdSize
+        + (numElements + 1) * offsetSize;
+  }
+
+  // returns the offset of the field ID list
+  static int writeObjectHeader(
+      ByteBuffer buffer, int offset, int numElements, int fieldIdSize, int offsetSize) {
+    ByteBuffers.writeByte(
+        buffer, objectHeader(isLarge(numElements), fieldIdSize, offsetSize), offset);
+    ByteBuffers.writeLittleEndianUnsigned(
+        buffer, numElements, offset + 1, numElementsSize(numElements));
+    return offset + 1 + numElementsSize(numElements);
+  }
+
+  static int arrayHeaderSize(int numElements, int offsetSize) {
+    return 1 + numElementsSize(numElements) + (numElements + 1) * offsetSize;
+  }
+
+  // returns the offset of the offset list
+  static int writeArrayHeader(ByteBuffer buffer, int offset, int numElements, int offsetSize) {
+    ByteBuffers.writeByte(buffer, arrayHeader(isLarge(numElements), offsetSize), offset);
+    ByteBuffers.writeLittleEndianUnsigned(
+        buffer, numElements, offset + 1, numElementsSize(numElements));
+    return offset + 1 + numElementsSize(numElements);
+  }
+
+  private static boolean isLarge(int numElements) {
+    return numElements > 0xFF;
+  }
+
+  private static int numElementsSize(int numElements) {
+    return isLarge(numElements) ? 4 : 1;
+  }
+
   static byte shortStringHeader(int length) {
     return (byte) ((length << 2) | BASIC_TYPE_SHORT_STRING);
   }
