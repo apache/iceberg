@@ -37,6 +37,7 @@ import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.RewriteJobOrder;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestBase;
 import org.apache.iceberg.TestTables;
 import org.apache.iceberg.actions.RewritePositionDeleteFiles.FileGroupInfo;
@@ -140,6 +141,28 @@ class TestBinPackRewritePositionDeletePlanner {
 
     assertThat(plan.totalGroupCount()).isEqualTo(1);
     assertThat(plan.groups().iterator().next().inputFileNum()).isEqualTo(2);
+  }
+
+  @Test
+  void testFormatVersion3PlansAllDeletesInOneGroupPerPartition() {
+    addFiles();
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+
+    BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
+    // thresholds that would exclude every delete file in a size-based plan
+    planner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_INPUT_FILES,
+            "100",
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "1"));
+
+    FileRewritePlan<FileGroupInfo, PositionDeletesScanTask, DeleteFile, RewritePositionDeletesGroup>
+        plan = planner.plan();
+
+    List<RewritePositionDeletesGroup> groups = Lists.newArrayList(plan.groups().iterator());
+    assertThat(groups).hasSize(3);
+    assertThat(groups.stream().mapToInt(RewriteGroupBase::inputFileNum).sum()).isEqualTo(6);
   }
 
   @Test
