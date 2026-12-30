@@ -702,6 +702,57 @@ public class TestMetadataTableScans extends MetadataTableScanTestBase {
   }
 
   @Test
+  public void partitionsTableSpecIdAfterSnapshotExpiry() throws IOException {
+    table.newFastAppend().appendFile(FILE_A).commit();
+
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+
+    DataFile firstNewSpecFile =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-id-1.parquet")
+            .withPartitionPath("data_bucket=0/id=1")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newFastAppend().appendFile(firstNewSpecFile).commit();
+
+    DataFile secondNewSpecFile =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-id-2.parquet")
+            .withPartitionPath("data_bucket=0/id=2")
+            .withFileSizeInBytes(10)
+            .withRecordCount(1)
+            .build();
+    table.newFastAppend().appendFile(secondNewSpecFile).commit();
+
+    table
+        .expireSnapshots()
+        .expireOlderThan(table.currentSnapshot().timestampMillis() + 1)
+        .retainLast(1)
+        .commit();
+
+    Table partitionsTable = new PartitionsTable(table);
+    StaticTableScan scan = (StaticTableScan) partitionsTable.newScan();
+
+    List<String> partitions = Lists.newArrayList();
+    for (PartitionsTable.Partition partition : PartitionsTable.partitions(table, scan)) {
+      partitions.add(
+          String.format(
+              "data_bucket=%s, id=%s, spec_id=%s",
+              partition.partitionData().get(0, Object.class),
+              partition.partitionData().get(1, Object.class),
+              partition.specId()));
+    }
+
+    assertThat(partitions)
+        .containsExactlyInAnyOrder(
+            "data_bucket=0, id=null, spec_id=0",
+            "data_bucket=0, id=1, spec_id=" + newSpec.specId(),
+            "data_bucket=0, id=2, spec_id=" + newSpec.specId());
+  }
+
+  @Test
   public void partitionsTableScanNoStats() {
     table.newFastAppend().appendFile(FILE_WITH_STATS).commit();
 

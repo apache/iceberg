@@ -328,6 +328,11 @@ public class PartitionsTable extends BaseMetadataTable {
       return partitionData;
     }
 
+    @VisibleForTesting
+    int specId() {
+      return specId;
+    }
+
     void update(ContentFile<?> file, Snapshot snapshot) {
       if (snapshot != null) {
         long snapshotCommitTime = snapshot.timestampMillis() * 1000;
@@ -337,6 +342,10 @@ public class PartitionsTable extends BaseMetadataTable {
           this.lastUpdatedAt = snapshotCommitTime;
           this.lastUpdatedSnapshotId = snapshot.snapshotId();
         }
+      } else if (this.lastUpdatedAt == null) {
+        // Expired files may come from different specs for the same partition and are
+        // processed in parallel, so use the max spec id to make the result deterministic.
+        this.specId = Math.max(this.specId, file.specId());
       }
 
       switch (file.content()) {
