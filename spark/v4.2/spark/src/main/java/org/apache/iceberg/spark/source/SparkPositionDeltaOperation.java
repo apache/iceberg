@@ -19,11 +19,15 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.List;
+import java.util.stream.Collectors;
 import org.apache.iceberg.IsolationLevel;
+import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableUtil;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.expressions.NamedReference;
 import org.apache.spark.sql.connector.read.Scan;
@@ -62,6 +66,36 @@ class SparkPositionDeltaOperation implements RowLevelOperation, SupportsDelta {
     this.branch = branch;
     this.command = info.command();
     this.isolationLevel = isolationLevel;
+    validateNoConflictingMetadataColumns(table);
+  }
+
+  private static void validateNoConflictingMetadataColumns(Table table) {
+    List<String> metadataColumnNames =
+        Lists.newArrayList(
+            MetadataColumns.FILE_PATH.name(),
+            MetadataColumns.ROW_POSITION.name(),
+            MetadataColumns.SPEC_ID.name(),
+            MetadataColumns.PARTITION_COLUMN_NAME);
+
+    if (TableUtil.supportsRowLineage(table)) {
+      metadataColumnNames.add(MetadataColumns.ROW_ID.name());
+      metadataColumnNames.add(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+    }
+
+    List<String> conflictingColumnNames =
+        table.schema().columns().stream()
+            .map(Types.NestedField::name)
+            .filter(
+                name ->
+                    metadataColumnNames.stream()
+                        .anyMatch(metadata -> metadata.equalsIgnoreCase(name)))
+            .collect(Collectors.toList());
+
+    ValidationException.check(
+        conflictingColumnNames.isEmpty(),
+        "Table column names conflict with names reserved for Iceberg metadata columns: %s.\n"
+            + "Please, use ALTER TABLE statements to rename the conflicting table columns.",
+        conflictingColumnNames);
   }
 
   @Override

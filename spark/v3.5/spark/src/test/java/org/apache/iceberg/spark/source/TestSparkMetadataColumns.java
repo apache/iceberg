@@ -273,6 +273,23 @@ public class TestSparkMetadataColumns extends TestBase {
   }
 
   @Test
+  public void testUpperCasePositionColumn() {
+    table
+        .updateSchema()
+        .allowIncompatibleChanges()
+        .addRequiredColumn("_POS", Types.LongType.get())
+        .commit();
+    table.updateProperties().set("write.delete.mode", "merge-on-read").commit();
+
+    sql("INSERT INTO TABLE %s VALUES (1, 'a', 'b', 0L)", TABLE_NAME);
+
+    assertThatThrownBy(() -> sql("DELETE FROM %s WHERE id = 1", TABLE_NAME))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith(
+            "Table column names conflict with names reserved for Iceberg metadata columns: [_POS].");
+  }
+
+  @Test
   public void testConflictingColumns() {
     table
         .updateSchema()
