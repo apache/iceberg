@@ -247,6 +247,28 @@ class CherryPickOperation extends MergingSnapshotProducer<CherryPickOperation> {
         } catch (IOException e) {
           throw new UncheckedIOException("Failed to validate replaced partitions", e);
         }
+
+        Iterable<CloseableIterable<DeleteFile>> addedDeleteFileTasks =
+            Iterables.concat(
+                Iterables.transform(
+                    snapshots,
+                    snap ->
+                        Iterables.transform(
+                            deleteManifestsCreatedBy(snap, io),
+                            manifest -> addedDeleteFiles(manifest, io, meta.specsById()))));
+
+        try (CloseableIterable<DeleteFile> newDeletes =
+            new ParallelIterable<>(addedDeleteFileTasks, ThreadPools.getWorkerPool())) {
+          for (DeleteFile newDelete : newDeletes) {
+            ValidationException.check(
+                !isGlobalEqualityDelete(newDelete, meta.specsById())
+                    && !replacedPartitions.contains(newDelete.specId(), newDelete.partition()),
+                "Cannot cherry-pick replace partitions with changed partition: %s",
+                newDelete.partition());
+          }
+        } catch (IOException e) {
+          throw new UncheckedIOException("Failed to validate replaced partitions", e);
+        }
       }
     }
   }
@@ -261,6 +283,26 @@ class CherryPickOperation extends MergingSnapshotProducer<CherryPickOperation> {
     CloseableIterable<ManifestEntry<DataFile>> entries =
         ManifestFiles.read(manifest, io, specsById).entries();
     CloseableIterable<ManifestEntry<DataFile>> added =
+        CloseableIterable.filter(entries, e -> e.status() == ManifestEntry.Status.ADDED);
+    return CloseableIterable.transform(added, e -> e.file().copy());
+  }
+
+  private static boolean isGlobalEqualityDelete(
+      DeleteFile deleteFile, Map<Integer, PartitionSpec> specsById) {
+    return deleteFile.content() == FileContent.EQUALITY_DELETES
+        && specsById.get(deleteFile.specId()).isUnpartitioned();
+  }
+
+  private static Iterable<ManifestFile> deleteManifestsCreatedBy(Snapshot snapshot, FileIO io) {
+    return Iterables.filter(
+        snapshot.deleteManifests(io), m -> Objects.equals(m.snapshotId(), snapshot.snapshotId()));
+  }
+
+  private static CloseableIterable<DeleteFile> addedDeleteFiles(
+      ManifestFile manifest, FileIO io, Map<Integer, PartitionSpec> specsById) {
+    CloseableIterable<ManifestEntry<DeleteFile>> entries =
+        ManifestFiles.readDeleteManifest(manifest, io, specsById).entries();
+    CloseableIterable<ManifestEntry<DeleteFile>> added =
         CloseableIterable.filter(entries, e -> e.status() == ManifestEntry.Status.ADDED);
     return CloseableIterable.transform(added, e -> e.file().copy());
   }
