@@ -950,6 +950,26 @@ public class TestTransaction extends TestBase {
   }
 
   @Test
+  public void removeInvalidCommitPropertiesInTransaction() {
+    table
+        .updateProperties()
+        .set(TableProperties.COMMIT_MAX_RETRY_WAIT_MS, "foo")
+        .set(TableProperties.COMMIT_NUM_RETRIES, "bar")
+        .commit();
+
+    Transaction txn = table.newTransaction();
+    txn.updateProperties()
+        .remove(TableProperties.COMMIT_MAX_RETRY_WAIT_MS)
+        .remove(TableProperties.COMMIT_NUM_RETRIES)
+        .commit();
+    txn.commitTransaction();
+
+    assertThat(table.properties())
+        .doesNotContainKey(TableProperties.COMMIT_MAX_RETRY_WAIT_MS)
+        .doesNotContainKey(TableProperties.COMMIT_NUM_RETRIES);
+  }
+
+  @Test
   public void testRowDeltaWithConcurrentManifestRewrite() throws IOException {
     assumeThat(formatVersion).isEqualTo(2);
     String branch = SnapshotRef.MAIN_BRANCH;
