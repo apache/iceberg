@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 
@@ -44,6 +46,20 @@ public class EncryptionTestHelpers {
         keys, tableProperties, EncryptionUtil.createKmsClient(catalogProperties));
   }
 
+  /**
+   * Creates an encryption manager for a table of the given format version.
+   *
+   * <p>Encrypted data, delete and manifest files are allowed in all format versions, but manifest
+   * list encryption stores its keys in the table's {@code encryption-keys}, which requires v3. For
+   * v1 and v2, the returned manager encrypts all files except manifest lists, like a custom {@link
+   * EncryptionManager} would. Standard encryption cannot be enabled below v3, because {@code
+   * encryption.key-id} is rejected for v1 and v2 tables.
+   */
+  public static EncryptionManager createEncryptionManager(int formatVersion) {
+    EncryptionManager em = createEncryptionManager();
+    return formatVersion >= 3 ? em : new PlaintextManifestListEncryptionManager(em);
+  }
+
   public static String keyEncryptionKeyID(EncryptionManager em) {
     Preconditions.checkState(
         em instanceof StandardEncryptionManager,
@@ -56,5 +72,37 @@ public class EncryptionTestHelpers {
         em instanceof StandardEncryptionManager,
         "Shifting test clock requires a StandardEncryptionManager");
     ((StandardEncryptionManager) em).setTestTimeShift(shiftMillis);
+  }
+
+  /**
+   * Delegates to a {@link StandardEncryptionManager} without being one, so that manifest lists are
+   * not encrypted and no keys are added to the table metadata.
+   */
+  private static class PlaintextManifestListEncryptionManager implements EncryptionManager {
+    private final EncryptionManager delegate;
+
+    private PlaintextManifestListEncryptionManager(EncryptionManager delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public InputFile decrypt(EncryptedInputFile encrypted) {
+      return delegate.decrypt(encrypted);
+    }
+
+    @Override
+    public Iterable<InputFile> decrypt(Iterable<EncryptedInputFile> encrypted) {
+      return delegate.decrypt(encrypted);
+    }
+
+    @Override
+    public EncryptedOutputFile encrypt(OutputFile rawOutput) {
+      return delegate.encrypt(rawOutput);
+    }
+
+    @Override
+    public Iterable<EncryptedOutputFile> encrypt(Iterable<OutputFile> rawOutput) {
+      return delegate.encrypt(rawOutput);
+    }
   }
 }
