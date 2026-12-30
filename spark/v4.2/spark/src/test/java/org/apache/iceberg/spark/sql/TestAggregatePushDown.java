@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
@@ -45,6 +46,8 @@ import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class TestAggregatePushDown extends CatalogTestBase {
 
@@ -91,20 +94,26 @@ public class TestAggregatePushDown extends CatalogTestBase {
     testDifferentDataTypesAggregatePushDown(false);
   }
 
-  @Test
-  public void testAggregatePushDownWithRowLineageMetadataColumn() {
-    sql("CREATE TABLE %s (id INT) USING iceberg TBLPROPERTIES ('format-version'='3')", tableName);
+  @ParameterizedTest
+  @CsvSource({"_row_id, 3", "_last_updated_timestamp, 4"})
+  public void testAggregatePushDownWithRowLineageMetadataColumn(String column, int formatVersion) {
+    sql(
+        "CREATE TABLE %s (id INT) USING iceberg TBLPROPERTIES ('format-version'='%s')",
+        tableName, formatVersion);
     sql("INSERT INTO %s VALUES (1), (2), (3)", tableName);
 
-    String select = "SELECT max(_row_id) FROM %s";
+    String select = "SELECT max(" + column + ") FROM %s";
     String explainString = sql("EXPLAIN " + select, tableName).get(0)[0].toString();
     assertThat(explainString)
         .as("explain should not contain the pushed down aggregate")
-        .doesNotContain("max(_row_id)");
+        .doesNotContain("max(" + column + ")");
 
+    Table table = validationCatalog.loadTable(tableIdent);
+    Object expected =
+        column.equals("_row_id") ? 2L : new Timestamp(table.currentSnapshot().timestampMillis());
     List<Object[]> actual = sql(select, tableName);
     assertThat(actual).hasSize(1);
-    assertThat(actual.get(0)[0]).isEqualTo(2L);
+    assertThat(actual.get(0)[0]).isEqualTo(expected);
   }
 
   @SuppressWarnings("checkstyle:CyclomaticComplexity")

@@ -19,7 +19,6 @@
 package org.apache.iceberg.spark.source;
 
 import java.util.Set;
-import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.PositionDeletesTable;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -65,10 +64,6 @@ public class SparkRewriteTable extends BaseSparkTable implements SupportsRead, S
   }
 
   private static Schema rewriteSchema(Table table) {
-    if (TableUtil.supportsRowLineage(table)) {
-      return MetadataColumns.schemaWithRowLineage(table.schema());
-    } else {
-      return table.schema();
-    }
+    return TableUtil.schemaWithRowLineage(table, table.schema());
   }
 }

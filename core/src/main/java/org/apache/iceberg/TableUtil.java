@@ -19,6 +19,7 @@
 package org.apache.iceberg;
 
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.types.TypeUtil;
 
 public class TableUtil {
   private TableUtil() {}
@@ -68,5 +69,30 @@ public class TableUtil {
     }
 
     return formatVersion(table) >= TableMetadata.MIN_FORMAT_VERSION_ROW_LINEAGE;
+  }
+
+  public static boolean supportsRowTimestamp(Table table) {
+    Preconditions.checkArgument(null != table, "Invalid table: null");
+    if (table instanceof BaseMetadataTable) {
+      return false;
+    }
+
+    return formatVersion(table) >= TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS;
+  }
+
+  public static Schema schemaWithRowLineage(Table table, Schema schema) {
+    if (supportsRowTimestamp(table)) {
+      return TypeUtil.join(
+          schema,
+          new Schema(
+              MetadataColumns.ROW_ID,
+              MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER,
+              MetadataColumns.LAST_UPDATED_TIMESTAMP));
+    } else if (supportsRowLineage(table)) {
+      return TypeUtil.join(
+          schema, new Schema(MetadataColumns.ROW_ID, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER));
+    } else {
+      return schema;
+    }
   }
 }

@@ -190,6 +190,42 @@ public class TestSparkOrcReadMetadataColumns {
     }
   }
 
+  @Test
+  public void testReadNullLastUpdatedTimestamp() throws IOException {
+    Schema projection =
+        new Schema(
+            required(100, "id", Types.LongType.get()), MetadataColumns.LAST_UPDATED_TIMESTAMP);
+    ORC.ReadBuilder builder = ORC.read(Files.localInput(testFile)).project(projection);
+    CloseableIterable<InternalRow> reader;
+    if (vectorized) {
+      reader =
+          batchesToRows(
+              builder
+                  .recordsPerBatch(RECORDS_PER_BATCH)
+                  .createBatchedReaderFunc(
+                      readOrcSchema ->
+                          VectorizedSparkOrcReaders.buildReader(
+                              projection, readOrcSchema, ImmutableMap.of()))
+                  .build());
+    } else {
+      reader =
+          builder
+              .createReaderFunc(readOrcSchema -> new SparkOrcReader(projection, readOrcSchema))
+              .build();
+    }
+
+    try (reader) {
+      long expectedId = 0;
+      for (InternalRow row : reader) {
+        assertThat(row.getLong(0)).isEqualTo(expectedId);
+        assertThat(row.isNullAt(1)).as("_last_updated_timestamp should be null").isTrue();
+        expectedId += 1;
+      }
+
+      assertThat(expectedId).isEqualTo(NUM_ROWS);
+    }
+  }
+
   private void readAndValidate(
       Expression filter,
       Long splitStart,

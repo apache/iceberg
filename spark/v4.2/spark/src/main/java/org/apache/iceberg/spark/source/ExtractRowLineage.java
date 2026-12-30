@@ -23,28 +23,40 @@ import java.util.function.Function;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.spark.SparkSchemaUtil;
+import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.catalyst.ProjectingInternalRow;
 import org.apache.spark.sql.catalyst.expressions.GenericInternalRow;
-import org.apache.spark.sql.types.LongType$;
 import org.apache.spark.sql.types.StructType;
 import scala.collection.JavaConverters;
 
 class ExtractRowLineage implements Function<InternalRow, InternalRow> {
-  private static final StructType ROW_LINEAGE_SCHEMA =
-      new StructType()
-          .add(MetadataColumns.ROW_ID.name(), LongType$.MODULE$, true)
-          .add(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name(), LongType$.MODULE$, true);
-  private static final InternalRow EMPTY_LINEAGE_ROW = new GenericInternalRow(2);
+  private static final List<Types.NestedField> ROW_LINEAGE_COLUMNS =
+      List.of(
+          MetadataColumns.ROW_ID,
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER,
+          MetadataColumns.LAST_UPDATED_TIMESTAMP);
 
   private final boolean rowLineageRequired;
+  private final StructType rowLineageSchema;
+  private final InternalRow emptyLineageRow;
 
   private ProjectingInternalRow cachedRowLineageProjection;
 
   ExtractRowLineage(Schema writeSchema) {
     Preconditions.checkArgument(writeSchema != null, "Write schema cannot be null");
-    this.rowLineageRequired = writeSchema.findField(MetadataColumns.ROW_ID.name()) != null;
+    List<Types.NestedField> lineageColumns = Lists.newArrayList();
+    for (Types.NestedField column : ROW_LINEAGE_COLUMNS) {
+      if (writeSchema.findField(column.fieldId()) != null) {
+        lineageColumns.add(column);
+      }
+    }
+
+    this.rowLineageRequired = !lineageColumns.isEmpty();
+    this.rowLineageSchema = SparkSchemaUtil.convert(new Schema(lineageColumns));
+    this.emptyLineageRow = new GenericInternalRow(rowLineageSchema.size());
   }
 
   @Override
@@ -56,7 +68,7 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
 
     // If metadata row is null but the write schema requires lineage, return an empty lineage row
     if (meta == null) {
-      return EMPTY_LINEAGE_ROW;
+      return emptyLineageRow;
     }
 
     ProjectingInternalRow metaProj = (ProjectingInternalRow) meta;
@@ -70,23 +82,15 @@ class ExtractRowLineage implements Function<InternalRow, InternalRow> {
   }
 
   private ProjectingInternalRow rowLineageProjection(ProjectingInternalRow metadataRow) {
-    Integer rowIdOrdinal = null;
-    Integer lastUpdatedOrdinal = null;
-    for (int i = 0; i < metadataRow.numFields(); i++) {
-      String fieldName = metadataRow.schema().fields()[i].name();
-      if (fieldName.equals(MetadataColumns.ROW_ID.name())) {
-        rowIdOrdinal = i;
-      } else if (fieldName.equals(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name())) {
-        lastUpdatedOrdinal = i;
-      }
+    List<String> metadataFieldNames = List.of(metadataRow.schema().fieldNames());
+    List<Object> rowLineageProjectionOrdinals = Lists.newArrayList();
+    for (String fieldName : rowLineageSchema.fieldNames()) {
+      int ordinal = metadataFieldNames.indexOf(fieldName);
+      Preconditions.checkArgument(ordinal >= 0, "Expected to find %s in metadata row", fieldName);
+      rowLineageProjectionOrdinals.add(ordinal);
     }
 
-    Preconditions.checkArgument(rowIdOrdinal != null, "Expected to find row ID in metadata row");
-    Preconditions.checkArgument(
-        lastUpdatedOrdinal != null,
-        "Expected to find last updated sequence number in metadata row");
-    List<Object> rowLineageProjectionOrdinals = ImmutableList.of(rowIdOrdinal, lastUpdatedOrdinal);
     return new ProjectingInternalRow(
-        ROW_LINEAGE_SCHEMA, JavaConverters.asScala(rowLineageProjectionOrdinals).toIndexedSeq());
+        rowLineageSchema, JavaConverters.asScala(rowLineageProjectionOrdinals).toIndexedSeq());
   }
 }

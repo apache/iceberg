@@ -22,10 +22,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
+import java.util.List;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,6 +88,34 @@ public class TestTableUtil {
     assertThat(TableUtil.formatVersion(metadataTable)).isEqualTo(formatVersion);
     assertThat(TableUtil.formatVersion(SerializableTable.copyOf(metadataTable)))
         .isEqualTo(formatVersion);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4})
+  public void schemaWithRowLineage(int formatVersion) {
+    Table table =
+        catalog
+            .buildTable(IDENTIFIER, SCHEMA)
+            .withLocation(tmp.toURI().toString())
+            .withProperty(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion))
+            .create();
+
+    List<Types.NestedField> lineageColumns;
+    if (formatVersion >= 4) {
+      lineageColumns =
+          List.of(
+              MetadataColumns.ROW_ID,
+              MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER,
+              MetadataColumns.LAST_UPDATED_TIMESTAMP);
+    } else if (formatVersion >= 3) {
+      lineageColumns =
+          List.of(MetadataColumns.ROW_ID, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
+    } else {
+      lineageColumns = List.of();
+    }
+
+    assertThat(TableUtil.schemaWithRowLineage(table, SCHEMA).columns())
+        .containsExactlyElementsOf(Iterables.concat(SCHEMA.columns(), lineageColumns));
   }
 
   @Test

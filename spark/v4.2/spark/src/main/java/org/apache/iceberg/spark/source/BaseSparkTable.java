@@ -154,6 +154,10 @@ abstract class BaseSparkTable
       cols.add(SparkMetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER);
     }
 
+    if (TableUtil.supportsRowTimestamp(table)) {
+      cols.add(SparkMetadataColumns.LAST_UPDATED_TIMESTAMP);
+    }
+
     return cols.toArray(SparkMetadataColumn[]::new);
   }
 
