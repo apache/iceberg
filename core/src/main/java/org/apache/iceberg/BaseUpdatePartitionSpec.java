@@ -133,7 +133,7 @@ class BaseUpdatePartitionSpec implements UpdatePartitionSpec {
       for (PartitionField field : allHistoricalFields) {
         if (field.sourceId() == sourceId && field.transform().equals(transform)) {
           // if target name is specified then consider it too, otherwise not
-          if (name == null || field.name().equals(name)) {
+          if ((name == null || field.name().equals(name)) && canRecycle(field)) {
             return field;
           }
         }
@@ -141,6 +141,27 @@ class BaseUpdatePartitionSpec implements UpdatePartitionSpec {
     }
     return new PartitionField(
         sourceTransform.first(), assignFieldId(), name, sourceTransform.second());
+  }
+
+  private boolean canRecycle(PartitionField field) {
+    for (PartitionField current : spec.fields()) {
+      if (deletes.contains(current.fieldId())) {
+        continue;
+      }
+
+      if (current.fieldId() == field.fieldId()
+          || (current.name().equals(field.name()) && !isVoidTransform(current))) {
+        return false;
+      }
+    }
+
+    for (PartitionField added : adds) {
+      if (added.fieldId() == field.fieldId()) {
+        return false;
+      }
+    }
+
+    return !nameToAddedField.containsKey(field.name());
   }
 
   @Override
