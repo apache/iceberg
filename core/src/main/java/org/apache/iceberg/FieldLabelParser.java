@@ -22,7 +22,9 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class FieldLabelParser {
   private static final String FIELD_ID = "field-id";
@@ -35,10 +37,19 @@ public class FieldLabelParser {
   }
 
   public static String toJson(FieldLabel fieldLabel, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(fieldLabel, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(fieldLabel, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(FieldLabel,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(FieldLabel fieldLabel, JsonGenerator gen) throws IOException {
+    toJson(fieldLabel, JsonUtil.newJsonWriter(gen));
+  }
+
+  public static void toJson(FieldLabel fieldLabel, JsonWriter gen) throws IOException {
     Preconditions.checkArgument(null != fieldLabel, "Invalid field labels: null");
 
     gen.writeStartObject();
@@ -50,10 +61,18 @@ public class FieldLabelParser {
   }
 
   public static FieldLabel fromJson(String json) {
-    return JsonUtil.parse(json, FieldLabelParser::fromJson);
+    return FieldLabelParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static FieldLabel fromJson(JsonNode json) {
+    return fromJson(JsonUtil.wrap(json));
+  }
+
+  public static FieldLabel fromJson(JsonTree json) {
     Preconditions.checkArgument(null != json, "Cannot parse field labels from null object");
 
     return ImmutableFieldLabel.builder()

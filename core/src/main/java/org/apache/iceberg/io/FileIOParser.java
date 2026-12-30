@@ -24,7 +24,9 @@ import java.io.IOException;
 import java.util.Map;
 import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class FileIOParser {
   private FileIOParser() {}
@@ -37,10 +39,19 @@ public class FileIOParser {
   }
 
   public static String toJson(FileIO io, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(io, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(io, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(FileIO, JsonWriter)}
+   *     instead.
+   */
+  @Deprecated
   public static void toJson(FileIO io, JsonGenerator generator) throws IOException {
+    toJson(io, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(FileIO io, JsonWriter generator) throws IOException {
     String impl = io.getClass().getName();
     Map<String, String> properties;
     try {
@@ -69,10 +80,19 @@ public class FileIOParser {
   }
 
   public static FileIO fromJson(String json, Object conf) {
-    return JsonUtil.parse(json, node -> fromJson(node, conf));
+    return fromJson(JsonUtil.parseJson(json), conf);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree, Object)}
+   *     instead.
+   */
+  @Deprecated
   public static FileIO fromJson(JsonNode json, Object conf) {
+    return fromJson(JsonUtil.wrap(json), conf);
+  }
+
+  public static FileIO fromJson(JsonTree json, Object conf) {
     Preconditions.checkArgument(json.isObject(), "Cannot parse FileIO from non-object: %s", json);
     String impl = JsonUtil.getString(FILE_IO_IMPL, json);
     Map<String, String> properties = JsonUtil.getStringMap(PROPERTIES, json);

@@ -18,15 +18,15 @@
  */
 package org.apache.iceberg.mapping;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 /**
  * Parses external name mappings from a JSON representation.
@@ -49,14 +49,14 @@ public class NameMappingParser {
   private static final String FIELDS = "fields";
 
   public static String toJson(NameMapping mapping) {
-    return JsonUtil.generate(gen -> toJson(mapping, gen), true);
+    return JsonUtil.generateJson(gen -> toJson(mapping, gen), true);
   }
 
-  static void toJson(NameMapping nameMapping, JsonGenerator generator) throws IOException {
+  static void toJson(NameMapping nameMapping, JsonWriter generator) throws IOException {
     toJson(nameMapping.asMappedFields(), generator);
   }
 
-  private static void toJson(MappedFields mapping, JsonGenerator generator) throws IOException {
+  private static void toJson(MappedFields mapping, JsonWriter generator) throws IOException {
     generator.writeStartArray();
 
     for (MappedField field : mapping.fields()) {
@@ -66,7 +66,7 @@ public class NameMappingParser {
     generator.writeEndArray();
   }
 
-  private static void toJson(MappedField field, JsonGenerator generator) throws IOException {
+  private static void toJson(MappedField field, JsonWriter generator) throws IOException {
     generator.writeStartObject();
 
     generator.writeNumberField(FIELD_ID, field.id());
@@ -83,14 +83,14 @@ public class NameMappingParser {
   }
 
   public static NameMapping fromJson(String json) {
-    return JsonUtil.parse(json, NameMappingParser::fromJson);
+    return NameMappingParser.fromJson(JsonUtil.parseJson(json));
   }
 
-  static NameMapping fromJson(JsonNode node) {
+  static NameMapping fromJson(JsonTree node) {
     return new NameMapping(fieldsFromJson(node));
   }
 
-  private static MappedFields fieldsFromJson(JsonNode node) {
+  private static MappedFields fieldsFromJson(JsonTree node) {
     Preconditions.checkArgument(node.isArray(), "Cannot parse non-array mapping fields: %s", node);
 
     List<MappedField> fields = Lists.newArrayList();
@@ -99,7 +99,7 @@ public class NameMappingParser {
     return MappedFields.of(fields);
   }
 
-  private static MappedField fieldFromJson(JsonNode node) {
+  private static MappedField fieldFromJson(JsonTree node) {
     Preconditions.checkArgument(
         node != null && !node.isNull() && node.isObject(),
         "Cannot parse non-object mapping field: %s",

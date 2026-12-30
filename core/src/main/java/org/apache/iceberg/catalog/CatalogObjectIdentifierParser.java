@@ -22,7 +22,9 @@ import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 /**
  * Parses {@link CatalogObjectIdentifier} from its JSON representation used by the REST catalog.
@@ -39,10 +41,20 @@ public class CatalogObjectIdentifierParser {
   }
 
   public static String toJson(CatalogObjectIdentifier identifier, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(identifier, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(identifier, gen), pretty);
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link
+   *     #toJson(CatalogObjectIdentifier, JsonWriter)} instead.
+   */
+  @Deprecated
   public static void toJson(CatalogObjectIdentifier identifier, JsonGenerator generator)
+      throws IOException {
+    toJson(identifier, JsonUtil.newJsonWriter(generator));
+  }
+
+  public static void toJson(CatalogObjectIdentifier identifier, JsonWriter generator)
       throws IOException {
     Preconditions.checkArgument(null != identifier, "Invalid catalog object identifier: null");
     generator.writeArray(identifier.levels(), 0, identifier.length());
@@ -53,10 +65,18 @@ public class CatalogObjectIdentifierParser {
         json != null, "Cannot parse catalog object identifier from invalid JSON: null");
     Preconditions.checkArgument(
         !json.isEmpty(), "Cannot parse catalog object identifier from invalid JSON: ''");
-    return JsonUtil.parse(json, CatalogObjectIdentifierParser::fromJson);
+    return CatalogObjectIdentifierParser.fromJson(JsonUtil.parseJson(json));
   }
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(JsonTree)} instead.
+   */
+  @Deprecated
   public static CatalogObjectIdentifier fromJson(JsonNode node) {
+    return fromJson(JsonUtil.wrap(node));
+  }
+
+  public static CatalogObjectIdentifier fromJson(JsonTree node) {
     return CatalogObjectIdentifier.of(JsonUtil.getStringArray(node));
   }
 }

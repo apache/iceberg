@@ -38,7 +38,9 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.DateTimeUtil;
+import org.apache.iceberg.util.JsonTree;
 import org.apache.iceberg.util.JsonUtil;
+import org.apache.iceberg.util.JsonWriter;
 
 public class SingleValueParser {
   private SingleValueParser() {}
@@ -46,7 +48,16 @@ public class SingleValueParser {
   private static final String KEYS = "keys";
   private static final String VALUES = "values";
 
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #fromJson(Type, JsonTree)}
+   *     instead.
+   */
+  @Deprecated
   public static Object fromJson(Type type, JsonNode defaultValue) {
+    return fromJson(type, JsonUtil.wrap(defaultValue));
+  }
+
+  public static Object fromJson(Type type, JsonTree defaultValue) {
     if (defaultValue == null || defaultValue.isNull()) {
       return null;
     }
@@ -191,7 +202,7 @@ public class SingleValueParser {
     }
   }
 
-  private static StructLike structFromJson(Type type, JsonNode defaultValue) {
+  private static StructLike structFromJson(Type type, JsonTree defaultValue) {
     Preconditions.checkArgument(
         defaultValue.isObject(), "Cannot parse default as a %s value: %s", type, defaultValue);
     Types.StructType struct = type.asStructType();
@@ -208,7 +219,7 @@ public class SingleValueParser {
     return defaultRecord;
   }
 
-  private static Map<Object, Object> mapFromJson(Type type, JsonNode defaultValue) {
+  private static Map<Object, Object> mapFromJson(Type type, JsonTree defaultValue) {
     Preconditions.checkArgument(
         defaultValue.isObject()
             && defaultValue.has(KEYS)
@@ -218,16 +229,16 @@ public class SingleValueParser {
         "Cannot parse %s to a %s value",
         defaultValue,
         type);
-    JsonNode keys = defaultValue.get(KEYS);
-    JsonNode values = defaultValue.get(VALUES);
+    JsonTree keys = defaultValue.get(KEYS);
+    JsonTree values = defaultValue.get(VALUES);
     Preconditions.checkArgument(
         keys.size() == values.size(), "Cannot parse default as a %s value: %s", type, defaultValue);
 
     ImmutableMap.Builder<Object, Object> mapBuilder = ImmutableMap.builder();
 
-    Iterator<JsonNode> keyIter = keys.iterator();
+    Iterator<JsonTree> keyIter = keys.elements();
     Type keyType = type.asMapType().keyType();
-    Iterator<JsonNode> valueIter = values.iterator();
+    Iterator<JsonTree> valueIter = values.elements();
     Type valueType = type.asMapType().valueType();
 
     while (keyIter.hasNext()) {
@@ -237,7 +248,7 @@ public class SingleValueParser {
     return mapBuilder.build();
   }
 
-  private static List<Object> listFromJson(Type type, JsonNode defaultValue) {
+  private static List<Object> listFromJson(Type type, JsonTree defaultValue) {
     Preconditions.checkArgument(
         defaultValue.isArray(), "Cannot parse default as a %s value: %s", type, defaultValue);
     Type elementType = type.asListType().elementType();
@@ -245,7 +256,7 @@ public class SingleValueParser {
   }
 
   public static Object fromJson(Type type, String defaultValue) {
-    return JsonUtil.parse(defaultValue, node -> SingleValueParser.fromJson(type, node));
+    return SingleValueParser.fromJson(type, JsonUtil.parseJson(defaultValue));
   }
 
   public static String toJson(Type type, Object defaultValue) {
@@ -253,11 +264,21 @@ public class SingleValueParser {
   }
 
   public static String toJson(Type type, Object defaultValue, boolean pretty) {
-    return JsonUtil.generate(gen -> toJson(type, defaultValue, gen), pretty);
+    return JsonUtil.generateJson(gen -> toJson(type, defaultValue, gen), pretty);
+  }
+
+  /**
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #toJson(Type, Object,
+   *     JsonWriter)} instead.
+   */
+  @Deprecated
+  public static void toJson(Type type, Object defaultValue, JsonGenerator generator)
+      throws IOException {
+    toJson(type, defaultValue, JsonUtil.newJsonWriter(generator));
   }
 
   @SuppressWarnings("checkstyle:MethodLength")
-  public static void toJson(Type type, Object defaultValue, JsonGenerator generator)
+  public static void toJson(Type type, Object defaultValue, JsonWriter generator)
       throws IOException {
     if (defaultValue == null) {
       generator.writeNull();
