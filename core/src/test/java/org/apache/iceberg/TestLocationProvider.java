@@ -204,7 +204,7 @@ public class TestLocationProvider extends TestBase {
   }
 
   @Test
-  public void testObjectStorageLocationProviderThrowOnDeprecatedProperties() {
+  void objectStorageLocationProviderFallsBackToDeprecatedProperties() {
     String objectPath = "s3://random/object/location";
     table
         .updateProperties()
@@ -212,10 +212,9 @@ public class TestLocationProvider extends TestBase {
         .set(TableProperties.WRITE_FOLDER_STORAGE_LOCATION, objectPath)
         .commit();
 
-    assertThatThrownBy(() -> table.locationProvider().newDataLocation("file"))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Property 'write.folder-storage.path' has been deprecated and will be removed in 2.0.0, use 'write.data.path' instead.");
+    assertThat(table.locationProvider().newDataLocation("file"))
+        .startsWith(String.format("%s/", objectPath))
+        .endsWith("/file");
 
     table
         .updateProperties()
@@ -223,14 +222,29 @@ public class TestLocationProvider extends TestBase {
         .remove(TableProperties.WRITE_FOLDER_STORAGE_LOCATION)
         .commit();
 
-    assertThatThrownBy(() -> table.locationProvider().newDataLocation("file"))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Property 'write.object-storage.path' has been deprecated and will be removed in 2.0.0, use 'write.data.path' instead.");
+    assertThat(table.locationProvider().newDataLocation("file"))
+        .startsWith(String.format("%s/", objectPath))
+        .endsWith("/file");
   }
 
   @Test
-  public void testDefaultStorageLocationProviderThrowOnDeprecatedProperties() {
+  void dataLocationTakesPrecedenceOverDeprecatedObjectStoragePath() {
+    String objectPath = "s3://random/object/location";
+    String dataPath = "s3://random/data/location";
+    table
+        .updateProperties()
+        .set(TableProperties.OBJECT_STORE_ENABLED, "true")
+        .set(TableProperties.OBJECT_STORE_PATH, objectPath)
+        .set(TableProperties.WRITE_DATA_LOCATION, dataPath)
+        .commit();
+
+    assertThat(table.locationProvider().newDataLocation("file"))
+        .startsWith(String.format("%s/", dataPath))
+        .endsWith("/file");
+  }
+
+  @Test
+  void defaultStorageLocationProviderFallsBackToDeprecatedProperty() {
     String folderPath = "s3://random/folder/location";
     table
         .updateProperties()
@@ -238,10 +252,8 @@ public class TestLocationProvider extends TestBase {
         .set(TableProperties.WRITE_FOLDER_STORAGE_LOCATION, folderPath)
         .commit();
 
-    assertThatThrownBy(() -> table.locationProvider().newDataLocation("file"))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Property 'write.folder-storage.path' has been deprecated and will be removed in 2.0.0, use 'write.data.path' instead.");
+    assertThat(table.locationProvider().newDataLocation("file"))
+        .isEqualTo(String.format("%s/file", folderPath));
   }
 
   @Test
