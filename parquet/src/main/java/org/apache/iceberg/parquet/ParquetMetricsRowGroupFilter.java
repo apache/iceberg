@@ -619,7 +619,9 @@ public class ParquetMetricsRowGroupFilter {
    * then the min/max of the column are undefined.
    */
   static boolean minMaxUndefined(Statistics statistics) {
-    return (statistics.isNumNullsSet() && !statistics.hasNonNullValue()) || nullMinMax(statistics);
+    return (statistics.isNumNullsSet() && !statistics.hasNonNullValue())
+        || nullMinMax(statistics)
+        || ParquetConversions.timestampMillisOverflows(statistics);
   }
 
   static boolean allNulls(Statistics statistics, long valueCount) {
