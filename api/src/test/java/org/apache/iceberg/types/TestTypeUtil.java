@@ -1189,6 +1189,26 @@ public class TestTypeUtil {
   }
 
   @Test
+  void selectKeepsStructDefault() {
+    Types.StructType point =
+        Types.StructType.of(
+            optional(2, "x", IntegerType.get()), optional(3, "y", IntegerType.get()));
+    Schema schema =
+        new Schema(
+            optional("point")
+                .withId(1)
+                .ofType(point)
+                .withInitialDefault(Literal.emptyStruct())
+                .withWriteDefault(Literal.emptyStruct())
+                .build());
+
+    Types.NestedField selected = TypeUtil.select(schema, Sets.newHashSet(2)).findField(1);
+
+    assertThat(selected.initialDefaultLiteral()).isEqualTo(Literal.emptyStruct());
+    assertThat(selected.writeDefaultLiteral()).isEqualTo(Literal.emptyStruct());
+  }
+
+  @Test
   void projectKeepsTheFileTypeWhenAllNestedFieldsRemain() {
     Set<Integer> nestedIds = Sets.newHashSet();
     FILE.fields().forEach(field -> nestedIds.add(field.fieldId()));
