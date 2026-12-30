@@ -128,7 +128,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
     SnapshotDeltaLakeTable.Result result = conversionAction.execute();
 
@@ -153,7 +153,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
     SnapshotDeltaLakeTable.Result result = conversionAction.execute();
 
@@ -197,7 +197,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
     SnapshotDeltaLakeTable.Result result = conversionAction.execute();
 
@@ -221,7 +221,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
     SnapshotDeltaLakeTable.Result result = conversionAction.execute();
 
@@ -264,7 +264,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
     conversionAction.execute();
 
@@ -272,6 +272,41 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
     checkLatestSnapshotIntegrity(sourceTable, newTableIdentifier);
     checkTagContentAndOrder(sourceTable, sourceTableLocation, newTableIdentifier, 0);
     checkIcebergTableLocation(newTableIdentifier, sourceTableLocation);
+  }
+
+  @Test
+  public void testConversionWithTypeWidening() throws IOException {
+    String sourceTableLocation = sourceLocation.toURI().toString();
+    String icebergTable = toFullTableName(ICEBERG_CATALOG_NAME, "widened_iceberg");
+
+    spark.sql(
+        """
+        CREATE TABLE default.widened_delta (id INT, amount DECIMAL(10, 2), dt DATE)
+        USING delta LOCATION '%s'
+        TBLPROPERTIES (
+          'delta.enableTypeWidening' = 'true',
+          'delta.feature.timestampNtz' = 'supported',
+          'delta.checkpointInterval' = '3'
+        )
+        """
+            .formatted(sourceTableLocation));
+    spark.sql("INSERT INTO default.widened_delta VALUES (1, 12.34, DATE '2025-01-01')");
+    spark.sql("ALTER TABLE default.widened_delta ALTER COLUMN amount TYPE DECIMAL(12, 4)");
+    spark.sql("ALTER TABLE default.widened_delta ALTER COLUMN dt TYPE TIMESTAMP_NTZ");
+
+    // Expire history before checkpoint 3 so the snapshot starts with the widened schema.
+    assertThat(deleteDeltaLogFile("00000000000000000000.json")).isTrue();
+    assertThat(deleteDeltaLogFile("00000000000000000001.json")).isTrue();
+    assertThat(deleteDeltaLogFile("00000000000000000002.json")).isTrue();
+
+    SnapshotDeltaLakeTable conversionAction =
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
+            spark, icebergTable, sourceTableLocation);
+
+    assertThatThrownBy(conversionAction::execute)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot convert Delta Lake table: delta.enableTypeWidening is not supported");
+    assertThat(spark.catalog().tableExists(icebergTable)).isFalse();
   }
 
   @ParameterizedTest
@@ -296,7 +331,7 @@ public class TestSnapshotDeltaLakeKernelTable extends SparkDeltaLakeSnapshotTest
 
     // Act & Assert
     SnapshotDeltaLakeTable conversionAction =
-        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeKernelTable(
+        DeltaLakeToIcebergMigrationSparkIntegration.snapshotDeltaLakeTable(
             spark, newTableIdentifier, sourceTableLocation);
 
     assertThatThrownBy(conversionAction::execute)

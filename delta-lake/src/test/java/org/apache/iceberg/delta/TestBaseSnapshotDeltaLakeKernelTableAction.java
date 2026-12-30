@@ -76,6 +76,14 @@ public class TestBaseSnapshotDeltaLakeKernelTableAction {
   }
 
   @Test
+  void defaultActionsUsesDeltaKernelAction() {
+    assertThat(
+            DeltaLakeToIcebergMigrationActionsProvider.defaultActions()
+                .snapshotDeltaLakeTable(sourceTableLocation))
+        .isInstanceOf(BaseSnapshotDeltaLakeKernelTableAction.class);
+  }
+
+  @Test
   public void testRequiredTableIdentifier() {
     SnapshotDeltaLakeTable testAction =
         new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
@@ -133,6 +141,28 @@ public class TestBaseSnapshotDeltaLakeKernelTableAction {
     assertThatThrownBy(testAction::execute)
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Conversion of Delta Lake tables with columnMapping feature is not supported.");
+  }
+
+  @Test
+  public void testDeltaTypeWideningFeatureDisabled() {
+    Engine engine = DefaultEngine.create(testHadoopConf);
+    createEmptyDeltaTableTransaction(engine)
+        .withTableProperties(engine, Map.of("delta.enableTypeWidening", "true"))
+        .build(engine)
+        .commit(engine, CloseableIterable.emptyIterable());
+
+    TableIdentifier icebergTable = TableIdentifier.of("iceberg_table");
+    SnapshotDeltaLakeTable testAction =
+        new BaseSnapshotDeltaLakeKernelTableAction(sourceTableLocation)
+            .as(icebergTable)
+            .deltaLakeConfiguration(testHadoopConf)
+            .icebergCatalog(testCatalog)
+            .tableLocation(newTableLocation);
+
+    assertThatThrownBy(testAction::execute)
+        .isInstanceOf(UnsupportedOperationException.class)
+        .hasMessage("Cannot convert Delta Lake table: delta.enableTypeWidening is not supported");
+    assertThat(testCatalog.tableExists(icebergTable)).isFalse();
   }
 
   @Test

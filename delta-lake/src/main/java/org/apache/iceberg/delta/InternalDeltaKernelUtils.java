@@ -158,9 +158,9 @@ class InternalDeltaKernelUtils {
   /**
    * A wrapper class around the Delta Lake "remove" action Row.
    *
-   * <p>The field names (such as "remove", "path", and "partitionValues") are defined by the Delta
-   * Transaction Log Protocol and are guaranteed to remain stable. Therefore, it is safe to access
-   * them directly by name from the underlying Row.
+   * <p>The field names (such as "remove" and "path") are defined by the Delta Transaction Log
+   * Protocol and are guaranteed to remain stable. Therefore, it is safe to access them directly by
+   * name from the underlying Row.
    *
    * <p>For more information see {@link io.delta.kernel.internal.actions.RemoveFile}.
    */
@@ -173,14 +173,6 @@ class InternalDeltaKernelUtils {
 
     public String path() {
       return removeFileRow.getString(removeFileRow.getSchema().indexOf("path"));
-    }
-
-    public Map<String, String> partitionValues() {
-      int partitionValuesIndex = removeFileRow.getSchema().indexOf("partitionValues");
-      if (partitionValuesIndex < 0 || removeFileRow.isNullAt(partitionValuesIndex)) {
-        return Map.of();
-      }
-      return VectorUtils.toJavaMap(removeFileRow.getMap(partitionValuesIndex));
     }
   }
 

@@ -80,6 +80,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterators;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Type;
 import org.slf4j.Logger;
@@ -170,8 +171,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
         "Make sure to configure the action with a valid deltaLakeConfiguration");
 
     loadLatestDeltaSnapshot();
-    assertDeltaColumnMappingDisabled(
-        "Conversion of Delta Lake tables with columnMapping feature is not supported.");
+    assertSupportedDeltaFeatures(deltaLatestSnapshot);
 
     final long latestDeltaVersion = deltaLatestSnapshot.getVersion();
     final long minimalAvailableVersionInDeltaLogs = getLowerBoundAvailableDeltaVersion();
@@ -201,7 +201,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
     icebergDVFileFactory =
         OutputFileFactory.builderFor(transaction.table(), 1, 1).format(FileFormat.PUFFIN).build();
 
-    Set<String> processedDataFiles = Sets.newHashSet();
+    Map<String, DataFile> processedDataFiles = Maps.newHashMap();
     try {
       long reconstructableStartVersion =
           commitInitialDeltaSnapshotToIcebergTransaction(
@@ -231,30 +231,27 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
   }
 
   /**
-   * Commit the initial delta snapshot to iceberg transaction. It tries the snapshot starting from
-   * {@code startVersion} to {@code latestVersion} and commit the first constructable one.
+   * Commits the initial Delta snapshot to the Iceberg transaction. Tries snapshots starting from
+   * {@code startVersion} to {@code latestVersion} and commits the first constructable one.
    *
-   * <p>There are two cases that the delta snapshot is not constructable:
+   * <p>There are two cases where a Delta snapshot is not constructable:
    *
    * <ul>
    *   <li>the version is earlier than the earliest checkpoint
-   *   <li>the corresponding data files are deleted by {@code VACUUM}
+   *   <li>the corresponding data files were deleted by {@code VACUUM}
    * </ul>
    *
-   * <p>For more information, please refer to delta lake's <a
-   * href="https://docs.delta.io/latest/delta-batch.html#-data-retention">Data Retention</a>
-   *
-   * @param startVersion the earliest recreatable delta log version
-   * @param latestVersion the latest version of the delta lake table
-   * @param transaction the iceberg transaction
-   * @param processedDataFiles the set to collect processed data file paths
-   * @return the initial version of the delta lake table that is successfully committed to iceberg
+   * @param startVersion the earliest recreatable Delta log version
+   * @param latestVersion the latest version of the Delta Lake table
+   * @param transaction the Iceberg transaction
+   * @param processedDataFiles the map to collect processed data files by location
+   * @return the initial version of the Delta Lake table committed to Iceberg
    */
   private long commitInitialDeltaSnapshotToIcebergTransaction(
       long startVersion,
       long latestVersion,
       Transaction transaction,
-      Set<String> processedDataFiles)
+      Map<String, DataFile> processedDataFiles)
       throws IOException {
     long constructableStartVersion = startVersion;
     while (constructableStartVersion <= latestVersion) {
@@ -272,7 +269,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
   }
 
   private void commitDeltaSnapshotToIcebergTransaction(
-      Snapshot deltaSnapshot, Transaction transaction, Set<String> processedDataFiles)
+      Snapshot deltaSnapshot, Transaction transaction, Map<String, DataFile> processedDataFiles)
       throws IOException {
     Scan scan = deltaSnapshot.getScanBuilder().build();
     this.currentDeltaMetadata = InternalDeltaKernelUtils.metadata(deltaSnapshot);
@@ -292,7 +289,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
       long initialDeltaVersion,
       long latestDeltaVersion,
       Transaction transaction,
-      Set<String> processedDataFiles)
+      Map<String, DataFile> processedDataFiles)
       throws IOException {
 
     for (long currDeltaVersion = initialDeltaVersion;
@@ -313,17 +310,20 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
     }
   }
 
-  /**
-   * Current implementation uses the schema conversion mapping based on the logical names. Delta
-   * Lake supports three column mapping modes: none, name, id. So, the renames with columnMapping
-   * feature can lead to data corruption.
-   */
-  private void assertDeltaColumnMappingDisabled(String errorMessage) {
+  private static void assertSupportedDeltaFeatures(Snapshot deltaLatestSnapshot) {
     Map<String, String> configuration =
         InternalDeltaKernelUtils.metadataConfiguration(deltaLatestSnapshot);
+    // Renamed columns may have different logical and physical names.
     String columnMappingMode = configuration.getOrDefault("delta.columnMapping.mode", "none");
     if (!"none".equals(columnMappingMode)) {
-      throw new UnsupportedOperationException(errorMessage);
+      throw new UnsupportedOperationException(
+          "Conversion of Delta Lake tables with columnMapping feature is not supported.");
+    }
+
+    // Older Parquet files may still use the original decimal scale.
+    if (Boolean.parseBoolean(configuration.getOrDefault("delta.enableTypeWidening", "false"))) {
+      throw new UnsupportedOperationException(
+          "Cannot convert Delta Lake table: delta.enableTypeWidening is not supported");
     }
   }
 
@@ -348,20 +348,22 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
   }
 
   /**
-   * Convert each delta log {@code Row} iterator to Iceberg action and commit to the given {@code
-   * Transaction}. The complete <a
-   * href="https://github.com/delta-io/delta/blob/master/PROTOCOL.md#Actions">spec</a> of delta
-   * actions. <br>
-   * Supported:
-   * <li>Add
+   * Converts Delta log {@link Row} iterators into an Iceberg commit within the given {@link
+   * Transaction} according to the <a
+   * href="https://github.com/delta-io/delta/blob/master/PROTOCOL.md#Actions">Delta Transaction Log
+   * Protocol</a>.
    *
-   * @return commit timestamp
+   * @param deltaVersion the Delta log version being converted
+   * @param changes iterator of batches of Delta log action rows
+   * @param transaction the Iceberg transaction to commit to
+   * @param processedDataFiles the map to collect processed data files by location
+   * @return the commit timestamp from {@code commitInfo}, or {@code null} if not present
    */
   private Long commitDeltaRowsToIcebergTransaction(
       Long deltaVersion,
       Iterator<CloseableIterator<Row>> changes,
       Transaction transaction,
-      Set<String> processedDataFiles)
+      Map<String, DataFile> processedDataFiles)
       throws IOException {
 
     Long originalCommitTimestamp = null;
@@ -392,7 +394,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
             deleteFilesToAdd.addAll(deleteFiles);
           } else if (DeltaLakeActionsTranslationUtil.isRemove(row)) {
             DeltaRemoveFile remove = InternalDeltaKernelUtils.toRemoveFile(row);
-            DataFile dataFile = buildDataFileFromRemoveDeltaAction(remove, transaction);
+            DataFile dataFile = resolveRemovedDataFile(remove, processedDataFiles, deltaVersion);
             dataFilesToRemove.add(dataFile);
           }
         }
@@ -401,10 +403,22 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
 
     // TODO support more actions
     commitIcebergTransaction(transaction, dataFilesToAdd, dataFilesToRemove, deleteFilesToAdd);
-    dataFilesToAdd.forEach(dataFile -> processedDataFiles.add(dataFile.location()));
-    dataFilesToRemove.forEach(dataFile -> processedDataFiles.add(dataFile.location()));
+    dataFilesToAdd.forEach(
+        dataFile -> processedDataFiles.put(dataFile.location(), dataFile.copyWithoutStats()));
 
     return originalCommitTimestamp;
+  }
+
+  private DataFile resolveRemovedDataFile(
+      DeltaRemoveFile remove, Map<String, DataFile> processedDataFiles, Long deltaVersion) {
+    String fullFilePath = getFullFilePath(remove.path(), deltaTable.getPath(deltaEngine));
+    DataFile dataFile = processedDataFiles.get(fullFilePath);
+    ValidationException.check(
+        dataFile != null,
+        "Cannot remove file %s at Delta version %s: file was not previously added",
+        fullFilePath,
+        deltaVersion);
+    return dataFile;
   }
 
   private List<DeleteFile> convertDeltaDVsToIcebergDVs(
@@ -449,6 +463,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
       // org/apache/iceberg/MergingSnapshotProducer.java:854
       // since we do the conversion sequentially in a single Iceberg transaction
       rowDelta.validateFromSnapshot(transaction.table().currentSnapshot().snapshotId());
+      rowDelta.validateDeletedFiles();
 
       dataFilesToAdd.forEach(rowDelta::addRows);
       dataFilesToRemove.forEach(rowDelta::removeRows);
@@ -462,6 +477,7 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
     } else if (dataFilesToAdd.isEmpty() && !dataFilesToRemove.isEmpty()) {
       // Delete only
       DeleteFiles deleteFiles = transaction.newDelete();
+      deleteFiles.validateFilesExist();
       dataFilesToRemove.forEach(deleteFiles::deleteFile);
       deleteFiles.commit();
     } else if (!dataFilesToAdd.isEmpty() && !dataFilesToRemove.isEmpty()) {
@@ -509,42 +525,6 @@ class BaseSnapshotDeltaLakeKernelTableAction implements SnapshotDeltaLakeTable {
         .withFormat(FileFormat.PARQUET) // Delta supports only parquet datafiles
         .withFileSizeInBytes(dataFileSize)
         .withMetrics(metrics)
-        .withPartitionValues(partitionValueList)
-        .build();
-  }
-
-  private DataFile buildDataFileFromRemoveDeltaAction(
-      DeltaRemoveFile removeFile, Transaction transaction) {
-    String path = removeFile.path();
-    String fullFilePath = getFullFilePath(path, deltaTable.getPath(deltaEngine));
-
-    InputFile inputDataFile = deltaLakeFileIO.newInputFile(fullFilePath);
-    if (!inputDataFile.exists()) {
-      throw new NotFoundException(
-          "File %s is referenced in the logs of Delta Lake table at %s, but cannot be found in the storage",
-          fullFilePath, deltaTableLocation);
-    }
-
-    MetricsConfig metricsConfig = MetricsConfig.forTable(transaction.table());
-    String nameMappingString =
-        transaction.table().properties().get(TableProperties.DEFAULT_NAME_MAPPING);
-    NameMapping nameMapping =
-        nameMappingString != null ? NameMappingParser.fromJson(nameMappingString) : null;
-    Metrics metrics = ParquetUtil.fileMetrics(inputDataFile, metricsConfig, nameMapping);
-
-    Map<String, String> partitionValues = removeFile.partitionValues();
-    PartitionSpec partitionSpec = transaction.table().spec();
-    List<String> partitionValueList =
-        partitionSpec.fields().stream()
-            .map(PartitionField::name)
-            .map(partitionValues::get)
-            .collect(Collectors.toList());
-
-    return DataFiles.builder(partitionSpec)
-        .withPath(fullFilePath)
-        .withFormat(FileFormat.PARQUET) // Delta supports only parquet datafiles
-        .withMetrics(metrics)
-        .withFileSizeInBytes(inputDataFile.getLength())
         .withPartitionValues(partitionValueList)
         .build();
   }
