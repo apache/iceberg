@@ -24,10 +24,14 @@ import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.RemovalListener;
 import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.LoadContext;
 import org.apache.iceberg.catalog.Namespace;
@@ -60,6 +64,24 @@ public class CachingCatalog implements Catalog {
       Catalog catalog, boolean caseSensitive, long expirationIntervalMillis) {
     return new CachingCatalog(catalog, caseSensitive, expirationIntervalMillis);
   }
+
+  private record MetadataTableState(
+      int schemaId, int specId, Set<Integer> schemaIds, Set<Integer> specIds, int formatVersion) {
+
+    static MetadataTableState of(TableMetadata metadata) {
+      return new MetadataTableState(
+          metadata.currentSchemaId(),
+          metadata.defaultSpecId(),
+          metadata.schemas().stream().map(Schema::schemaId).collect(Collectors.toUnmodifiableSet()),
+          metadata.specs().stream()
+              .map(PartitionSpec::specId)
+              .collect(Collectors.toUnmodifiableSet()),
+          metadata.formatVersion());
+    }
+  }
+
+  private final Map<Table, MetadataTableState> metadataTableStates =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   private final Catalog catalog;
   private final boolean caseSensitive;
@@ -140,6 +162,33 @@ public class CachingCatalog implements Catalog {
   public Table loadTable(TableIdentifier ident) {
     TableIdentifier canonicalized = canonicalizeIdentifier(ident);
     Table cached = tableCache.getIfPresent(canonicalized);
+    while (cached instanceof BaseMetadataTable metadataTable) {
+      TableOperations ops = metadataTable.table().operations();
+      MetadataTableState currentState = MetadataTableState.of(ops.current());
+
+      if (!currentState.equals(metadataTableStates.get(cached))) {
+        TableIdentifier originTableIdentifier =
+            TableIdentifier.of(canonicalized.namespace().levels());
+        Table refreshedMetadataTable =
+            MetadataTableUtils.createMetadataTableInstance(
+                ops,
+                catalog.name(),
+                originTableIdentifier,
+                canonicalized,
+                MetadataTableType.from(canonicalized.name()));
+
+        metadataTableStates.put(refreshedMetadataTable, currentState);
+        if (tableCache.asMap().replace(canonicalized, cached, refreshedMetadataTable)) {
+          return refreshedMetadataTable;
+        }
+
+        cached = tableCache.getIfPresent(canonicalized);
+        continue;
+      }
+
+      return cached;
+    }
+
     if (cached != null) {
       return cached;
     }
@@ -158,9 +207,11 @@ public class CachingCatalog implements Catalog {
         TableOperations ops = ((HasTableOperations) originTable).operations();
         MetadataTableType type = MetadataTableType.from(canonicalized.name());
 
+        MetadataTableState state = MetadataTableState.of(ops.current());
         Table metadataTable =
             MetadataTableUtils.createMetadataTableInstance(
                 ops, catalog.name(), originTableIdentifier, canonicalized, type);
+        metadataTableStates.put(metadataTable, state);
         tableCache.put(canonicalized, metadataTable);
         return metadataTable;
       }
