@@ -21,6 +21,7 @@ package org.apache.iceberg.orc;
 import java.io.IOException;
 import java.util.function.Function;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.expressions.Binder;
@@ -32,6 +33,7 @@ import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.mapping.MappingUtil;
 import org.apache.iceberg.mapping.NameMapping;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.Pair;
 import org.apache.orc.Reader;
 import org.apache.orc.TypeDescription;
@@ -42,6 +44,7 @@ import org.apache.orc.storage.ql.io.sarg.SearchArgument;
 class OrcIterable<T> extends CloseableGroup implements CloseableIterable<T> {
   private final Configuration config;
   private final Schema schema;
+  private final boolean rejectStoredLastUpdatedTimestamp;
   private final InputFile file;
   private final Long start;
   private final Long length;
@@ -56,6 +59,7 @@ class OrcIterable<T> extends CloseableGroup implements CloseableIterable<T> {
       InputFile file,
       Configuration config,
       Schema schema,
+      boolean rejectStoredLastUpdatedTimestamp,
       NameMapping nameMapping,
       Long start,
       Long length,
@@ -65,6 +69,7 @@ class OrcIterable<T> extends CloseableGroup implements CloseableIterable<T> {
       Function<TypeDescription, OrcBatchReader<?>> batchReaderFunction,
       int recordsPerBatch) {
     this.schema = schema;
+    this.rejectStoredLastUpdatedTimestamp = rejectStoredLastUpdatedTimestamp;
     this.readerFunction = readerFunction;
     this.file = file;
     this.nameMapping = nameMapping;
@@ -84,16 +89,31 @@ class OrcIterable<T> extends CloseableGroup implements CloseableIterable<T> {
     addCloseable(orcFileReader);
 
     TypeDescription fileSchema = orcFileReader.getSchema();
-    final TypeDescription readOrcSchema;
+    final TypeDescription fileSchemaWithIds;
     if (ORCSchemaUtil.hasIds(fileSchema)) {
-      readOrcSchema = ORCSchemaUtil.buildOrcProjection(schema, fileSchema);
+      fileSchemaWithIds = fileSchema;
     } else {
       if (nameMapping == null) {
         nameMapping = MappingUtil.create(schema);
       }
-      TypeDescription typeWithIds = ORCSchemaUtil.applyNameMapping(fileSchema, nameMapping);
-      readOrcSchema = ORCSchemaUtil.buildOrcProjection(schema, typeWithIds);
+      fileSchemaWithIds = ORCSchemaUtil.applyNameMapping(fileSchema, nameMapping);
     }
+
+    try {
+      Preconditions.checkArgument(
+          !rejectStoredLastUpdatedTimestamp
+              || !ORCSchemaUtil.hasFieldId(
+                  fileSchemaWithIds, MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()),
+          "Cannot read ORC file with a stored _last_updated_timestamp and no inheritance constant");
+    } catch (IllegalArgumentException failure) {
+      try {
+        close();
+      } catch (IOException | RuntimeException closeFailure) {
+        failure.addSuppressed(closeFailure);
+      }
+      throw failure;
+    }
+    TypeDescription readOrcSchema = ORCSchemaUtil.buildOrcProjection(schema, fileSchemaWithIds);
 
     SearchArgument sarg = null;
     if (filter != null) {

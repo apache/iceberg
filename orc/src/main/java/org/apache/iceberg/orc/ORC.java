@@ -79,6 +79,7 @@ import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.mapping.MappingUtil;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -776,12 +777,20 @@ public class ORC {
               ImmutableSet.of(
                   MetadataColumns.ROW_ID.fieldId(),
                   MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()));
+      boolean rejectStoredLastUpdatedTimestamp =
+          schema.findField(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId()) != null
+              && !constantFieldIds.contains(MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId());
+      NameMapping readNameMapping = nameMapping;
+      if (readNameMapping == null && rejectStoredLastUpdatedTimestamp) {
+        readNameMapping = MappingUtil.create(schema);
+      }
 
       return new OrcIterable<>(
           file,
           conf,
           TypeUtil.selectNot(schema, idsToExclude),
-          nameMapping,
+          rejectStoredLastUpdatedTimestamp,
+          readNameMapping,
           start,
           length,
           readerFunc,
