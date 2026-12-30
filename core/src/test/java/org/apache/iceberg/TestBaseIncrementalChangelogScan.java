@@ -25,10 +25,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.collect.ComparisonChain;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
@@ -256,6 +258,53 @@ public class TestBaseIncrementalChangelogScan
     assertThatThrownBy(() -> plan(newScan()))
         .isInstanceOf(UnsupportedOperationException.class)
         .hasMessage("Delete files are currently not supported in changelog scans");
+  }
+
+  @Test
+  public void testScanReportsToTableReporter() {
+    ScanPlanningAndReportingTestBase.TestMetricsReporter reporter =
+        new ScanPlanningAndReportingTestBase.TestMetricsReporter();
+    table.combineMetricsReporter(reporter);
+
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.newFastAppend().appendFile(FILE_B).commit();
+
+    assertThat(plan(newScan().fromSnapshotExclusive(1L))).hasSize(1);
+
+    ScanReport report = reporter.lastReport();
+    assertThat(report).isNotNull();
+    assertThat(report.snapshotId()).isEqualTo(table.currentSnapshot().snapshotId());
+    assertThat(report.scanMetrics().resultDataFiles().value()).isEqualTo(1L);
+    assertThat(report.scanMetrics().totalFileSizeInBytes().value())
+        .isEqualTo(FILE_B.fileSizeInBytes());
+    assertThat(report.scanMetrics().totalDataManifests().value()).isEqualTo(1L);
+    assertThat(report.scanMetrics().scannedDataManifests().value()).isEqualTo(1L);
+    assertThat(report.scanMetrics().skippedDataManifests().value()).isEqualTo(0L);
+    assertThat(report.scanMetrics().totalPlanningDuration().totalDuration())
+        .isGreaterThanOrEqualTo(Duration.ZERO);
+  }
+
+  @Test
+  public void testScanReportIncludesAddedAndDeletedFiles() {
+    ScanPlanningAndReportingTestBase.TestMetricsReporter reporter =
+        new ScanPlanningAndReportingTestBase.TestMetricsReporter();
+    table.combineMetricsReporter(reporter);
+
+    table.newFastAppend().appendFile(FILE_A).commit();
+    table.newOverwrite().addFile(FILE_A2).deleteFile(FILE_A).commit();
+
+    assertThat(plan(newScan().fromSnapshotExclusive(1L))).hasSize(2);
+
+    ScanReport report = reporter.lastReport();
+    assertThat(report).isNotNull();
+    assertThat(report.snapshotId()).isEqualTo(table.currentSnapshot().snapshotId());
+    assertThat(report.scanMetrics().resultDataFiles().value()).isEqualTo(2L);
+    assertThat(report.scanMetrics().totalFileSizeInBytes().value())
+        .isEqualTo(FILE_A.fileSizeInBytes() + FILE_A2.fileSizeInBytes());
+    assertThat(report.scanMetrics().totalDataManifests().value())
+        .isEqualTo(
+            report.scanMetrics().scannedDataManifests().value()
+                + report.scanMetrics().skippedDataManifests().value());
   }
 
   // plans tasks and reorders them to have deterministic order

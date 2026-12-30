@@ -19,7 +19,9 @@
 package org.apache.iceberg.flink.source.enumerator;
 
 import java.io.Closeable;
+import java.util.Optional;
 import org.apache.flink.annotation.Internal;
+import org.apache.iceberg.metrics.ScanMetricsResult;
 
 /** This interface is introduced so that we can plug in different split planner for unit test */
 @Internal
@@ -27,4 +29,9 @@ public interface ContinuousSplitPlanner extends Closeable {
 
   /** Discover the files appended between {@code lastPosition} and current table snapshot */
   ContinuousEnumerationResult planSplits(IcebergEnumeratorPosition lastPosition);
+
+  /** Metrics from the most recent split planning run, if any */
+  default Optional<ScanMetricsResult> lastScanMetrics() {
+    return Optional.empty();
+  }
 }
