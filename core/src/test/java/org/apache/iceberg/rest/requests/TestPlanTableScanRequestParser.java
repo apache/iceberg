@@ -292,4 +292,27 @@ public class TestPlanTableScanRequestParser {
     assertThat(request.caseSensitive()).isTrue();
     assertThat(request.useSnapshotSchema()).isFalse();
   }
+
+  @Test
+  void ignoreResidualsRoundTrip() {
+    PlanTableScanRequest request = PlanTableScanRequest.builder().withIgnoreResiduals(true).build();
+
+    String json = PlanTableScanRequestParser.toJson(request);
+
+    assertThat(json).contains("\"ignore-residuals\":true");
+    assertThat(PlanTableScanRequestParser.fromJson(json).ignoreResiduals()).isTrue();
+  }
+
+  @Test
+  void ignoreResidualsDefaultsToFalse() {
+    PlanTableScanRequest request = PlanTableScanRequest.builder().build();
+
+    String json = PlanTableScanRequestParser.toJson(request);
+
+    assertThat(json).doesNotContain("ignore-residuals");
+    assertThat(PlanTableScanRequestParser.fromJson(json).ignoreResiduals()).isFalse();
+    assertThat(
+            PlanTableScanRequestParser.fromJson("{\"ignore-residuals\":false}").ignoreResiduals())
+        .isFalse();
+  }
 }

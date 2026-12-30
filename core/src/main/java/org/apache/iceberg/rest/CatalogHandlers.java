@@ -976,6 +976,10 @@ public class CatalogHandlers {
     if (request.minRowsRequested() != null) {
       configuredScan = configuredScan.minRowsRequested(request.minRowsRequested());
     }
+    if (request.ignoreResiduals()) {
+      configuredScan = configuredScan.ignoreResiduals();
+    }
+
     configuredScan = configuredScan.caseSensitive(request.caseSensitive());
 
     return configuredScan;
