@@ -19,12 +19,14 @@
 package org.apache.iceberg.spark.sql;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -32,9 +34,11 @@ import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.CatalogTestBase;
+import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.SparkSessionCatalog;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +46,16 @@ import org.junit.jupiter.api.Test;
 public class TestTimestampWithoutZone extends CatalogTestBase {
 
   private static final String NEW_TABLE_NAME = "created_table";
+  private static final String HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF =
+      "spark.sql.iceberg.handle-timestamp-without-timezone";
+  private static final String HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION =
+      "handle-timestamp-without-timezone";
+  private static final String USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF =
+      "spark.sql.iceberg.use-timestamp-without-timezone-in-new-tables";
+  private static final String REMOVED_CONF_ERROR =
+      "Spark configuration %s is not supported in Spark 4.2 due to the introduction of native support for timestamp without timezone";
+  private static final String REMOVED_OPTION_ERROR =
+      "Option %s is not supported in Spark 4.2 due to the introduction of native support for timestamp without timezone";
   private static final Schema SCHEMA =
       new Schema(
           Types.NestedField.required(1, "id", Types.LongType.get()),
@@ -77,6 +91,98 @@ public class TestTimestampWithoutZone extends CatalogTestBase {
   public void removeTables() {
     validationCatalog.dropTable(tableIdent, true);
     sql("DROP TABLE IF EXISTS %s", NEW_TABLE_NAME);
+  }
+
+  @Test
+  public void testRemovedHandleTimestampConfFailsRead() {
+    withSQLConf(
+        ImmutableMap.of(HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF, "true"),
+        () ->
+            assertThatThrownBy(() -> sql("SELECT count(*) FROM %s", tableName))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(REMOVED_CONF_ERROR, HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF));
+  }
+
+  @Test
+  public void testRemovedHandleTimestampOptionFailsRead() {
+    assertThatThrownBy(
+            () ->
+                spark
+                    .read()
+                    .option(HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION, "true")
+                    .table(tableName)
+                    .count())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(REMOVED_OPTION_ERROR, HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION);
+  }
+
+  @Test
+  public void testRemovedHandleTimestampConfFailsWrite() {
+    withSQLConf(
+        ImmutableMap.of(HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF, "true"),
+        () ->
+            assertThatThrownBy(
+                    () -> sql("INSERT INTO %s VALUES %s", tableName, rowToSqlValues(values)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(REMOVED_CONF_ERROR, HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF));
+
+    assertThat(validationCatalog.loadTable(tableIdent).currentSnapshot()).isNull();
+  }
+
+  @Test
+  public void testRemovedHandleTimestampOptionFailsWrite() {
+    assertThatThrownBy(
+            () ->
+                spark
+                    .sql(
+                        "SELECT 1L AS id, timestamp_ntz '2021-01-01 00:00:00' AS ts, "
+                            + "timestamp '2021-02-01 00:00:00' AS tsz")
+                    .writeTo(tableName)
+                    .option(HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION, "true")
+                    .append())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(REMOVED_OPTION_ERROR, HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION);
+
+    assertThat(validationCatalog.loadTable(tableIdent).currentSnapshot()).isNull();
+  }
+
+  @Test
+  public void testRemovedNewTablesConfFailsCatalogInitialization() {
+    // the catalog implementation cannot be loaded, so the config must be rejected before that
+    withSQLConf(
+        ImmutableMap.of(USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF, "true"),
+        () ->
+            assertThatThrownBy(
+                    () ->
+                        new SparkCatalog()
+                            .initialize(
+                                "removed_conf_catalog",
+                                new CaseInsensitiveStringMap(
+                                    ImmutableMap.of(
+                                        CatalogProperties.CATALOG_IMPL,
+                                        "org.apache.iceberg.NonExistentCatalog"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                    REMOVED_CONF_ERROR, USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF));
+  }
+
+  @Test
+  public void testRemovedConfsSetToFalseAreIgnored() {
+    withSQLConf(
+        ImmutableMap.of(
+            HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_CONF, "false",
+            USE_TIMESTAMP_WITHOUT_TIME_ZONE_IN_NEW_TABLES_CONF, "false"),
+        () -> {
+          sql("INSERT INTO %s VALUES %s", tableName, rowToSqlValues(values));
+
+          assertThat(
+                  spark
+                      .read()
+                      .option(HANDLE_TIMESTAMP_WITHOUT_TIMEZONE_OPTION, "false")
+                      .table(tableName)
+                      .count())
+              .isEqualTo(values.size());
+        });
   }
 
   /*

@@ -98,6 +98,7 @@ public class SparkWriteConf {
   }
 
   public SparkWriteConf(SparkSession spark, Table table, CaseInsensitiveStringMap options) {
+    SparkUtil.validateTimestampWithoutTimezoneConfig(spark.conf(), options);
     this.spark = spark;
     this.table = table;
     this.sessionConf = spark.conf();
