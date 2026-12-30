@@ -25,7 +25,10 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.apache.commons.io.FileUtils;
@@ -33,14 +36,128 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.spark.sql.AnalysisException;
+import org.apache.spark.sql.catalyst.catalog.CatalogTable;
+import org.apache.spark.sql.catalyst.catalog.SessionCatalog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestMigrateTableProcedure extends ExtensionsTestBase {
   @AfterEach
   public void removeTables() {
     sql("DROP TABLE IF EXISTS %s", tableName);
     sql("DROP TABLE IF EXISTS %s_BACKUP_", tableName);
+  }
+
+  @Test
+  void migrateInPlace() {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql(
+        "CREATE TABLE %s (id bigint, data string) USING parquet PARTITIONED BY (data) LOCATION '%s'",
+        tableName, temp);
+    sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+    List<Path> files =
+        Arrays.stream(spark.table(tableName).inputFiles()).map(URI::create).map(Path::of).toList();
+
+    Object count =
+        scalarSql(
+            "CALL %s.system.migrate('%s', in_place => true, parallelism => 2)",
+            catalogName, tableName);
+
+    assertThat(count).isEqualTo((long) files.size());
+    assertThat(spark.catalog().tableExists(tableName + "_BACKUP_")).isFalse();
+    assertThat(sql("SELECT file_path FROM %s.files", tableName))
+        .extracting(row -> Path.of(URI.create((String) row[0])))
+        .containsExactlyInAnyOrderElementsOf(files);
+    sql("INSERT INTO %s VALUES (3, 'c')", tableName);
+    assertEquals(
+        "Original and new rows should be readable through Iceberg",
+        ImmutableList.of(row(1L, "a"), row(2L, "b"), row(3L, "c")),
+        sql("SELECT id, data FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  void migrateHiveTableInPlace() throws Exception {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql(
+        "CREATE EXTERNAL TABLE %s (id bigint) STORED AS PARQUET LOCATION '%s' TBLPROPERTIES ('team' = 'analytics')",
+        tableName, temp);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    String owner = metastore.getTable(tableIdent).getOwner();
+
+    sql("CALL %s.system.migrate('%s', in_place => true)", catalogName, tableName);
+
+    assertThat(metastore.getTable(tableIdent).getOwner()).isEqualTo(owner);
+    assertThat(validationCatalog.loadTable(tableIdent).properties())
+        .containsEntry("team", "analytics");
+    assertThat(scalarSql("SELECT id FROM %s", tableName)).isEqualTo(1L);
+  }
+
+  @Test
+  void restoreHiveTableBeforeFirstIcebergWrite() throws Exception {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql("CREATE TABLE %s (id bigint) USING parquet LOCATION '%s'", tableName, temp);
+    sql("INSERT INTO %s VALUES (1)", tableName);
+    SessionCatalog session = spark.sessionState().catalog();
+    CatalogTable original =
+        session.getTableMetadata(spark.sessionState().sqlParser().parseTableIdentifier(tableName));
+
+    sql("CALL %s.system.migrate('%s', in_place => true)", catalogName, tableName);
+    assertThat(validationCatalog.tableExists(tableIdent)).isTrue();
+    session.alterTable(original);
+    session.refreshTable(original.identifier());
+    try {
+      assertThat(validationCatalog.tableExists(tableIdent)).isFalse();
+      assertThat(scalarSql("SELECT id FROM %s", tableName)).isEqualTo(1L);
+    } finally {
+      session.invalidateCachedTable(original.identifier());
+    }
+  }
+
+  @Test
+  void failedInPlaceImportKeepsSourceReadable() throws IOException {
+    createPartitionedTableWithMissingFiles();
+
+    assertThatThrownBy(
+            () -> sql("CALL %s.system.migrate('%s', in_place => true)", catalogName, tableName))
+        .hasRootCauseInstanceOf(FileNotFoundException.class);
+    assertThat(validationCatalog.tableExists(tableIdent)).isFalse();
+    assertThat(scalarSql("SELECT data FROM %s WHERE id = 2", tableName)).isEqualTo("b");
+  }
+
+  @Test
+  void migrateEmptyTableInPlace() {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql("CREATE TABLE %s (id bigint) USING parquet LOCATION '%s'", tableName, temp);
+
+    assertThat(scalarSql("CALL %s.system.migrate('%s', in_place => true)", catalogName, tableName))
+        .isEqualTo(0L);
+    assertThat(validationCatalog.loadTable(tableIdent).location().replace("file:", ""))
+        .isEqualTo(temp.toString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "drop_backup => true",
+        "backup_table_name => 'backup'",
+        "properties => map('location', 'elsewhere')",
+        "properties => map('provider', 'parquet')",
+        "properties => map('write.metadata.path', 'elsewhere')"
+      })
+  void rejectConflictingOptionsForInPlaceMigration(String option) {
+    assumeThat(catalogName).isEqualTo("spark_catalog");
+    sql("CREATE TABLE %s (id bigint) USING parquet LOCATION '%s'", tableName, temp);
+
+    assertThatThrownBy(
+            () ->
+                sql(
+                    "CALL %s.system.migrate('%s', in_place => true, %s)",
+                    catalogName, tableName, option))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("in-place migration");
+    assertThat(spark.catalog().tableExists(tableName)).isTrue();
   }
 
   @Test

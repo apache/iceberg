@@ -53,6 +53,8 @@ class MigrateTableProcedure extends BaseProcedure {
       optionalInParameter("parallelism", DataTypes.IntegerType);
   private static final ProcedureParameter IGNORE_MISSING_FILES_PARAM =
       optionalInParameter("ignore_missing_files", DataTypes.BooleanType);
+  private static final ProcedureParameter IN_PLACE_PARAM =
+      optionalInParameter("in_place", DataTypes.BooleanType);
 
   private static final ProcedureParameter[] PARAMETERS =
       new ProcedureParameter[] {
@@ -61,7 +63,8 @@ class MigrateTableProcedure extends BaseProcedure {
         DROP_BACKUP_PARAM,
         BACKUP_TABLE_NAME_PARAM,
         PARALLELISM_PARAM,
-        IGNORE_MISSING_FILES_PARAM
+        IGNORE_MISSING_FILES_PARAM,
+        IN_PLACE_PARAM
       };
 
   private static final StructType OUTPUT_TYPE =
@@ -108,6 +111,10 @@ class MigrateTableProcedure extends BaseProcedure {
 
     MigrateTableSparkAction migrateTableSparkAction =
         SparkActions.get().migrateTable(tableName).tableProperties(properties);
+
+    if (input.asBoolean(IN_PLACE_PARAM, false)) {
+      migrateTableSparkAction.inPlace();
+    }
 
     if (dropBackup) {
       migrateTableSparkAction = migrateTableSparkAction.dropBackup();
