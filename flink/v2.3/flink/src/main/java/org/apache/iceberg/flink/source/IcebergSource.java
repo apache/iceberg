@@ -678,24 +678,20 @@ public class IcebergSource<T> implements Source<T, IcebergSourceSplit, IcebergEn
           return (ReaderFunction<T>)
               new RowDataReaderFunction(
                   flinkConfig,
-                  table.schema(),
+                  table,
                   context.project(),
                   context.nameMapping(),
                   context.caseSensitive(),
-                  table.io(),
-                  table.encryption(),
                   context.filters(),
                   context.limit());
         } else {
           return new ConverterReaderFunction<>(
               converter,
               flinkConfig,
-              table.schema(),
+              table,
               context.project(),
               context.nameMapping(),
               context.caseSensitive(),
-              table.io(),
-              table.encryption(),
               context.filters(),
               context.limit());
         }

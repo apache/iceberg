@@ -23,6 +23,8 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.SerializableTable;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
 import org.apache.iceberg.expressions.Expression;
@@ -37,6 +39,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 @Internal
 public class ConverterReaderFunction<T> extends DataIteratorReaderFunction<T> {
   private final RowDataConverter<T> converter;
+  private final Table table;
   private final Schema tableSchema;
   private final Schema readSchema;
   private final String nameMapping;
@@ -51,22 +54,21 @@ public class ConverterReaderFunction<T> extends DataIteratorReaderFunction<T> {
   public ConverterReaderFunction(
       RowDataConverter<T> converter,
       ReadableConfig config,
-      Schema tableSchema,
+      Table table,
       Schema projectedSchema,
       String nameMapping,
       boolean caseSensitive,
-      FileIO io,
-      EncryptionManager encryption,
       List<Expression> filters,
       long limit) {
     super(new ListDataIteratorBatcher<>(config));
     this.converter = converter;
-    this.tableSchema = tableSchema;
+    this.table = SerializableTable.copyOf(table);
+    this.tableSchema = table.schema();
     this.readSchema = readSchema(tableSchema, projectedSchema);
     this.nameMapping = nameMapping;
     this.caseSensitive = caseSensitive;
-    this.io = io;
-    this.encryption = encryption;
+    this.io = table.io();
+    this.encryption = table.encryption();
     this.filters = filters;
     this.limit = limit;
   }
@@ -74,7 +76,8 @@ public class ConverterReaderFunction<T> extends DataIteratorReaderFunction<T> {
   @Override
   protected DataIterator<T> createDataIterator(IcebergSourceSplit split) {
     RowDataFileScanTaskReader rowDataReader =
-        new RowDataFileScanTaskReader(tableSchema, readSchema, nameMapping, caseSensitive, filters);
+        new RowDataFileScanTaskReader(
+            table, tableSchema, readSchema, nameMapping, caseSensitive, filters);
     return new LimitableDataIterator<>(
         new ConverterFileScanTaskReader<>(rowDataReader, converter),
         split.task(),

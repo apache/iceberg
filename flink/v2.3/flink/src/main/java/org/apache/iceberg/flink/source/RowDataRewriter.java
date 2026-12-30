@@ -51,6 +51,7 @@ public class RowDataRewriter {
 
   private static final Logger LOG = LoggerFactory.getLogger(RowDataRewriter.class);
 
+  private final Table table;
   private final Schema schema;
   private final String nameMapping;
   private final FileIO io;
@@ -61,6 +62,7 @@ public class RowDataRewriter {
 
   public RowDataRewriter(
       Table table, boolean caseSensitive, FileIO io, EncryptionManager encryptionManager) {
+    this.table = SerializableTable.copyOf(table);
     this.schema = table.schema();
     this.caseSensitive = caseSensitive;
     this.io = io;
@@ -91,7 +93,7 @@ public class RowDataRewriter {
       DataStream<CombinedScanTask> dataStream, int parallelism) throws Exception {
     RewriteMap map =
         new RewriteMap(
-            schema, nameMapping, io, caseSensitive, encryptionManager, taskWriterFactory);
+            table, schema, nameMapping, io, caseSensitive, encryptionManager, taskWriterFactory);
     DataStream<List<DataFile>> ds = dataStream.map(map).setParallelism(parallelism);
     return Lists.newArrayList(ds.executeAndCollect("Rewrite table :" + tableName)).stream()
         .flatMap(Collection::stream)
@@ -116,12 +118,23 @@ public class RowDataRewriter {
         boolean caseSensitive,
         EncryptionManager encryptionManager,
         TaskWriterFactory<RowData> taskWriterFactory) {
+      this(null, schema, nameMapping, io, caseSensitive, encryptionManager, taskWriterFactory);
+    }
+
+    public RewriteMap(
+        Table table,
+        Schema schema,
+        String nameMapping,
+        FileIO io,
+        boolean caseSensitive,
+        EncryptionManager encryptionManager,
+        TaskWriterFactory<RowData> taskWriterFactory) {
       this.io = io;
       this.encryptionManager = encryptionManager;
       this.taskWriterFactory = taskWriterFactory;
       this.rowDataReader =
           new RowDataFileScanTaskReader(
-              schema, schema, nameMapping, caseSensitive, Collections.emptyList());
+              table, schema, schema, nameMapping, caseSensitive, Collections.emptyList());
     }
 
     @Override

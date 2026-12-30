@@ -209,6 +209,7 @@ public class DataFileRewriteRunner
 
     RowDataFileScanTaskReader reader =
         new RowDataFileScanTaskReader(
+            value.table(),
             value.table().schema(),
             projectedSchema,
             PropertyUtil.propertyAsString(value.table().properties(), DEFAULT_NAME_MAPPING, null),

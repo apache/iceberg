@@ -30,23 +30,31 @@ import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetr
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.REMOVED_DATA_FILE_SIZE_METRIC;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.StreamSupport;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.streaming.api.graph.StreamGraphGenerator;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.Files;
 import org.apache.iceberg.ManifestFiles;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.flink.SimpleDataUtil;
 import org.apache.iceberg.flink.maintenance.operator.MetricsReporterFactoryForTests;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 
@@ -718,5 +726,35 @@ class TestRewriteDataFiles extends MaintenanceTaskTestBase {
                             false))
                 .count())
         .isEqualTo(expectedDeleteFileNum);
+  }
+
+  @Test
+  void testRewriteWithEqualityDeleteOnDroppedColumn(@TempDir Path tempDir) throws Exception {
+    Table table = createTableWithDelete();
+    table.updateSchema().addColumn("extra", Types.StringType.get()).commit();
+    insert(table, 1, "a", "x");
+    insert(table, 2, "b", "y");
+
+    Schema deleteSchema = table.schema().select("extra");
+    Record delete = GenericRecord.create(deleteSchema).copy("extra", "x");
+    DeleteFile eqDelete =
+        FileHelpers.writeDeleteFile(
+            table,
+            Files.localOutput(tempDir.resolve("eq-delete").toFile()),
+            ImmutableList.of(delete),
+            deleteSchema);
+    table.newRowDelta().addDeletes(eqDelete).commit();
+
+    table.updateSchema().deleteColumn("extra").commit();
+
+    assertFileNum(table, 2, 1);
+
+    appendRewriteDataFiles();
+
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+
+    assertFileNum(table, 1, 1);
+
+    SimpleDataUtil.assertTableRecords(table, ImmutableList.of(createRecord(2, "b")));
   }
 }
