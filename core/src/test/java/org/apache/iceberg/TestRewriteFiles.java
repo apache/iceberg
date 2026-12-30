@@ -391,6 +391,34 @@ public class TestRewriteFiles extends TestBase {
   }
 
   @Test
+  public void testRewriteAtOldSequenceNumberKeepsConcurrentEqualityDeletes() {
+    assumeThat(formatVersion)
+        .as("Sequence number is only supported in iceberg format v2 or later")
+        .isGreaterThan(1);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot startingSnapshot = latestSnapshot(table, branch);
+
+    // committed while the rewrite is running
+    commit(table, table.newRowDelta().addDeletes(FILE_A_EQUALITY_DELETES), branch);
+    commit(table, table.newAppend().appendFile(FILE_B), branch);
+
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(startingSnapshot.snapshotId())
+            .dataSequenceNumber(startingSnapshot.sequenceNumber())
+            .deleteFile(FILE_A)
+            .addFile(FILE_A2),
+        branch);
+
+    // FILE_A2 is older than the equality delete, which must still apply to it
+    validateBranchFiles(table, branch, FILE_A2, FILE_B);
+    validateBranchDeleteFiles(table, branch, FILE_A_EQUALITY_DELETES);
+  }
+
+  @Test
   public void testFailure() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
 
