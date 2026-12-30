@@ -69,6 +69,17 @@ public class FlinkDynamicSinkOptions {
           .withDescription(
               "Controls whether schema field name matching should be case-sensitive in Dynamic Sink.");
 
+  public static final ConfigOption<Boolean> AVRO_TIME_AS_NUMBER =
+      ConfigOptions.key("dynamic-sink.avro-time-as-number")
+          .booleanType()
+          .defaultValue(false)
+          .withDescription(
+              "Whether VariantAvroDynamicTableRecordGenerator maps Avro time-millis to Iceberg int "
+                  + "and time-micros to long instead of time. Numeric values retain milliseconds "
+                  + "and microseconds since midnight, respectively. The default mapping cannot read "
+                  + "BIGINT time-micros values as Flink time. Changing this option for existing time "
+                  + "columns fails because time and int/long cannot be promoted to each other.");
+
   public static final ConfigOption<String> GENERATOR_SLOT_SHARING_GROUP =
       ConfigOptions.key("dynamic-sink.generator-slot-sharing-group")
           .stringType()
