@@ -19,6 +19,7 @@
 package org.apache.iceberg.connect.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -570,6 +571,134 @@ public class TestRecordConverter {
               BigDecimal decimal = converter.convertDecimal(input, DecimalType.of(10, 0));
               assertThat(decimal).isEqualTo(expected2);
             });
+  }
+
+  @Test
+  public void testDecimalConversionRoundsByDefault() {
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    BigDecimal expected = new BigDecimal("1.24");
+
+    ImmutableList.of("1.235", 1.235d, new BigDecimal("1.235"))
+        .forEach(
+            input -> {
+              BigDecimal decimal = converter.convertDecimal(input, DecimalType.of(12, 2));
+              assertThat(decimal).isEqualTo(expected);
+            });
+  }
+
+  @Test
+  public void testDecimalConversionWithoutRounding() {
+    when(config.failOnDecimalRounding()).thenReturn(true);
+    Table table = mock(Table.class);
+    when(table.schema()).thenReturn(SIMPLE_SCHEMA);
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    BigDecimal expected = new BigDecimal("1.20");
+
+    ImmutableList.of("1.2", "1.200", 1.2d, 1.2f, new BigDecimal("1.2"), new BigDecimal("1.200"))
+        .forEach(
+            input -> {
+              BigDecimal decimal = converter.convertDecimal(input, DecimalType.of(12, 2));
+              assertThat(decimal).isEqualTo(expected);
+            });
+
+    BigDecimal expected2 = new BigDecimal("15.00");
+
+    ImmutableList.of("15", 15, 15L, new BigDecimal(15))
+        .forEach(
+            input -> {
+              BigDecimal decimal = converter.convertDecimal(input, DecimalType.of(12, 2));
+              assertThat(decimal).isEqualTo(expected2);
+            });
+
+    assertThat(converter.convertDecimal("0E-10", DecimalType.of(12, 2)))
+        .isEqualTo(new BigDecimal("0.00"));
+    assertThat(converter.convertDecimal("1.5E+3", DecimalType.of(12, 2)))
+        .isEqualTo(new BigDecimal("1500.00"));
+  }
+
+  @Test
+  public void testDecimalConversionFailsInsteadOfRounding() {
+    when(config.failOnDecimalRounding()).thenReturn(true);
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "amount", DecimalType.of(12, 2))));
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    ImmutableList.of("1.235", "-1.235", 1.235d, new BigDecimal("1.235"))
+        .forEach(
+            input ->
+                assertThatThrownBy(() -> converter.convert(ImmutableMap.of("amount", input)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(
+                        "Cannot convert field amount to decimal(12, 2) without rounding: value has scale 3"));
+
+    assertThatThrownBy(() -> converter.convert(ImmutableMap.of("amount", 0.1d + 0.2d)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot convert field amount to decimal(12, 2) without rounding: value has scale 17");
+  }
+
+  @Test
+  public void testStructDecimalConversionFailsInsteadOfRounding() {
+    when(config.failOnDecimalRounding()).thenReturn(true);
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "unit_price", DecimalType.of(12, 2))));
+
+    Schema connectSchema = SchemaBuilder.struct().field("unit_price", Decimal.schema(4)).build();
+    Struct data = new Struct(connectSchema).put("unit_price", new BigDecimal("1.8590"));
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    assertThatThrownBy(() -> converter.convert(data))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot convert field unit_price to decimal(12, 2) without rounding: value has scale 4");
+  }
+
+  @Test
+  public void testListElementDecimalConversionFailsInsteadOfRounding() {
+    when(config.failOnDecimalRounding()).thenReturn(true);
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "items", ListType.ofRequired(2, DecimalType.of(12, 2)))));
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    assertThatThrownBy(
+            () -> converter.convert(ImmutableMap.of("items", ImmutableList.of("1.20", "1.235"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot convert field items.element to decimal(12, 2) without rounding: value has scale 3");
+  }
+
+  @Test
+  public void testDecimalConversionErrorsKeepTheirMessageWithoutRounding() {
+    when(config.failOnDecimalRounding()).thenReturn(true);
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "amount", DecimalType.of(12, 2))));
+
+    RecordConverter converter = new RecordConverter(table, config);
+
+    assertThatThrownBy(() -> converter.convert(ImmutableMap.of("amount", true)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot convert to BigDecimal: java.lang.Boolean");
   }
 
   @Test

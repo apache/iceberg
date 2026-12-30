@@ -76,6 +76,7 @@ for exactly-once semantics. This requires Kafka 2.5 or later.
 | iceberg.tables.schema-force-optional       | Set to `true` to set columns as optional during table create and evolution, default is `false` to respect schema |
 | iceberg.tables.schema-case-insensitive     | Set to `true` to look up table columns, including ID columns, by case-insensitive name, default is `false` for case-sensitive |
 | iceberg.tables.replace-null-with-default   | Set to `true` to replace null struct field values with the record schema default value, `false` to preserve explicit nulls, default is `true` |
+| iceberg.tables.fail-on-decimal-rounding    | Set to `true` to fail a record whose decimal value has more fractional digits than the column scale, default is `false` to round half up |
 | iceberg.tables.auto-create-props.*         | Properties set on new tables during auto-create                                                                  |
 | iceberg.tables.write-props.*               | Properties passed through to Iceberg writer initialization, these take precedence                                |
 | iceberg.table.<_table-name_\>.commit-branch | Table-specific branch for commits, use `iceberg.tables.default-commit-branch` if not specified                   |
@@ -113,6 +114,14 @@ introduction in Kafka 3.5.0), so it must also be set to `false` wherever that co
 The bundled SMTs always preserve explicit null values when copying record fields, regardless of
 this setting. The copied schema still carries the field default values, so consumers that
 substitute defaults on read see the same values as before.
+
+By default, a decimal value with more fractional digits than its column's scale is rounded half
+up: `1.235` is written to a `decimal(12, 2)` column as `1.24`. When
+`iceberg.tables.fail-on-decimal-rounding` is set to `true`, such a value fails conversion instead,
+with an error naming the field, the column type and the value's scale. Rescaling that keeps the
+value, such as `1.2` to `1.20`, still succeeds. The sink does not report errant records, so the
+error fails the task. Schemaless JSON numbers arrive as doubles: literals such as `12.34` convert,
+but a double that carries binary floating-point error, such as the result of `0.1 + 0.2`, fails.
 
 ### Kafka configuration
 
