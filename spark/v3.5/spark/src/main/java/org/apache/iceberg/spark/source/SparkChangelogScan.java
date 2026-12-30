@@ -59,6 +59,7 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
   private final List<Expression> filters;
   private final Long startSnapshotId;
   private final Long endSnapshotId;
+  private final boolean emptyScan;
 
   // lazy variables
   private List<ScanTaskGroup<ChangelogScanTask>> taskGroups = null;
@@ -71,6 +72,8 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
       SparkReadConf readConf,
       Schema expectedSchema,
       List<Expression> filters,
+      Long startSnapshotId,
+      Long endSnapshotId,
       boolean emptyScan) {
 
     SparkSchemaUtil.validateMetadataColumnReferences(table.schema(), expectedSchema);
@@ -84,8 +87,9 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
     this.readConf = readConf;
     this.expectedSchema = expectedSchema;
     this.filters = filters != null ? filters : Collections.emptyList();
-    this.startSnapshotId = readConf.startSnapshotId();
-    this.endSnapshotId = readConf.endSnapshotId();
+    this.startSnapshotId = startSnapshotId;
+    this.endSnapshotId = endSnapshotId;
+    this.emptyScan = emptyScan;
     if (emptyScan) {
       this.taskGroups = Collections.emptyList();
     }
@@ -170,12 +174,13 @@ class SparkChangelogScan implements Scan, SupportsReportStatistics {
         && readSchema().equals(that.readSchema()) // compare Spark schemas to ignore field IDs
         && filters.toString().equals(that.filters.toString())
         && Objects.equals(startSnapshotId, that.startSnapshotId)
-        && Objects.equals(endSnapshotId, that.endSnapshotId);
+        && Objects.equals(endSnapshotId, that.endSnapshotId)
+        && emptyScan == that.emptyScan;
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        table.name(), readSchema(), filters.toString(), startSnapshotId, endSnapshotId);
+        table.name(), readSchema(), filters.toString(), startSnapshotId, endSnapshotId, emptyScan);
   }
 }

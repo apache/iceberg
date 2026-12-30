@@ -601,7 +601,15 @@ public class SparkScanBuilder
     scan = configureSplitPlanning(scan);
 
     return new SparkChangelogScan(
-        spark, table, scan, readConf, expectedSchema, filterExpressions, emptyScan);
+        spark,
+        table,
+        scan,
+        readConf,
+        expectedSchema,
+        filterExpressions,
+        startSnapshotId,
+        endSnapshotId,
+        emptyScan);
   }
 
   private Long getStartSnapshotId(Long startTimestamp) {
