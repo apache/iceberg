@@ -126,6 +126,7 @@ import org.apache.parquet.crypto.FileDecryptionProperties;
 import org.apache.parquet.crypto.FileEncryptionProperties;
 import org.apache.parquet.hadoop.ParquetFileReader;
 import org.apache.parquet.hadoop.ParquetFileWriter;
+import org.apache.parquet.hadoop.ParquetInputFormat;
 import org.apache.parquet.hadoop.ParquetOutputFormat;
 import org.apache.parquet.hadoop.ParquetReader;
 import org.apache.parquet.hadoop.ParquetWriter;
@@ -1613,12 +1614,14 @@ public class Parquet {
           || batchedReaderFuncWithSchema != null
           || readerFunction != null) {
         ParquetReadOptions.Builder optionsBuilder;
+        boolean useVectoredIo = true;
         if (file instanceof HadoopConfigurable) {
           // remove read properties already set that may conflict with this read
           Configuration conf = new Configuration(((HadoopConfigurable) file).getConf());
           for (String property : READ_PROPERTIES_TO_REMOVE) {
             conf.unset(property);
           }
+          useVectoredIo = conf.getBoolean(ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, true);
           optionsBuilder = HadoopReadOptions.builder(conf);
         } else {
           optionsBuilder = ParquetReadOptions.builder(new PlainParquetConfiguration());
@@ -1636,7 +1639,9 @@ public class Parquet {
           optionsBuilder.withDecryption(fileDecryptionProperties);
         }
 
-        optionsBuilder.withUseHadoopVectoredIo(true);
+        optionsBuilder.withUseHadoopVectoredIo(
+            PropertyUtil.propertyAsBoolean(
+                properties, ParquetInputFormat.HADOOP_VECTORED_IO_ENABLED, useVectoredIo));
         ParquetReadOptions options = optionsBuilder.build();
 
         NameMapping mapping;
