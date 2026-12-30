@@ -60,13 +60,15 @@ class IcebergLookupReader {
   private final Expression filter;
   private final boolean caseSensitive;
   private final String nameMapping;
+  private final @Nullable String branch;
 
   IcebergLookupReader(
       Table table,
       Schema projectedSchema,
       List<Expression> baseFilters,
       boolean caseSensitive,
-      @Nullable String nameMapping) {
+      @Nullable String nameMapping,
+      @Nullable String branch) {
     Preconditions.checkNotNull(baseFilters, "Base filters should not be null");
 
     this.table = table;
@@ -74,6 +76,7 @@ class IcebergLookupReader {
     this.baseFilters = baseFilters;
     this.caseSensitive = caseSensitive;
     this.nameMapping = nameMapping;
+    this.branch = branch;
 
     Expression combinedFilter = Expressions.alwaysTrue();
     for (Expression baseFilter : this.baseFilters) {
@@ -86,7 +89,10 @@ class IcebergLookupReader {
   CloseableIterable<RowData> read(long snapshotId) {
     TableScan scan = table.newScan();
     Schema tableSchema = table.schema();
-    if (snapshotId != NO_SNAPSHOT_ID) {
+    if (branch != null) {
+      scan = scan.useRef(branch);
+      tableSchema = SnapshotUtil.schemaFor(table, branch);
+    } else if (snapshotId != NO_SNAPSHOT_ID) {
       scan = scan.useSnapshot(snapshotId);
       tableSchema = SnapshotUtil.schemaFor(table, snapshotId);
     }
@@ -105,7 +111,11 @@ class IcebergLookupReader {
             .fromSnapshotExclusive(fromExclusive)
             .toSnapshot(toInclusive);
 
-    return read(scan, SnapshotUtil.schemaFor(table, toInclusive));
+    Schema tableSchema =
+        branch != null
+            ? SnapshotUtil.schemaFor(table, branch)
+            : SnapshotUtil.schemaFor(table, toInclusive);
+    return read(scan, tableSchema);
   }
 
   private <S extends Scan<S, FileScanTask, CombinedScanTask>> CloseableIterable<RowData> read(

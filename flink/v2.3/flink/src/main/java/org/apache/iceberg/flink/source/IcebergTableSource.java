@@ -301,12 +301,16 @@ public class IcebergTableSource
             .defaultValue(FlinkReadOptions.CASE_SENSITIVE_OPTION.defaultValue())
             .parse();
 
+    String branch =
+        flinkConfParser.stringConf().option(FlinkReadOptions.BRANCH.key()).parseOptional();
+
     CacheReloadTrigger reloadTrigger =
         FullCacheReloadTriggerFactory.create(Configuration.fromMap(properties));
 
     LookupFunction lookupFn =
         new IcebergFullCachingLookupFunction(
             loader,
+            branch,
             projectedRowType,
             lookupKeyIndexes,
             filters,
