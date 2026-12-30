@@ -161,9 +161,10 @@ public class FlinkDynamicTableFactory
     if (catalog != null) {
       catalogLoader = catalog.getCatalogLoader();
     } else {
-      FlinkCatalog flinkCatalog =
-          createCatalogLoader(writeProps, flinkConf.get(FlinkCreateTableOptions.CATALOG_NAME));
-      catalogLoader = flinkCatalog.getCatalogLoader();
+      try (FlinkCatalog flinkCatalog =
+          createCatalogLoader(writeProps, flinkConf.get(FlinkCreateTableOptions.CATALOG_NAME))) {
+        catalogLoader = flinkCatalog.getCatalogLoader();
+      }
     }
 
     ResolvedCatalogTable resolvedCatalogTable = context.getCatalogTable();
@@ -209,7 +210,18 @@ public class FlinkDynamicTableFactory
 
     String catalogTable = flinkConf.get(FlinkCreateTableOptions.CATALOG_TABLE, tableName);
 
-    FlinkCatalog flinkCatalog = createCatalogLoader(mergedProps, catalogName);
+    try (FlinkCatalog flinkCatalog = createCatalogLoader(mergedProps, catalogName)) {
+      return createTableLoader(
+          flinkCatalog, resolvedCatalogTable, catalogName, catalogDatabase, catalogTable);
+    }
+  }
+
+  private static TableLoader createTableLoader(
+      FlinkCatalog flinkCatalog,
+      ResolvedCatalogTable resolvedCatalogTable,
+      String catalogName,
+      String catalogDatabase,
+      String catalogTable) {
     ObjectPath objectPath = new ObjectPath(catalogDatabase, catalogTable);
 
     // Create database if not exists in the external catalog.
