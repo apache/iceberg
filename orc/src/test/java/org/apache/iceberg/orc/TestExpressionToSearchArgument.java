@@ -28,6 +28,7 @@ import static org.apache.iceberg.expressions.Expressions.isNull;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
 import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.nanos;
+import static org.apache.iceberg.expressions.Expressions.not;
 import static org.apache.iceberg.expressions.Expressions.notEqual;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
@@ -502,6 +503,55 @@ public class TestExpressionToSearchArgument {
             .end()
             .end()
             .lessThan("`listOfPeople`.`_elem`.`age_r14`", Type.LONG, 30L)
+            .end()
+            .build();
+
+    SearchArgument actual = ExpressionToSearchArgument.convert(boundFilter, readSchema);
+    assertThat(actual.toString()).isEqualTo(expected.toString());
+  }
+
+  @Test
+  public void testNegatedPredicates() {
+    Schema schema =
+        new Schema(
+            optional(1, "id", Types.LongType.get()), optional(2, "f", Types.FloatType.get()));
+    TypeDescription readSchema = ORCSchemaUtil.convert(schema);
+
+    Expression expr =
+        and(
+            and(not(in("id", 1L, 2L)), not(isNaN("f"))),
+            not(and(equal("id", 3L), equal("f", 4.0f))));
+    Expression boundFilter = Binder.bind(schema.asStruct(), expr, true);
+
+    SearchArgument expected =
+        SearchArgumentFactory.newBuilder()
+            .startAnd()
+            .startOr()
+            .isNull("`id`", Type.LONG)
+            .startNot()
+            .in("`id`", Type.LONG, 1L, 2L)
+            .end()
+            .end()
+            .startOr()
+            .isNull("`f`", Type.FLOAT)
+            .startNot()
+            .equals("`f`", Type.FLOAT, (double) Float.NaN)
+            .end()
+            .end()
+            .startOr()
+            .startOr()
+            .isNull("`id`", Type.LONG)
+            .startNot()
+            .equals("`id`", Type.LONG, 3L)
+            .end()
+            .end()
+            .startOr()
+            .isNull("`f`", Type.FLOAT)
+            .startNot()
+            .equals("`f`", Type.FLOAT, 4.0)
+            .end()
+            .end()
+            .end()
             .end()
             .build();
 
