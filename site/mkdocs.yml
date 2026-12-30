@@ -115,6 +115,7 @@ extra:
   nessieVersion: '0.108.8'
   flinkVersion: '2.3.0'
   flinkVersionMajor: '2.3'
+  sparkVersion: '4.1.4'
   sparkVersionMajor: '4.1_2.13'
   slackInviteUrl: &slackInviteUrl 'https://s.apache.org/iceberg-slack'
   social:
