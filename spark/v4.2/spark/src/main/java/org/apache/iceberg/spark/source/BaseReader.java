@@ -78,6 +78,9 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   private final boolean cacheDeleteFilesOnExecutors;
   // nanos, not millis: a single split can be read in well under a millisecond
   private long scanDurationNanos = 0L;
+  // row readers time each task as one window instead of timing every next() call
+  private long taskStartNanos = 0L;
+  private boolean taskTimerRunning = false;
 
   private final InputFilesDecryptor inputFilesDecryptor;
   private CloseableIterator<T> currentIterator;
@@ -134,11 +137,34 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
 
   /** Wall time spent reading in this task, in nanoseconds. */
   protected long scanDurationNanos() {
+    if (taskTimerRunning) {
+      return scanDurationNanos + (System.nanoTime() - taskStartNanos);
+    }
     return scanDurationNanos;
   }
 
+  /**
+   * Whether each next() call is timed individually. Readers that return a whole batch per call can
+   * afford this; row readers call next() once per row, so they time at task boundaries instead.
+   */
+  protected boolean timePerCall() {
+    return true;
+  }
+
   public boolean next() throws IOException {
+    if (!timePerCall()) {
+      return nextInternal();
+    }
+
     long start = System.nanoTime();
+    try {
+      return nextInternal();
+    } finally {
+      this.scanDurationNanos += System.nanoTime() - start;
+    }
+  }
+
+  private boolean nextInternal() throws IOException {
     try {
       while (true) {
         if (currentIterator.hasNext()) {
@@ -146,10 +172,13 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
           return true;
         } else if (tasks.hasNext()) {
           this.currentIterator.close();
+          stopTaskTimer();
           this.currentTask = tasks.next();
+          startTaskTimer();
           this.currentIterator = open(currentTask);
         } else {
           this.currentIterator.close();
+          stopTaskTimer();
           return false;
         }
       }
@@ -162,8 +191,20 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
         LOG.error("Error reading file(s): {}", filePaths, e);
       }
       throw e;
-    } finally {
-      this.scanDurationNanos += System.nanoTime() - start;
+    }
+  }
+
+  private void startTaskTimer() {
+    if (!timePerCall()) {
+      this.taskStartNanos = System.nanoTime();
+      this.taskTimerRunning = true;
+    }
+  }
+
+  private void stopTaskTimer() {
+    if (taskTimerRunning) {
+      this.scanDurationNanos += System.nanoTime() - taskStartNanos;
+      this.taskTimerRunning = false;
     }
   }
 
@@ -174,6 +215,7 @@ abstract class BaseReader<T, TaskT extends ScanTask> implements Closeable {
   @Override
   public void close() throws IOException {
     InputFileBlockHolder.unset();
+    stopTaskTimer();
 
     // close the current iterator
     this.currentIterator.close();

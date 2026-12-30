@@ -534,6 +534,32 @@ class TestMergingSortedRowDataReader extends TestBase {
   }
 
   @Test
+  void scanDurationDoesNotAddUpOverlappingFiles() throws IOException {
+    DataFile file1 = writeDataFile(record(1, "a"), record(4, "d"));
+    DataFile file2 = writeDataFile(record(2, "b"), record(5, "e"));
+    DataFile file3 = writeDataFile(record(3, "c"), record(6, "f"));
+
+    table.newAppend().appendFile(file1).appendFile(file2).appendFile(file3).commit();
+
+    BaseScanTaskGroup<FileScanTask> taskGroup = new BaseScanTaskGroup<>(planFiles(table));
+    long start = System.nanoTime();
+    try (MergingSortedRowDataReader reader =
+        new MergingSortedRowDataReader(table, table.io(), taskGroup, table.schema(), true, false)) {
+      while (reader.next()) {
+        // drain
+      }
+
+      long elapsed = System.nanoTime() - start;
+      Map<String, Long> metrics =
+          Arrays.stream(reader.currentMetricsValues())
+              .collect(Collectors.toMap(CustomTaskMetric::name, CustomTaskMetric::value));
+      assertThat(metrics.get(new TaskScanDuration(0).name()))
+          .isPositive()
+          .isLessThanOrEqualTo(elapsed);
+    }
+  }
+
+  @Test
   void metricsIncludeValuesFromPreviousReader() throws IOException {
     DataFile file1 = writeDataFile(record(1, "a"), record(3, "c"));
     DataFile file2 = writeDataFile(record(2, "b"), record(4, "d"));
