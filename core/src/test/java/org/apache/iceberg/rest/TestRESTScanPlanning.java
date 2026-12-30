@@ -47,6 +47,7 @@ import java.util.function.Function;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.ContentFileParser;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
@@ -79,6 +80,7 @@ import org.apache.iceberg.rest.responses.FetchPlanningResultResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponse;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.JsonUtil;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -689,6 +691,92 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
                 .get()
                 .minRowsRequested())
         .isEqualTo(100L);
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void minRowsRequestedCountsRecords(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode)
+      throws IOException {
+    configurePlanningBehavior(planMode);
+    Table table = createTableWithScanPlanning(restCatalog, "min_rows_counts_records");
+    long rowsPerFile = 10L;
+    DataFile fileA = DataFiles.builder(SPEC).copy(FILE_A).withRecordCount(rowsPerFile).build();
+    DataFile fileB = DataFiles.builder(SPEC).copy(FILE_B).withRecordCount(rowsPerFile).build();
+    DataFile fileC = DataFiles.builder(SPEC).copy(FILE_C).withRecordCount(rowsPerFile).build();
+    table.newAppend().appendFile(fileA).appendFile(fileB).appendFile(fileC).commit();
+    setParserContext(table);
+
+    for (long requestedRows : new long[] {5L, 10L, 15L}) {
+      int expectedTasks = (int) ((requestedRows + rowsPerFile - 1) / rowsPerFile);
+      try (CloseableIterable<FileScanTask> tasks =
+          table.newScan().minRowsRequested(requestedRows).planFiles()) {
+        assertThat(tasks).as("Tasks for %s requested rows", requestedRows).hasSize(expectedTasks);
+      }
+    }
+  }
+
+  @Test
+  void minRowsRequestedDoesNotCountFilesWithOmittedResidual() {
+    FileScanTask omitted = unpartitionedScanTask("omitted.parquet", false);
+    FileScanTask matching = unpartitionedScanTask("matching.parquet", true);
+    FileScanTask extra = unpartitionedScanTask("extra.parquet", true);
+
+    assertThat(omitted.residual()).isNull();
+    assertThat(matching.residual()).isEqualTo(Expressions.alwaysTrue());
+    assertThat(CatalogHandlers.limitToRows(List.of(omitted, matching, extra), 5L))
+        .containsExactly(omitted, matching);
+  }
+
+  private static FileScanTask unpartitionedScanTask(String path, boolean includeResidual) {
+    PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).build();
+    DataFile file =
+        DataFiles.builder(spec).withPath(path).withFileSizeInBytes(10).withRecordCount(10).build();
+    String json =
+        JsonUtil.generate(
+            generator -> {
+              generator.writeStartObject();
+              generator.writeFieldName("data-file");
+              ContentFileParser.toJson(file, spec, generator);
+              if (includeResidual) {
+                generator.writeBooleanField("residual-filter", true);
+              }
+              generator.writeEndObject();
+            },
+            false);
+    return JsonUtil.parse(
+        json,
+        node ->
+            RESTFileScanTaskParser.fromJson(node, List.of(), Map.of(spec.specId(), spec), true));
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void minRowsRequestedDoesNotCountFilesWithDeletes(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
+    configurePlanningBehavior(planMode);
+    Table table = createTableWithScanPlanning(restCatalog, "min_rows_with_deletes");
+    table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    table.newRowDelta().addDeletes(FILE_A_DELETES).addDeletes(FILE_B_DELETES).commit();
+    setParserContext(table);
+
+    assertThat(table.newScan().minRowsRequested(1L).planFiles())
+        .extracting(task -> task.file().location())
+        .containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location());
+  }
+
+  @ParameterizedTest
+  @EnumSource(PlanningMode.class)
+  void minRowsRequestedDoesNotCountFilesWithResiduals(
+      Function<TestPlanningBehavior.Builder, TestPlanningBehavior.Builder> planMode) {
+    configurePlanningBehavior(planMode);
+    Table table = createTableWithScanPlanning(restCatalog, "min_rows_with_residuals");
+    table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    setParserContext(table);
+
+    assertThat(table.newScan().filter(Expressions.equal("id", 1)).minRowsRequested(1L).planFiles())
+        .extracting(task -> task.file().location())
+        .containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location());
   }
 
   @ParameterizedTest
