@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
 import org.apache.iceberg.common.DynConstructors;
+import org.apache.iceberg.io.BaseHttpFileIO;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.CredentialSupplier;
 import org.apache.iceberg.io.DelegateFileIO;
@@ -54,6 +55,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
@@ -68,6 +70,7 @@ import org.apache.iceberg.util.ThreadPools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.http.auth.aws.signer.SignerConstant;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Delete;
@@ -89,10 +92,11 @@ import software.amazon.awssdk.services.s3.paginators.ListObjectVersionsIterable;
  * FileIO implementation backed by S3.
  *
  * <p>Locations used must follow the conventions for S3 URIs (e.g. s3://bucket/path...). URIs with
- * schemes s3a, s3n, https are also treated as s3 file paths. Using this FileIO with other schemes
- * will result in {@link org.apache.iceberg.exceptions.ValidationException}.
+ * schemes s3a, s3n, https are also treated as s3 file paths, except pre-signed https URLs, which
+ * are read directly over HTTP. Using this FileIO with other schemes will result in {@link
+ * org.apache.iceberg.exceptions.ValidationException}.
  */
-public class S3FileIO
+public class S3FileIO extends BaseHttpFileIO
     implements CredentialSupplier,
         DelegateFileIO,
         SupportsRecoveryOperations,
@@ -101,6 +105,7 @@ public class S3FileIO
   private static final String DEFAULT_METRICS_IMPL =
       "org.apache.iceberg.hadoop.HadoopMetricsContext";
   private static final String ROOT_PREFIX = "s3";
+  private static final String SIGNATURE_PARAM = SignerConstant.X_AMZ_SIGNATURE + "=";
   private static volatile ScheduledExecutorService executorService;
 
   private String credential = null;
@@ -151,22 +156,41 @@ public class S3FileIO
   }
 
   @Override
-  public InputFile newInputFile(String path) {
+  protected InputFile newInputFileForLocation(String path) {
     return S3InputFile.fromLocation(path, clientForStoragePath(path), metrics);
   }
 
   @Override
-  public InputFile newInputFile(String path, long length) {
+  protected InputFile newInputFileForLocation(String path, long length) {
     return S3InputFile.fromLocation(path, length, clientForStoragePath(path), metrics);
   }
 
   @Override
+  protected MetricsContext metrics() {
+    return metrics;
+  }
+
+  @Override
+  protected boolean isPresigned(String location) {
+    if (!super.isPresigned(location)) {
+      return false;
+    }
+
+    int queryStart = location.indexOf('?');
+    return queryStart >= 0
+        && (location.startsWith(SIGNATURE_PARAM, queryStart + 1)
+            || location.indexOf("&" + SIGNATURE_PARAM, queryStart) >= 0);
+  }
+
+  @Override
   public OutputFile newOutputFile(String path) {
+    checkNotPresigned("write", path);
     return S3OutputFile.fromLocation(path, clientForStoragePath(path), metrics);
   }
 
   @Override
   public void deleteFile(String path) {
+    checkNotPresigned("delete", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3FileIOProperties s3FileIOProperties = client.s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
@@ -199,13 +223,19 @@ public class S3FileIO
    * <p>The paths are grouped by bucket, and deletion is triggered when we either reach the
    * configured batch size or have a final remainder batch for each bucket.
    *
+   * <p>Pre-signed URLs are read-only, so they are skipped and counted as failed deletions.
+   *
    * @param paths paths to delete
    */
   @Override
   public void deleteFiles(Iterable<String> paths) throws BulkDeletionFailureException {
+    // checked as the paths are read, so they are not iterated an extra time
+    Set<String> skippedPaths = Sets.newHashSet();
+    Iterable<String> deletablePaths =
+        Iterables.filter(paths, path -> !skipPresigned(path, skippedPaths));
     S3FileIOProperties s3FileIOProperties = clientForStoragePath(ROOT_PREFIX).s3FileIOProperties();
     if (s3FileIOProperties.deleteTags() != null && !s3FileIOProperties.deleteTags().isEmpty()) {
-      Tasks.foreach(paths)
+      Tasks.foreach(deletablePaths)
           .noRetry()
           .executeWith(executorService())
           .suppressFailureWhenFinished()
@@ -222,11 +252,12 @@ public class S3FileIO
                       clientForStoragePath(path), path, s3FileIOProperties.deleteTags()));
     }
 
+    int totalFailedDeletions = 0;
     if (s3FileIOProperties.isDeleteEnabled()) {
       SetMultimap<String, String> bucketToObjects =
           Multimaps.newSetMultimap(Maps.newHashMap(), Sets::newHashSet);
       List<Future<List<String>>> deletionTasks = Lists.newArrayList();
-      for (String path : paths) {
+      for (String path : deletablePaths) {
         PrefixedS3Client client = clientForStoragePath(path);
         S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
         String bucket = location.bucket();
@@ -252,8 +283,6 @@ public class S3FileIO
         deletionTasks.add(deletionTask);
       }
 
-      int totalFailedDeletions = 0;
-
       for (Future<List<String>> deletionTask : deletionTasks) {
         try {
           List<String> failedDeletions = deletionTask.get();
@@ -267,10 +296,25 @@ public class S3FileIO
           throw new RuntimeException("Interrupted when waiting for deletions to complete", e);
         }
       }
+    }
 
-      if (totalFailedDeletions > 0) {
-        throw new BulkDeletionFailureException(totalFailedDeletions);
+    totalFailedDeletions += skippedPaths.size();
+    if (totalFailedDeletions > 0) {
+      throw new BulkDeletionFailureException(totalFailedDeletions);
+    }
+  }
+
+  private boolean skipPresigned(String path, Set<String> skippedPaths) {
+    try {
+      checkNotPresigned("delete", path);
+      return false;
+    } catch (UnsupportedOperationException e) {
+      if (skippedPaths.add(path)) {
+        // the exception names the file without the signature that the path contains
+        LOG.warn("Skipping a file in bulk delete", e);
       }
+
+      return true;
     }
   }
 
@@ -331,6 +375,7 @@ public class S3FileIO
 
   @Override
   public Iterable<FileInfo> listPrefix(String prefix) {
+    checkNotPresigned("list", prefix);
     PrefixedS3Client client = clientForStoragePath(prefix);
 
     S3URI uri = new S3URI(prefix, client.s3FileIOProperties().bucketToAccessPointMapping());
@@ -365,6 +410,7 @@ public class S3FileIO
    */
   @Override
   public void deletePrefix(String prefix) {
+    checkNotPresigned("delete", prefix);
     deleteFiles(() -> Streams.stream(listPrefix(prefix)).map(FileInfo::location).iterator());
   }
 
@@ -560,6 +606,9 @@ public class S3FileIO
         refreshFuture = null;
       }
     }
+
+    // outside the guard because a copy of a closed FileIO can still open an HTTP client
+    super.close();
   }
 
   @SuppressWarnings({"checkstyle:NoFinalizer", "Finalize", "deprecation"})
@@ -579,6 +628,7 @@ public class S3FileIO
 
   @Override
   public boolean recoverFile(String path) {
+    checkNotPresigned("recover", path);
     PrefixedS3Client client = clientForStoragePath(path);
     S3URI location = new S3URI(path, client.s3FileIOProperties().bucketToAccessPointMapping());
     ListObjectVersionsIterable response =
