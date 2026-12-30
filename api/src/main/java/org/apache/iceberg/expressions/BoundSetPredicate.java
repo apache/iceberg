@@ -72,7 +72,7 @@ public class BoundSetPredicate<T> extends BoundPredicate<T> {
     // predicate
     if (op() == other.op()) {
       BoundSetPredicate<?> pred = (BoundSetPredicate<?>) other;
-      return literalSet().equals(pred.literalSet());
+      return term().isEquivalentTo(pred.term()) && literalSet().equals(pred.literalSet());
     }
 
     return false;
