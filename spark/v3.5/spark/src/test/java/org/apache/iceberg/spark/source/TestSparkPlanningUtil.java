@@ -28,7 +28,6 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataTask;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.MockFileScanTask;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
@@ -39,11 +38,9 @@ import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkPlanningUtil extends TestBaseWithCatalog {
 
   private static final Schema SCHEMA =
@@ -58,7 +55,7 @@ public class TestSparkPlanningUtil extends TestBaseWithCatalog {
   private static final List<String> EXECUTOR_LOCATIONS =
       ImmutableList.of("host1_exec1", "host1_exec2", "host1_exec3", "host2_exec1", "host2_exec2");
 
-  @TestTemplate
+  @Test
   public void testFileScanTaskWithoutDeletes() {
     List<ScanTask> tasks =
         ImmutableList.of(
@@ -74,7 +71,7 @@ public class TestSparkPlanningUtil extends TestBaseWithCatalog {
     assertThat(locations).hasDimensions(1, 0);
   }
 
-  @TestTemplate
+  @Test
   public void testFileScanTaskWithDeletes() {
     StructLike partition1 = Row.of("k2", null);
     StructLike partition2 = Row.of("k1");
@@ -96,7 +93,7 @@ public class TestSparkPlanningUtil extends TestBaseWithCatalog {
     assertThat(locations[0].length).isGreaterThanOrEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testFileScanTaskWithUnpartitionedDeletes() {
     List<ScanTask> tasks1 =
         ImmutableList.of(
@@ -142,7 +139,7 @@ public class TestSparkPlanningUtil extends TestBaseWithCatalog {
     assertThat(locations).hasDimensions(2, 0);
   }
 
-  @TestTemplate
+  @Test
   public void testDataTasks() {
     List<ScanTask> tasks =
         ImmutableList.of(
@@ -158,7 +155,7 @@ public class TestSparkPlanningUtil extends TestBaseWithCatalog {
     assertThat(locations).hasDimensions(1, 0);
   }
 
-  @TestTemplate
+  @Test
   public void testUnknownTasks() {
     List<ScanTask> tasks = ImmutableList.of(new UnknownScanTask(), new UnknownScanTask());
     ScanTaskGroup<ScanTask> taskGroup = new BaseScanTaskGroup<>(tasks);

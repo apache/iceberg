@@ -32,7 +32,6 @@ import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
-import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.auth.AuthManager;
@@ -40,19 +39,21 @@ import org.apache.iceberg.rest.auth.AuthManagers;
 import org.apache.iceberg.rest.auth.AuthSession;
 import org.apache.iceberg.rest.credentials.Credential;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
+import org.apache.iceberg.util.LocationUtil;
 
 public class OAuth2RefreshCredentialsHandler
     implements OAuth2CredentialsWithRefresh.OAuth2RefreshHandler, AutoCloseable {
   private final Map<String, String> properties;
   private final String credentialsEndpoint;
-  private final String planId;
   // will be used to refresh the OAuth2 token
   private final String catalogEndpoint;
+  private final String storagePrefix;
   private volatile HTTPClient client;
+  private HTTPClient rootClient;
   private AuthManager authManager;
   private AuthSession authSession;
 
-  private OAuth2RefreshCredentialsHandler(Map<String, String> properties) {
+  private OAuth2RefreshCredentialsHandler(Map<String, String> properties, String storagePrefix) {
     Preconditions.checkArgument(
         null != properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT),
         "Invalid credentials endpoint: null");
@@ -62,20 +63,13 @@ public class OAuth2RefreshCredentialsHandler
         properties.get(GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT);
     this.catalogEndpoint = properties.get(CatalogProperties.URI);
     this.properties = properties;
-    this.planId = properties.getOrDefault(RESTCatalogProperties.REST_SCAN_PLAN_ID, null);
+    this.storagePrefix = storagePrefix;
   }
 
   @SuppressWarnings("JavaUtilDate") // GCP API uses java.util.Date
   @Override
   public AccessToken refreshAccessToken() {
-    LoadCredentialsResponse response =
-        httpClient()
-            .get(
-                credentialsEndpoint,
-                null != planId ? Map.of("planId", planId) : null,
-                LoadCredentialsResponse.class,
-                Map.of(),
-                ErrorHandlers.defaultErrorHandler());
+    LoadCredentialsResponse response = fetchCredentials();
 
     List<Credential> gcsCredentials =
         response.credentials().stream()
@@ -83,17 +77,47 @@ public class OAuth2RefreshCredentialsHandler
             .collect(Collectors.toList());
 
     Preconditions.checkState(!gcsCredentials.isEmpty(), "Invalid GCS Credentials: empty");
-    Preconditions.checkState(
-        gcsCredentials.size() == 1,
-        "Invalid GCS Credentials: only one GCS credential should exist");
 
-    Credential gcsCredential = gcsCredentials.get(0);
+    Credential gcsCredential = selectCredential(gcsCredentials);
     checkCredential(gcsCredential, GCPProperties.GCS_OAUTH2_TOKEN);
     checkCredential(gcsCredential, GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT);
     String token = gcsCredential.config().get(GCPProperties.GCS_OAUTH2_TOKEN);
     String expiresAt = gcsCredential.config().get(GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT);
 
     return new AccessToken(token, new Date(Long.parseLong(expiresAt)));
+  }
+
+  private Credential selectCredential(List<Credential> gcsCredentials) {
+    if (gcsCredentials.size() == 1) {
+      return gcsCredentials.get(0);
+    }
+
+    Preconditions.checkState(
+        null != storagePrefix, "Invalid GCS Credentials: only one GCS credential should exist");
+
+    Map<String, Credential> credentialByPrefix =
+        gcsCredentials.stream()
+            .collect(
+                Collectors.toMap(
+                    Credential::prefix, credential -> credential, (first, second) -> first));
+    String matchingPrefix =
+        LocationUtil.longestMatchingPrefix(storagePrefix, credentialByPrefix.keySet());
+    Preconditions.checkState(
+        null != matchingPrefix,
+        "Invalid GCS Credentials: no GCS credential for storage prefix %s",
+        storagePrefix);
+
+    return credentialByPrefix.get(matchingPrefix);
+  }
+
+  LoadCredentialsResponse fetchCredentials() {
+    return httpClient()
+        .get(
+            credentialsEndpoint,
+            RESTUtil.credentialsQueryParams(properties),
+            LoadCredentialsResponse.class,
+            Map.of(),
+            ErrorHandlers.defaultErrorHandler());
   }
 
   private void checkCredential(Credential gcsCredential, String gcsOauth2Token) {
@@ -104,7 +128,12 @@ public class OAuth2RefreshCredentialsHandler
   }
 
   public static OAuth2RefreshCredentialsHandler create(Map<String, String> properties) {
-    return new OAuth2RefreshCredentialsHandler(properties);
+    return create(properties, null);
+  }
+
+  static OAuth2RefreshCredentialsHandler create(
+      Map<String, String> properties, String storagePrefix) {
+    return new OAuth2RefreshCredentialsHandler(properties, storagePrefix);
   }
 
   private RESTClient httpClient() {
@@ -112,13 +141,13 @@ public class OAuth2RefreshCredentialsHandler
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("gcs-credentials-refresh", properties);
-          HTTPClient httpClient =
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }
@@ -132,6 +161,7 @@ public class OAuth2RefreshCredentialsHandler
     closeableGroup.addCloseable(authSession);
     closeableGroup.addCloseable(authManager);
     closeableGroup.addCloseable(client);
+    closeableGroup.addCloseable(rootClient);
     closeableGroup.setSuppressCloseFailure(true);
     try {
       closeableGroup.close();

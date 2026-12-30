@@ -26,10 +26,8 @@ import org.apache.iceberg.exceptions.DuplicateWAPCommitException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestWapWorkflow extends TestBase {
 
   @BeforeEach
@@ -37,7 +35,7 @@ public class TestWapWorkflow extends TestBase {
     table.updateProperties().set(TableProperties.WRITE_AUDIT_PUBLISH_ENABLED, "true").commit();
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickOverwrite() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -59,7 +57,7 @@ public class TestWapWorkflow extends TestBase {
     validateTableFiles(table, FILE_B);
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickOverwriteFailsIfCurrentHasChanged() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -87,7 +85,7 @@ public class TestWapWorkflow extends TestBase {
     validateTableFiles(table, FILE_A, FILE_C);
   }
 
-  @TestTemplate
+  @Test
   public void testCurrentSnapshotOperation() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -113,13 +111,18 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(wapSnapshot.snapshotId());
     assertThat(base.snapshots()).hasSize(2);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testSetCurrentSnapshotNoWAP() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -136,13 +139,18 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(firstSnapshotId);
     assertThat(base.snapshots()).hasSize(2);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(1);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackOnInvalidNonAncestor() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -172,13 +180,18 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(firstSnapshotId);
     assertThat(base.snapshots()).hasSize(2);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(1);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackAndCherrypick() {
     // first snapshot
     table.newAppend().appendFile(FILE_A).commit();
@@ -214,7 +227,7 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(5);
   }
 
-  @TestTemplate
+  @Test
   public void testRollbackToTime() {
 
     // first snapshot
@@ -239,7 +252,7 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCherryPicking() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -269,14 +282,20 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(wapSnapshot.snapshotId());
     assertThat(base.snapshots()).hasSize(2);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testWithTwoPhaseCherryPicking() {
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
 
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -311,11 +330,15 @@ public class TestWapWorkflow extends TestBase {
     table.manageSnapshots().cherrypick(wap1Snapshot.snapshotId()).commit();
     base = readMetadata();
 
-    // check if the effective current snapshot is set to the new snapshot created
-    //   as a result of the cherry-pick operation
-    assertThat(base.currentSnapshot().snapshotId()).isEqualTo(parentSnapshot.snapshotId() + 1);
+    // check if the effective current snapshot is fast-forwarded to the first WAP snapshot
+    assertThat(base.currentSnapshot().snapshotId()).isEqualTo(wap1Snapshot.snapshotId());
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.currentSnapshot().parentId())
         .as("Parent snapshot id should change to latest snapshot before commit")
         .isEqualTo(parentSnapshot.snapshotId());
@@ -332,9 +355,14 @@ public class TestWapWorkflow extends TestBase {
     // check if the effective current snapshot is set to the new snapshot created
     //   as a result of the cherry-pick operation
     assertThat(base.currentSnapshot().snapshotId())
-        .isEqualTo(parentSnapshot.snapshotId() + 1 /* one fast-forwarded snapshot */ + 1);
+        .isNotIn(parentSnapshot.snapshotId(), wap2Snapshot.snapshotId());
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(3);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.currentSnapshot().parentId())
         .as("Parent snapshot id should change to latest snapshot before commit")
         .isEqualTo(parentSnapshot.snapshotId());
@@ -343,7 +371,7 @@ public class TestWapWorkflow extends TestBase {
         .hasSize(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCommitsBetweenCherryPicking() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -397,7 +425,12 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(5);
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(parentSnapshot.snapshotId() + 1);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(3);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.currentSnapshot().parentId()).isEqualTo(parentSnapshot.snapshotId());
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
@@ -414,14 +447,19 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.snapshots()).hasSize(6);
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(parentSnapshot.snapshotId() + 1);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(4);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.currentSnapshot().parentId()).isEqualTo(parentSnapshot.snapshotId());
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(4);
   }
 
-  @TestTemplate
+  @Test
   public void testWithCherryPickingWithCommitRetry() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -458,14 +496,19 @@ public class TestWapWorkflow extends TestBase {
     //   as a result of the cherry-pick operation
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(parentSnapshot.snapshotId() + 1);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.currentSnapshot().parentId()).isEqualTo(parentSnapshot.snapshotId());
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(2);
   }
 
-  @TestTemplate
+  @Test
   public void testCherrypickingAncestor() {
 
     table.newAppend().appendFile(FILE_A).commit();
@@ -496,7 +539,12 @@ public class TestWapWorkflow extends TestBase {
     assertThat(base.currentSnapshot().snapshotId()).isEqualTo(wapPublishedId);
     assertThat(base.snapshots()).hasSize(2);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(2);
@@ -508,7 +556,7 @@ public class TestWapWorkflow extends TestBase {
         .hasMessage("Cannot cherrypick snapshot 1: already an ancestor");
   }
 
-  @TestTemplate
+  @Test
   public void testDuplicateCherrypick() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();
@@ -538,7 +586,12 @@ public class TestWapWorkflow extends TestBase {
 
     assertThat(base.snapshots()).hasSize(3);
     assertThat(base.currentSnapshot().allManifests(table.io())).hasSize(2);
-    assertThat(base.currentSnapshot().addedDataFiles(table.io())).hasSize(1);
+    assertThat(
+            SnapshotChanges.builderFor(table)
+                .snapshot(base.currentSnapshot())
+                .build()
+                .addedDataFiles())
+        .hasSize(1);
     assertThat(base.snapshotLog())
         .as("Snapshot log should indicate number of snapshots committed")
         .hasSize(2);
@@ -551,7 +604,7 @@ public class TestWapWorkflow extends TestBase {
             "Duplicate request to cherry pick wap id that was published already: 123456789");
   }
 
-  @TestTemplate
+  @Test
   public void testNonWapCherrypick() {
     table.newAppend().appendFile(FILE_A).commit();
     TableMetadata base = readMetadata();

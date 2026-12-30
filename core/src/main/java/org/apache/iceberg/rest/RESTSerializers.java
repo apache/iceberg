@@ -40,6 +40,8 @@ import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableMetadataParser;
 import org.apache.iceberg.UnboundPartitionSpec;
 import org.apache.iceberg.UnboundSortOrder;
+import org.apache.iceberg.catalog.CatalogObjectIdentifier;
+import org.apache.iceberg.catalog.CatalogObjectIdentifierParser;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.catalog.TableIdentifierParser;
@@ -53,6 +55,7 @@ import org.apache.iceberg.rest.requests.FetchScanTasksRequestParser;
 import org.apache.iceberg.rest.requests.ImmutableCreateViewRequest;
 import org.apache.iceberg.rest.requests.ImmutableRegisterTableRequest;
 import org.apache.iceberg.rest.requests.ImmutableRegisterViewRequest;
+import org.apache.iceberg.rest.requests.ImmutableRemoteSignRequest;
 import org.apache.iceberg.rest.requests.ImmutableReportMetricsRequest;
 import org.apache.iceberg.rest.requests.PlanTableScanRequest;
 import org.apache.iceberg.rest.requests.PlanTableScanRequestParser;
@@ -60,6 +63,8 @@ import org.apache.iceberg.rest.requests.RegisterTableRequest;
 import org.apache.iceberg.rest.requests.RegisterTableRequestParser;
 import org.apache.iceberg.rest.requests.RegisterViewRequest;
 import org.apache.iceberg.rest.requests.RegisterViewRequestParser;
+import org.apache.iceberg.rest.requests.RemoteSignRequest;
+import org.apache.iceberg.rest.requests.RemoteSignRequestParser;
 import org.apache.iceberg.rest.requests.ReportMetricsRequest;
 import org.apache.iceberg.rest.requests.ReportMetricsRequestParser;
 import org.apache.iceberg.rest.requests.UpdateTableRequest;
@@ -74,6 +79,8 @@ import org.apache.iceberg.rest.responses.FetchScanTasksResponse;
 import org.apache.iceberg.rest.responses.FetchScanTasksResponseParser;
 import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.ImmutableLoadViewResponse;
+import org.apache.iceberg.rest.responses.ImmutableRemoteSignResponse;
+import org.apache.iceberg.rest.responses.ImmutableUnregisterTableResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponse;
 import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
@@ -83,6 +90,10 @@ import org.apache.iceberg.rest.responses.LoadViewResponseParser;
 import org.apache.iceberg.rest.responses.OAuthTokenResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponseParser;
+import org.apache.iceberg.rest.responses.RemoteSignResponse;
+import org.apache.iceberg.rest.responses.RemoteSignResponseParser;
+import org.apache.iceberg.rest.responses.UnregisterTableResponse;
+import org.apache.iceberg.rest.responses.UnregisterTableResponseParser;
 import org.apache.iceberg.util.JsonUtil;
 
 public class RESTSerializers {
@@ -98,6 +109,8 @@ public class RESTSerializers {
         .addDeserializer(TableIdentifier.class, new TableIdentifierDeserializer())
         .addSerializer(Namespace.class, new NamespaceSerializer())
         .addDeserializer(Namespace.class, new NamespaceDeserializer())
+        .addSerializer(CatalogObjectIdentifier.class, new CatalogObjectIdentifierSerializer())
+        .addDeserializer(CatalogObjectIdentifier.class, new CatalogObjectIdentifierDeserializer())
         .addSerializer(Schema.class, new SchemaSerializer())
         .addDeserializer(Schema.class, new SchemaDeserializer())
         .addSerializer(UnboundPartitionSpec.class, new UnboundPartitionSpecSerializer())
@@ -143,6 +156,12 @@ public class RESTSerializers {
         .addDeserializer(ConfigResponse.class, new ConfigResponseDeserializer<>())
         .addSerializer(LoadTableResponse.class, new LoadTableResponseSerializer<>())
         .addDeserializer(LoadTableResponse.class, new LoadTableResponseDeserializer<>())
+        .addSerializer(UnregisterTableResponse.class, new UnregisterTableResponseSerializer<>())
+        .addSerializer(
+            ImmutableUnregisterTableResponse.class, new UnregisterTableResponseSerializer<>())
+        .addDeserializer(UnregisterTableResponse.class, new UnregisterTableResponseDeserializer<>())
+        .addDeserializer(
+            ImmutableUnregisterTableResponse.class, new UnregisterTableResponseDeserializer<>())
         .addSerializer(PlanTableScanRequest.class, new PlanTableScanRequestSerializer<>())
         .addDeserializer(PlanTableScanRequest.class, new PlanTableScanRequestDeserializer<>())
         .addSerializer(FetchScanTasksRequest.class, new FetchScanTasksRequestSerializer<>())
@@ -160,7 +179,15 @@ public class RESTSerializers {
             ImmutableLoadCredentialsResponse.class, new LoadCredentialsResponseSerializer<>())
         .addDeserializer(LoadCredentialsResponse.class, new LoadCredentialsResponseDeserializer<>())
         .addDeserializer(
-            ImmutableLoadCredentialsResponse.class, new LoadCredentialsResponseDeserializer<>());
+            ImmutableLoadCredentialsResponse.class, new LoadCredentialsResponseDeserializer<>())
+        .addSerializer(RemoteSignRequest.class, new RemoteSignRequestSerializer<>())
+        .addSerializer(ImmutableRemoteSignRequest.class, new RemoteSignRequestSerializer<>())
+        .addDeserializer(RemoteSignRequest.class, new RemoteSignRequestDeserializer<>())
+        .addDeserializer(ImmutableRemoteSignRequest.class, new RemoteSignRequestDeserializer<>())
+        .addSerializer(RemoteSignResponse.class, new RemoteSignResponseSerializer<>())
+        .addSerializer(ImmutableRemoteSignResponse.class, new RemoteSignResponseSerializer<>())
+        .addDeserializer(RemoteSignResponse.class, new RemoteSignResponseDeserializer<>())
+        .addDeserializer(ImmutableRemoteSignResponse.class, new RemoteSignResponseDeserializer<>());
 
     mapper.registerModule(module);
   }
@@ -170,7 +197,7 @@ public class RESTSerializers {
     @Override
     public org.apache.iceberg.UpdateRequirement deserialize(
         JsonParser p, DeserializationContext ctxt) throws IOException {
-      JsonNode node = p.getCodec().readTree(p);
+      JsonNode node = ctxt.readTree(p);
       return org.apache.iceberg.UpdateRequirementParser.fromJson(node);
     }
   }
@@ -190,7 +217,7 @@ public class RESTSerializers {
     @Override
     public TableMetadata deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode node = p.getCodec().readTree(p);
+      JsonNode node = context.readTree(p);
       return TableMetadataParser.fromJson(node);
     }
   }
@@ -207,7 +234,7 @@ public class RESTSerializers {
     @Override
     public MetadataUpdate deserialize(JsonParser p, DeserializationContext ctxt)
         throws IOException {
-      JsonNode node = p.getCodec().readTree(p);
+      JsonNode node = ctxt.readTree(p);
       return MetadataUpdateParser.fromJson(node);
     }
   }
@@ -224,7 +251,7 @@ public class RESTSerializers {
     @Override
     public ErrorResponse deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode node = p.getCodec().readTree(p);
+      JsonNode node = context.readTree(p);
       return ErrorResponseParser.fromJson(node);
     }
   }
@@ -241,7 +268,7 @@ public class RESTSerializers {
   public static class NamespaceDeserializer extends JsonDeserializer<Namespace> {
     @Override
     public Namespace deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
-      String[] levels = JsonUtil.getStringArray(p.getCodec().readTree(p));
+      String[] levels = JsonUtil.getStringArray(ctxt.readTree(p));
       return Namespace.of(levels);
     }
   }
@@ -259,7 +286,7 @@ public class RESTSerializers {
     @Override
     public TableIdentifier deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return TableIdentifierParser.fromJson(jsonNode);
     }
   }
@@ -273,10 +300,30 @@ public class RESTSerializers {
     }
   }
 
+  public static class CatalogObjectIdentifierDeserializer
+      extends JsonDeserializer<CatalogObjectIdentifier> {
+    @Override
+    public CatalogObjectIdentifier deserialize(JsonParser p, DeserializationContext context)
+        throws IOException {
+      JsonNode jsonNode = context.readTree(p);
+      return CatalogObjectIdentifierParser.fromJson(jsonNode);
+    }
+  }
+
+  public static class CatalogObjectIdentifierSerializer
+      extends JsonSerializer<CatalogObjectIdentifier> {
+    @Override
+    public void serialize(
+        CatalogObjectIdentifier identifier, JsonGenerator gen, SerializerProvider serializers)
+        throws IOException {
+      CatalogObjectIdentifierParser.toJson(identifier, gen);
+    }
+  }
+
   public static class SchemaDeserializer extends JsonDeserializer<Schema> {
     @Override
     public Schema deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return SchemaParser.fromJson(jsonNode);
     }
   }
@@ -303,7 +350,7 @@ public class RESTSerializers {
     @Override
     public UnboundPartitionSpec deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return PartitionSpecParser.fromJson(jsonNode);
     }
   }
@@ -321,7 +368,7 @@ public class RESTSerializers {
     @Override
     public UnboundSortOrder deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return SortOrderParser.fromJson(jsonNode);
     }
   }
@@ -339,7 +386,7 @@ public class RESTSerializers {
     @Override
     public OAuthTokenResponse deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return OAuth2Util.tokenResponseFromJson(jsonNode);
     }
   }
@@ -357,7 +404,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) ReportMetricsRequestParser.fromJson(jsonNode);
     }
   }
@@ -377,7 +424,7 @@ public class RESTSerializers {
     @Override
     public CommitTransactionRequest deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return CommitTransactionRequestParser.fromJson(jsonNode);
     }
   }
@@ -395,7 +442,7 @@ public class RESTSerializers {
     @Override
     public UpdateTableRequest deserialize(JsonParser p, DeserializationContext context)
         throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return UpdateTableRequestParser.fromJson(jsonNode);
     }
   }
@@ -413,7 +460,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) RegisterTableRequestParser.fromJson(jsonNode);
     }
   }
@@ -430,7 +477,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) CreateViewRequestParser.fromJson(jsonNode);
     }
   }
@@ -447,7 +494,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) LoadViewResponseParser.fromJson(jsonNode);
     }
   }
@@ -465,7 +512,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) RegisterViewRequestParser.fromJson(jsonNode);
     }
   }
@@ -481,7 +528,7 @@ public class RESTSerializers {
   static class ConfigResponseDeserializer<T extends ConfigResponse> extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) ConfigResponseParser.fromJson(jsonNode);
     }
   }
@@ -494,11 +541,29 @@ public class RESTSerializers {
     }
   }
 
+  static class UnregisterTableResponseSerializer<T extends UnregisterTableResponse>
+      extends JsonSerializer<T> {
+    @Override
+    public void serialize(T response, JsonGenerator gen, SerializerProvider serializers)
+        throws IOException {
+      UnregisterTableResponseParser.toJson(response, gen);
+    }
+  }
+
+  static class UnregisterTableResponseDeserializer<T extends UnregisterTableResponse>
+      extends JsonDeserializer<T> {
+    @Override
+    public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
+      JsonNode jsonNode = context.readTree(p);
+      return (T) UnregisterTableResponseParser.fromJson(jsonNode);
+    }
+  }
+
   static class LoadTableResponseDeserializer<T extends LoadTableResponse>
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) LoadTableResponseParser.fromJson(jsonNode);
     }
   }
@@ -516,7 +581,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) LoadCredentialsResponseParser.fromJson(jsonNode);
     }
   }
@@ -534,7 +599,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) PlanTableScanRequestParser.fromJson(jsonNode);
     }
   }
@@ -552,7 +617,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       return (T) FetchScanTasksRequestParser.fromJson(jsonNode);
     }
   }
@@ -570,7 +635,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
       TableScanResponseContext scanContext = parseScanResponseContext(context);
 
       return (T)
@@ -592,7 +657,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
 
       TableScanResponseContext scanContext = parseScanResponseContext(context);
       return (T)
@@ -614,7 +679,7 @@ public class RESTSerializers {
       extends JsonDeserializer<T> {
     @Override
     public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
-      JsonNode jsonNode = p.getCodec().readTree(p);
+      JsonNode jsonNode = context.readTree(p);
 
       TableScanResponseContext scanContext = parseScanResponseContext(context);
       return (T)
@@ -648,6 +713,41 @@ public class RESTSerializers {
 
     boolean isCaseSensitive() {
       return caseSensitive;
+    }
+  }
+
+  static class RemoteSignRequestSerializer<T extends RemoteSignRequest> extends JsonSerializer<T> {
+    @Override
+    public void serialize(T request, JsonGenerator gen, SerializerProvider serializers)
+        throws IOException {
+      RemoteSignRequestParser.toJson(request, gen);
+    }
+  }
+
+  static class RemoteSignRequestDeserializer<T extends RemoteSignRequest>
+      extends JsonDeserializer<T> {
+    @Override
+    public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
+      JsonNode jsonNode = context.readTree(p);
+      return (T) RemoteSignRequestParser.fromJson(jsonNode);
+    }
+  }
+
+  static class RemoteSignResponseSerializer<T extends RemoteSignResponse>
+      extends JsonSerializer<T> {
+    @Override
+    public void serialize(T response, JsonGenerator gen, SerializerProvider serializers)
+        throws IOException {
+      RemoteSignResponseParser.toJson(response, gen);
+    }
+  }
+
+  static class RemoteSignResponseDeserializer<T extends RemoteSignResponse>
+      extends JsonDeserializer<T> {
+    @Override
+    public T deserialize(JsonParser p, DeserializationContext context) throws IOException {
+      JsonNode jsonNode = context.readTree(p);
+      return (T) RemoteSignResponseParser.fromJson(jsonNode);
     }
   }
 }

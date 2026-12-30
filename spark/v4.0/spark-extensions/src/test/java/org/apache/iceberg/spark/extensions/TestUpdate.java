@@ -51,9 +51,9 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -79,10 +79,8 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -98,7 +96,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     sql("DROP TABLE IF EXISTS deleted_employee");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithVectorizedReads() {
     assumeThat(supportsVectorization()).isTrue();
 
@@ -117,7 +115,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCoalesceUpdate() {
     createAndInitTable("id INT, dep STRING");
 
@@ -192,7 +190,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .isEqualTo(200L);
   }
 
-  @TestTemplate
+  @Test
   public void testSkewUpdate() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -263,7 +261,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .isEqualTo(200L);
   }
 
-  @TestTemplate
+  @Test
   public void testExplain() {
     createAndInitTable("id INT, dep STRING");
 
@@ -283,7 +281,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateEmptyTable() {
     assumeThat(branch).as("Custom branch does not exist for empty table").isNotEqualTo("test");
     createAndInitTable("id INT, dep STRING");
@@ -300,7 +298,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateNonExistingCustomBranch() {
     assumeThat(branch).as("Test only applicable to custom branch").isEqualTo("test");
     createAndInitTable("id INT, dep STRING");
@@ -310,7 +308,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .hasMessage("Cannot use branch (does not exist): test");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithAlias() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 1, \"dep\": \"a\" }");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -326,7 +324,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateAlignsAssignments() {
     createAndInitTable("id INT, c1 INT, c2 INT");
 
@@ -341,7 +339,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithUnsupportedPartitionPredicate() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -357,7 +355,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithDynamicFileFiltering() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -386,7 +384,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", commitTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateNonExistingRecords() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -412,7 +410,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithoutCondition() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -454,7 +452,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY dep ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithNullConditions() {
     createAndInitTable("id INT, dep STRING");
 
@@ -487,7 +485,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInAndNotInConditions() {
     createAndInitTable("id INT, dep STRING");
 
@@ -517,7 +515,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithMultipleRowGroupsParquet() throws NoSuchTableException {
     assumeThat(fileFormat).isEqualTo(FileFormat.PARQUET);
 
@@ -549,7 +547,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     assertThat(spark.table(commitTarget()).count()).isEqualTo(200);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateNestedStructFields() {
     createAndInitTable(
         "id INT, s STRUCT<c1:INT,c2:STRUCT<a:ARRAY<INT>,m:MAP<STRING, STRING>>>",
@@ -582,7 +580,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithUserDefinedDistribution() {
     createAndInitTable("id INT, c2 INT, c3 INT");
     sql("ALTER TABLE %s ADD PARTITION FIELD bucket(8, c3)", tableName);
@@ -619,7 +617,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testUpdateWithSerializableIsolation() throws InterruptedException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
     assumeThat(catalogName).isNotEqualToIgnoringCase("testhadoop");
@@ -711,7 +709,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public synchronized void testUpdateWithSnapshotIsolation()
       throws InterruptedException, ExecutionException {
     // cannot run tests with concurrency for Hadoop tables without atomic renames
@@ -800,7 +798,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     assertThat(executorService.awaitTermination(2, TimeUnit.MINUTES)).as("Timeout").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInferredCasts() {
     createAndInitTable("id INT, s STRING", "{ \"id\": 1, \"s\": \"value\" }");
 
@@ -812,7 +810,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateModifiesNullStruct() {
     createAndInitTable("id INT, s STRUCT<n1:INT,n2:INT>", "{ \"id\": 1, \"s\": null }");
 
@@ -824,7 +822,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateRefreshesRelationCache() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -871,7 +869,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     spark.sql("UNCACHE TABLE tmp");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -921,7 +919,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInSubqueryAndDynamicFileFiltering() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -954,7 +952,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", commitTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithSelfSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -990,7 +988,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithMultiColumnInSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1014,7 +1012,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithNotInSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1052,7 +1050,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id ASC NULLS LAST, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithExistSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1104,7 +1102,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithNotExistsSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1147,7 +1145,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         sql("SELECT * FROM %s ORDER BY id, dep", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithScalarSubquery() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1174,7 +1172,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateThatRequiresGroupingBeforeWrite() {
     createAndInitTable("id INT, dep STRING");
     sql("ALTER TABLE %s ADD PARTITION FIELD dep", tableName);
@@ -1220,7 +1218,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithVectorization() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1243,7 +1241,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateModifyPartitionSourceField() throws NoSuchTableException {
     createAndInitTable("id INT, dep STRING, country STRING");
 
@@ -1286,7 +1284,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     assertThat(scalarSql("SELECT count(*) FROM %s WHERE id = -1", selectTarget())).isEqualTo(30L);
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithStaticPredicatePushdown() {
     createAndInitTable("id INT, dep STRING");
 
@@ -1306,7 +1304,9 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
     assertThat(dataFilesCount).as("Must have 2 files before UPDATE").isEqualTo("2");
 
     // remove the data file from the 'hr' partition to ensure it is not scanned
-    DataFile dataFile = Iterables.getOnlyElement(snapshot.addedDataFiles(table.io()));
+    DataFile dataFile =
+        Iterables.getOnlyElement(
+            SnapshotChanges.builderFor(table).snapshot(snapshot).build().addedDataFiles());
     table.io().deleteFile(dataFile.location());
 
     // disable dynamic pruning and rely only on static predicate pushdown
@@ -1319,7 +1319,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInvalidUpdates() {
     createAndInitTable(
         "id INT, a ARRAY<STRUCT<c1:INT,c2:INT>>, m MAP<STRING,STRING>",
@@ -1334,7 +1334,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("Updating nested fields is only supported for StructType");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithConflictingAssignments() {
     createAndInitTable(
         "id INT, c STRUCT<n1:INT,n2:STRUCT<dn1:INT,dn2:INT>>", "{ \"id\": 0, \"s\": null }");
@@ -1357,7 +1357,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("Conflicting assignments for 'c'");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInvalidAssignmentsAnsi() {
     createAndInitTable(
         "id INT NOT NULL, s STRUCT<n1:INT NOT NULL,n2:STRUCT<dn1:INT,dn2:INT>> NOT NULL",
@@ -1395,7 +1395,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithInvalidAssignmentsStrict() {
     createAndInitTable(
         "id INT NOT NULL, s STRUCT<n1:INT NOT NULL,n2:STRUCT<dn1:INT,dn2:INT>> NOT NULL",
@@ -1431,7 +1431,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateWithNonDeterministicCondition() {
     createAndInitTable("id INT, dep STRING", "{ \"id\": 1, \"dep\": \"hr\" }");
 
@@ -1441,7 +1441,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .hasMessageContaining("The operator expects a deterministic expression");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateOnNonIcebergTableNotSupported() {
     createOrReplaceView("testtable", "{ \"c1\": -100, \"c2\": -200 }");
 
@@ -1450,7 +1450,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         .hasMessage("UPDATE TABLE is not supported temporarily.");
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateToWAPBranch() {
     assumeThat(branch).as("WAP branch only works for table identifier without branch").isNull();
 
@@ -1491,7 +1491,7 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testUpdateToWapBranchWithTableBranchIdentifier() {
     assumeThat(branch).as("Test must have branch name part in table identifier").isNotNull();
 
@@ -1506,9 +1506,8 @@ public abstract class TestUpdate extends SparkRowLevelOperationsTestBase {
             assertThatThrownBy(() -> sql("UPDATE %s SET dep='hr' WHERE dep='a'", commitTarget()))
                 .isInstanceOf(ValidationException.class)
                 .hasMessage(
-                    String.format(
-                        "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
-                        branch)));
+                    "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [wap]",
+                    branch));
   }
 
   private RowLevelOperationMode mode(Table table) {

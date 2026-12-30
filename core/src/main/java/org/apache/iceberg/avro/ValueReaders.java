@@ -43,6 +43,7 @@ import org.apache.avro.io.ResolvingDecoder;
 import org.apache.avro.util.Utf8;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.common.DynConstructors;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.types.Type;
@@ -254,14 +255,37 @@ public class ValueReaders {
       Integer projectionPos,
       ValueReader<?> fieldReader,
       Map<Integer, ?> idToConstant) {
-    if (Objects.equals(fieldId, MetadataColumns.ROW_ID.fieldId())) {
+    if (projectionPos == null) {
+      // field is in the file but not projected; keep the reader only for skipping
+      return Pair.of(null, fieldReader);
+    } else if (Objects.equals(fieldId, MetadataColumns.ROW_ID.fieldId())) {
       Long firstRowId = (Long) idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          firstRowId != null,
+          "Cannot read %s: the file stores the column but has no first row ID to inherit",
+          MetadataColumns.ROW_ID.name());
       return Pair.of(projectionPos, ValueReaders.rowIds(firstRowId, fieldReader));
     } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId())) {
       Long firstRowId = (Long) idToConstant.get(MetadataColumns.ROW_ID.fieldId());
       Long fileSeqNumber = (Long) idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          fileSeqNumber != null,
+          "Cannot read %s: the file stores the column but has no data sequence number to inherit",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
+      Preconditions.checkArgument(
+          firstRowId != null,
+          "Cannot read %s: the file stores the column but has no first row ID, so null values cannot be inherited",
+          MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       return Pair.of(
           projectionPos, ValueReaders.lastUpdated(firstRowId, fileSeqNumber, fieldReader));
+    } else if (Objects.equals(fieldId, MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId())) {
+      Object fileTimestamp = idToConstant.get(fieldId);
+      Preconditions.checkArgument(
+          fileTimestamp != null,
+          "Cannot read %s: the file stores the column but has no snapshot timestamp to inherit",
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.name());
+      return Pair.of(
+          projectionPos, new LastUpdatedReader<>(fileTimestamp, (ValueReader<Object>) fieldReader));
     } else {
       return fieldReader(fieldId, projectionPos, fieldReader, idToConstant);
     }
@@ -273,7 +297,7 @@ public class ValueReaders {
       ValueReader<?> fieldReader,
       Map<Integer, ?> idToConstant) {
     Object constant = idToConstant.get(fieldId);
-    if (projectionPos != null && constant != null) {
+    if (constant != null) {
       return Pair.of(projectionPos, ValueReaders.replaceWithConstant(fieldReader, constant));
     }
 
@@ -333,7 +357,7 @@ public class ValueReaders {
   public static ValueReader<Long> lastUpdated(
       Long baseRowId, Long fileSeqNumber, ValueReader<?> seqReader) {
     if (fileSeqNumber != null && baseRowId != null) {
-      return new LastUpdatedSeqReader(fileSeqNumber, (ValueReader<Long>) seqReader);
+      return new LastUpdatedReader<>(fileSeqNumber, (ValueReader<Long>) seqReader);
     } else {
       return ValueReaders.constant(null);
     }
@@ -529,9 +553,6 @@ public class ValueReaders {
       // use the decoder's readString(Utf8) method because it may be a resolving decoder
       this.reusedTempUtf8.set(decoder.readString(reusedTempUtf8.get()));
       return reusedTempUtf8.get().toString();
-      //      int length = decoder.readInt();
-      //      byte[] bytes = new byte[length];
-      //      decoder.readFixed(bytes, 0, length);
     }
 
     @Override
@@ -553,9 +574,6 @@ public class ValueReaders {
       } else {
         return decoder.readString(null);
       }
-      //      int length = decoder.readInt();
-      //      byte[] bytes = new byte[length];
-      //      decoder.readFixed(bytes, 0, length);
     }
 
     @Override
@@ -666,10 +684,6 @@ public class ValueReaders {
       // a new buffer. since the usual case requires an allocation anyway to get the size right,
       // just allocate every time.
       return decoder.readBytes(null).array();
-      //      int length = decoder.readInt();
-      //      byte[] bytes = new byte[length];
-      //      decoder.readFixed(bytes, 0, length);
-      //      return bytes;
     }
 
     @Override
@@ -691,10 +705,6 @@ public class ValueReaders {
       } else {
         return decoder.readBytes(null);
       }
-      //      int length = decoder.readInt();
-      //      byte[] bytes = new byte[length];
-      //      decoder.readFixed(bytes, 0, length);
-      //      return bytes;
     }
 
     @Override
@@ -1336,28 +1346,28 @@ public class ValueReaders {
     }
   }
 
-  static class LastUpdatedSeqReader implements ValueReader<Long> {
-    private final long fileSeqNumber;
-    private final ValueReader<Long> seqReader;
+  static class LastUpdatedReader<T> implements ValueReader<T> {
+    private final T fileLastUpdated;
+    private final ValueReader<T> reader;
 
-    LastUpdatedSeqReader(long fileSeqNumber, ValueReader<Long> seqReader) {
-      this.fileSeqNumber = fileSeqNumber;
-      this.seqReader = seqReader;
+    LastUpdatedReader(T fileLastUpdated, ValueReader<T> reader) {
+      this.fileLastUpdated = fileLastUpdated;
+      this.reader = reader;
     }
 
     @Override
-    public Long read(Decoder ignored, Object reuse) throws IOException {
-      Long rowLastUpdatedSeqNumber = seqReader.read(ignored, reuse);
-      if (rowLastUpdatedSeqNumber != null) {
-        return rowLastUpdatedSeqNumber;
+    public T read(Decoder decoder, Object reuse) throws IOException {
+      T rowLastUpdated = reader.read(decoder, reuse);
+      if (rowLastUpdated != null) {
+        return rowLastUpdated;
       }
 
-      return fileSeqNumber;
+      return fileLastUpdated;
     }
 
     @Override
     public void skip(Decoder decoder) throws IOException {
-      seqReader.skip(decoder);
+      reader.skip(decoder);
     }
   }
 }

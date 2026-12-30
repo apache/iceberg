@@ -24,12 +24,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Collections;
 import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.data.StringData;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -58,9 +61,6 @@ class TestDynamicTableUpdateOperator {
 
   @Test
   void testDynamicTableUpdateOperatorNewTable() throws Exception {
-    int cacheMaximumSize = 10;
-    int cacheRefreshMs = 1000;
-    int inputSchemaCacheMaximumSize = 10;
     Catalog catalog = CATALOG_EXTENSION.catalog();
     TableIdentifier table = TableIdentifier.of(TABLE);
 
@@ -68,12 +68,8 @@ class TestDynamicTableUpdateOperator {
     DynamicTableUpdateOperator operator =
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
-            cacheMaximumSize,
-            cacheRefreshMs,
-            inputSchemaCacheMaximumSize,
             TableCreator.DEFAULT,
-            CASE_SENSITIVE,
-            PRESERVE_COLUMNS);
+            flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS));
     operator.open((OpenContext) null);
 
     DynamicRecordInternal input =
@@ -94,21 +90,14 @@ class TestDynamicTableUpdateOperator {
 
   @Test
   void testDynamicTableUpdateOperatorSchemaChange() throws Exception {
-    int cacheMaximumSize = 10;
-    int cacheRefreshMs = 1000;
-    int inputSchemaCacheMaximumSize = 10;
     Catalog catalog = CATALOG_EXTENSION.catalog();
     TableIdentifier table = TableIdentifier.of(TABLE);
 
     DynamicTableUpdateOperator operator =
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
-            cacheMaximumSize,
-            cacheRefreshMs,
-            inputSchemaCacheMaximumSize,
             TableCreator.DEFAULT,
-            CASE_SENSITIVE,
-            PRESERVE_COLUMNS);
+            flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS));
     operator.open((OpenContext) null);
 
     catalog.createTable(table, SCHEMA1);
@@ -133,12 +122,46 @@ class TestDynamicTableUpdateOperator {
     assertThat(catalog.loadTable(table).schema().schemaId()).isEqualTo(output.schema().schemaId());
   }
 
+  @Test
+  void testEqualityFieldIdsRemappedToTableSchema() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    TableIdentifier table = TableIdentifier.of(TABLE);
+
+    DynamicTableUpdateOperator operator =
+        new DynamicTableUpdateOperator(
+            CATALOG_EXTENSION.catalogLoader(),
+            TableCreator.DEFAULT,
+            flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS));
+    operator.open((OpenContext) null);
+
+    catalog.createTable(table, SCHEMA1);
+    Schema inputSchema =
+        new Schema(
+            Types.NestedField.required(2, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(1, "data", Types.StringType.get()));
+    Types.NestedField equalityField = inputSchema.findField("id");
+    DynamicRecordInternal input =
+        new DynamicRecordInternal(
+            TABLE,
+            "branch",
+            inputSchema,
+            GenericRowData.of(1, StringData.fromString("test")),
+            PartitionSpec.unpartitioned(),
+            42,
+            true,
+            Collections.singleton(equalityField.fieldId()));
+    DynamicRecordInternal output = operator.map(input);
+
+    assertThat(output.schema().findColumnName(equalityField.fieldId()))
+        .isNotEqualTo(equalityField.name());
+    assertThat(output.equalityFields())
+        .map(output.schema()::findColumnName)
+        .containsExactly(equalityField.name());
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void testCaseInSensitivity(boolean caseSensitive) throws Exception {
-    int cacheMaximumSize = 10;
-    int cacheRefreshMs = 1000;
-    int inputSchemaCacheMaximumSize = 10;
     Catalog catalog = CATALOG_EXTENSION.catalog();
     TableIdentifier table = TableIdentifier.of(TABLE);
 
@@ -149,12 +172,8 @@ class TestDynamicTableUpdateOperator {
     DynamicTableUpdateOperator operator =
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
-            cacheMaximumSize,
-            cacheRefreshMs,
-            inputSchemaCacheMaximumSize,
             TableCreator.DEFAULT,
-            caseSensitive,
-            PRESERVE_COLUMNS);
+            flinkDynamicSinkConfiguration(caseSensitive, PRESERVE_COLUMNS));
     operator.open((OpenContext) null);
 
     catalog.createTable(table, initialSchema);
@@ -188,21 +207,14 @@ class TestDynamicTableUpdateOperator {
 
   @Test
   void testDynamicTableUpdateOperatorPreserveUnusedColumns() throws Exception {
-    int cacheMaximumSize = 10;
-    int cacheRefreshMs = 1000;
-    int inputSchemaCacheMaximumSize = 10;
     Catalog catalog = CATALOG_EXTENSION.catalog();
     TableIdentifier table = TableIdentifier.of(TABLE);
 
     DynamicTableUpdateOperator operator =
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
-            cacheMaximumSize,
-            cacheRefreshMs,
-            inputSchemaCacheMaximumSize,
             TableCreator.DEFAULT,
-            CASE_SENSITIVE,
-            PRESERVE_COLUMNS);
+            flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS));
     operator.open((OpenContext) null);
 
     catalog.createTable(table, SCHEMA2);
@@ -229,21 +241,14 @@ class TestDynamicTableUpdateOperator {
 
   @Test
   void testDynamicTableUpdateOperatorDropUnusedColumns() throws Exception {
-    int cacheMaximumSize = 10;
-    int cacheRefreshMs = 1000;
-    int inputSchemaCacheMaximumSize = 10;
     Catalog catalog = CATALOG_EXTENSION.catalog();
     TableIdentifier table = TableIdentifier.of(TABLE);
 
     DynamicTableUpdateOperator operator =
         new DynamicTableUpdateOperator(
             CATALOG_EXTENSION.catalogLoader(),
-            cacheMaximumSize,
-            cacheRefreshMs,
-            inputSchemaCacheMaximumSize,
             TableCreator.DEFAULT,
-            CASE_INSENSITIVE,
-            DROP_COLUMNS);
+            flinkDynamicSinkConfiguration(CASE_INSENSITIVE, DROP_COLUMNS));
     operator.open((OpenContext) null);
 
     catalog.createTable(table, SCHEMA2);
@@ -265,5 +270,29 @@ class TestDynamicTableUpdateOperator {
     assertThat(tableSchema.findField("id")).isNotNull();
     assertThat(tableSchema.findField("data")).isNull();
     assertThat(input).isEqualTo(output);
+  }
+
+  @Test
+  void closesCatalogOnClose() throws Exception {
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    DynamicTableUpdateOperator operator =
+        new DynamicTableUpdateOperator(
+            catalog.loader(),
+            TableCreator.DEFAULT,
+            flinkDynamicSinkConfiguration(CASE_SENSITIVE, PRESERVE_COLUMNS));
+    operator.open((OpenContext) null);
+
+    operator.close();
+
+    assertThat(catalog.closeCount()).isEqualTo(1);
+  }
+
+  private static FlinkDynamicSinkConf flinkDynamicSinkConfiguration(
+      boolean caseSensitive, boolean dropUnusedColumns) {
+    return new FlinkDynamicSinkConf(
+        ImmutableMap.of(
+            FlinkDynamicSinkOptions.CASE_SENSITIVE.key(), String.valueOf(caseSensitive),
+            FlinkDynamicSinkOptions.DROP_UNUSED_COLUMNS.key(), String.valueOf(dropUnusedColumns)),
+        new Configuration());
   }
 }

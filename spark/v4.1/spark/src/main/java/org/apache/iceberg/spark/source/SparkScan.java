@@ -33,6 +33,8 @@ import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.StatisticsFile;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.metrics.ScanReport;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -40,6 +42,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkSchemaUtil;
+import org.apache.iceberg.spark.source.metrics.EffectiveSplitTargetSize;
 import org.apache.iceberg.spark.source.metrics.EqualityDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.IndexedDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.NumDeletes;
@@ -47,12 +50,14 @@ import org.apache.iceberg.spark.source.metrics.NumSplits;
 import org.apache.iceberg.spark.source.metrics.PositionalDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.ResultDataFiles;
 import org.apache.iceberg.spark.source.metrics.ResultDeleteFiles;
+import org.apache.iceberg.spark.source.metrics.ScanDuration;
 import org.apache.iceberg.spark.source.metrics.ScannedDataManifests;
 import org.apache.iceberg.spark.source.metrics.ScannedDeleteManifests;
 import org.apache.iceberg.spark.source.metrics.SkippedDataFiles;
 import org.apache.iceberg.spark.source.metrics.SkippedDataManifests;
 import org.apache.iceberg.spark.source.metrics.SkippedDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.SkippedDeleteManifests;
+import org.apache.iceberg.spark.source.metrics.TaskEffectiveSplitTargetSize;
 import org.apache.iceberg.spark.source.metrics.TaskEqualityDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.TaskIndexedDeleteFiles;
 import org.apache.iceberg.spark.source.metrics.TaskPositionalDeleteFiles;
@@ -76,7 +81,6 @@ import org.apache.iceberg.spark.source.metrics.TotalDeleteManifests;
 import org.apache.iceberg.spark.source.metrics.TotalPlanningDuration;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PropertyUtil;
-import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.TableScanUtil;
 import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.sql.SparkSession;
@@ -101,13 +105,17 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
   private final JavaSparkContext sparkContext;
   private final Table table;
+  private final Supplier<FileIO> fileIO;
+  private final SparkScanBroadcasts broadcasts;
+  private final Schema schema;
   private final SparkSession spark;
   private final SparkReadConf readConf;
   private final boolean caseSensitive;
-  private final Schema expectedSchema;
-  private final List<Expression> filterExpressions;
-  private final String branch;
+  private final Schema projection;
+  private final List<Expression> filters;
   private final Supplier<ScanReport> scanReportSupplier;
+  // split target used to plan task groups; 0 when no task groups are planned
+  private volatile long effectiveSplitTargetSize;
 
   // lazy variables
   private StructType readSchema;
@@ -115,46 +123,52 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   SparkScan(
       SparkSession spark,
       Table table,
+      Supplier<FileIO> fileIO,
+      Schema schema,
       SparkReadConf readConf,
-      Schema expectedSchema,
+      Schema projection,
       List<Expression> filters,
       Supplier<ScanReport> scanReportSupplier) {
-    Schema snapshotSchema = SnapshotUtil.schemaFor(table, readConf.branch());
-    SparkSchemaUtil.validateMetadataColumnReferences(snapshotSchema, expectedSchema);
-
     this.spark = spark;
     this.sparkContext = JavaSparkContext.fromSparkContext(spark.sparkContext());
     this.table = table;
+    this.fileIO = fileIO;
+    this.broadcasts = new SparkScanBroadcasts(sparkContext, table, fileIO);
+    this.schema = schema;
     this.readConf = readConf;
     this.caseSensitive = readConf.caseSensitive();
-    this.expectedSchema = expectedSchema;
-    this.filterExpressions = filters != null ? filters : Collections.emptyList();
-    this.branch = readConf.branch();
+    this.projection = projection;
+    this.filters = filters != null ? filters : Collections.emptyList();
     this.scanReportSupplier = scanReportSupplier;
+    SparkSchemaUtil.validateMetadataColumnReferences(schema, projection);
   }
 
   protected Table table() {
     return table;
   }
 
-  protected String branch() {
-    return branch;
-  }
-
   protected boolean caseSensitive() {
     return caseSensitive;
   }
 
-  protected Schema expectedSchema() {
-    return expectedSchema;
+  protected Schema schema() {
+    return schema;
   }
 
-  protected List<Expression> filterExpressions() {
-    return filterExpressions;
+  protected Schema projection() {
+    return projection;
+  }
+
+  protected List<Expression> filters() {
+    return filters;
+  }
+
+  protected Expression filter() {
+    return filters.stream().reduce(Expressions.alwaysTrue(), Expressions::and);
   }
 
   protected String filtersDesc() {
-    return Spark3Util.describe(filterExpressions);
+    return Spark3Util.describe(filters);
   }
 
   protected Types.StructType groupingKeyType() {
@@ -166,26 +180,46 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   @Override
   public Batch toBatch() {
     return new SparkBatch(
-        sparkContext, table, readConf, groupingKeyType(), taskGroups(), expectedSchema, hashCode());
+        table,
+        fileIO,
+        broadcasts,
+        readConf,
+        groupingKeyType(),
+        taskGroups(),
+        projection,
+        hashCode());
   }
 
   @Override
   public MicroBatchStream toMicroBatchStream(String checkpointLocation) {
     return new SparkMicroBatchStream(
-        sparkContext, table, readConf, expectedSchema, checkpointLocation);
+        sparkContext, table, fileIO, readConf, projection, checkpointLocation);
   }
 
   @Override
   public StructType readSchema() {
     if (readSchema == null) {
-      this.readSchema = SparkSchemaUtil.convert(expectedSchema);
+      this.readSchema = SparkSchemaUtil.convert(projection);
     }
     return readSchema;
   }
 
+  /**
+   * Reports the default stats.
+   *
+   * <p>Note that the default implementation is based on task groups and read schema and is good
+   * enough when the scan doesn't apply to a particular snapshot (e.g. incremental scan). Regular
+   * batch scans are expected to override this behavior to leverage snapshot information.
+   *
+   * @return the default stats estimates
+   * @see SparkBatchQueryScan
+   * @see SparkCopyOnWriteScan
+   */
   @Override
   public Statistics estimateStatistics() {
-    return estimateStatistics(SnapshotUtil.latestSnapshot(table, branch));
+    long rowsCount = taskGroups().stream().mapToLong(ScanTaskGroup::estimatedRowsCount).sum();
+    long sizeInBytes = SparkSchemaUtil.estimateSize(readSchema(), rowsCount);
+    return new Stats(sizeInBytes, rowsCount, Collections.emptyMap());
   }
 
   protected Statistics estimateStatistics(Snapshot snapshot) {
@@ -207,12 +241,17 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
         Map<Integer, List<BlobMetadata>> groupedByField =
             metadataList.stream()
+                .filter(metadata -> !metadata.fields().isEmpty())
                 .collect(
                     Collectors.groupingBy(
                         metadata -> metadata.fields().get(0), Collectors.toList()));
 
+        Schema scanSchema = schema();
         for (Map.Entry<Integer, List<BlobMetadata>> entry : groupedByField.entrySet()) {
-          String colName = table.schema().findColumnName(entry.getKey());
+          String colName = scanSchema.findColumnName(entry.getKey());
+          if (colName == null) {
+            continue;
+          }
           NamedReference ref = FieldReference.column(colName);
           Long ndv = null;
 
@@ -240,7 +279,7 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
 
     // estimate stats using snapshot summary only for partitioned tables
     // (metadata tables are unpartitioned)
-    if (!table.spec().isUnpartitioned() && filterExpressions.isEmpty()) {
+    if (!table.spec().isUnpartitioned() && filters.isEmpty()) {
       LOG.debug(
           "Using snapshot {} metadata to estimate statistics for table {}",
           snapshot.snapshotId(),
@@ -268,38 +307,37 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
   @Override
   public CustomTaskMetric[] reportDriverMetrics() {
     ScanReport scanReport = scanReportSupplier != null ? scanReportSupplier.get() : null;
-
-    if (scanReport == null) {
-      return new CustomTaskMetric[0];
-    }
-
     List<CustomTaskMetric> driverMetrics = Lists.newArrayList();
 
-    // common
-    driverMetrics.add(TaskTotalPlanningDuration.from(scanReport));
+    driverMetrics.add(new TaskEffectiveSplitTargetSize(effectiveSplitTargetSize));
 
-    // data manifests
-    driverMetrics.add(TaskTotalDataManifests.from(scanReport));
-    driverMetrics.add(TaskScannedDataManifests.from(scanReport));
-    driverMetrics.add(TaskSkippedDataManifests.from(scanReport));
+    if (scanReport != null) {
+      // common
+      driverMetrics.add(TaskTotalPlanningDuration.from(scanReport));
 
-    // data files
-    driverMetrics.add(TaskResultDataFiles.from(scanReport));
-    driverMetrics.add(TaskSkippedDataFiles.from(scanReport));
-    driverMetrics.add(TaskTotalDataFileSize.from(scanReport));
+      // data manifests
+      driverMetrics.add(TaskTotalDataManifests.from(scanReport));
+      driverMetrics.add(TaskScannedDataManifests.from(scanReport));
+      driverMetrics.add(TaskSkippedDataManifests.from(scanReport));
 
-    // delete manifests
-    driverMetrics.add(TaskTotalDeleteManifests.from(scanReport));
-    driverMetrics.add(TaskScannedDeleteManifests.from(scanReport));
-    driverMetrics.add(TaskSkippedDeleteManifests.from(scanReport));
+      // data files
+      driverMetrics.add(TaskResultDataFiles.from(scanReport));
+      driverMetrics.add(TaskSkippedDataFiles.from(scanReport));
+      driverMetrics.add(TaskTotalDataFileSize.from(scanReport));
 
-    // delete files
-    driverMetrics.add(TaskTotalDeleteFileSize.from(scanReport));
-    driverMetrics.add(TaskResultDeleteFiles.from(scanReport));
-    driverMetrics.add(TaskEqualityDeleteFiles.from(scanReport));
-    driverMetrics.add(TaskIndexedDeleteFiles.from(scanReport));
-    driverMetrics.add(TaskPositionalDeleteFiles.from(scanReport));
-    driverMetrics.add(TaskSkippedDeleteFiles.from(scanReport));
+      // delete manifests
+      driverMetrics.add(TaskTotalDeleteManifests.from(scanReport));
+      driverMetrics.add(TaskScannedDeleteManifests.from(scanReport));
+      driverMetrics.add(TaskSkippedDeleteManifests.from(scanReport));
+
+      // delete files
+      driverMetrics.add(TaskTotalDeleteFileSize.from(scanReport));
+      driverMetrics.add(TaskResultDeleteFiles.from(scanReport));
+      driverMetrics.add(TaskEqualityDeleteFiles.from(scanReport));
+      driverMetrics.add(TaskIndexedDeleteFiles.from(scanReport));
+      driverMetrics.add(TaskPositionalDeleteFiles.from(scanReport));
+      driverMetrics.add(TaskSkippedDeleteFiles.from(scanReport));
+    }
 
     return driverMetrics.toArray(new CustomTaskMetric[0]);
   }
@@ -312,7 +350,9 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
       new NumDeletes(),
 
       // common
+      new EffectiveSplitTargetSize(),
       new TotalPlanningDuration(),
+      new ScanDuration(),
 
       // data manifests
       new TotalDataManifests(),
@@ -339,11 +379,29 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
     };
   }
 
+  protected void setEffectiveSplitTargetSize(
+      List<? extends ScanTaskGroup<?>> plannedTaskGroups, long splitSize) {
+    this.effectiveSplitTargetSize = plannedTaskGroups.isEmpty() ? 0L : splitSize;
+  }
+
+  protected void resetEffectiveSplitTargetSize() {
+    this.effectiveSplitTargetSize = 0L;
+  }
+
   protected long adjustSplitSize(List<? extends ScanTask> tasks, long splitSize) {
     if (readConf.splitSizeOption() == null && readConf.adaptiveSplitSizeEnabled()) {
       long scanSize = tasks.stream().mapToLong(ScanTask::sizeBytes).sum();
-      int parallelism = readConf.parallelism();
-      return TableScanUtil.adjustSplitSize(scanSize, parallelism, splitSize);
+      int parallelism = readConf.splitParallelism();
+      long adjustedSplitSize = TableScanUtil.adjustSplitSize(scanSize, parallelism, splitSize);
+      if (adjustedSplitSize != splitSize) {
+        LOG.debug(
+            "Adjusted split size from {} to {} for table {} with parallelism {}",
+            splitSize,
+            adjustedSplitSize,
+            table().name(),
+            parallelism);
+      }
+      return adjustedSplitSize;
     } else {
       return splitSize;
     }

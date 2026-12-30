@@ -28,15 +28,13 @@ import java.nio.ByteOrder;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.variants.ShreddedObject;
 import org.apache.iceberg.variants.VariantMetadata;
@@ -44,13 +42,14 @@ import org.apache.iceberg.variants.Variants;
 import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.unsafe.types.VariantVal;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {3}")
 public class TestFilterPushDown extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}, planningMode = {0}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -68,7 +67,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     };
   }
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
   @AfterEach
@@ -77,7 +76,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS tmp_view");
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDecimalValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DECIMAL(10, 2), dep STRING)"
@@ -96,7 +95,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(2, new BigDecimal("100.05"), "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithIdentityTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -208,7 +207,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(5, 500, "d5")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithHoursTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -254,7 +253,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithDaysTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -297,7 +296,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithMonthsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -340,7 +339,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithYearsTransform() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -383,7 +382,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithBucketTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -402,7 +401,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -427,7 +426,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndIdentityTransforms() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING, sub_dep STRING)"
@@ -468,7 +467,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1", "sd1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTruncateTransform() {
     sql(
         "CREATE TABLE %s (id INT, salary INT, dep STRING)"
@@ -509,7 +508,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(1, 100, "d1")));
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecEvolutionAndTimeTransforms() {
     sql(
         "CREATE TABLE %s (id INT, price INT, t TIMESTAMP)"
@@ -546,7 +545,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testFilterPushdownWithSpecialFloatingPointPartitionValues() {
     sql(
         "CREATE TABLE %s (id INT, salary DOUBLE)" + "USING iceberg " + "PARTITIONED BY (salary)",
@@ -585,7 +584,7 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
         ImmutableList.of(row(4, Double.NEGATIVE_INFINITY)));
   }
 
-  @TestTemplate
+  @Test
   public void testVariantExtractFiltering() {
     sql(
         "CREATE TABLE %s (id BIGINT, data VARIANT) USING iceberg TBLPROPERTIES"
@@ -645,6 +644,83 @@ public class TestFilterPushDown extends TestBaseWithCatalog {
               ImmutableList.of(
                   row(2L, toSparkVariantRow("bar", 30)), row(3L, toSparkVariantRow("baz", 35))));
         });
+  }
+
+  @Test
+  public void testFilterPushdownOnInitialDefaultColumnAbsentFromFile() {
+    sql(
+        "CREATE TABLE %s (id BIGINT, name STRING) USING iceberg "
+            + "TBLPROPERTIES ('format-version' = '3')",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    sql("INSERT INTO %s VALUES (1, 'Alice')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateSchema().addColumn("c", Types.StringType.get(), Expressions.lit("US")).commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    sql("INSERT INTO %s VALUES (2, 'Bob', 'US'), (3, 'Eve', 'CA')", tableName);
+
+    // the row from the first file reads c as its default 'US'
+    checkFilters(
+        "c = 'US'" /* query predicate */,
+        "isnotnull(c) AND (c = US)" /* Spark post scan filter */,
+        "c IS NOT NULL, c = 'US'" /* Iceberg scan filters */,
+        ImmutableList.of(row(1L, "Alice", "US"), row(2L, "Bob", "US")));
+
+    // Spark cannot push upper(c) but still pushes the inferred c IS NOT NULL
+    checkFilters(
+        "upper(c) = 'US'" /* query predicate */,
+        "isnotnull(c) AND (upper(c) = US)" /* Spark post scan filter */,
+        "c IS NOT NULL" /* Iceberg scan filters */,
+        ImmutableList.of(row(1L, "Alice", "US"), row(2L, "Bob", "US")));
+
+    checkOnlyIcebergFilters(
+        "c IS NOT NULL" /* query predicate */,
+        "c IS NOT NULL" /* Iceberg scan filters */,
+        ImmutableList.of(row(1L, "Alice", "US"), row(2L, "Bob", "US"), row(3L, "Eve", "CA")));
+
+    // the file without column c reads it as the default 'US', which matches neither predicate
+    assertThat(sql("SELECT * FROM %s WHERE c = 'CA'", tableName))
+        .containsExactly(row(3L, "Eve", "CA"));
+    assertThat(sql("SELECT * FROM %s WHERE c IS NULL", tableName)).isEmpty();
+  }
+
+  @Test
+  public void testFilterPushdownOnNestedInitialDefaultColumnAbsentFromFile() {
+    sql(
+        "CREATE TABLE %s (id BIGINT, loc STRUCT<city: STRING>) USING iceberg "
+            + "TBLPROPERTIES ('format-version' = '3')",
+        tableName);
+    configurePlanningMode(planningMode);
+
+    sql("INSERT INTO %s VALUES (1, named_struct('city', 'San Francisco')), (2, NULL)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    table
+        .updateSchema()
+        .addColumn("loc", "country", Types.StringType.get(), Expressions.lit("US"))
+        .commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    // only the pre-add file exists; it has no loc.country column, so a row with a present loc
+    // struct reads it as the initial-default 'US' and the pruning fix keeps that row group
+    checkFilters(
+        "loc.country = 'US'" /* query predicate */,
+        "isnotnull(loc.country) AND (loc.country = US)" /* Spark post scan filter */,
+        "loc.country IS NOT NULL, loc.country = 'US'" /* Iceberg scan filters */,
+        ImmutableList.of(row(1L, row("San Francisco", "US"))));
+
+    sql("INSERT INTO %s VALUES (3, named_struct('city', 'Toronto', 'country', 'CA'))", tableName);
+
+    // the post-add file stores a real 'CA'; the pre-add row group is pruned because neither the
+    // default 'US' nor null can satisfy loc.country = 'CA'
+    checkFilters(
+        "loc.country = 'CA'" /* query predicate */,
+        "isnotnull(loc.country) AND (loc.country = CA)" /* Spark post scan filter */,
+        "loc.country IS NOT NULL, loc.country = 'CA'" /* Iceberg scan filters */,
+        ImmutableList.of(row(3L, row("Toronto", "CA"))));
   }
 
   private void checkOnlyIcebergFilters(

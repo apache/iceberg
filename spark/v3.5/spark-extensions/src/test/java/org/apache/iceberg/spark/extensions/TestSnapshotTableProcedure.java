@@ -23,13 +23,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
+import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import org.apache.avro.generic.GenericData;
+import org.apache.commons.io.FileUtils;
 import org.apache.iceberg.ManifestFile;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -41,10 +43,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotTableProcedure extends ExtensionsTestBase {
   private static final String SOURCE_NAME = "spark_catalog.default.source";
 
@@ -56,7 +56,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s PURGE", SOURCE_NAME);
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshot() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -82,7 +82,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithProperties() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -114,7 +114,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithAlternateLocation() throws IOException {
     assumeThat(catalogName)
         .as("No Snapshoting with Alternate locations with Hadoop Catalogs")
@@ -146,7 +146,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testDropTable() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -171,7 +171,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s", SOURCE_NAME));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithConflictingProps() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -199,7 +199,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         .contains(entry("snapshot", "true"), entry(TableProperties.GC_ENABLED, "false"));
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidSnapshotsCases() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -241,7 +241,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
               .asOptional()
               .build());
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -261,7 +261,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotWithInvalidParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -279,7 +279,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         .hasMessage("Parallelism should be larger than 0");
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitionedWithParallelism() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -297,7 +297,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitioned() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -336,7 +336,7 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotPartitionedV1() throws IOException {
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
     sql(
@@ -373,5 +373,43 @@ public class TestSnapshotTableProcedure extends ExtensionsTestBase {
         }
       }
     }
+  }
+
+  @Test
+  public void testSnapshotMissingFilesFailByDefault() throws IOException {
+    createPartitionedSourceWithMissingFiles();
+
+    assertThatThrownBy(
+            () -> sql("CALL %s.system.snapshot('%s', '%s')", catalogName, SOURCE_NAME, tableName))
+        .as("Snapshot should fail by default when source files are missing")
+        .hasRootCauseInstanceOf(FileNotFoundException.class);
+  }
+
+  @Test
+  public void testSnapshotIgnoreMissingFiles() throws IOException {
+    createPartitionedSourceWithMissingFiles();
+
+    Object result =
+        scalarSql(
+            "CALL %s.system.snapshot(source_table => '%s', table => '%s', ignore_missing_files => true)",
+            catalogName, SOURCE_NAME, tableName);
+    assertThat(result).as("Should have imported only the surviving partition").isEqualTo(1L);
+
+    assertEquals(
+        "Snapshot table should only contain rows from the surviving partition",
+        ImmutableList.of(row("b", 2L)),
+        sql("SELECT * FROM %s", tableName));
+  }
+
+  private void createPartitionedSourceWithMissingFiles() throws IOException {
+    String location = Files.createTempDirectory(temp, "junit").toFile().toString();
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING parquet PARTITIONED BY (id) LOCATION '%s'",
+        SOURCE_NAME, location);
+    sql("INSERT INTO TABLE %s (id, data) VALUES (1, 'a'), (2, 'b')", SOURCE_NAME);
+
+    // Remove one partition's directory while leaving the catalog entry intact to simulate a
+    // concurrent deletion racing with the snapshot.
+    FileUtils.deleteDirectory(new File(location, "id=1"));
   }
 }

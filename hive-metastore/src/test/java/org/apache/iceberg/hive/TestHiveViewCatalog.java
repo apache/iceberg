@@ -101,6 +101,30 @@ public class TestHiveViewCatalog extends ViewCatalogTests<HiveCatalog> {
   }
 
   @Test
+  public void newViewSetsCurrentHmsLastAccessTime() throws TException {
+    String dbName = "hivedb";
+    Namespace ns = Namespace.of(dbName);
+    TableIdentifier identifier = TableIdentifier.of(ns, "create_time_view");
+    if (requiresNamespaceCreate()) {
+      catalog.createNamespace(ns);
+    }
+
+    int beforeSeconds = (int) (System.currentTimeMillis() / 1000);
+    catalog
+        .buildView(identifier)
+        .withSchema(SCHEMA)
+        .withDefaultNamespace(ns)
+        .withQuery("hive", "select * from hivedb.tbl")
+        .create();
+    int afterSeconds = (int) (System.currentTimeMillis() / 1000);
+
+    Table hmsView = HIVE_METASTORE_EXTENSION.metastoreClient().getTable(dbName, identifier.name());
+    // HMS overwrites createTime server-side in create_table_core, so only the client-supplied
+    // lastAccessTime reflects the value set by newHMSView; asserting createTime would test HMS.
+    assertThat(hmsView.getLastAccessTime()).isBetween(beforeSeconds, afterSeconds);
+  }
+
+  @Test
   public void testHiveViewAndIcebergViewWithSameName() throws TException, IOException {
     String dbName = "hivedb";
     Namespace ns = Namespace.of(dbName);
@@ -119,7 +143,7 @@ public class TestHiveViewCatalog extends ViewCatalogTests<HiveCatalog> {
     HIVE_METASTORE_EXTENSION.metastoreClient().createTable(hiveTable);
 
     catalog.setListAllTables(true);
-    assertThat(catalog.listTables(ns)).containsExactly(identifier).hasSize(1);
+    assertThat(catalog.listTables(ns)).isEmpty();
 
     assertThat(catalog.viewExists(identifier)).isFalse();
 
@@ -217,9 +241,7 @@ public class TestHiveViewCatalog extends ViewCatalogTests<HiveCatalog> {
 
     catalog.setListAllTables(true);
 
-    assertThat(catalog.listTables(ns))
-        .containsExactly(TableIdentifier.of(ns, hiveViewName))
-        .hasSize(1);
+    assertThat(catalog.listTables(ns)).isEmpty();
 
     assertThat(catalog.listViews(ns)).hasSize(0);
 
@@ -232,6 +254,7 @@ public class TestHiveViewCatalog extends ViewCatalogTests<HiveCatalog> {
     assertThat(catalog.viewExists(identifier)).isTrue();
 
     assertThat(catalog.listViews(ns)).containsExactly(identifier).hasSize(1);
+    assertThat(catalog.listTables(ns)).isEmpty();
   }
 
   @Test

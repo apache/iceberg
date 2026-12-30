@@ -52,15 +52,13 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.data.orc.GenericOrcReader;
 import org.apache.iceberg.data.orc.GenericOrcWriter;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expression;
+import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.InputFile;
@@ -86,14 +84,16 @@ import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.io.DelegatingSeekableInputStream;
 import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat = {0}")
+@MethodSource("parameters")
 public class TestMetricsRowGroupFilter {
 
-  @Parameters(name = "fileFormat = {0}")
   public static List<Object> parameters() {
     return Arrays.asList(FileFormat.PARQUET, FileFormat.ORC);
   }
@@ -199,7 +199,9 @@ public class TestMetricsRowGroupFilter {
         record.setField("_id", INT_MIN_VALUE + i); // min=30, max=79, num-nulls=0
         record.setField(
             "_no_stats_parquet",
-            TOO_LONG_FOR_STATS_PARQUET); // value longer than 4k will produce no stats
+            (i % 10 == 0)
+                ? null
+                : TOO_LONG_FOR_STATS_PARQUET); // value longer than 4k will produce no stats
         // in Parquet, but will produce stats for ORC
         record.setField("_required", "req"); // required, always non-null
         record.setField("_all_nulls", null); // never non-null
@@ -239,7 +241,9 @@ public class TestMetricsRowGroupFilter {
       builder.setField("_id", INT_MIN_VALUE + i); // min=30, max=79, num-nulls=0
       builder.setField(
           "_no_stats_parquet",
-          TOO_LONG_FOR_STATS_PARQUET); // value longer than 4k will produce no stats
+          (i % 10 == 0)
+              ? null
+              : TOO_LONG_FOR_STATS_PARQUET); // value longer than 4k will produce no stats
       // in Parquet
       builder.setField("_required", "req"); // required, always non-null
       builder.setField("_all_nulls", null); // never non-null
@@ -288,7 +292,7 @@ public class TestMetricsRowGroupFilter {
     return parquetFile;
   }
 
-  @TestTemplate
+  @Test
   public void testAllNulls() {
     boolean shouldRead;
 
@@ -310,7 +314,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: struct type is not skipped").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testNoNulls() {
     boolean shouldRead = shouldRead(isNull("all_nulls"));
     assertThat(shouldRead).as("Should read: at least one null value in all null column").isTrue();
@@ -328,7 +332,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: struct type is not skipped").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testFloatWithNan() {
     // NaN's should break Parquet's Min/Max stats we should be reading in all cases
     boolean shouldRead = shouldRead(greaterThan("some_nans", 1.0));
@@ -340,14 +344,14 @@ public class TestMetricsRowGroupFilter {
     shouldRead = shouldRead(lessThan("some_nans", 3.0));
     assertThat(shouldRead).isTrue();
 
-    shouldRead = shouldRead(lessThanOrEqual("some_nans", 1.0));
+    shouldRead = shouldRead(lessThanOrEqual("some_nans", 2.0));
     assertThat(shouldRead).isTrue();
 
     shouldRead = shouldRead(equal("some_nans", 2.0));
     assertThat(shouldRead).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testDoubleWithNan() {
     boolean shouldRead = shouldRead(greaterThan("some_double_nans", 1.0));
     assertThat(shouldRead).as("Should read: column with some nans contains target value").isTrue();
@@ -360,14 +364,14 @@ public class TestMetricsRowGroupFilter {
     shouldRead = shouldRead(lessThan("some_double_nans", 3.0));
     assertThat(shouldRead).as("Should read: column with some nans contains target value").isTrue();
 
-    shouldRead = shouldRead(lessThanOrEqual("some_double_nans", 1.0));
+    shouldRead = shouldRead(lessThanOrEqual("some_double_nans", 2.0));
     assertThat(shouldRead).as("Should read: column with some nans contains target value").isTrue();
 
     shouldRead = shouldRead(equal("some_double_nans", 2.0));
     assertThat(shouldRead).as("Should read: column with some nans contains target value").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIsNaN() {
     boolean shouldRead = shouldRead(isNaN("all_nans"));
     assertThat(shouldRead)
@@ -400,7 +404,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should skip: all null column will not contain nan value").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testNotNaN() {
     boolean shouldRead = shouldRead(notNaN("all_nans"));
     assertThat(shouldRead)
@@ -423,7 +427,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testRequiredColumn() {
     boolean shouldRead = shouldRead(notNull("required"));
     assertThat(shouldRead).as("Should read: required columns are always non-null").isTrue();
@@ -432,7 +436,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should skip: required columns are always non-null").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testMissingColumn() {
     assertThatThrownBy(() -> shouldRead(lessThan("missing", 5)))
         .as("Should complain about missing column in expression")
@@ -440,7 +444,7 @@ public class TestMetricsRowGroupFilter {
         .hasMessageStartingWith("Cannot find field 'missing'");
   }
 
-  @TestTemplate
+  @Test
   public void testColumnNotInFile() {
     assumeThat(format)
         .as(
@@ -471,7 +475,180 @@ public class TestMetricsRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
+  public void testColumnNotInFileWithInitialDefault() {
+    assumeThat(format).isEqualTo(FileFormat.PARQUET);
+
+    Schema schemaWithDefault =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            Types.NestedField.optional("country")
+                .withId(99)
+                .ofType(StringType.get())
+                .withInitialDefault(Literal.of("US"))
+                .build());
+
+    Expression[] canMatch =
+        new Expression[] {
+          equal("country", "US"),
+          notNull("country"),
+          notEqual("country", "CA"),
+          in("country", "US", "MX"),
+          notIn("country", "CA", "MX"),
+          greaterThanOrEqual("country", "US"),
+          lessThan("country", "ZW"),
+          startsWith("country", "U"),
+          notStartsWith("country", "X")
+        };
+    for (Expression expr : canMatch) {
+      assertThat(shouldReadWithSchema(schemaWithDefault, expr))
+          .as("Should read: absent column reads as its initial-default 'US': " + expr)
+          .isTrue();
+    }
+
+    Expression[] cannotMatch =
+        new Expression[] {
+          equal("country", "CA"),
+          isNull("country"),
+          notEqual("country", "US"),
+          in("country", "CA", "MX"),
+          notIn("country", "US", "MX"),
+          lessThan("country", "AD"),
+          greaterThan("country", "US"),
+          startsWith("country", "X"),
+          notStartsWith("country", "U")
+        };
+    for (Expression expr : cannotMatch) {
+      assertThat(shouldReadWithSchema(schemaWithDefault, expr))
+          .as("Should skip: default 'US' cannot satisfy: " + expr)
+          .isFalse();
+    }
+  }
+
+  @Test
+  public void testDateColumnNotInFileWithInitialDefault() {
+    assumeThat(format).isEqualTo(FileFormat.PARQUET);
+
+    Schema schemaWithDefault =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            Types.NestedField.optional("event_date")
+                .withId(100)
+                .ofType(Types.DateType.get())
+                .withInitialDefault(Literal.of(42))
+                .build());
+
+    Expression[] canMatch =
+        new Expression[] {
+          equal("event_date", 42), lessThan("event_date", 43), greaterThan("event_date", 41)
+        };
+    for (Expression expr : canMatch) {
+      assertThat(shouldReadWithSchema(schemaWithDefault, expr))
+          .as("Should read: absent date reads as its initial-default day 42: " + expr)
+          .isTrue();
+    }
+
+    Expression[] cannotMatch =
+        new Expression[] {
+          equal("event_date", 41), lessThan("event_date", 42), greaterThan("event_date", 42)
+        };
+    for (Expression expr : cannotMatch) {
+      assertThat(shouldReadWithSchema(schemaWithDefault, expr))
+          .as("Should skip: default day 42 cannot satisfy: " + expr)
+          .isFalse();
+    }
+  }
+
+  @Test
+  public void testDoubleColumnNotInFileWithInitialDefault() {
+    assumeThat(format).isEqualTo(FileFormat.PARQUET);
+
+    Schema schemaWithDefault =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            Types.NestedField.optional("measurement")
+                .withId(101)
+                .ofType(DoubleType.get())
+                .withInitialDefault(Literal.of(12.5D))
+                .build());
+
+    assertThat(shouldReadWithSchema(schemaWithDefault, notNaN("measurement")))
+        .as("Should read: absent column reads as its non-NaN initial-default")
+        .isTrue();
+    assertThat(shouldReadWithSchema(schemaWithDefault, isNaN("measurement")))
+        .as("Should skip: non-NaN default cannot satisfy IS NAN")
+        .isFalse();
+  }
+
+  @Test
+  public void testNestedColumnMayReadAsDefaultOrNull() {
+    assumeThat(format).isEqualTo(FileFormat.PARQUET);
+
+    Schema schemaWithNestedDefault =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            Types.NestedField.optional("location")
+                .withId(7)
+                .ofType(
+                    Types.StructType.of(
+                        required(8, "int_field", IntegerType.get()),
+                        Types.NestedField.optional("country")
+                            .withId(101)
+                            .ofType(StringType.get())
+                            .withInitialDefault(Literal.of("US"))
+                            .build()))
+                .build());
+
+    assertThat(shouldReadWithSchema(schemaWithNestedDefault, equal("location.country", "US")))
+        .as("Should read: nested field may read as its initial-default")
+        .isTrue();
+    assertThat(shouldReadWithSchema(schemaWithNestedDefault, notNull("location.country")))
+        .as("Should read: nested field may read as its non-null initial-default")
+        .isTrue();
+
+    assertThat(shouldReadWithSchema(schemaWithNestedDefault, equal("location.country", "CA")))
+        .as("Should skip: neither null nor 'US' can satisfy location.country = 'CA'")
+        .isFalse();
+    assertThat(shouldReadWithSchema(schemaWithNestedDefault, isNull("location.country")))
+        .as("Should read: nested field is null when its parent struct is null")
+        .isTrue();
+  }
+
+  @Test
+  public void testPresentColumnWithoutStatsIsNotEvaluatedAgainstDefault() {
+    assumeThat(format).isEqualTo(FileFormat.PARQUET);
+
+    // no_stats_parquet (id 2) is present in the file but has no stats; it must be filtered on its
+    // real values
+    Schema schemaWithDefault =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            Types.NestedField.optional("no_stats_parquet")
+                .withId(2)
+                .ofType(StringType.get())
+                .withInitialDefault(Literal.of("US"))
+                .build());
+
+    Expression[] mustReadBecausePresent =
+        new Expression[] {
+          equal("no_stats_parquet", "CA"),
+          isNull("no_stats_parquet"),
+          notEqual("no_stats_parquet", "US"),
+          lessThan("no_stats_parquet", "A")
+        };
+    for (Expression expr : mustReadBecausePresent) {
+      assertThat(shouldReadWithSchema(schemaWithDefault, expr))
+          .as("Should read: present column must use stats, not the default: " + expr)
+          .isTrue();
+    }
+  }
+
+  private boolean shouldReadWithSchema(Schema schema, Expression expr) {
+    return new ParquetMetricsRowGroupFilter(schema, expr)
+        .shouldRead(parquetSchema, rowGroupMetadata);
+  }
+
+  @Test
   public void testMissingStatsParquet() {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -495,7 +672,7 @@ public class TestMetricsRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testZeroRecordFileParquet() {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -520,7 +697,7 @@ public class TestMetricsRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testNot() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead = shouldRead(not(lessThan("id", INT_MIN_VALUE - 25)));
@@ -530,7 +707,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should skip: not(true)").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testAnd() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead =
@@ -549,7 +726,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: and(true, true)").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testOr() {
     // this test case must use a real predicate, not alwaysTrue(), or binding will simplify it out
     boolean shouldRead =
@@ -563,7 +740,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: or(false, true)").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerLt() {
     boolean shouldRead = shouldRead(lessThan("id", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should not read: id range below lower bound (5 < 30)").isFalse();
@@ -580,7 +757,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerLtEq() {
     boolean shouldRead = shouldRead(lessThanOrEqual("id", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should not read: id range below lower bound (5 < 30)").isFalse();
@@ -595,7 +772,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerGt() {
     boolean shouldRead = shouldRead(greaterThan("id", INT_MAX_VALUE + 6));
     assertThat(shouldRead).as("Should not read: id range above upper bound (85 < 79)").isFalse();
@@ -612,7 +789,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerGtEq() {
     boolean shouldRead = shouldRead(greaterThanOrEqual("id", INT_MAX_VALUE + 6));
     assertThat(shouldRead).as("Should not read: id range above upper bound (85 < 79)").isFalse();
@@ -627,7 +804,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerEq() {
     boolean shouldRead = shouldRead(equal("id", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should not read: id below lower bound").isFalse();
@@ -651,7 +828,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should not read: id above upper bound").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotEq() {
     boolean shouldRead = shouldRead(notEqual("id", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should read: id below lower bound").isTrue();
@@ -675,7 +852,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotEqRewritten() {
     boolean shouldRead = shouldRead(not(equal("id", INT_MIN_VALUE - 25)));
     assertThat(shouldRead).as("Should read: id below lower bound").isTrue();
@@ -699,7 +876,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldLt() {
     boolean shouldRead = shouldRead(lessThan("struct_not_null.int_field", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should not read: id range below lower bound (5 < 30)").isFalse();
@@ -716,7 +893,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldLtEq() {
     boolean shouldRead =
         shouldRead(lessThanOrEqual("struct_not_null.int_field", INT_MIN_VALUE - 25));
@@ -732,7 +909,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldGt() {
     boolean shouldRead = shouldRead(greaterThan("struct_not_null.int_field", INT_MAX_VALUE + 6));
     assertThat(shouldRead).as("Should not read: id range above upper bound (85 < 79)").isFalse();
@@ -749,7 +926,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldGtEq() {
     boolean shouldRead =
         shouldRead(greaterThanOrEqual("struct_not_null.int_field", INT_MAX_VALUE + 6));
@@ -765,7 +942,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: many possible ids").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldEq() {
     boolean shouldRead = shouldRead(equal("struct_not_null.int_field", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should not read: id below lower bound").isFalse();
@@ -789,7 +966,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should not read: id above upper bound").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testStructFieldNotEq() {
     boolean shouldRead = shouldRead(notEqual("struct_not_null.int_field", INT_MIN_VALUE - 25));
     assertThat(shouldRead).as("Should read: id below lower bound").isTrue();
@@ -813,13 +990,13 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: id above upper bound").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testCaseInsensitive() {
     boolean shouldRead = shouldRead(equal("ID", INT_MIN_VALUE - 25), false);
     assertThat(shouldRead).as("Should not read: id below lower bound").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testStringStartsWith() {
     assumeThat(format)
         .as("ORC row group filter does not support StringStartsWith")
@@ -853,7 +1030,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should not read: range doesn't match").isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testStringNotStartsWith() {
     assumeThat(format)
         .as("ORC row group filter does not support StringStartsWith")
@@ -890,7 +1067,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: range matches").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerIn() {
     boolean shouldRead = shouldRead(in("id", INT_MIN_VALUE - 25, INT_MIN_VALUE - 24));
     assertThat(shouldRead).as("Should not read: id below lower bound (5 < 30, 6 < 30)").isFalse();
@@ -925,7 +1102,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read: in on no nulls column").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerNotIn() {
     boolean shouldRead = shouldRead(notIn("id", INT_MIN_VALUE - 25, INT_MIN_VALUE - 24));
     assertThat(shouldRead).as("Should read: id below lower bound (5 < 30, 6 < 30)").isTrue();
@@ -967,13 +1144,13 @@ public class TestMetricsRowGroupFilter {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testSomeNullsNotEq() {
     boolean shouldRead = shouldRead(notEqual("some_nulls", "some"));
     assertThat(shouldRead).as("Should read: notEqual on some nulls column").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testInLimitParquet() {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -989,7 +1166,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should read if IN is not evaluated").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testParquetTypePromotion() {
     assumeThat(format).as("Only valid for Parquet").isEqualTo(FileFormat.PARQUET);
 
@@ -1000,7 +1177,7 @@ public class TestMetricsRowGroupFilter {
     assertThat(shouldRead).as("Should succeed with promoted schema").isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testTransformFilter() {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -1012,7 +1189,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testVariantFieldMixedValuesNotNull() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -1037,7 +1214,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testVariantFieldAllNullsNotNull() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -1056,7 +1233,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testVariantFieldEq() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -1070,7 +1247,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testVariantFieldIn() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -1085,7 +1262,7 @@ public class TestMetricsRowGroupFilter {
         .isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testUUID() {
     assumeThat(format).as("Only valid for Parquet").isEqualTo(FileFormat.PARQUET);
 

@@ -22,20 +22,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
+import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
+import org.apache.commons.io.FileUtils;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMigrateTableProcedure extends ExtensionsTestBase {
   @AfterEach
   public void removeTables() {
@@ -43,7 +43,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s_BACKUP_", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrate() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -70,7 +70,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName + "_BACKUP_");
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithOptions() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -102,7 +102,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName + "_BACKUP_");
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithDropBackup() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -118,7 +118,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     assertThat(spark.catalog().tableExists(tableName + "_BACKUP_")).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithBackupTableName() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -138,7 +138,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     assertThat(spark.catalog().tableExists(dbName + "." + backupTableName)).isTrue();
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithInvalidMetricsConfig() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -148,14 +148,14 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
 
     assertThatThrownBy(
             () -> {
-              String props = "map('write.metadata.metrics.column.x', 'X')";
+              String props = "map('write.metadata.metrics.column.x', 'counts')";
               sql("CALL %s.system.migrate('%s', %s)", catalogName, tableName, props);
             })
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith("Invalid metrics config");
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithConflictingProps() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -177,7 +177,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     assertThat(table.properties()).containsEntry("migrated", "true");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidMigrateCases() {
     assertThatThrownBy(() -> sql("CALL %s.system.migrate()", catalogName))
         .isInstanceOf(AnalysisException.class)
@@ -192,7 +192,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for argument table");
   }
 
-  @TestTemplate
+  @Test
   public void testMigratePartitionWithSpecialCharacter() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -209,7 +209,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateEmptyPartitionedTable() throws Exception {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -220,7 +220,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     assertThat(result).isEqualTo(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateEmptyTable() throws Exception {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -231,7 +231,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
     assertThat(result).isEqualTo(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithParallelism() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -251,7 +251,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testMigrateWithInvalidParallelism() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -270,7 +270,7 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         .hasMessage("Parallelism should be larger than 0");
   }
 
-  @TestTemplate
+  @Test
   public void testMigratePartitionedWithParallelism() throws IOException {
     assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
     String location = Files.createTempDirectory(temp, "junit").toFile().toString();
@@ -285,5 +285,60 @@ public class TestMigrateTableProcedure extends ExtensionsTestBase {
         "Should have expected rows",
         ImmutableList.of(row("a", 1L), row("b", 2L)),
         sql("SELECT * FROM %s ORDER BY id", tableName));
+  }
+
+  @Test
+  public void testMigrateBucketedTable() throws IOException {
+    assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
+    String location = Files.createTempDirectory(temp, "junit").toFile().toString();
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING parquet "
+            + "CLUSTERED BY (id) INTO 4 BUCKETS LOCATION '%s'",
+        tableName, location);
+    sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
+
+    assertThatThrownBy(() -> sql("CALL %s.system.migrate('%s')", catalogName, tableName))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot create an Iceberg table from a bucketed source table: "
+                + "4 buckets, bucket columns: [id]");
+  }
+
+  @Test
+  public void testMigrateMissingFilesFailByDefault() throws IOException {
+    createPartitionedTableWithMissingFiles();
+
+    assertThatThrownBy(() -> sql("CALL %s.system.migrate('%s')", catalogName, tableName))
+        .as("Migrate should fail by default when source files are missing")
+        .hasRootCauseInstanceOf(FileNotFoundException.class);
+  }
+
+  @Test
+  public void testMigrateIgnoreMissingFiles() throws IOException {
+    createPartitionedTableWithMissingFiles();
+
+    Object result =
+        scalarSql(
+            "CALL %s.system.migrate(table => '%s', ignore_missing_files => true)",
+            catalogName, tableName);
+    assertThat(result).as("Should have imported only the surviving partition").isEqualTo(1L);
+
+    assertEquals(
+        "Migrated table should only contain rows from the surviving partition",
+        ImmutableList.of(row("b", 2L)),
+        sql("SELECT * FROM %s", tableName));
+  }
+
+  private void createPartitionedTableWithMissingFiles() throws IOException {
+    assumeThat(catalogName).isEqualToIgnoringCase("spark_catalog");
+    String location = Files.createTempDirectory(temp, "junit").toFile().toString();
+    sql(
+        "CREATE TABLE %s (id bigint NOT NULL, data string) USING parquet PARTITIONED BY (id) LOCATION '%s'",
+        tableName, location);
+    sql("INSERT INTO TABLE %s (id, data) VALUES (1, 'a'), (2, 'b')", tableName);
+
+    // Remove one partition's directory while leaving the catalog entry intact to simulate a
+    // concurrent deletion racing with the migration.
+    FileUtils.deleteDirectory(new File(location, "id=1"));
   }
 }

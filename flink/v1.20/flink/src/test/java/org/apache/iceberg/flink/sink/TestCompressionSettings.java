@@ -29,13 +29,10 @@ import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.common.DynFields;
-import org.apache.iceberg.data.BaseFileWriterFactory;
+import org.apache.iceberg.data.RegistryBasedFileWriterFactory;
 import org.apache.iceberg.flink.FlinkWriteConf;
 import org.apache.iceberg.flink.FlinkWriteOptions;
 import org.apache.iceberg.flink.SimpleDataUtil;
@@ -44,20 +41,22 @@ import org.apache.iceberg.io.FileWriterFactory;
 import org.apache.iceberg.io.TaskWriter;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "tableProperties = {0}")
+@MethodSource("parameters")
 public class TestCompressionSettings {
   @TempDir protected Path temporaryFolder;
 
   private Table table;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private Map<String, String> initProperties;
 
-  @Parameters(name = "tableProperties = {0}")
   public static Object[][] parameters() {
     return new Object[][] {
       new Object[] {ImmutableMap.of()},
@@ -85,7 +84,7 @@ public class TestCompressionSettings {
     table = SimpleDataUtil.createTable(folder.getAbsolutePath(), initProperties, false);
   }
 
-  @TestTemplate
+  @Test
   public void testCompressionAvro() throws Exception {
     // No override provided
     Map<String, String> resultProperties =
@@ -126,7 +125,7 @@ public class TestCompressionSettings {
         .containsEntry(TableProperties.AVRO_COMPRESSION_LEVEL, "6");
   }
 
-  @TestTemplate
+  @Test
   public void testCompressionParquet() throws Exception {
     // No override provided
     Map<String, String> resultProperties =
@@ -169,7 +168,7 @@ public class TestCompressionSettings {
         .containsEntry(TableProperties.PARQUET_COMPRESSION_LEVEL, "6");
   }
 
-  @TestTemplate
+  @Test
   public void testCompressionOrc() throws Exception {
     // No override provided
     Map<String, String> resultProperties =
@@ -238,21 +237,21 @@ public class TestCompressionSettings {
       testHarness.processElement(SimpleDataUtil.createRowData(1, "hello"), 1);
 
       testHarness.prepareSnapshotPreBarrier(1L);
-      DynFields.BoundField<IcebergStreamWriter> operatorField =
+      DynFields.BoundField<IcebergStreamWriter<?>> operatorField =
           DynFields.builder()
               .hiddenImpl(testHarness.getOperatorFactory().getClass(), "operator")
               .build(testHarness.getOperatorFactory());
-      DynFields.BoundField<TaskWriter> writerField =
+      DynFields.BoundField<TaskWriter<?>> writerField =
           DynFields.builder()
               .hiddenImpl(IcebergStreamWriter.class, "writer")
               .build(operatorField.get());
-      DynFields.BoundField<FileWriterFactory> writerFactoryField =
+      DynFields.BoundField<FileWriterFactory<?>> writerFactoryField =
           DynFields.builder()
               .hiddenImpl(BaseTaskWriter.class, "writerFactory")
               .build(writerField.get());
       DynFields.BoundField<Map<String, String>> propsField =
           DynFields.builder()
-              .hiddenImpl(BaseFileWriterFactory.class, "writerProperties")
+              .hiddenImpl(RegistryBasedFileWriterFactory.class, "writerProperties")
               .build(writerFactoryField.get());
       return propsField.get();
     }

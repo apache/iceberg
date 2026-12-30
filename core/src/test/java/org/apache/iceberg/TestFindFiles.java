@@ -24,19 +24,19 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.apache.iceberg.util.ParallelIterable;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestFindFiles extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testBasicBehavior() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -45,7 +45,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A, FILE_B));
   }
 
-  @TestTemplate
+  @Test
   public void testWithMetadataMatching() {
     table
         .newAppend()
@@ -63,7 +63,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A));
   }
 
-  @TestTemplate
+  @Test
   public void testWithRecordsMatching() {
     table
         .newAppend()
@@ -93,7 +93,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).containsExactly("/path/to/data-e.parquet");
   }
 
-  @TestTemplate
+  @Test
   public void testInPartition() {
     table
         .newAppend()
@@ -112,7 +112,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_B, FILE_C));
   }
 
-  @TestTemplate
+  @Test
   public void testInPartitions() {
     table
         .newAppend()
@@ -130,13 +130,14 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_B, FILE_C));
   }
 
-  @TestTemplate
+  @Test
   public void testAsOfTimestamp() {
     table.newAppend().appendFile(FILE_A).commit();
 
     table.newAppend().appendFile(FILE_B).commit();
 
-    long timestamp = System.currentTimeMillis();
+    // asOfTime includes a snapshot committed at the timestamp, so FILE_C's must come strictly later
+    long timestamp = table.currentSnapshot().timestampMillis();
 
     table.newAppend().appendFile(FILE_C).commit();
 
@@ -147,7 +148,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A, FILE_B));
   }
 
-  @TestTemplate
+  @Test
   public void testSnapshotId() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -162,7 +163,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A, FILE_B, FILE_C));
   }
 
-  @TestTemplate
+  @Test
   public void testCaseSensitivity() {
     table
         .newAppend()
@@ -181,7 +182,7 @@ public class TestFindFiles extends TestBase {
     assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A));
   }
 
-  @TestTemplate
+  @Test
   public void testIncludeColumnStats() {
     table.newAppend().appendFile(FILE_WITH_STATS).commit();
 
@@ -196,7 +197,7 @@ public class TestFindFiles extends TestBase {
     assertThat(file.upperBounds()).isEqualTo(FILE_WITH_STATS.upperBounds());
   }
 
-  @TestTemplate
+  @Test
   public void testNoSnapshot() {
     // a table has no snapshot when it just gets created and no data is loaded yet
 
@@ -207,17 +208,22 @@ public class TestFindFiles extends TestBase {
     assertThat(files).hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testPlanWith() {
-    table
-        .newAppend()
-        .appendFile(FILE_A)
-        .appendFile(FILE_B)
-        .appendFile(FILE_C)
-        .appendFile(FILE_D)
-        .commit();
+    // use separate commits to create multiple manifests for parallel scanning
+    table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
+    table.newAppend().appendFile(FILE_C).appendFile(FILE_D).commit();
 
-    ExecutorService executorService = Executors.newFixedThreadPool(2);
+    AtomicInteger planThreadsIndex = new AtomicInteger(0);
+    ExecutorService executorService =
+        Executors.newFixedThreadPool(
+            2,
+            runnable -> {
+              Thread thread = new Thread(runnable);
+              thread.setName("plan-" + planThreadsIndex.getAndIncrement());
+              thread.setDaemon(true);
+              return thread;
+            });
     try {
       Iterable<DataFile> files =
           FindFiles.in(table)
@@ -225,7 +231,11 @@ public class TestFindFiles extends TestBase {
               .withMetadataMatching(Expressions.startsWith("file_path", "/path/to/data"))
               .collect();
 
+      assertThat(files).isInstanceOf(ParallelIterable.class);
       assertThat(pathSet(files)).isEqualTo(pathSet(FILE_A, FILE_B, FILE_C, FILE_D));
+      assertThat(planThreadsIndex.get())
+          .as("Thread should be created in provided pool")
+          .isGreaterThan(0);
     } finally {
       executorService.shutdown();
     }

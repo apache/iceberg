@@ -27,13 +27,14 @@ import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.apache.iceberg.types.Types;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestManifestReader extends TestBase {
 
@@ -48,10 +49,10 @@ public class TestManifestReader extends TestBase {
               "partitionData.partitionType.fieldsById")
           .build();
 
-  @TestTemplate
+  @Test
   public void testManifestReaderWithEmptyInheritableMetadata() throws IOException {
     ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 1000L, FILE_A));
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
       assertThat(entry.status()).isEqualTo(Status.EXISTING);
       assertThat(entry.file().location()).isEqualTo(FILE_A.location());
@@ -59,11 +60,12 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReaderWithFilterWithoutSelect() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
     try (ManifestReader<DataFile> reader =
-        ManifestFiles.read(manifest, FILE_IO).filterRows(Expressions.equal("id", 0))) {
+        ManifestFiles.read(manifest, FILE_IO, table.specs())
+            .filterRows(Expressions.equal("id", 0))) {
       List<DataFile> files = Streams.stream(reader).collect(Collectors.toList());
 
       // note that all files are returned because the reader returns data files that may match, and
@@ -75,18 +77,43 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidUsage() throws IOException {
     ManifestFile manifest = writeManifest(FILE_A, FILE_B);
-    assertThatThrownBy(() -> ManifestFiles.read(manifest, FILE_IO))
+    assertThatThrownBy(() -> ManifestFiles.read(manifest, FILE_IO, table.specs()))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot read from ManifestFile with null (unassigned) snapshot ID");
   }
 
-  @TestTemplate
+  @Test
+  public void testReadPathsFromDataManifest() throws IOException {
+    ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B);
+    try (CloseableIterable<String> paths =
+        ManifestFiles.readPaths(manifest, FILE_IO, table.specs())) {
+      assertThat(paths).containsExactlyInAnyOrder(FILE_A.location(), FILE_B.location());
+    }
+  }
+
+  @Test
+  public void testReadPathsFromDeleteManifest() throws IOException {
+    assumeThat(formatVersion)
+        .as("Delete files are only supported in V2 and later")
+        .isGreaterThanOrEqualTo(2);
+
+    DeleteFile deletes = fileADeletes();
+    ManifestFile manifest = writeDeleteManifest(formatVersion, 1000L, deletes);
+    assertThat(manifest.content()).isEqualTo(ManifestContent.DELETES);
+
+    try (CloseableIterable<String> paths =
+        ManifestFiles.readPaths(manifest, FILE_IO, table.specs())) {
+      assertThat(paths).containsExactly(deletes.location());
+    }
+  }
+
+  @Test
   public void testManifestReaderWithPartitionMetadata() throws IOException {
     ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 123L, FILE_A));
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
       assertThat(entry.snapshotId()).isEqualTo(123L);
 
@@ -99,14 +126,14 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReaderWithUpdatedPartitionMetadataForV1Table() throws IOException {
     PartitionSpec spec =
         PartitionSpec.builderFor(table.schema()).bucket("id", 8).bucket("data", 16).build();
     table.ops().commit(table.ops().current(), table.ops().current().updatePartitionSpec(spec));
 
     ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 123L, FILE_A));
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
       assertThat(entry.snapshotId()).isEqualTo(123L);
 
@@ -123,10 +150,10 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFilePositions() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       long expectedPos = 0L;
       for (DataFile file : reader) {
         assertThat(file.pos()).as("Position should match").isEqualTo(expectedPos);
@@ -135,23 +162,33 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDataFileManifestPaths() throws IOException {
     ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       for (DataFile file : reader) {
         assertThat(file.manifestLocation()).isEqualTo(manifest.path());
       }
     }
   }
 
-  @TestTemplate
+  @Test
+  void readEntriesWithoutSnapshotTimestamp() throws IOException {
+    ManifestFile manifest = writeManifest(1000L, FILE_A, FILE_B, FILE_C);
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
+      for (ManifestEntry<DataFile> entry : reader.entries()) {
+        assertThat(entry.file().lastUpdatedTimestampMicros()).isNull();
+      }
+    }
+  }
+
+  @Test
   public void testDeleteFilePositions() throws IOException {
     assumeThat(formatVersion).as("Delete files only work for format version 2").isEqualTo(2);
     ManifestFile manifest =
         writeDeleteManifest(formatVersion, 1000L, FILE_A_DELETES, FILE_B_DELETES);
     try (ManifestReader<DeleteFile> reader =
-        ManifestFiles.readDeleteManifest(manifest, FILE_IO, null)) {
+        ManifestFiles.readDeleteManifest(manifest, FILE_IO, table.specs())) {
       long expectedPos = 0L;
       for (DeleteFile file : reader) {
         assertThat(file.pos()).as("Position should match").isEqualTo(expectedPos);
@@ -160,7 +197,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileManifestPaths() throws IOException {
     assumeThat(formatVersion)
         .as("Delete files only work for format version 2 or higher")
@@ -168,14 +205,14 @@ public class TestManifestReader extends TestBase {
     ManifestFile manifest =
         writeDeleteManifest(formatVersion, 1000L, FILE_A_DELETES, FILE_B_DELETES);
     try (ManifestReader<DeleteFile> reader =
-        ManifestFiles.readDeleteManifest(manifest, FILE_IO, null)) {
+        ManifestFiles.readDeleteManifest(manifest, FILE_IO, table.specs())) {
       for (DeleteFile file : reader) {
         assertThat(file.manifestLocation()).isEqualTo(manifest.path());
       }
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFilesWithReferences() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
     DeleteFile deleteFile1 = newDeleteFileWithRef(FILE_A);
@@ -193,7 +230,7 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDVs() throws IOException {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile dv1 = newDV(FILE_A);
@@ -217,7 +254,43 @@ public class TestManifestReader extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
+  public void testReadCommitedManifestNullifiesEntryRowId() throws IOException {
+    long firstRowId = 42L;
+    DataFile fileWithRowId =
+        DataFiles.builder(SPEC).copy(FILE_A).withFirstRowId(firstRowId).build();
+    // the manifest has no manifest-level first_row_id (the v3+ entry still carries one)
+    ManifestFile manifest =
+        writeManifest(1000L, manifestEntry(Status.EXISTING, 123L, fileWithRowId));
+    assertThat(manifest.firstRowId()).isNull();
+
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
+      assertThat(Iterables.getOnlyElement(reader).firstRowId()).isNull();
+    }
+  }
+
+  @Test
+  public void testReadUncommittedManifestPreservesEntryRowId() throws IOException {
+    assumeThat(formatVersion)
+        .as("first_row_id is only written in v3+ manifests")
+        .isGreaterThanOrEqualTo(3);
+
+    long firstRowId = 42L;
+    DataFile fileWithRowId =
+        DataFiles.builder(SPEC).copy(FILE_A).withFirstRowId(firstRowId).build();
+    // the manifest has no manifest-level first_row_id, but the entry has one
+    ManifestFile manifest =
+        writeManifest(1000L, manifestEntry(Status.EXISTING, 123L, fileWithRowId));
+    assertThat(manifest.firstRowId()).isNull();
+    assertThat(fileWithRowId.firstRowId()).isEqualTo(firstRowId);
+
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifest, FILE_IO, table.specs(), false /* isCommitted */)) {
+      assertThat(Iterables.getOnlyElement(reader).firstRowId()).isEqualTo(firstRowId);
+    }
+  }
+
+  @Test
   public void testDataFileSplitOffsetsNullWhenInvalid() throws IOException {
     DataFile invalidOffset =
         DataFiles.builder(SPEC)
@@ -227,9 +300,23 @@ public class TestManifestReader extends TestBase {
             .withSplitOffsets(ImmutableList.of(2L, 1000L)) // Offset 1000 is out of bounds
             .build();
     ManifestFile manifest = writeManifest(1000L, invalidOffset);
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO)) {
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, table.specs())) {
       DataFile file = Iterables.getOnlyElement(reader);
       assertThat(file.splitOffsets()).isNull();
+    }
+  }
+
+  @Test
+  public void readWithoutSpecsById() throws IOException {
+    assumeThat(formatVersion)
+        .as("Deprecated read without specsById requires Avro metadata; V4 uses Parquet")
+        .isLessThan(TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS);
+
+    ManifestFile manifest = writeManifest(1000L, manifestEntry(Status.EXISTING, 1000L, FILE_A));
+    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, FILE_IO, null)) {
+      ManifestEntry<DataFile> entry = Iterables.getOnlyElement(reader.entries());
+      assertThat(entry.status()).isEqualTo(Status.EXISTING);
+      assertThat(entry.file().location()).isEqualTo(FILE_A.location());
     }
   }
 }

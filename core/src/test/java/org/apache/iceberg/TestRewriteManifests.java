@@ -41,13 +41,11 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteManifests extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsAppendedDirectly() throws IOException {
     Table table = load();
 
@@ -55,7 +53,8 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file-1.avro", manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
 
     table.newFastAppend().appendManifest(newManifest).commit();
     long appendId = table.currentSnapshot().snapshotId();
@@ -71,7 +70,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(0), ids(appendId), files(FILE_A), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsWithScanExecutor() throws IOException {
     Table table = load();
 
@@ -79,7 +78,8 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file-1.avro", manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
 
     table.newFastAppend().appendManifest(newManifest).commit();
 
@@ -107,7 +107,7 @@ public class TestRewriteManifests extends TestBase {
         .isGreaterThan(0);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsGeneratedAndAppendedDirectly() throws IOException {
     Table table = load();
 
@@ -115,7 +115,8 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file-1.avro", manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
+            manifestFormat().addExtension("manifest-file-1"),
+            manifestEntry(ManifestEntry.Status.ADDED, null, FILE_A));
 
     table.newFastAppend().appendManifest(newManifest).commit();
     long manifestAppendId = table.currentSnapshot().snapshotId();
@@ -133,7 +134,8 @@ public class TestRewriteManifests extends TestBase {
     // get the correct file order
     List<DataFile> files;
     List<Long> ids;
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifests.get(0), table.io())) {
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
       if (reader.iterator().next().location().equals(FILE_A.location())) {
         files = Arrays.asList(FILE_A, FILE_B);
         ids = Arrays.asList(manifestAppendId, fileAppendId);
@@ -150,7 +152,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsSeparate() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -172,7 +174,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendId), files(FILE_B), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsConsolidate() throws IOException {
     Table table = load();
 
@@ -193,7 +195,8 @@ public class TestRewriteManifests extends TestBase {
     // get the file order correct
     List<DataFile> files;
     List<Long> ids;
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifests.get(0), table.io())) {
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
       if (reader.iterator().next().location().equals(FILE_A.location())) {
         files = Arrays.asList(FILE_A, FILE_B);
         ids = Arrays.asList(appendIdA, appendIdB);
@@ -210,7 +213,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsWithFilter() throws IOException {
     Table table = load();
 
@@ -232,7 +235,8 @@ public class TestRewriteManifests extends TestBase {
         .clusterBy(file -> "file")
         .rewriteIf(
             manifest -> {
-              try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, table.io())) {
+              try (ManifestReader<DataFile> reader =
+                  ManifestFiles.read(manifest, table.io(), table.specs())) {
                 return !reader.iterator().next().location().equals(FILE_A.location());
               } catch (IOException x) {
                 throw new RuntimeIOException(x);
@@ -246,7 +250,8 @@ public class TestRewriteManifests extends TestBase {
     // get the file order correct
     List<DataFile> files;
     List<Long> ids;
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifests.get(0), table.io())) {
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
       if (reader.iterator().next().location().equals(FILE_B.location())) {
         files = Arrays.asList(FILE_B, FILE_C);
         ids = Arrays.asList(appendIdB, appendIdC);
@@ -265,7 +270,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdA), files(FILE_A), statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceManifestsMaxSize() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -289,7 +294,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendId), files(FILE_B), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentRewriteManifest() throws IOException {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -307,7 +312,8 @@ public class TestRewriteManifests extends TestBase {
         .clusterBy(file -> "file")
         .rewriteIf(
             manifest -> {
-              try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, table.io())) {
+              try (ManifestReader<DataFile> reader =
+                  ManifestFiles.read(manifest, table.io(), table.specs())) {
                 return !reader.iterator().next().location().equals(FILE_A.location());
               } catch (IOException x) {
                 throw new RuntimeIOException(x);
@@ -327,7 +333,8 @@ public class TestRewriteManifests extends TestBase {
     // get the file order correct
     List<DataFile> files;
     List<Long> ids;
-    try (ManifestReader<DataFile> reader = ManifestFiles.read(manifests.get(0), table.io())) {
+    try (ManifestReader<DataFile> reader =
+        ManifestFiles.read(manifests.get(0), table.io(), table.specs())) {
       if (reader.iterator().next().location().equals(FILE_A.location())) {
         files = Arrays.asList(FILE_A, FILE_B);
         ids = Arrays.asList(appendIdA, appendIdB);
@@ -344,7 +351,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendDuringRewriteManifest() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -376,7 +383,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdB), files(FILE_B), statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestDuringAppend() {
     Table table = load();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -406,7 +413,7 @@ public class TestRewriteManifests extends TestBase {
         manifests.get(1), ids(appendIdA), files(FILE_A), statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testBasicManifestReplacement() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -422,11 +429,11 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile firstNewManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
     ManifestFile secondNewManifest =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_B));
 
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -468,7 +475,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testBasicManifestReplacementWithSnapshotIdInheritance() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -486,11 +493,11 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile firstNewManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
     ManifestFile secondNewManifest =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_B));
 
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -530,7 +537,7 @@ public class TestRewriteManifests extends TestBase {
     table.newDelete().deleteFromRowFilter(Expressions.alwaysTrue()).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testWithMultiplePartitionSpec() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -596,7 +603,7 @@ public class TestRewriteManifests extends TestBase {
         .isEqualTo(2);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestSizeWithMultiplePartitionSpec() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -660,7 +667,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(manifestFiles.get(3).existingFilesCount()).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentAppend() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -673,11 +680,11 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile firstNewManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
     ManifestFile secondNewManifest =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_B));
 
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -717,7 +724,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -735,11 +742,11 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile firstNewManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
     ManifestFile secondNewManifest =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_B));
 
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -777,7 +784,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementConcurrentConflictingDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -790,11 +797,11 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile firstNewManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
     ManifestFile secondNewManifest =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_B));
 
     RewriteManifests rewriteManifests = table.rewriteManifests();
@@ -807,12 +814,11 @@ public class TestRewriteManifests extends TestBase {
     assertThatThrownBy(rewriteManifests::commit)
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Deleted manifest %s could not be found in the latest snapshot %d",
-                firstSnapshotManifest.path(), table.currentSnapshot().snapshotId()));
+            "Deleted manifest %s could not be found in the latest snapshot %d",
+            firstSnapshotManifest.path(), table.currentSnapshot().snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementCombinedWithRewrite() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -835,7 +841,7 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A));
 
     table
@@ -845,7 +851,8 @@ public class TestRewriteManifests extends TestBase {
         .clusterBy(dataFile -> "const-value")
         .rewriteIf(
             manifest -> {
-              try (ManifestReader<DataFile> reader = ManifestFiles.read(manifest, table.io())) {
+              try (ManifestReader<DataFile> reader =
+                  ManifestFiles.read(manifest, table.io(), table.specs())) {
                 return !reader.iterator().next().location().equals(FILE_B.location());
               } catch (IOException x) {
                 throw new RuntimeIOException(x);
@@ -872,7 +879,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementCombinedWithRewriteConcurrentDelete() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -897,7 +904,8 @@ public class TestRewriteManifests extends TestBase {
         manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A);
     // update the entry's sequence number or else it will be rejected by the writer
     entry.setDataSequenceNumber(firstSnapshot.sequenceNumber());
-    ManifestFile newManifest = writeManifest("manifest-file-1.avro", entry);
+    ManifestFile newManifest =
+        writeManifest(manifestFormat().addExtension("manifest-file-1"), entry);
 
     RewriteManifests rewriteManifests =
         table
@@ -931,7 +939,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidUsage() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -947,7 +955,8 @@ public class TestRewriteManifests extends TestBase {
     // update the entry's sequence number or else it will be rejected by the writer
     appendEntry.setDataSequenceNumber(snapshot.sequenceNumber());
 
-    ManifestFile invalidAddedFileManifest = writeManifest("manifest-file-2.avro", appendEntry);
+    ManifestFile invalidAddedFileManifest =
+        writeManifest(manifestFormat().addExtension("manifest-file-2"), appendEntry);
 
     assertThatThrownBy(
             () ->
@@ -964,7 +973,8 @@ public class TestRewriteManifests extends TestBase {
     // update the entry's sequence number or else it will be rejected by the writer
     deleteEntry.setDataSequenceNumber(snapshot.sequenceNumber());
 
-    ManifestFile invalidDeletedFileManifest = writeManifest("manifest-file-3.avro", deleteEntry);
+    ManifestFile invalidDeletedFileManifest =
+        writeManifest(manifestFormat().addExtension("manifest-file-3"), deleteEntry);
 
     assertThatThrownBy(
             () ->
@@ -982,7 +992,7 @@ public class TestRewriteManifests extends TestBase {
             "Replaced and created manifests must have the same number of active files");
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementFailure() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -1002,7 +1012,7 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file.avro",
+            manifestFormat().addExtension("manifest-file"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A),
             manifestEntry(ManifestEntry.Status.EXISTING, secondSnapshot.snapshotId(), FILE_B));
 
@@ -1022,7 +1032,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(new File(newManifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testManifestReplacementFailureWithSnapshotIdInheritance() throws IOException {
     assertThat(table.currentSnapshot()).isNull();
 
@@ -1044,7 +1054,7 @@ public class TestRewriteManifests extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest-file.avro",
+            manifestFormat().addExtension("manifest-file"),
             manifestEntry(ManifestEntry.Status.EXISTING, firstSnapshot.snapshotId(), FILE_A),
             manifestEntry(ManifestEntry.Status.EXISTING, secondSnapshot.snapshotId(), FILE_B));
 
@@ -1064,7 +1074,7 @@ public class TestRewriteManifests extends TestBase {
     assertThat(new File(newManifest.path())).exists();
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteManifestsOnBranchUnsupported() {
 
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
@@ -1077,7 +1087,7 @@ public class TestRewriteManifests extends TestBase {
             "Cannot commit to branch someBranch: org.apache.iceberg.BaseRewriteManifests does not support branch commits");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteDataManifestsPreservesDeletes() {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1139,7 +1149,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.ADDED, ManifestEntry.Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDeleteManifestsOnly() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1169,7 +1179,7 @@ public class TestRewriteManifests extends TestBase {
         Iterables.getOnlyElement(deleteSnapshot.deleteManifests(table.io()));
     ManifestFile newDeleteManifest1 =
         writeManifest(
-            "delete-manifest-file-1.avro",
+            manifestFormat().addExtension("delete-manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1178,7 +1188,7 @@ public class TestRewriteManifests extends TestBase {
                 fileADeletes()));
     ManifestFile newDeleteManifest2 =
         writeManifest(
-            "delete-manifest-file-2.avro",
+            manifestFormat().addExtension("delete-manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1225,7 +1235,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceDataAndDeleteManifests() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1255,7 +1265,7 @@ public class TestRewriteManifests extends TestBase {
         Iterables.getOnlyElement(deleteSnapshot.dataManifests(table.io()));
     ManifestFile newDataManifest1 =
         writeManifest(
-            "manifest-file-1.avro",
+            manifestFormat().addExtension("manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 appendSnapshotId,
@@ -1264,7 +1274,7 @@ public class TestRewriteManifests extends TestBase {
                 FILE_A));
     ManifestFile newDataManifest2 =
         writeManifest(
-            "manifest-file-2.avro",
+            manifestFormat().addExtension("manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 appendSnapshotId,
@@ -1277,7 +1287,7 @@ public class TestRewriteManifests extends TestBase {
         Iterables.getOnlyElement(deleteSnapshot.deleteManifests(table.io()));
     ManifestFile newDeleteManifest1 =
         writeManifest(
-            "delete-manifest-file-1.avro",
+            manifestFormat().addExtension("delete-manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1286,7 +1296,7 @@ public class TestRewriteManifests extends TestBase {
                 fileADeletes()));
     ManifestFile newDeleteManifest2 =
         writeManifest(
-            "delete-manifest-file-2.avro",
+            manifestFormat().addExtension("delete-manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1344,7 +1354,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConcurrentAppend() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1369,7 +1379,7 @@ public class TestRewriteManifests extends TestBase {
         Iterables.getOnlyElement(deleteSnapshot.deleteManifests(table.io()));
     ManifestFile newDeleteManifest1 =
         writeManifest(
-            "delete-manifest-file-1.avro",
+            manifestFormat().addExtension("delete-manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1378,7 +1388,7 @@ public class TestRewriteManifests extends TestBase {
                 fileADeletes()));
     ManifestFile newDeleteManifest2 =
         writeManifest(
-            "delete-manifest-file-2.avro",
+            manifestFormat().addExtension("delete-manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1447,7 +1457,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConcurrentDeleteFileRemoval() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1479,7 +1489,7 @@ public class TestRewriteManifests extends TestBase {
     ManifestFile originalDeleteManifest = deleteSnapshot1.deleteManifests(table.io()).get(0);
     ManifestFile newDeleteManifest1 =
         writeManifest(
-            "delete-manifest-file-1.avro",
+            manifestFormat().addExtension("delete-manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId1,
@@ -1488,7 +1498,7 @@ public class TestRewriteManifests extends TestBase {
                 fileADeletes()));
     ManifestFile newDeleteManifest2 =
         writeManifest(
-            "delete-manifest-file-2.avro",
+            manifestFormat().addExtension("delete-manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId1,
@@ -1555,7 +1565,7 @@ public class TestRewriteManifests extends TestBase {
         statuses(ManifestEntry.Status.DELETED, ManifestEntry.Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementConflictingDeleteFileRemoval() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1574,7 +1584,7 @@ public class TestRewriteManifests extends TestBase {
     ManifestFile originalDeleteManifest = deleteSnapshot.deleteManifests(table.io()).get(0);
     ManifestFile newDeleteManifest1 =
         writeManifest(
-            "delete-manifest-file-1.avro",
+            manifestFormat().addExtension("delete-manifest-file-1"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1583,7 +1593,7 @@ public class TestRewriteManifests extends TestBase {
                 fileADeletes()));
     ManifestFile newDeleteManifest2 =
         writeManifest(
-            "delete-manifest-file-2.avro",
+            manifestFormat().addExtension("delete-manifest-file-2"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId,
@@ -1604,12 +1614,11 @@ public class TestRewriteManifests extends TestBase {
     assertThatThrownBy(rewriteManifests::commit)
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith(
-            String.format(
-                "Deleted manifest %s could not be found in the latest snapshot %d",
-                originalDeleteManifest.path(), table.currentSnapshot().snapshotId()));
+            "Deleted manifest %s could not be found in the latest snapshot %d",
+            originalDeleteManifest.path(), table.currentSnapshot().snapshotId());
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteManifestReplacementFailure() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -1638,7 +1647,7 @@ public class TestRewriteManifests extends TestBase {
     // combine the original delete manifests into 1 new delete manifest
     ManifestFile newDeleteManifest =
         writeManifest(
-            "delete-manifest-file.avro",
+            manifestFormat().addExtension("delete-manifest-file"),
             manifestEntry(
                 ManifestEntry.Status.EXISTING,
                 deleteSnapshotId1,

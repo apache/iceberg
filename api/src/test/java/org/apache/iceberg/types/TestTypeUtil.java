@@ -23,12 +23,15 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.expressions.Literal;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types.IntegerType;
@@ -38,6 +41,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestTypeUtil {
+  private static final Types.FileType FILE = Types.FileType.of(2);
+  private static final Schema FILE_SCHEMA =
+      new Schema(required(1, "id", Types.LongType.get()), optional(2, "photo", FILE));
+
   @Test
   public void testReassignIdsDuplicateColumns() {
     Schema schema =
@@ -318,6 +325,31 @@ public class TestTypeUtil {
   }
 
   @Test
+  public void testSelectInIdOrder() {
+    Schema schema =
+        new Schema(
+            required(1, "id", Types.IntegerType.get()),
+            required(3, "b", Types.IntegerType.get()),
+            required(2, "a", Types.IntegerType.get()));
+
+    Schema result = TypeUtil.selectInIdOrder(schema, Sets.newHashSet(2, 3));
+
+    assertThat(result.columns()).hasSize(2);
+    assertThat(result.columns().get(0).fieldId()).isEqualTo(2);
+    assertThat(result.columns().get(1).fieldId()).isEqualTo(3);
+
+    // verify that different input orderings produce the same result
+    Schema schemaReversed =
+        new Schema(
+            required(2, "a", Types.IntegerType.get()),
+            required(3, "b", Types.IntegerType.get()),
+            required(1, "id", Types.IntegerType.get()));
+
+    Schema resultReversed = TypeUtil.selectInIdOrder(schemaReversed, Sets.newHashSet(2, 3));
+    assertThat(resultReversed.asStruct()).isEqualTo(result.asStruct());
+  }
+
+  @Test
   public void testProjectMap() {
     // We can't partially project keys because it changes key equality
     Schema schema =
@@ -546,7 +578,7 @@ public class TestTypeUtil {
   }
 
   @Test
-  public void testValidateSchemaViaIndexByName() {
+  public void testValidateSchemaViaByName() {
     Types.NestedField nestedType =
         Types.NestedField.required(
             1,
@@ -767,6 +799,10 @@ public class TestTypeUtil {
         Arguments.of(Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY)));
   }
 
+  private static Stream<Arguments> testTypesWithFile() {
+    return Stream.concat(testTypes(), Stream.of(Arguments.of(Types.FileType.of(1))));
+  }
+
   @ParameterizedTest
   @MethodSource("testTypes")
   public void testAssignIdsWithType(Type testType) {
@@ -802,7 +838,7 @@ public class TestTypeUtil {
   }
 
   @ParameterizedTest
-  @MethodSource("testTypes")
+  @MethodSource("testTypesWithFile")
   public void testIndexByIdWithType(Type testType) {
     Schema schema = new Schema(required(0, "id", IntegerType.get()), optional(1, "data", testType));
 
@@ -811,7 +847,7 @@ public class TestTypeUtil {
   }
 
   @ParameterizedTest
-  @MethodSource("testTypes")
+  @MethodSource("testTypesWithFile")
   public void testIndexNameByIdWithType(Type testType) {
     Schema schema = new Schema(required(0, "id", IntegerType.get()), optional(1, "data", testType));
 
@@ -838,8 +874,18 @@ public class TestTypeUtil {
     assertThat(Set.of(0, 1)).isEqualTo(projectedIds);
   }
 
+  @Test
+  void getProjectedIdsSelectsAFileAndItsNestedFields() {
+    Types.FileType file = Types.FileType.of(1);
+    Schema schema = new Schema(required(0, "id", IntegerType.get()), optional(1, "data", file));
+    Set<Integer> expectedIds = Sets.newHashSet(0, 1);
+    file.fields().forEach(field -> expectedIds.add(field.fieldId()));
+
+    assertThat(TypeUtil.getProjectedIds(schema)).isEqualTo(expectedIds);
+  }
+
   @ParameterizedTest
-  @MethodSource("testTypes")
+  @MethodSource("testTypesWithFile")
   public void testReassignDocWithType(Type testType) {
     Schema schema = new Schema(required(0, "id", IntegerType.get()), optional(1, "data", testType));
     Schema docSourceSchema =
@@ -944,5 +990,397 @@ public class TestTypeUtil {
     assertThat(TypeUtil.ancestorFields(schema, pointsElement.fieldId())).containsExactly(points);
     assertThat(TypeUtil.ancestorFields(schema, 16)).containsExactly(pointsElement, points);
     assertThat(TypeUtil.ancestorFields(schema, 17)).containsExactly(pointsElement, points);
+  }
+
+  @Test
+  public void testIndexStatsNames() {
+    Schema schema =
+        new Schema(
+            required(1, "id", Types.LongType.get()),
+            optional(2, "data", Types.StringType.get()),
+            optional(
+                3,
+                "location",
+                Types.StructType.of(
+                    required(10, "lat", Types.FloatType.get()),
+                    required(11, "long", Types.FloatType.get()))),
+            optional(4, "values", Types.ListType.ofOptional(12, IntegerType.get())),
+            optional(
+                5,
+                "points",
+                Types.ListType.ofRequired(
+                    13,
+                    Types.StructType.of(
+                        required(14, "x", IntegerType.get()),
+                        required(15, "y", IntegerType.get())))),
+            optional(
+                6,
+                "properties",
+                Types.MapType.ofOptional(16, 17, Types.StringType.get(), Types.StringType.get())),
+            optional(
+                7,
+                "addresses",
+                Types.MapType.ofRequired(
+                    18,
+                    19,
+                    Types.StringType.get(),
+                    Types.StructType.of(
+                        required(20, "street", Types.StringType.get()),
+                        optional(21, "city", Types.StringType.get()),
+                        optional(22, "state", Types.StringType.get()),
+                        required(23, "zip", Types.IntegerType.get()),
+                        required(24, "value", Types.IntegerType.get())))));
+
+    Map<Integer, String> statsNameIndex = TypeUtil.indexStatsNames(schema.asStruct());
+
+    assertThat(statsNameIndex)
+        .containsEntry(1, "id")
+        .containsEntry(2, "data")
+        .containsEntry(3, "location")
+        .containsEntry(10, "location_lat")
+        .containsEntry(11, "location_long")
+        .containsEntry(4, "values")
+        .containsEntry(12, "values_element")
+        .containsEntry(5, "points")
+        .containsEntry(13, "points_element")
+        .containsEntry(14, "points_x")
+        .containsEntry(15, "points_y")
+        .containsEntry(6, "properties")
+        .containsEntry(16, "properties_key")
+        .containsEntry(17, "properties_value")
+        .containsEntry(7, "addresses")
+        .containsEntry(18, "addresses_key")
+        .containsEntry(19, "addresses_value")
+        .containsEntry(20, "addresses_street")
+        .containsEntry(21, "addresses_city")
+        .containsEntry(22, "addresses_state")
+        .containsEntry(23, "addresses_zip")
+        .containsEntry(24, "addresses_value") // the leaf takes precedence
+        .hasSize(22);
+  }
+
+  @Test
+  public void testReplaceFieldTypes() {
+    Types.StructType replacement = Types.StructType.of(required(10, "x", IntegerType.get()));
+    Schema schema =
+        new Schema(
+            required(1, "id", IntegerType.get()),
+            required(2, "s", Types.StructType.of(required(3, "a", Types.LongType.get()))));
+
+    Schema result = TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(2, replacement));
+
+    assertThat(result.findField(1).type()).isEqualTo(IntegerType.get());
+    assertThat(result.findField(2).type()).isEqualTo(replacement);
+  }
+
+  @Test
+  public void testReplaceFieldTypesPrimitive() {
+    Schema schema =
+        new Schema(required(1, "id", IntegerType.get()), required(2, "count", IntegerType.get()));
+
+    Schema result = TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(2, Types.LongType.get()));
+
+    assertThat(result.findField(1).type()).isEqualTo(IntegerType.get());
+    assertThat(result.findField(2).type()).isEqualTo(Types.LongType.get());
+  }
+
+  @Test
+  public void testReplaceFieldTypesListElement() {
+    Schema schema =
+        new Schema(required(1, "list", Types.ListType.ofRequired(2, Types.StructType.of())));
+
+    Schema result =
+        TypeUtil.replaceFieldTypes(
+            schema, ImmutableMap.of(2, Types.StructType.of(required(3, "x", IntegerType.get()))));
+
+    Types.ListType list = (Types.ListType) result.findField(1).type();
+    assertThat(list.elementType().asStructType().field(3).name()).isEqualTo("x");
+    assertThat(list.isElementRequired()).isTrue();
+  }
+
+  @Test
+  public void testReplaceFieldTypesMapKeyAndValue() {
+    Schema schema =
+        new Schema(
+            required(1, "m", Types.MapType.ofRequired(2, 3, IntegerType.get(), IntegerType.get())));
+
+    Schema result =
+        TypeUtil.replaceFieldTypes(
+            schema, ImmutableMap.of(2, Types.LongType.get(), 3, Types.StringType.get()));
+
+    Types.MapType map = (Types.MapType) result.findField(1).type();
+    assertThat(map.keyType()).isEqualTo(Types.LongType.get());
+    assertThat(map.valueType()).isEqualTo(Types.StringType.get());
+    assertThat(map.isValueRequired()).isTrue();
+  }
+
+  @Test
+  public void testReplaceFieldTypesPreservesDefaultsOnCompatibleType() {
+    Types.NestedField field =
+        Types.NestedField.optional("count")
+            .withId(1)
+            .ofType(IntegerType.get())
+            .withInitialDefault(Literal.of(5))
+            .withWriteDefault(Literal.of(7))
+            .build();
+    Schema schema = new Schema(field);
+
+    Schema result = TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(1, Types.LongType.get()));
+
+    Types.NestedField replaced = result.findField(1);
+    assertThat(replaced.type()).isEqualTo(Types.LongType.get());
+    assertThat(replaced.initialDefault()).isEqualTo(5L);
+    assertThat(replaced.writeDefault()).isEqualTo(7L);
+  }
+
+  @Test
+  public void testReplaceFieldTypesRejectsDefaultIncompatibleWithType() {
+    Types.NestedField field =
+        Types.NestedField.optional("count")
+            .withId(1)
+            .ofType(IntegerType.get())
+            .withInitialDefault(Literal.of(5))
+            .build();
+    Schema schema = new Schema(field);
+
+    assertThatThrownBy(
+            () -> TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(1, Types.StringType.get())))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot cast default value to string");
+  }
+
+  @Test
+  public void testReplaceFieldTypesPreservesIdentifierField() {
+    Schema schema =
+        new Schema(
+            Lists.newArrayList(
+                required(1, "id", IntegerType.get()), required(2, "data", Types.StringType.get())),
+            Sets.newHashSet(1));
+
+    Schema result = TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(1, Types.LongType.get()));
+
+    assertThat(result.findField(1).type()).isEqualTo(Types.LongType.get());
+    assertThat(result.identifierFieldIds()).containsExactly(1);
+  }
+
+  @Test
+  public void testReplaceFieldTypesRejectsNonPrimitiveIdentifierField() {
+    Schema schema =
+        new Schema(
+            Lists.newArrayList(
+                required(1, "id", IntegerType.get()), required(2, "data", Types.StringType.get())),
+            Sets.newHashSet(1));
+
+    // an identifier field must be primitive, so replacing it with a struct is rejected
+    assertThatThrownBy(
+            () ->
+                TypeUtil.replaceFieldTypes(
+                    schema,
+                    ImmutableMap.of(1, Types.StructType.of(required(3, "x", IntegerType.get())))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not a primitive type field");
+  }
+
+  @Test
+  public void testReplaceFieldTypesNoMatchReturnsSameSchema() {
+    Schema schema = new Schema(required(1, "id", IntegerType.get()));
+    Schema result = TypeUtil.replaceFieldTypes(schema, ImmutableMap.of(99, Types.LongType.get()));
+    assertThat(result).isSameAs(schema);
+  }
+
+  @Test
+  void projectKeepsTheFileTypeWhenAllNestedFieldsRemain() {
+    Set<Integer> nestedIds = Sets.newHashSet();
+    FILE.fields().forEach(field -> nestedIds.add(field.fieldId()));
+
+    Schema projected = TypeUtil.project(FILE_SCHEMA, nestedIds);
+
+    assertThat(projected.asStruct()).isEqualTo(Types.StructType.of(optional(2, "photo", FILE)));
+  }
+
+  @Test
+  void projectDropsTheFileTypeWhenNestedFieldsArePruned() {
+    Types.NestedField uri = FILE.field("uri");
+
+    Schema projected = TypeUtil.project(FILE_SCHEMA, Sets.newHashSet(uri.fieldId()));
+
+    assertThat(projected.asStruct())
+        .isEqualTo(Types.StructType.of(optional(2, "photo", Types.StructType.of(uri))));
+  }
+
+  private static Stream<Arguments> filesWithoutNestedFields() {
+    return Stream.of(
+        Arguments.of(
+            FILE_SCHEMA, 2, Types.StructType.of(optional(2, "photo", Types.StructType.of()))),
+        Arguments.of(
+            new Schema(optional(1, "photos", Types.ListType.ofOptional(2, Types.FileType.of(2)))),
+            2,
+            Types.StructType.of(
+                optional(1, "photos", Types.ListType.ofOptional(2, Types.StructType.of())))),
+        Arguments.of(
+            new Schema(
+                optional(
+                    1,
+                    "photos",
+                    Types.MapType.ofOptional(2, 3, Types.StringType.get(), Types.FileType.of(3)))),
+            3,
+            Types.StructType.of(
+                optional(
+                    1,
+                    "photos",
+                    Types.MapType.ofOptional(
+                        2, 3, Types.StringType.get(), Types.StructType.of())))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("filesWithoutNestedFields")
+  void projectSelectsAFileWithoutNestedFieldsAsAnEmptyStruct(
+      Schema schema, int fileId, Types.StructType expected) {
+    Schema projected = TypeUtil.project(schema, Sets.newHashSet(fileId));
+
+    assertThat(projected.asStruct()).isEqualTo(expected);
+  }
+
+  @Test
+  void selectKeepsTheFileTypeForAWholeFileColumn() {
+    Schema selected = FILE_SCHEMA.select("photo");
+
+    assertThat(selected.asStruct()).isEqualTo(Types.StructType.of(optional(2, "photo", FILE)));
+  }
+
+  @Test
+  void selectDropsTheFileTypeForASingleNestedField() {
+    Schema selected = FILE_SCHEMA.select("photo.uri");
+
+    assertThat(selected.asStruct())
+        .isEqualTo(
+            Types.StructType.of(optional(2, "photo", Types.StructType.of(FILE.field("uri")))));
+  }
+
+  @Test
+  void findReturnsAFileType() {
+    assertThat(TypeUtil.find(FILE_SCHEMA, Type::isFileType)).isEqualTo(FILE);
+  }
+
+  @Test
+  void findReturnsATypeNestedInAFile() {
+    assertThat(TypeUtil.find(FILE_SCHEMA, Types.BinaryType.get()::equals))
+        .isEqualTo(Types.BinaryType.get());
+  }
+
+  @Test
+  void indexByNameOmitsTheElementSegmentForFileListElements() {
+    Types.FileType file = Types.FileType.of(2);
+    Types.StructType struct =
+        Types.StructType.of(optional(1, "photos", Types.ListType.ofOptional(2, file)));
+
+    assertThat(TypeUtil.indexByName(struct))
+        .containsEntry("photos.uri", file.field("uri").fieldId());
+  }
+
+  @Test
+  void indexByNameOmitsTheValueSegmentForFileMapValues() {
+    Types.FileType file = Types.FileType.of(3);
+    Types.StructType struct =
+        Types.StructType.of(
+            optional(1, "photos", Types.MapType.ofOptional(2, 3, Types.StringType.get(), file)));
+
+    assertThat(TypeUtil.indexByName(struct))
+        .containsEntry("photos.uri", file.field("uri").fieldId());
+  }
+
+  @Test
+  void reassignIdsAcceptsAStructMatchingTheFileFields() {
+    Schema asStruct =
+        new Schema(
+            required(11, "id", Types.LongType.get()),
+            optional(12, "photo", Types.FileType.of(12).asStruct()));
+
+    Schema reassigned = TypeUtil.reassignIds(asStruct, FILE_SCHEMA);
+
+    assertThat(reassigned.asStruct()).isEqualTo(FILE_SCHEMA.asStruct());
+  }
+
+  @Test
+  void reassignIdsCaseInsensitiveAcceptsAStructMatchingTheFileFields() {
+    List<Types.NestedField> upperCaseFields = Lists.newArrayList();
+    Types.FileType.of(12)
+        .fields()
+        .forEach(
+            field ->
+                upperCaseFields.add(
+                    Types.NestedField.from(field)
+                        .withName(field.name().toUpperCase(Locale.ROOT))
+                        .build()));
+    Schema asStruct =
+        new Schema(
+            required(11, "ID", Types.LongType.get()),
+            optional(12, "PHOTO", Types.StructType.of(upperCaseFields)));
+
+    Schema reassigned = TypeUtil.reassignIds(asStruct, FILE_SCHEMA, false);
+
+    assertThat(reassigned.asStruct())
+        .isEqualTo(
+            Types.StructType.of(
+                required(1, "ID", Types.LongType.get()), optional(2, "PHOTO", FILE)));
+  }
+
+  @Test
+  void reassignIdsRejectsAStructWithTheWrongFileFieldNames() {
+    List<Types.NestedField> fields = Lists.newArrayList(Types.FileType.of(12).fields());
+    fields.set(0, Types.NestedField.from(fields.get(0)).withName("url").build());
+    Schema wrongNames =
+        new Schema(
+            required(11, "id", Types.LongType.get()),
+            optional(12, "photo", Types.StructType.of(fields)));
+
+    assertThatThrownBy(() -> TypeUtil.reassignIds(wrongNames, FILE_SCHEMA))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot read a file column as a struct: expected field uri, found url");
+  }
+
+  @Test
+  void reassignIdsRejectsAStructWithTheWrongFileFieldTypes() {
+    List<Types.NestedField> fields = Lists.newArrayList(Types.FileType.of(12).fields());
+    fields.set(1, Types.NestedField.from(fields.get(1)).ofType(Types.StringType.get()).build());
+    Schema wrongTypes =
+        new Schema(
+            required(11, "id", Types.LongType.get()),
+            optional(12, "photo", Types.StructType.of(fields)));
+
+    assertThatThrownBy(() -> TypeUtil.reassignIds(wrongTypes, FILE_SCHEMA))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot read a file column as a struct: field offset must be long, not string");
+  }
+
+  @Test
+  void reassignIdsRejectsAStructWithTooFewFileFields() {
+    Schema tooFew =
+        new Schema(
+            required(11, "id", Types.LongType.get()),
+            optional(
+                12, "photo", Types.StructType.of(optional(13, "uri", Types.StringType.get()))));
+
+    assertThatThrownBy(() -> TypeUtil.reassignIds(tooFew, FILE_SCHEMA))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot read a file column as a struct: expected 6 fields, found 1");
+  }
+
+  private static Stream<Type> nonFileSources() {
+    return Stream.of(
+        Types.StructType.of(optional(13, "uri", Types.StringType.get())),
+        Types.StructType.of(FILE.fields()),
+        Types.StringType.get());
+  }
+
+  @ParameterizedTest
+  @MethodSource("nonFileSources")
+  void reassignIdsRejectsANonFileSourceForAFile(Type photoType) {
+    Schema source =
+        new Schema(required(1, "id", Types.LongType.get()), optional(2, "photo", photoType));
+
+    assertThatThrownBy(() -> TypeUtil.reassignIds(FILE_SCHEMA, source))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Not a file: %s", photoType);
   }
 }

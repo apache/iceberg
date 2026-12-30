@@ -21,6 +21,7 @@ package org.apache.iceberg;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
+import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -28,16 +29,15 @@ import java.util.stream.Collectors;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestSequenceNumberForV2Table extends TestBase {
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(2);
   }
 
-  @TestTemplate
+  @Test
   public void testRewrite() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -72,7 +72,8 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 3", 3, readMetadata().lastSequenceNumber());
 
     // FILE_A and FILE_B in manifest may reorder
-    for (ManifestEntry<DataFile> entry : ManifestFiles.read(newManifest, FILE_IO).entries()) {
+    for (ManifestEntry<DataFile> entry :
+        ManifestFiles.read(newManifest, FILE_IO, table.specs()).entries()) {
       if (entry.file().location().equals(FILE_A.location())) {
         V2Assert.assertEquals(
             "FILE_A sequence number should be 1", 1, entry.dataSequenceNumber().longValue());
@@ -101,7 +102,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitConflict() {
     AppendFiles appendA = table.newFastAppend();
     appendA.appendFile(FILE_A).apply();
@@ -149,7 +150,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 3", 3, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testRollBack() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -188,7 +189,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 3", 3, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testSingleTransaction() {
     Transaction txn = table.newTransaction();
     txn.newAppend().appendFile(FILE_A).commit();
@@ -203,7 +204,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentTransaction() {
     Transaction txn1 = table.newTransaction();
     Transaction txn2 = table.newTransaction();
@@ -269,7 +270,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 4", 4, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleOperationsTransaction() {
     Transaction txn = table.newTransaction();
     txn.newFastAppend().appendFile(FILE_A).commit();
@@ -303,7 +304,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 2", 2, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testExpirationInTransaction() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -315,7 +316,9 @@ public class TestSequenceNumberForV2Table extends TestBase {
     V2Assert.assertEquals(
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
     V2Assert.assertEquals(
-        "Should be 1 manifest list", 1, listManifestLists(new File(table.location())).size());
+        "Should be 1 manifest list",
+        1,
+        listManifestLists(new File(URI.create(table.location()))).size());
 
     table.newAppend().appendFile(FILE_B).commit();
     Snapshot snap2 = table.currentSnapshot();
@@ -327,7 +330,9 @@ public class TestSequenceNumberForV2Table extends TestBase {
     V2Assert.assertEquals(
         "Last sequence number should be 2", 2, readMetadata().lastSequenceNumber());
     V2Assert.assertEquals(
-        "Should be 2 manifest lists", 2, listManifestLists(new File(table.location())).size());
+        "Should be 2 manifest lists",
+        2,
+        listManifestLists(new File(URI.create(table.location()))).size());
 
     Transaction txn = table.newTransaction();
     txn.expireSnapshots().expireSnapshotId(commitId1).commit();
@@ -337,10 +342,10 @@ public class TestSequenceNumberForV2Table extends TestBase {
     V2Assert.assertEquals(
         "Should be 1 manifest list as 1 was deleted",
         1,
-        listManifestLists(new File(table.location())).size());
+        listManifestLists(new File(URI.create(table.location()))).size());
   }
 
-  @TestTemplate
+  @Test
   public void testTransactionFailure() {
     table.newAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -372,7 +377,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 1", 1, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPicking() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();
@@ -420,7 +425,7 @@ public class TestSequenceNumberForV2Table extends TestBase {
         "Last sequence number should be 4", 4, readMetadata().lastSequenceNumber());
   }
 
-  @TestTemplate
+  @Test
   public void testCherryPickFastForward() {
     table.newAppend().appendFile(FILE_A).commit();
     Snapshot snap1 = table.currentSnapshot();

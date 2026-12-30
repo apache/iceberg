@@ -44,6 +44,7 @@ import javax.annotation.Nullable;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.AppendFiles;
+import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
@@ -60,13 +61,11 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.data.TableMigrationUtil;
-import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.hadoop.SerializableConfiguration;
 import org.apache.iceberg.hadoop.Util;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFile;
-import org.apache.iceberg.io.SupportsBulkOperations;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
@@ -80,8 +79,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.source.SparkTable;
 import org.apache.iceberg.util.PropertyUtil;
-import org.apache.iceberg.util.Tasks;
-import org.apache.iceberg.util.ThreadPools;
 import org.apache.spark.TaskContext;
 import org.apache.spark.api.java.JavaRDD;
 import org.apache.spark.api.java.JavaSparkContext;
@@ -97,19 +94,13 @@ import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.TableIdentifier;
 import org.apache.spark.sql.catalyst.analysis.NoSuchDatabaseException;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
-import org.apache.spark.sql.catalyst.analysis.UnresolvedAttribute;
 import org.apache.spark.sql.catalyst.catalog.CatalogTable;
 import org.apache.spark.sql.catalyst.catalog.CatalogTablePartition;
 import org.apache.spark.sql.catalyst.catalog.SessionCatalog;
-import org.apache.spark.sql.catalyst.expressions.Expression;
-import org.apache.spark.sql.catalyst.expressions.NamedExpression;
-import org.apache.spark.sql.catalyst.parser.ParseException;
-import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan;
 import org.apache.spark.sql.execution.datasources.v2.DataSourceV2Relation;
 import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import scala.Function2;
 import scala.Option;
 import scala.Some;
 import scala.Tuple2;
@@ -117,7 +108,6 @@ import scala.collection.JavaConverters;
 import scala.collection.immutable.Map$;
 import scala.collection.immutable.Seq;
 import scala.collection.mutable.Builder;
-import scala.runtime.AbstractPartialFunction;
 
 /**
  * Java version of the original SparkTableUtil.scala
@@ -133,62 +123,6 @@ public class SparkTableUtil {
           + " within the same table.  If you are sure, you may set 'check_duplicate_files' to false to force the import.";
 
   private SparkTableUtil() {}
-
-  /**
-   * Returns a DataFrame with a row for each partition in the table.
-   *
-   * <p>The DataFrame has 3 columns, partition key (a=1/b=2), partition location, and format (avro
-   * or parquet).
-   *
-   * @param spark a Spark session
-   * @param table a table name and (optional) database
-   * @return a DataFrame of the table's partitions
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static Dataset<Row> partitionDF(SparkSession spark, String table) {
-    List<SparkPartition> partitions = getPartitions(spark, table);
-    return spark
-        .createDataFrame(partitions, SparkPartition.class)
-        .toDF("partition", "uri", "format");
-  }
-
-  /**
-   * Returns a DataFrame with a row for each partition that matches the specified 'expression'.
-   *
-   * @param spark a Spark session.
-   * @param table name of the table.
-   * @param expression The expression whose matching partitions are returned.
-   * @return a DataFrame of the table partitions.
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static Dataset<Row> partitionDFByFilter(
-      SparkSession spark, String table, String expression) {
-    List<SparkPartition> partitions = getPartitionsByFilter(spark, table, expression);
-    return spark
-        .createDataFrame(partitions, SparkPartition.class)
-        .toDF("partition", "uri", "format");
-  }
-
-  /**
-   * Returns all partitions in the table.
-   *
-   * @param spark a Spark session
-   * @param table a table name and (optional) database
-   * @return all table's partitions
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static List<SparkPartition> getPartitions(SparkSession spark, String table) {
-    try {
-      TableIdentifier tableIdent = spark.sessionState().sqlParser().parseTableIdentifier(table);
-      return getPartitions(spark, tableIdent, null);
-    } catch (ParseException e) {
-      throw SparkExceptionUtil.toUncheckedException(
-          e, "Unable to parse table identifier: %s", table);
-    }
-  }
 
   /**
    * Returns all partitions in the table.
@@ -215,80 +149,6 @@ public class SparkTableUtil {
       }
       Seq<CatalogTablePartition> partitions =
           catalog.listPartitions(tableIdent, scalaPartitionFilter).toIndexedSeq();
-      return JavaConverters.seqAsJavaListConverter(partitions).asJava().stream()
-          .map(catalogPartition -> toSparkPartition(catalogPartition, catalogTable))
-          .collect(Collectors.toList());
-    } catch (NoSuchDatabaseException e) {
-      throw SparkExceptionUtil.toUncheckedException(
-          e, "Unknown table: %s. Database not found in catalog.", tableIdent);
-    } catch (NoSuchTableException e) {
-      throw SparkExceptionUtil.toUncheckedException(
-          e, "Unknown table: %s. Table not found in catalog.", tableIdent);
-    }
-  }
-
-  /**
-   * Returns partitions that match the specified 'predicate'.
-   *
-   * @param spark a Spark session
-   * @param table a table name and (optional) database
-   * @param predicate a predicate on partition columns
-   * @return matching table's partitions
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static List<SparkPartition> getPartitionsByFilter(
-      SparkSession spark, String table, String predicate) {
-    TableIdentifier tableIdent;
-    try {
-      tableIdent = spark.sessionState().sqlParser().parseTableIdentifier(table);
-    } catch (ParseException e) {
-      throw SparkExceptionUtil.toUncheckedException(
-          e, "Unable to parse the table identifier: %s", table);
-    }
-
-    Expression unresolvedPredicateExpr;
-    try {
-      unresolvedPredicateExpr = spark.sessionState().sqlParser().parseExpression(predicate);
-    } catch (ParseException e) {
-      throw SparkExceptionUtil.toUncheckedException(
-          e, "Unable to parse the predicate expression: %s", predicate);
-    }
-
-    Expression resolvedPredicateExpr = resolveAttrs(spark, table, unresolvedPredicateExpr);
-    return getPartitionsByFilter(spark, tableIdent, resolvedPredicateExpr);
-  }
-
-  /**
-   * Returns partitions that match the specified 'predicate'.
-   *
-   * @param spark a Spark session
-   * @param tableIdent a table identifier
-   * @param predicateExpr a predicate expression on partition columns
-   * @return matching table's partitions
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static List<SparkPartition> getPartitionsByFilter(
-      SparkSession spark, TableIdentifier tableIdent, Expression predicateExpr) {
-    try {
-      SessionCatalog catalog = spark.sessionState().catalog();
-      CatalogTable catalogTable = catalog.getTableMetadata(tableIdent);
-
-      Expression resolvedPredicateExpr;
-      if (!predicateExpr.resolved()) {
-        resolvedPredicateExpr = resolveAttrs(spark, tableIdent.quotedString(), predicateExpr);
-      } else {
-        resolvedPredicateExpr = predicateExpr;
-      }
-      Seq<Expression> predicates =
-          JavaConverters.collectionAsScalaIterableConverter(ImmutableList.of(resolvedPredicateExpr))
-              .asScala()
-              .toIndexedSeq();
-
-      Seq<CatalogTablePartition> partitions =
-          catalog.listPartitionsByFilter(tableIdent, predicates).toIndexedSeq();
-
       return JavaConverters.seqAsJavaListConverter(partitions).asJava().stream()
           .map(catalogPartition -> toSparkPartition(catalogPartition, catalogTable))
           .collect(Collectors.toList());
@@ -332,43 +192,18 @@ public class SparkTableUtil {
   private static SparkPartition toSparkPartition(
       CatalogTablePartition partition, CatalogTable table) {
     Option<URI> locationUri = partition.storage().locationUri();
-    Option<String> serde = partition.storage().serde();
+    Option<String> partitionSerde = partition.storage().serde();
 
     Preconditions.checkArgument(locationUri.nonEmpty(), "Partition URI should be defined");
     Preconditions.checkArgument(
-        serde.nonEmpty() || table.provider().nonEmpty(), "Partition format should be defined");
+        partitionSerde.nonEmpty() || table.provider().nonEmpty(),
+        "Partition format should be defined");
 
     String uri = Util.uriToString(locationUri.get());
-    String format = serde.nonEmpty() ? serde.get() : table.provider().get();
-
+    String format = resolveFileFormat(partitionSerde.getOrElse(() -> null), table);
     Map<String, String> partitionSpec =
         JavaConverters.mapAsJavaMapConverter(partition.spec()).asJava();
     return new SparkPartition(partitionSpec, uri, format);
-  }
-
-  private static Expression resolveAttrs(SparkSession spark, String table, Expression expr) {
-    Function2<String, String, Object> resolver = spark.sessionState().analyzer().resolver();
-    LogicalPlan plan = spark.table(table).queryExecution().analyzed();
-    return expr.transform(
-        new AbstractPartialFunction<Expression, Expression>() {
-          @Override
-          public Expression apply(Expression attr) {
-            UnresolvedAttribute unresolvedAttribute = (UnresolvedAttribute) attr;
-            Option<NamedExpression> namedExpressionOption =
-                plan.resolve(unresolvedAttribute.nameParts(), resolver);
-            if (namedExpressionOption.isDefined()) {
-              return (Expression) namedExpressionOption.get();
-            } else {
-              throw new IllegalArgumentException(
-                  String.format("Could not resolve %s using columns: %s", attr, plan.output()));
-            }
-          }
-
-          @Override
-          public boolean isDefinedAt(Expression attr) {
-            return attr instanceof UnresolvedAttribute;
-          }
-        });
   }
 
   private static Iterator<ManifestFile> buildManifest(
@@ -406,61 +241,6 @@ public class SparkTableUtil {
     } else {
       return Collections.emptyIterator();
     }
-  }
-
-  /**
-   * Import files from an existing Spark table to an Iceberg table.
-   *
-   * <p>The import uses the Spark session to get table metadata. It assumes no operation is going on
-   * the original and target table and thus is not thread-safe.
-   *
-   * @param spark a Spark session
-   * @param sourceTableIdent an identifier of the source Spark table
-   * @param targetTable an Iceberg table where to import the data
-   * @param stagingDir a staging directory to store temporary manifest files
-   * @param partitionFilter only import partitions whose values match those in the map, can be
-   *     partially defined
-   * @param checkDuplicateFiles if true, throw exception if import results in a duplicate data file
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static void importSparkTable(
-      SparkSession spark,
-      TableIdentifier sourceTableIdent,
-      Table targetTable,
-      String stagingDir,
-      Map<String, String> partitionFilter,
-      boolean checkDuplicateFiles) {
-    importSparkTable(
-        spark, sourceTableIdent, targetTable, stagingDir, partitionFilter, checkDuplicateFiles, 1);
-  }
-
-  /**
-   * Import files from an existing Spark table to an Iceberg table.
-   *
-   * <p>The import uses the Spark session to get table metadata. It assumes no operation is going on
-   * the original and target table and thus is not thread-safe.
-   *
-   * @param spark a Spark session
-   * @param sourceTableIdent an identifier of the source Spark table
-   * @param targetTable an Iceberg table where to import the data
-   * @param stagingDir a staging directory to store temporary manifest files
-   * @param parallelism number of threads to use for file reading
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static void importSparkTable(
-      SparkSession spark,
-      TableIdentifier sourceTableIdent,
-      Table targetTable,
-      String stagingDir,
-      int parallelism) {
-    importSparkTable(
-        spark,
-        sourceTableIdent,
-        targetTable,
-        stagingDir,
-        TableMigrationUtil.migrationService(parallelism));
   }
 
   /**
@@ -640,36 +420,6 @@ public class SparkTableUtil {
    * @param sourceTableIdent an identifier of the source Spark table
    * @param targetTable an Iceberg table where to import the data
    * @param stagingDir a staging directory to store temporary manifest files
-   * @param checkDuplicateFiles if true, throw exception if import results in a duplicate data file
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static void importSparkTable(
-      SparkSession spark,
-      TableIdentifier sourceTableIdent,
-      Table targetTable,
-      String stagingDir,
-      boolean checkDuplicateFiles) {
-    importSparkTable(
-        spark,
-        sourceTableIdent,
-        targetTable,
-        stagingDir,
-        Collections.emptyMap(),
-        checkDuplicateFiles,
-        1);
-  }
-
-  /**
-   * Import files from an existing Spark table to an Iceberg table.
-   *
-   * <p>The import uses the Spark session to get table metadata. It assumes no operation is going on
-   * the original and target table and thus is not thread-safe.
-   *
-   * @param spark a Spark session
-   * @param sourceTableIdent an identifier of the source Spark table
-   * @param targetTable an Iceberg table where to import the data
-   * @param stagingDir a staging directory to store temporary manifest files
    */
   public static void importSparkTable(
       SparkSession spark, TableIdentifier sourceTableIdent, Table targetTable, String stagingDir) {
@@ -685,11 +435,7 @@ public class SparkTableUtil {
       ExecutorService service) {
     try {
       CatalogTable sourceTable = spark.sessionState().catalog().getTableMetadata(sourceTableIdent);
-      Option<String> format =
-          sourceTable.storage().serde().nonEmpty()
-              ? sourceTable.storage().serde()
-              : sourceTable.provider();
-      Preconditions.checkArgument(format.nonEmpty(), "Could not determine table format");
+      String format = resolveFileFormat(null, sourceTable);
 
       Map<String, String> partition = Collections.emptyMap();
       PartitionSpec spec = PartitionSpec.unpartitioned();
@@ -703,7 +449,7 @@ public class SparkTableUtil {
           TableMigrationUtil.listPartition(
               partition,
               Util.uriToString(sourceTable.location()),
-              format.get(),
+              format,
               spec,
               conf,
               metricsConfig,
@@ -737,28 +483,6 @@ public class SparkTableUtil {
       throw SparkExceptionUtil.toUncheckedException(
           e, "Unknown table: %s. Table not found in catalog.", sourceTableIdent);
     }
-  }
-
-  /**
-   * Import files from given partitions to an Iceberg table.
-   *
-   * @param spark a Spark session
-   * @param partitions partitions to import
-   * @param targetTable an Iceberg table where to import the data
-   * @param spec a partition spec
-   * @param stagingDir a staging directory to store temporary manifest files
-   * @param checkDuplicateFiles if true, throw exception if import results in a duplicate data file
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static void importSparkPartitions(
-      SparkSession spark,
-      List<SparkPartition> partitions,
-      Table targetTable,
-      PartitionSpec spec,
-      String stagingDir,
-      boolean checkDuplicateFiles) {
-    importSparkPartitions(spark, partitions, targetTable, spec, stagingDir, checkDuplicateFiles, 1);
   }
 
   /**
@@ -940,55 +664,13 @@ public class SparkTableUtil {
     }
   }
 
-  /**
-   * Import files from given partitions to an Iceberg table.
-   *
-   * @param spark a Spark session
-   * @param partitions partitions to import
-   * @param targetTable an Iceberg table where to import the data
-   * @param spec a partition spec
-   * @param stagingDir a staging directory to store temporary manifest files
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static void importSparkPartitions(
-      SparkSession spark,
-      List<SparkPartition> partitions,
-      Table targetTable,
-      PartitionSpec spec,
-      String stagingDir) {
-    importSparkPartitions(spark, partitions, targetTable, spec, stagingDir, false, 1);
-  }
-
-  /**
-   * @deprecated since 1.11.0, will be removed in 1.12.0
-   */
-  @Deprecated
-  public static List<SparkPartition> filterPartitions(
-      List<SparkPartition> partitions, Map<String, String> partitionFilter) {
-    if (partitionFilter.isEmpty()) {
-      return partitions;
-    } else {
-      return partitions.stream()
-          .filter(p -> p.getValues().entrySet().containsAll(partitionFilter.entrySet()))
-          .collect(Collectors.toList());
-    }
-  }
-
   private static void deleteManifests(FileIO io, List<ManifestFile> manifests) {
-    if (io instanceof SupportsBulkOperations) {
-      ((SupportsBulkOperations) io).deleteFiles(Lists.transform(manifests, ManifestFile::path));
-    } else {
-      Tasks.foreach(manifests)
-          .executeWith(ThreadPools.getWorkerPool())
-          .noRetry()
-          .suppressFailureWhenFinished()
-          .run(item -> io.deleteFile(item.path()));
-    }
+    CatalogUtil.deleteFiles(io, Lists.transform(manifests, ManifestFile::path), "manifests");
   }
 
   public static Dataset<Row> loadTable(SparkSession spark, Table table, long snapshotId) {
-    SparkTable sparkTable = new SparkTable(table, snapshotId, false);
+    TimeTravel timeTravel = TimeTravel.version(String.valueOf(snapshotId));
+    SparkTable sparkTable = SparkTable.create(table, timeTravel);
     DataSourceV2Relation relation = createRelation(sparkTable, ImmutableMap.of());
     Preconditions.checkArgument(
         spark instanceof org.apache.spark.sql.classic.SparkSession,
@@ -1007,7 +689,7 @@ public class SparkTableUtil {
   public static Dataset<Row> loadMetadataTable(
       SparkSession spark, Table table, MetadataTableType type, Map<String, String> extraOptions) {
     Table metadataTable = MetadataTableUtils.createMetadataTableInstance(table, type);
-    SparkTable sparkMetadataTable = new SparkTable(metadataTable, false);
+    SparkTable sparkMetadataTable = new SparkTable(metadataTable);
     DataSourceV2Relation relation = createRelation(sparkMetadataTable, extraOptions);
     Preconditions.checkArgument(
         spark instanceof org.apache.spark.sql.classic.SparkSession,
@@ -1025,41 +707,156 @@ public class SparkTableUtil {
         sparkTable, Option.empty(), Option.empty(), options, Option.empty());
   }
 
+  public static void validateWriteBranch(
+      SparkSession spark, Table table, String branch, CaseInsensitiveStringMap options) {
+    validateBranch(spark, branch, determineWriteBranch(spark, table, branch, options));
+  }
+
+  public static void validateReadBranch(
+      SparkSession spark, Table table, String branch, CaseInsensitiveStringMap options) {
+    validateBranch(spark, branch, determineReadBranch(spark, table, branch, options));
+  }
+
+  private static void validateBranch(SparkSession spark, String branch, String targetBranch) {
+    Preconditions.checkArgument(
+        Objects.equal(branch, targetBranch) || Spark3Util.extensionsEnabled(spark),
+        "Must enable Iceberg extensions to use branching via options or SQL: operation targets branch `%s`",
+        targetBranch);
+  }
+
+  public static String determineWriteBranch(
+      SparkSession spark, SparkTable sparkTable, CaseInsensitiveStringMap options) {
+    return determineWriteBranch(spark, sparkTable.table(), sparkTable.branch(), options);
+  }
+
   /**
    * Determine the write branch.
    *
-   * <p>Validate wap config and determine the write branch.
+   * <p>The target branch can be specified via table identifier, write option, or in SQL:
+   *
+   * <ul>
+   *   <li>The identifier and option branches can't conflict. If both are set, they must match.
+   *   <li>Identifier and option branches take priority over the session WAP branch.
+   *   <li>If neither the option nor the identifier branch is set and WAP is enabled for this table,
+   *       use the WAP branch from the session SQL config.
+   * </ul>
+   *
+   * <p>Note: WAP ID and WAP branch cannot be set at the same time.
+   *
+   * <p>Note: The target branch may be created during the write operation if it does not exist.
    *
    * @param spark a Spark Session
-   * @param branch write branch if there is no WAP branch configured
-   * @return branch for write operation
+   * @param table the table being written to
+   * @param branch write branch configured via table identifier, or null
+   * @param options write options
+   * @return branch for write operation, or null for main branch
    */
-  public static String determineWriteBranch(SparkSession spark, String branch) {
+  public static String determineWriteBranch(
+      SparkSession spark, Table table, String branch, CaseInsensitiveStringMap options) {
+    String optionBranch = options.get(SparkWriteOptions.BRANCH);
+    if (optionBranch != null) {
+      Preconditions.checkArgument(
+          branch == null || optionBranch.equals(branch),
+          "Explicitly configured branch [%s] and write option [%s] are in conflict",
+          branch,
+          optionBranch);
+      return optionBranch;
+    }
+
+    if (branch == null && wapEnabled(table)) {
+      return wapSessionBranch(spark);
+    }
+
+    return branch;
+  }
+
+  public static String determineReadBranch(
+      SparkSession spark, SparkTable sparkTable, CaseInsensitiveStringMap options) {
+    return determineReadBranch(spark, sparkTable.table(), sparkTable.branch(), options);
+  }
+
+  /**
+   * Determine the read branch.
+   *
+   * <p>The target branch can be specified via table identifier, read option, or in SQL:
+   *
+   * <ul>
+   *   <li>The identifier and option branches can't conflict. If both are set, they must match.
+   *   <li>Identifier and option branches take priority over the session WAP branch.
+   *   <li>If neither the option nor the identifier branch is set and WAP is enabled for this table,
+   *       use the WAP branch from the session SQL config (only if the branch already exists).
+   * </ul>
+   *
+   * <p>Note: WAP ID and WAP branch cannot be set at the same time.
+   *
+   * @param spark a Spark Session
+   * @param table the table being read from
+   * @param branch read branch configured via table identifier, or null
+   * @param options read options
+   * @return branch for read operation, or null for main branch
+   */
+  public static String determineReadBranch(
+      SparkSession spark, Table table, String branch, CaseInsensitiveStringMap options) {
+    String optionBranch = options.get(SparkReadOptions.BRANCH);
+    if (optionBranch != null) {
+      Preconditions.checkArgument(
+          branch == null || optionBranch.equals(branch),
+          "Explicitly configured branch [%s] and read option [%s] are in conflict",
+          branch,
+          optionBranch);
+      return optionBranch;
+    }
+
+    if (branch == null && wapEnabled(table)) {
+      String wapBranch = wapSessionBranch(spark);
+      if (wapBranch != null && table.refs().containsKey(wapBranch)) {
+        return wapBranch;
+      }
+    }
+
+    return branch;
+  }
+
+  private static String wapSessionBranch(SparkSession spark) {
     String wapId = spark.conf().get(SparkSQLProperties.WAP_ID, null);
     String wapBranch = spark.conf().get(SparkSQLProperties.WAP_BRANCH, null);
-    ValidationException.check(
+    Preconditions.checkArgument(
         wapId == null || wapBranch == null,
         "Cannot set both WAP ID and branch, but got ID [%s] and branch [%s]",
         wapId,
         wapBranch);
-
-    if (wapBranch != null) {
-      ValidationException.check(
-          branch == null,
-          "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [%s]",
-          branch,
-          wapBranch);
-
-      return wapBranch;
-    }
-    return branch;
+    return wapBranch;
   }
 
-  public static boolean wapEnabled(Table table) {
+  private static boolean wapEnabled(Table table) {
     return PropertyUtil.propertyAsBoolean(
         table.properties(),
         TableProperties.WRITE_AUDIT_PUBLISH_ENABLED,
         Boolean.parseBoolean(TableProperties.WRITE_AUDIT_PUBLISH_ENABLED_DEFAULT));
+  }
+
+  private static String resolveFileFormat(String partitionSerde, CatalogTable table) {
+    if (partitionSerde != null && isKnownFileFormat(partitionSerde)) {
+      return partitionSerde;
+    }
+
+    Option<String> serde = table.storage().serde();
+    if (serde.nonEmpty() && isKnownFileFormat(serde.get())) {
+      return serde.get();
+    }
+
+    Preconditions.checkArgument(
+        table.provider().nonEmpty(),
+        "Could not determine table format from serde %s and no provider set",
+        serde.getOrElse(() -> "unknown"));
+    return table.provider().get();
+  }
+
+  private static boolean isKnownFileFormat(String serde) {
+    String lowerSerde = serde.toLowerCase(Locale.ROOT);
+    return lowerSerde.contains("parquet")
+        || lowerSerde.contains("avro")
+        || lowerSerde.contains("orc");
   }
 
   /** Class representing a table partition. */

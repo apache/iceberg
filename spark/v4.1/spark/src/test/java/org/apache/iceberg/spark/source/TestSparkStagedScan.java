@@ -19,26 +19,29 @@
 package org.apache.iceberg.spark.source;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static scala.collection.JavaConverters.seqAsJavaListConverter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.ScanTaskSetManager;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkTableCache;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
+import org.apache.spark.sql.execution.SparkPlan;
+import org.apache.spark.sql.execution.metric.SQLMetric;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import scala.collection.JavaConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkStagedScan extends CatalogTestBase {
 
   @AfterEach
@@ -46,7 +49,7 @@ public class TestSparkStagedScan extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testTaskSetLoading() throws NoSuchTableException, IOException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
 
@@ -60,16 +63,12 @@ public class TestSparkStagedScan extends CatalogTestBase {
 
     try (CloseableIterable<FileScanTask> fileScanTasks = table.newScan().planFiles()) {
       ScanTaskSetManager taskSetManager = ScanTaskSetManager.get();
-      String setID = UUID.randomUUID().toString();
-      taskSetManager.stageTasks(table, setID, ImmutableList.copyOf(fileScanTasks));
+      String groupId = UUID.randomUUID().toString();
+      taskSetManager.stageTasks(table, groupId, ImmutableList.copyOf(fileScanTasks));
+      SparkTableCache.get().add(groupId, table);
 
-      // load the staged file set
-      Dataset<Row> scanDF =
-          spark
-              .read()
-              .format("iceberg")
-              .option(SparkReadOptions.SCAN_TASK_SET_ID, setID)
-              .load(tableName);
+      // load the staged file set via the rewrite catalog
+      Dataset<Row> scanDF = spark.read().format("iceberg").load(groupId);
 
       // write the records back essentially duplicating data
       scanDF.writeTo(tableName).append();
@@ -81,7 +80,7 @@ public class TestSparkStagedScan extends CatalogTestBase {
         sql("SELECT * FROM %s ORDER BY id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testTaskSetPlanning() throws NoSuchTableException, IOException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
 
@@ -96,33 +95,54 @@ public class TestSparkStagedScan extends CatalogTestBase {
 
     try (CloseableIterable<FileScanTask> fileScanTasks = table.newScan().planFiles()) {
       ScanTaskSetManager taskSetManager = ScanTaskSetManager.get();
-      String setID = UUID.randomUUID().toString();
+      String groupId = UUID.randomUUID().toString();
       List<FileScanTask> tasks = ImmutableList.copyOf(fileScanTasks);
-      taskSetManager.stageTasks(table, setID, tasks);
+      taskSetManager.stageTasks(table, groupId, tasks);
+      SparkTableCache.get().add(groupId, table);
 
       // load the staged file set and make sure each file is in a separate split
       Dataset<Row> scanDF =
           spark
               .read()
               .format("iceberg")
-              .option(SparkReadOptions.SCAN_TASK_SET_ID, setID)
               .option(SparkReadOptions.SPLIT_SIZE, tasks.get(0).file().fileSizeInBytes())
-              .load(tableName);
+              .load(groupId);
       assertThat(scanDF.javaRDD().getNumPartitions())
           .as("Num partitions should match")
           .isEqualTo(2);
+
+      // the staged scan reports the split size it used to plan its task groups
+      scanDF.collect();
+      List<SparkPlan> sparkPlans =
+          seqAsJavaListConverter(scanDF.queryExecution().executedPlan().collectLeaves()).asJava();
+      Map<String, SQLMetric> metrics =
+          JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
+      assertThat(metrics)
+          .hasEntrySatisfying(
+              "effectiveSplitTargetSize",
+              metric ->
+                  assertThat(metric.value()).isEqualTo(tasks.get(0).file().fileSizeInBytes()));
 
       // load the staged file set and make sure we combine both files into a single split
       scanDF =
           spark
               .read()
               .format("iceberg")
-              .option(SparkReadOptions.SCAN_TASK_SET_ID, setID)
               .option(SparkReadOptions.SPLIT_SIZE, Long.MAX_VALUE)
-              .load(tableName);
+              .load(groupId);
       assertThat(scanDF.javaRDD().getNumPartitions())
           .as("Num partitions should match")
           .isEqualTo(1);
+
+      // the staged scan reports the larger split size used for this read
+      scanDF.collect();
+      sparkPlans =
+          seqAsJavaListConverter(scanDF.queryExecution().executedPlan().collectLeaves()).asJava();
+      metrics = JavaConverters.mapAsJavaMapConverter(sparkPlans.get(0).metrics()).asJava();
+      assertThat(metrics)
+          .hasEntrySatisfying(
+              "effectiveSplitTargetSize",
+              metric -> assertThat(metric.value()).isEqualTo(Long.MAX_VALUE));
     }
   }
 }

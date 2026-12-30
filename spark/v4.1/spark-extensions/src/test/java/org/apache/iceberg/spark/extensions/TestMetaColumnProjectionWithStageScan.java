@@ -22,8 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.UUID;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.io.CloseableIterable;
@@ -33,18 +31,16 @@ import org.apache.iceberg.spark.ScanTaskSetManager;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkTableCache;
 import org.apache.iceberg.spark.source.SimpleRecord;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMetaColumnProjectionWithStageScan extends ExtensionsTestBase {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -66,7 +62,7 @@ public class TestMetaColumnProjectionWithStageScan extends ExtensionsTestBase {
     taskSetManager.stageTasks(tab, fileSetID, Lists.newArrayList(tasks));
   }
 
-  @TestTemplate
+  @Test
   public void testReadStageTableMeta() throws Exception {
     sql(
         "CREATE TABLE %s (id bigint, data string) USING iceberg TBLPROPERTIES"
@@ -88,32 +84,31 @@ public class TestMetaColumnProjectionWithStageScan extends ExtensionsTestBase {
 
     Table table = Spark3Util.loadIcebergTable(spark, tableName);
     table.refresh();
-    String tableLocation = table.location();
 
     try (CloseableIterable<ScanTask> tasks = table.newBatchScan().planFiles()) {
       String fileSetID = UUID.randomUUID().toString();
+      SparkTableCache.get().add(fileSetID, table);
       stageTask(table, fileSetID, tasks);
       Dataset<Row> scanDF2 =
           spark
               .read()
               .format("iceberg")
               .option(SparkReadOptions.FILE_OPEN_COST, "0")
-              .option(SparkReadOptions.SCAN_TASK_SET_ID, fileSetID)
-              .load(tableLocation);
+              .load(fileSetID);
 
       assertThat(scanDF2.columns()).hasSize(2);
     }
 
     try (CloseableIterable<ScanTask> tasks = table.newBatchScan().planFiles()) {
       String fileSetID = UUID.randomUUID().toString();
+      SparkTableCache.get().add(fileSetID, table);
       stageTask(table, fileSetID, tasks);
       Dataset<Row> scanDF =
           spark
               .read()
               .format("iceberg")
               .option(SparkReadOptions.FILE_OPEN_COST, "0")
-              .option(SparkReadOptions.SCAN_TASK_SET_ID, fileSetID)
-              .load(tableLocation)
+              .load(fileSetID)
               .select("*", "_pos");
 
       List<Row> rows = scanDF.collectAsList();

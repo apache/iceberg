@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Path;
@@ -45,6 +46,7 @@ import org.apache.iceberg.data.RandomGenericData;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.data.parquet.GenericParquetReaders;
 import org.apache.iceberg.data.parquet.GenericParquetWriter;
+import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.parquet.Parquet;
@@ -55,7 +57,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.data.AvroDataTestBase;
 import org.apache.iceberg.spark.data.GenericsHelpers;
 import org.apache.iceberg.spark.data.RandomData;
@@ -65,11 +66,10 @@ import org.apache.iceberg.types.Type.PrimitiveType;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.column.ParquetProperties;
-import org.apache.parquet.schema.GroupType;
-import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.Type;
+import org.apache.parquet.hadoop.ParquetOutputFormat;
 import org.apache.spark.sql.catalyst.InternalRow;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -81,15 +81,24 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
 
   private static final String PLAIN = "PLAIN";
   private static final List<String> GOLDEN_FILE_ENCODINGS =
-      ImmutableList.of("PLAIN_DICTIONARY", "RLE_DICTIONARY", "DELTA_BINARY_PACKED");
+      ImmutableList.of(
+          "PLAIN_DICTIONARY",
+          "RLE_DICTIONARY",
+          "DELTA_BINARY_PACKED",
+          "DELTA_LENGTH_BYTE_ARRAY",
+          "DELTA_BYTE_ARRAY",
+          "BYTE_STREAM_SPLIT");
   private static final Map<String, PrimitiveType> GOLDEN_FILE_TYPES =
-      ImmutableMap.of(
-          "string", Types.StringType.get(),
-          "float", Types.FloatType.get(),
-          "int32", Types.IntegerType.get(),
-          "int64", Types.LongType.get(),
-          "binary", Types.BinaryType.get(),
-          "boolean", Types.BooleanType.get());
+      ImmutableMap.<String, PrimitiveType>builder()
+          .put("string", Types.StringType.get())
+          .put("float", Types.FloatType.get())
+          .put("double", Types.DoubleType.get())
+          .put("int32", Types.IntegerType.get())
+          .put("int64", Types.LongType.get())
+          .put("binary", Types.BinaryType.get())
+          .put("boolean", Types.BooleanType.get())
+          .put("uuid", Types.UUIDType.get())
+          .buildOrThrow();
 
   static final Function<Record, Record> IDENTITY = record -> record;
 
@@ -204,8 +213,7 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
       Map<Integer, Object> idToConstant)
       throws IOException {
     // write a test parquet file using iceberg writer
-    File testFile = File.createTempFile("junit", null, temp.toFile());
-    assertThat(testFile.delete()).as("Delete should succeed").isTrue();
+    File testFile = temp.resolve("data.parquet").toFile();
 
     try (FileAppender<Record> writer = getParquetWriter(writeSchema, testFile)) {
       writer.addAll(expected);
@@ -225,7 +233,7 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
       long seed,
       float nullPercentage,
       Function<Record, Record> transform) {
-    Iterable<Record> data = RandomGenericData.generate(schema, numRecords, seed);
+    Iterable<Record> data = RandomGenericData.generate(schema, numRecords, seed, nullPercentage);
     return transform == IDENTITY ? data : Iterables.transform(data, transform);
   }
 
@@ -243,6 +251,27 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
         .createWriterFunc(GenericParquetWriter::create)
         .named("test")
         .writerVersion(ParquetProperties.WriterVersion.PARQUET_2_0)
+        .build();
+  }
+
+  FileAppender<Record> parquetWriterWithoutDictionary(Schema schema, File testFile)
+      throws IOException {
+    return Parquet.write(Files.localOutput(testFile))
+        .schema(schema)
+        .createWriterFunc(GenericParquetWriter::create)
+        .named("test")
+        .set(ParquetOutputFormat.ENABLE_DICTIONARY, "false")
+        .build();
+  }
+
+  FileAppender<Record> parquetV2WriterWithoutDictionary(Schema schema, File testFile)
+      throws IOException {
+    return Parquet.write(Files.localOutput(testFile))
+        .schema(schema)
+        .createWriterFunc(GenericParquetWriter::create)
+        .named("test")
+        .writerVersion(ParquetProperties.WriterVersion.PARQUET_2_0)
+        .set(ParquetOutputFormat.ENABLE_DICTIONARY, "false")
         .build();
   }
 
@@ -300,17 +329,149 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
 
   @Test
   @Override
-  public void testNestedStruct() {
-    assertThatThrownBy(
-            () ->
-                VectorizedSparkParquetReaders.buildReader(
-                    TypeUtil.assignIncreasingFreshIds(
-                        new Schema(required(1, "struct", SUPPORTED_PRIMITIVES))),
-                    new MessageType(
-                        "struct", new GroupType(Type.Repetition.OPTIONAL, "struct").withId(1)),
-                    Maps.newHashMap()))
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessage("Vectorized reads are not supported yet for struct fields");
+  public void testNestedStruct() throws IOException {
+    writeAndValidate(
+        TypeUtil.assignIncreasingFreshIds(new Schema(required(1, "struct", SUPPORTED_PRIMITIVES))));
+  }
+
+  @Test
+  void nullableNestedStruct() throws IOException {
+    writeAndValidate(
+        TypeUtil.assignIncreasingFreshIds(new Schema(optional(1, "struct", SUPPORTED_PRIMITIVES))),
+        getNumRows(),
+        0L,
+        0.5f,
+        true);
+  }
+
+  @Test
+  void threeLevelNestedStruct() throws IOException {
+    writeAndValidate(
+        TypeUtil.assignIncreasingFreshIds(
+            new Schema(
+                optional(
+                    1,
+                    "outer",
+                    Types.StructType.of(
+                        optional(
+                            2,
+                            "middle",
+                            Types.StructType.of(required(3, "inner", SUPPORTED_PRIMITIVES))))))),
+        getNumRows(),
+        0L,
+        0.5f,
+        true);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("structSchemaEvolutions")
+  void nestedStructSchemaEvolution(Schema writeSchema, Schema expectedSchema) throws IOException {
+    writeAndValidate(
+        writeSchema, expectedSchema, getNumRows(), 0L, 0.5f, true, BATCH_SIZE, IDENTITY);
+  }
+
+  static Stream<Arguments> structSchemaEvolutions() {
+    Schema idAndData =
+        new Schema(
+            optional(
+                1,
+                "struct",
+                Types.StructType.of(
+                    required(2, "id", Types.LongType.get()),
+                    optional(3, "data", Types.StringType.get()))));
+    return Stream.of(
+        Arguments.of(
+            Named.of("reorderedAndDefaultedFields", idAndData),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        optional(3, "data", Types.StringType.get()),
+                        required(2, "id", Types.LongType.get()),
+                        Types.NestedField.optional("added")
+                            .withId(4)
+                            .ofType(Types.IntegerType.get())
+                            .withInitialDefault(Literal.of(42))
+                            .build())))),
+        Arguments.of(
+            Named.of("onlyAddedField", idAndData),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        Types.NestedField.optional(4, "added", Types.IntegerType.get()))))),
+        Arguments.of(
+            Named.of(
+                "nestedStructsWithOnlyAddedFields",
+                new Schema(
+                    optional(
+                        1,
+                        "outer",
+                        Types.StructType.of(
+                            optional(
+                                2,
+                                "inner",
+                                Types.StructType.of(
+                                    required(3, "id", Types.LongType.get()),
+                                    optional(4, "data", Types.StringType.get()))))))),
+            new Schema(
+                optional(
+                    1,
+                    "outer",
+                    Types.StructType.of(
+                        optional(
+                            2,
+                            "inner",
+                            Types.StructType.of(
+                                Types.NestedField.optional(
+                                    5, "added", Types.IntegerType.get()))))))),
+        Arguments.of(
+            Named.of(
+                "onlyAddedFieldWithRepeatedPresenceLeaf",
+                new Schema(
+                    optional(
+                        1,
+                        "struct",
+                        Types.StructType.of(
+                            optional(
+                                2, "items", Types.ListType.ofOptional(3, Types.LongType.get())))))),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        Types.NestedField.optional(4, "added", Types.IntegerType.get()))))),
+        Arguments.of(
+            Named.of(
+                "promotedChildren",
+                new Schema(
+                    optional(
+                        1,
+                        "struct",
+                        Types.StructType.of(
+                            required(2, "id", Types.LongType.get()),
+                            optional(3, "int_data", Types.IntegerType.get()),
+                            optional(4, "float_data", Types.FloatType.get()))))),
+            new Schema(
+                optional(
+                    1,
+                    "struct",
+                    Types.StructType.of(
+                        required(2, "id", Types.LongType.get()),
+                        optional(3, "int_data", Types.LongType.get()),
+                        optional(4, "float_data", Types.DoubleType.get()))))));
+  }
+
+  @Test
+  void allNullNestedStruct() throws IOException {
+    writeAndValidate(
+        TypeUtil.assignIncreasingFreshIds(new Schema(optional(1, "struct", SUPPORTED_PRIMITIVES))),
+        getNumRows(),
+        0L,
+        1.0f,
+        true);
   }
 
   @Test
@@ -381,8 +542,7 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
             optional(102, "float_data", Types.FloatType.get()),
             optional(103, "decimal_data", Types.DecimalType.of(10, 5)));
 
-    File dataFile = File.createTempFile("junit", null, temp.toFile());
-    assertThat(dataFile.delete()).as("Delete should succeed").isTrue();
+    File dataFile = temp.resolve("data.parquet").toFile();
     Iterable<Record> data =
         generateData(writeSchema, 30000, 0L, RandomData.DEFAULT_NULL_PERCENTAGE, IDENTITY);
     try (FileAppender<Record> writer = getParquetWriter(writeSchema, dataFile)) {
@@ -401,19 +561,20 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
 
   @Test
   public void testSupportedReadsForParquetV2() throws Exception {
-    // Float and double column types are written using plain encoding with Parquet V2,
-    // also Parquet V2 will dictionary encode decimals that use fixed length binary
-    // (i.e. decimals > 8 bytes). Int and long types use DELTA_BINARY_PACKED.
+    // Parquet V2 uses PLAIN for float/double, DELTA_BINARY_PACKED for int/long,
+    // DELTA_LENGTH_BYTE_ARRAY for string/binary, and dictionary encoding for decimals
+    // that use fixed length binary (i.e. decimals > 8 bytes).
     Schema schema =
         new Schema(
             optional(102, "float_data", Types.FloatType.get()),
             optional(103, "double_data", Types.DoubleType.get()),
             optional(104, "decimal_data", Types.DecimalType.of(25, 5)),
             optional(105, "int_data", Types.IntegerType.get()),
-            optional(106, "long_data", Types.LongType.get()));
+            optional(106, "long_data", Types.LongType.get()),
+            optional(107, "string_data", Types.StringType.get()),
+            optional(108, "binary_data", Types.BinaryType.get()));
 
-    File dataFile = File.createTempFile("junit", null, temp.toFile());
-    assertThat(dataFile.delete()).as("Delete should succeed").isTrue();
+    File dataFile = temp.resolve("data.parquet").toFile();
     Iterable<Record> data =
         generateData(schema, 30000, 0L, RandomData.DEFAULT_NULL_PERCENTAGE, IDENTITY);
     try (FileAppender<Record> writer = getParquetV2Writer(schema, dataFile)) {
@@ -423,11 +584,41 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
   }
 
   @Test
+  public void testAllNullStringAndBinaryColumnsParquetV2() throws Exception {
+    // V2 string/binary uses DELTA_BYTE_ARRAY; an all-null page decodes to a delta length stream
+    // with totalValueCount == 0.
+    Schema schema =
+        new Schema(
+            required(100, "id", Types.LongType.get()),
+            optional(101, "string_data", Types.StringType.get()),
+            optional(102, "binary_data", Types.BinaryType.get()));
+
+    int stringOrdinal = 1;
+    int binaryOrdinal = 2;
+    File dataFile = temp.resolve("all-null-v2.parquet").toFile();
+    Iterable<Record> data =
+        generateData(
+            schema,
+            100,
+            0L,
+            RandomData.DEFAULT_NULL_PERCENTAGE,
+            record -> {
+              record.set(stringOrdinal, null);
+              record.set(binaryOrdinal, null);
+              return record;
+            });
+    try (FileAppender<Record> writer = parquetV2WriterWithoutDictionary(schema, dataFile)) {
+      writer.addAll(data);
+    }
+
+    assertRecordsMatch(schema, 100, data, dataFile, false, BATCH_SIZE);
+  }
+
+  @Test
   public void testUnsupportedReadsForParquetV2() throws Exception {
     // Some types use delta encoding and which are not supported for vectorized reads
     Schema schema = new Schema(SUPPORTED_PRIMITIVES.fields());
-    File dataFile = File.createTempFile("junit", null, temp.toFile());
-    assertThat(dataFile.delete()).as("Delete should succeed").isTrue();
+    File dataFile = temp.resolve("data.parquet").toFile();
     Iterable<Record> data =
         generateData(schema, 30000, 0L, RandomData.DEFAULT_NULL_PERCENTAGE, IDENTITY);
     try (FileAppender<Record> writer = getParquetV2Writer(schema, dataFile)) {
@@ -445,13 +636,45 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
     int numRows = 1;
     Schema schema = new Schema(optional(100, "uuid", Types.UUIDType.get()));
 
-    File dataFile = File.createTempFile("junit", null, temp.toFile());
-    assertThat(dataFile.delete()).as("Delete should succeed").isTrue();
+    File dataFile = temp.resolve("data.parquet").toFile();
     Iterable<Record> data = generateData(schema, numRows, 0L, 0, IDENTITY);
     try (FileAppender<Record> writer = getParquetV2Writer(schema, dataFile)) {
       writer.addAll(data);
     }
     assertRecordsMatch(schema, numRows, data, dataFile, false, BATCH_SIZE);
+  }
+
+  @Test
+  public void testDecimalWithDefaultValueNotDictionaryEncoded() throws Exception {
+    Schema schema =
+        new Schema(
+            required(100, "id", Types.LongType.get()),
+            Types.NestedField.optional("int_backed")
+                .withId(101)
+                .ofType(Types.DecimalType.of(5, 2))
+                .withInitialDefault(Literal.of(new BigDecimal("0.00")))
+                .withWriteDefault(Literal.of(new BigDecimal("0.00")))
+                .build(),
+            Types.NestedField.optional("long_backed")
+                .withId(102)
+                .ofType(Types.DecimalType.of(15, 2))
+                .withInitialDefault(Literal.of(new BigDecimal("0.00")))
+                .withWriteDefault(Literal.of(new BigDecimal("0.00")))
+                .build(),
+            Types.NestedField.optional("fixed_backed")
+                .withId(103)
+                .ofType(Types.DecimalType.of(25, 2))
+                .withInitialDefault(Literal.of(new BigDecimal("0.00")))
+                .withWriteDefault(Literal.of(new BigDecimal("0.00")))
+                .build());
+
+    File dataFile = temp.resolve("decimal-no-dict.parquet").toFile();
+    Iterable<Record> data = generateData(schema, 1000, 0L, 0.0f, IDENTITY);
+    try (FileAppender<Record> writer = parquetWriterWithoutDictionary(schema, dataFile)) {
+      writer.addAll(data);
+    }
+
+    assertRecordsMatch(schema, 1000, data, dataFile, false, BATCH_SIZE);
   }
 
   private void assertIdenticalFileContents(
@@ -490,10 +713,16 @@ public class TestParquetVectorizedReads extends AvroDataTestBase {
                     .flatMap(
                         e ->
                             Stream.of(true, false)
-                                .map(
+                                .flatMap(
                                     vectorized ->
-                                        Arguments.of(
-                                            encoding, e.getKey(), e.getValue(), vectorized))));
+                                        Stream.of(
+                                            Arguments.of(
+                                                encoding, e.getKey(), e.getValue(), vectorized),
+                                            Arguments.of(
+                                                encoding,
+                                                e.getKey() + "_with_nulls",
+                                                e.getValue(),
+                                                vectorized)))));
   }
 
   private File resourceUrlToLocalFile(URL url) throws IOException, URISyntaxException {

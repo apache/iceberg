@@ -20,13 +20,11 @@ package org.apache.iceberg;
 
 import static org.apache.iceberg.types.Types.NestedField.optional;
 
-import java.nio.ByteBuffer;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -34,9 +32,6 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.stats.BaseContentStats;
-import org.apache.iceberg.stats.BaseFieldStats;
-import org.apache.iceberg.stats.ContentStats;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.TypeUtil;
@@ -113,9 +108,7 @@ public class MetricsUtil {
 
     return fieldMetrics
         .filter(metrics -> !inMapOrList(inputSchema, parents, metrics.id()))
-        .filter(
-            metrics ->
-                metricsMode(inputSchema, metricsConfig, metrics.id()) != MetricsModes.None.get())
+        .filter(metrics -> metricsConfig.columnMode(metrics.id()) != MetricsModes.None.get())
         .collect(Collectors.toMap(FieldMetrics::id, FieldMetrics::nanValueCount));
   }
 
@@ -130,14 +123,18 @@ public class MetricsUtil {
     return false;
   }
 
-  /** Extract MetricsMode for the given field id from metrics config. */
+  /**
+   * Extract MetricsMode for the given field id from metrics config.
+   *
+   * @deprecated will be removed in 1.14.0; use metricsConfig.columnMode(int) instead.
+   */
+  @Deprecated
   public static MetricsModes.MetricsMode metricsMode(
       Schema inputSchema, MetricsConfig metricsConfig, int fieldId) {
     Preconditions.checkNotNull(inputSchema, "inputSchema is required");
     Preconditions.checkNotNull(metricsConfig, "metricsConfig is required");
 
-    String columnName = inputSchema.findColumnName(fieldId);
-    return metricsConfig.columnMode(columnName);
+    return metricsConfig.columnMode(fieldId);
   }
 
   public static final List<ReadableMetricColDefinition> READABLE_METRIC_COLS =
@@ -373,6 +370,7 @@ public class MetricsUtil {
                 .ofType(
                     Types.StructType.of(
                         READABLE_METRIC_COLS.stream()
+                            .filter(m -> appliesTo(m, field))
                             .map(
                                 m ->
                                     optional(
@@ -431,6 +429,13 @@ public class MetricsUtil {
         colMetrics.stream().map(m -> (StructLike) m).collect(Collectors.toList()));
   }
 
+  private static boolean appliesTo(ReadableMetricColDefinition metric, Types.NestedField field) {
+    boolean isBound =
+        DataFile.LOWER_BOUNDS.equals(metric.originalCol())
+            || DataFile.UPPER_BOUNDS.equals(metric.originalCol());
+    return !isBound || StatsUtil.typeHasBounds(field.type());
+  }
+
   /** Custom struct that returns a 'readable_metric' column at a specific position */
   static class StructWithReadableMetrics implements StructLike {
     private final StructLike struct;
@@ -480,64 +485,5 @@ public class MetricsUtil {
     public <T> void set(int pos, T value) {
       throw new UnsupportedOperationException("StructWithReadableMetrics is read only");
     }
-  }
-
-  public static ContentStats fromMetrics(Schema schema, Metrics metrics) {
-    if (null == metrics) {
-      return null;
-    }
-
-    BaseContentStats.Builder builder = BaseContentStats.builder().withTableSchema(schema);
-    Map<Integer, BaseFieldStats.Builder<Object>> map = Maps.newHashMap();
-    mergeCountMetric(map, metrics.valueCounts(), BaseFieldStats.Builder::valueCount);
-    mergeCountMetric(map, metrics.nullValueCounts(), BaseFieldStats.Builder::nullValueCount);
-    mergeCountMetric(map, metrics.nanValueCounts(), BaseFieldStats.Builder::nanValueCount);
-    mergeBoundMetric(
-        map, metrics.lowerBounds(), metrics.originalTypes(), BaseFieldStats.Builder::lowerBound);
-    mergeBoundMetric(
-        map, metrics.upperBounds(), metrics.originalTypes(), BaseFieldStats.Builder::upperBound);
-
-    map.values().forEach(fieldStats -> builder.withFieldStats(fieldStats.build()));
-
-    return builder.build();
-  }
-
-  private static void mergeCountMetric(
-      Map<Integer, BaseFieldStats.Builder<Object>> fieldStatsById,
-      Map<Integer, Long> counts,
-      BiFunction<BaseFieldStats.Builder<Object>, Long, BaseFieldStats.Builder<Object>> setter) {
-    if (counts == null) {
-      return;
-    }
-
-    counts.forEach(
-        (id, value) ->
-            fieldStatsById.merge(
-                id,
-                setter.apply(BaseFieldStats.builder().fieldId(id), value),
-                (oldVal, newVal) -> setter.apply(oldVal, value)));
-  }
-
-  private static void mergeBoundMetric(
-      Map<Integer, BaseFieldStats.Builder<Object>> fieldStatsById,
-      Map<Integer, ByteBuffer> bounds,
-      Map<Integer, Type> originalTypes,
-      BiFunction<BaseFieldStats.Builder<Object>, Object, BaseFieldStats.Builder<Object>> setter) {
-    if (bounds == null || originalTypes == null) {
-      return;
-    }
-
-    bounds.entrySet().stream()
-        .filter(entry -> originalTypes.get(entry.getKey()) != null)
-        .forEach(
-            entry -> {
-              Integer id = entry.getKey();
-              Type type = originalTypes.get(id);
-              Object boundValue = Conversions.fromByteBuffer(type, entry.getValue());
-              fieldStatsById.merge(
-                  id,
-                  setter.apply(BaseFieldStats.builder().fieldId(id).type(type), boundValue),
-                  (oldVal, newVal) -> setter.apply(oldVal.type(type), boundValue));
-            });
   }
 }

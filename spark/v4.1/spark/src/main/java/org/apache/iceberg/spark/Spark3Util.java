@@ -43,6 +43,7 @@ import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.ExpressionVisitors;
+import org.apache.iceberg.expressions.Hilbert;
 import org.apache.iceberg.expressions.Term;
 import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.expressions.UnboundTerm;
@@ -74,10 +75,13 @@ import org.apache.spark.sql.catalyst.parser.ParserInterface;
 import org.apache.spark.sql.connector.catalog.CatalogManager;
 import org.apache.spark.sql.connector.catalog.CatalogPlugin;
 import org.apache.spark.sql.connector.catalog.CatalogV2Implicits;
+import org.apache.spark.sql.connector.catalog.CatalogV2Util;
+import org.apache.spark.sql.connector.catalog.Column;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.Table;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.apache.spark.sql.connector.catalog.TableChange;
+import org.apache.spark.sql.connector.catalog.TableInfo;
 import org.apache.spark.sql.connector.expressions.Expression;
 import org.apache.spark.sql.connector.expressions.Expressions;
 import org.apache.spark.sql.connector.expressions.Literal;
@@ -109,12 +113,18 @@ public class Spark3Util {
 
   private Spark3Util() {}
 
-  public static CaseInsensitiveStringMap setOption(
-      String key, String value, CaseInsensitiveStringMap options) {
-    Map<String, String> newOptions = Maps.newHashMap();
-    newOptions.putAll(options);
-    newOptions.put(key, value);
-    return new CaseInsensitiveStringMap(newOptions);
+  static TableInfo tableInfo(
+      StructType schema, Transform[] transforms, Map<String, String> properties) {
+    return tableInfo(CatalogV2Util.structTypeToV2Columns(schema), transforms, properties);
+  }
+
+  public static TableInfo tableInfo(
+      Column[] columns, Transform[] transforms, Map<String, String> properties) {
+    return new TableInfo.Builder()
+        .withColumns(columns)
+        .withPartitions(transforms)
+        .withProperties(properties)
+        .build();
   }
 
   public static Map<String, String> rebuildCreateProperties(Map<String, String> createProperties) {
@@ -369,11 +379,17 @@ public class Spark3Util {
     return Expressions.column(name);
   }
 
+  public static NamedReference[] toNamedReferences(Set<String> names) {
+    return names.stream().map(Spark3Util::toNamedReference).toArray(NamedReference[]::new);
+  }
+
   public static Term toIcebergTerm(Expression expr) {
     if (expr instanceof Transform) {
       Transform transform = (Transform) expr;
       Preconditions.checkArgument(
-          "zorder".equals(transform.name()) || transform.references().length == 1,
+          "zorder".equals(transform.name())
+              || "hilbert".equals(transform.name())
+              || transform.references().length == 1,
           "Cannot convert transform with more than one column reference: %s",
           transform);
       String colName = DOT.join(transform.references()[0].fieldNames());
@@ -400,6 +416,12 @@ public class Spark3Util {
           return org.apache.iceberg.expressions.Expressions.truncate(colName, findWidth(transform));
         case "zorder":
           return new Zorder(
+              Stream.of(transform.references())
+                  .map(ref -> DOT.join(ref.fieldNames()))
+                  .map(org.apache.iceberg.expressions.Expressions::ref)
+                  .collect(Collectors.toList()));
+        case "hilbert":
+          return new Hilbert(
               Stream.of(transform.references())
                   .map(ref -> DOT.join(ref.fieldNames()))
                   .map(org.apache.iceberg.expressions.Expressions::ref)
@@ -544,6 +566,31 @@ public class Spark3Util {
   public static boolean extensionsEnabled(SparkSession spark) {
     String extensions = spark.conf().get("spark.sql.extensions", "");
     return extensions.contains("IcebergSparkSessionExtensions");
+  }
+
+  public static boolean containsIncrementalOptions(CaseInsensitiveStringMap options) {
+    return options.containsKey(SparkReadOptions.START_SNAPSHOT_ID)
+        || options.containsKey(SparkReadOptions.END_SNAPSHOT_ID);
+  }
+
+  public static void validateNoLegacyTimeTravel(CaseInsensitiveStringMap options) {
+    Preconditions.checkArgument(
+        !options.containsKey(SparkReadOptions.LEGACY_SNAPSHOT_ID),
+        "Time travel option `%s` is no longer supported, use Spark built-in `%s` instead",
+        SparkReadOptions.LEGACY_SNAPSHOT_ID,
+        SparkReadOptions.VERSION_AS_OF);
+
+    Preconditions.checkArgument(
+        !options.containsKey(SparkReadOptions.LEGACY_AS_OF_TIMESTAMP),
+        "Time travel option `%s` (in millis) is no longer supported, use Spark built-in `%s` instead (properly formatted timestamp)",
+        SparkReadOptions.LEGACY_AS_OF_TIMESTAMP,
+        SparkReadOptions.TIMESTAMP_AS_OF);
+
+    Preconditions.checkArgument(
+        !options.containsKey(SparkReadOptions.LEGACY_TAG),
+        "Time travel option `%s` is no longer supported, use Spark built-in `%s` instead",
+        SparkReadOptions.LEGACY_TAG,
+        SparkReadOptions.VERSION_AS_OF);
   }
 
   public static class DescribeSchemaVisitor extends TypeUtil.SchemaVisitor<String> {
@@ -791,6 +838,9 @@ public class Spark3Util {
    * A modified version of Spark's LookupCatalog.CatalogAndIdentifier.unapply Attempts to find the
    * catalog and identifier a multipart identifier represents
    *
+   * <p>A single-part name is resolved in the session's current namespace, or in the default
+   * namespace of {@code defaultCatalog} if it is not the current catalog.
+   *
    * @param spark Spark session to use for resolution
    * @param nameParts Multipart identifier representing a table
    * @param defaultCatalog Catalog to use if none is specified
@@ -848,6 +898,15 @@ public class Spark3Util {
     public CatalogAndIdentifier(Pair<CatalogPlugin, Identifier> identifier) {
       this.catalog = identifier.first();
       this.identifier = identifier.second();
+    }
+
+    public TableCatalog tableCatalog() {
+      Preconditions.checkArgument(
+          catalog instanceof TableCatalog,
+          "%s is not a valid table catalog: %s",
+          catalog.name(),
+          catalog.getClass().getName());
+      return (TableCatalog) catalog;
     }
 
     public CatalogPlugin catalog() {
@@ -985,7 +1044,7 @@ public class Spark3Util {
     return org.apache.spark.sql.catalyst.TableIdentifier.apply(table, database);
   }
 
-  static String baseTableUUID(org.apache.iceberg.Table table) {
+  public static String baseTableUUID(org.apache.iceberg.Table table) {
     if (table instanceof HasTableOperations) {
       TableOperations ops = ((HasTableOperations) table).operations();
       return ops.current().uuid();

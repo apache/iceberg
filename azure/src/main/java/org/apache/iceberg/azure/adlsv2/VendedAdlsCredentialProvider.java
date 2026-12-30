@@ -38,7 +38,6 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.rest.ErrorHandlers;
 import org.apache.iceberg.rest.HTTPClient;
-import org.apache.iceberg.rest.RESTCatalogProperties;
 import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.RESTUtil;
 import org.apache.iceberg.rest.auth.AuthManager;
@@ -56,9 +55,9 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
   private final SerializableMap<String, String> properties;
   private final String credentialsEndpoint;
   private final String catalogEndpoint;
-  private final String planId;
   private transient volatile Map<String, SimpleTokenCache> sasCredentialByAccount;
   private transient volatile HTTPClient client;
+  private transient HTTPClient rootClient;
   private transient AuthManager authManager;
   private transient AuthSession authSession;
 
@@ -70,7 +69,6 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
     this.properties = SerializableMap.copyOf(properties);
     this.credentialsEndpoint = properties.get(URI);
     this.catalogEndpoint = properties.get(CatalogProperties.URI);
-    this.planId = properties.getOrDefault(RESTCatalogProperties.REST_SCAN_PLAN_ID, null);
   }
 
   Mono<String> credentialForAccount(String storageAccount) {
@@ -155,13 +153,13 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
       synchronized (this) {
         if (null == client) {
           authManager = AuthManagers.loadAuthManager("adls-credentials-refresh", properties);
-          HTTPClient httpClient =
+          rootClient =
               HTTPClient.builder(properties)
                   .uri(catalogEndpoint)
                   .withHeaders(RESTUtil.configHeaders(properties))
                   .build();
-          authSession = authManager.catalogSession(httpClient, properties);
-          client = httpClient.withAuthSession(authSession);
+          authSession = authManager.catalogSession(rootClient, properties);
+          client = rootClient.withAuthSession(authSession);
         }
       }
     }
@@ -173,7 +171,7 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
     return httpClient()
         .get(
             credentialsEndpoint,
-            null != planId ? Map.of("planId", planId) : null,
+            RESTUtil.credentialsQueryParams(properties),
             LoadCredentialsResponse.class,
             Map.of(),
             ErrorHandlers.defaultErrorHandler());
@@ -192,6 +190,7 @@ public class VendedAdlsCredentialProvider implements Serializable, AutoCloseable
     closeableGroup.addCloseable(authSession);
     closeableGroup.addCloseable(authManager);
     closeableGroup.addCloseable(client);
+    closeableGroup.addCloseable(rootClient);
     closeableGroup.setSuppressCloseFailure(true);
     try {
       closeableGroup.close();

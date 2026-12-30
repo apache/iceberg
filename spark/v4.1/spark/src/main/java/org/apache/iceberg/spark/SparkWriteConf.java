@@ -33,6 +33,8 @@ import static org.apache.iceberg.TableProperties.ORC_COMPRESSION;
 import static org.apache.iceberg.TableProperties.ORC_COMPRESSION_STRATEGY;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION_LEVEL;
+import static org.apache.iceberg.TableProperties.PARQUET_SHRED_VARIANTS;
+import static org.apache.iceberg.TableProperties.PARQUET_VARIANT_BUFFER_SIZE;
 import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.DELETE;
 
 import java.util.Locale;
@@ -41,12 +43,13 @@ import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.IsolationLevel;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.SnapshotSummary;
+import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.deletes.DeleteGranularity;
-import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
@@ -55,9 +58,9 @@ import org.apache.spark.sql.RuntimeConfig;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.connector.write.RowLevelOperation.Command;
 import org.apache.spark.sql.internal.SQLConf;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import scala.collection.JavaConverters;
 
 /**
  * A class for common Iceberg configs for Spark writes.
@@ -86,23 +89,20 @@ public class SparkWriteConf {
 
   private final SparkSession spark;
   private final Table table;
-  private final String branch;
   private final RuntimeConfig sessionConf;
-  private final Map<String, String> writeOptions;
+  private final CaseInsensitiveStringMap options;
   private final SparkConfParser confParser;
 
-  public SparkWriteConf(SparkSession spark, Table table, Map<String, String> writeOptions) {
-    this(spark, table, null, writeOptions);
+  public SparkWriteConf(SparkSession spark, Table table) {
+    this(spark, table, CaseInsensitiveStringMap.empty());
   }
 
-  public SparkWriteConf(
-      SparkSession spark, Table table, String branch, Map<String, String> writeOptions) {
+  public SparkWriteConf(SparkSession spark, Table table, CaseInsensitiveStringMap options) {
     this.spark = spark;
     this.table = table;
-    this.branch = branch;
     this.sessionConf = spark.conf();
-    this.writeOptions = writeOptions;
-    this.confParser = new SparkConfParser(spark, table, writeOptions);
+    this.options = options;
+    this.confParser = new SparkConfParser(spark, table, options);
   }
 
   public boolean checkNullability() {
@@ -124,7 +124,7 @@ public class SparkWriteConf {
   }
 
   public String overwriteMode() {
-    String overwriteMode = writeOptions.get(SparkWriteOptions.OVERWRITE_MODE);
+    String overwriteMode = options.get(SparkWriteOptions.OVERWRITE_MODE);
     return overwriteMode != null ? overwriteMode.toLowerCase(Locale.ROOT) : null;
   }
 
@@ -162,6 +162,28 @@ public class SparkWriteConf {
         "Output spec id %s is not a valid spec id for table",
         outputSpecId);
     return outputSpecId;
+  }
+
+  public int outputSortOrderId(SparkWriteRequirements writeRequirements) {
+    Integer explicitId =
+        confParser.intConf().option(SparkWriteOptions.OUTPUT_SORT_ORDER_ID).parseOptional();
+
+    if (explicitId != null) {
+      // order id 0 is reserved for unsorted order, which is a valid output for any table
+      // whether or not the table contains a sort order with that id
+      Preconditions.checkArgument(
+          explicitId == SortOrder.unsorted().orderId()
+              || table.sortOrders().containsKey(explicitId),
+          "Cannot use output sort order id %s because the table does not contain a sort order with that id",
+          explicitId);
+      return explicitId;
+    }
+
+    if (writeRequirements.hasOrdering()) {
+      return table.sortOrder().orderId();
+    }
+
+    return SortOrder.unsorted().orderId();
   }
 
   public FileFormat dataFileFormat() {
@@ -210,8 +232,16 @@ public class SparkWriteConf {
     return confParser
         .booleanConf()
         .option(SparkWriteOptions.FANOUT_ENABLED)
-        .tableProperty(TableProperties.SPARK_WRITE_PARTITIONED_FANOUT_ENABLED)
+        .tableProperty(SparkTableProperties.WRITE_PARTITIONED_FANOUT_ENABLED)
         .defaultValue(defaultValue)
+        .parse();
+  }
+
+  public boolean useMergeAppendForStreaming() {
+    return confParser
+        .booleanConf()
+        .option(SparkWriteOptions.USE_MERGE_APPEND_FOR_STREAMING)
+        .defaultValue(SparkWriteOptions.USE_MERGE_APPEND_FOR_STREAMING_DEFAULT)
         .parse();
   }
 
@@ -255,23 +285,13 @@ public class SparkWriteConf {
     Map<String, String> extraSnapshotMetadata = Maps.newHashMap();
 
     // Add session configuration properties with SNAPSHOT_PROPERTY_PREFIX if necessary
-    extraSnapshotMetadata.putAll(
-        PropertyUtil.propertiesWithPrefix(
-            JavaConverters.mapAsJavaMap(sessionConf.getAll()),
-            SparkSQLProperties.SNAPSHOT_PROPERTY_PREFIX));
+    extraSnapshotMetadata.putAll(SparkUtil.sessionSnapshotProperties(spark));
 
     // Add write options, overriding session configuration if necessary
     extraSnapshotMetadata.putAll(
-        PropertyUtil.propertiesWithPrefix(writeOptions, SnapshotSummary.EXTRA_METADATA_PREFIX));
+        PropertyUtil.propertiesWithPrefix(options, SnapshotSummary.EXTRA_METADATA_PREFIX));
 
     return extraSnapshotMetadata;
-  }
-
-  public String rewrittenFileSetId() {
-    return confParser
-        .stringConf()
-        .option(SparkWriteOptions.REWRITTEN_FILE_SCAN_TASK_SET_ID)
-        .parseOptional();
   }
 
   public SparkWriteRequirements writeRequirements() {
@@ -280,12 +300,17 @@ public class SparkWriteConf {
       return SparkWriteRequirements.EMPTY;
     }
 
+    PartitionSpec spec = outputSpec();
     return SparkWriteUtil.writeRequirements(
-        table, distributionMode(), fanoutWriterEnabled(), dataAdvisoryPartitionSize());
+        table, spec, distributionMode(spec), fanoutWriterEnabled(), dataAdvisoryPartitionSize());
   }
 
   @VisibleForTesting
   DistributionMode distributionMode() {
+    return distributionMode(outputSpec());
+  }
+
+  private DistributionMode distributionMode(PartitionSpec spec) {
     String modeName =
         confParser
             .stringConf()
@@ -296,26 +321,26 @@ public class SparkWriteConf {
 
     if (modeName != null) {
       DistributionMode mode = DistributionMode.fromName(modeName);
-      return adjustWriteDistributionMode(mode);
+      return adjustWriteDistributionMode(mode, spec);
     } else {
-      return defaultWriteDistributionMode();
+      return defaultWriteDistributionMode(spec);
     }
   }
 
-  private DistributionMode adjustWriteDistributionMode(DistributionMode mode) {
-    if (mode == RANGE && table.spec().isUnpartitioned() && table.sortOrder().isUnsorted()) {
+  private DistributionMode adjustWriteDistributionMode(DistributionMode mode, PartitionSpec spec) {
+    if (mode == RANGE && spec.isUnpartitioned() && table.sortOrder().isUnsorted()) {
       return NONE;
-    } else if (mode == HASH && table.spec().isUnpartitioned()) {
+    } else if (mode == HASH && spec.isUnpartitioned()) {
       return NONE;
     } else {
       return mode;
     }
   }
 
-  private DistributionMode defaultWriteDistributionMode() {
+  private DistributionMode defaultWriteDistributionMode(PartitionSpec spec) {
     if (table.sortOrder().isSorted()) {
       return RANGE;
-    } else if (table.spec().isPartitioned()) {
+    } else if (spec.isPartitioned()) {
       return HASH;
     } else {
       return NONE;
@@ -413,13 +438,13 @@ public class SparkWriteConf {
 
     if (mergeModeName != null) {
       DistributionMode mergeMode = DistributionMode.fromName(mergeModeName);
-      return adjustWriteDistributionMode(mergeMode);
+      return adjustWriteDistributionMode(mergeMode, table.spec());
 
     } else if (table.spec().isPartitioned()) {
       return HASH;
 
     } else {
-      return distributionMode();
+      return distributionMode(table.spec());
     }
   }
 
@@ -452,9 +477,10 @@ public class SparkWriteConf {
   }
 
   public IsolationLevel isolationLevel() {
-    String isolationLevelName =
-        confParser.stringConf().option(SparkWriteOptions.ISOLATION_LEVEL).parseOptional();
-    return isolationLevelName != null ? IsolationLevel.fromName(isolationLevelName) : null;
+    return confParser
+        .enumConf(IsolationLevel::fromName)
+        .option(SparkWriteOptions.ISOLATION_LEVEL)
+        .parseOptional();
   }
 
   public boolean caseSensitive() {
@@ -463,32 +489,6 @@ public class SparkWriteConf {
         .sessionConf(SQLConf.CASE_SENSITIVE().key())
         .defaultValue(SQLConf.CASE_SENSITIVE().defaultValueString())
         .parse();
-  }
-
-  public String branch() {
-    if (wapEnabled()) {
-      String wapId = wapId();
-      String wapBranch =
-          confParser.stringConf().sessionConf(SparkSQLProperties.WAP_BRANCH).parseOptional();
-
-      ValidationException.check(
-          wapId == null || wapBranch == null,
-          "Cannot set both WAP ID and branch, but got ID [%s] and branch [%s]",
-          wapId,
-          wapBranch);
-
-      if (wapBranch != null) {
-        ValidationException.check(
-            branch == null,
-            "Cannot write to both branch and WAP branch, but got branch [%s] and WAP branch [%s]",
-            branch,
-            wapBranch);
-
-        return wapBranch;
-      }
-    }
-
-    return branch;
   }
 
   public Map<String, String> writeProperties() {
@@ -508,6 +508,14 @@ public class SparkWriteConf {
         String parquetCompressionLevel = parquetCompressionLevel();
         if (parquetCompressionLevel != null) {
           writeProperties.put(PARQUET_COMPRESSION_LEVEL, parquetCompressionLevel);
+        }
+        boolean shouldShredVariants = shredVariants();
+        writeProperties.put(PARQUET_SHRED_VARIANTS, String.valueOf(shouldShredVariants));
+
+        // Add variant shredding configuration properties
+        if (shouldShredVariants) {
+          writeProperties.put(
+              PARQUET_VARIANT_BUFFER_SIZE, String.valueOf(variantInferenceBufferSize()));
         }
         break;
 
@@ -701,7 +709,7 @@ public class SparkWriteConf {
         .longConf()
         .option(SparkWriteOptions.ADVISORY_PARTITION_SIZE)
         .sessionConf(SparkSQLProperties.ADVISORY_PARTITION_SIZE)
-        .tableProperty(TableProperties.SPARK_WRITE_ADVISORY_PARTITION_SIZE_BYTES)
+        .tableProperty(SparkTableProperties.WRITE_ADVISORY_PARTITION_SIZE_BYTES)
         .defaultValue(defaultValue)
         .parse();
   }
@@ -721,12 +729,36 @@ public class SparkWriteConf {
     return SparkCompressionUtil.shuffleCompressionRatio(spark, outputFileFormat, outputCodec);
   }
 
+  private PartitionSpec outputSpec() {
+    return table.specs().get(outputSpecId());
+  }
+
   public DeleteGranularity deleteGranularity() {
     return confParser
         .enumConf(DeleteGranularity::fromString)
         .option(SparkWriteOptions.DELETE_GRANULARITY)
         .tableProperty(TableProperties.DELETE_GRANULARITY)
         .defaultValue(DeleteGranularity.FILE)
+        .parse();
+  }
+
+  public boolean shredVariants() {
+    return confParser
+        .booleanConf()
+        .option(SparkWriteOptions.SHRED_VARIANTS)
+        .sessionConf(SparkSQLProperties.SHRED_VARIANTS)
+        .tableProperty(TableProperties.PARQUET_SHRED_VARIANTS)
+        .defaultValue(TableProperties.PARQUET_SHRED_VARIANTS_DEFAULT)
+        .parse();
+  }
+
+  public int variantInferenceBufferSize() {
+    return confParser
+        .intConf()
+        .option(SparkWriteOptions.VARIANT_INFERENCE_BUFFER_SIZE)
+        .sessionConf(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE)
+        .tableProperty(TableProperties.PARQUET_VARIANT_BUFFER_SIZE)
+        .defaultValue(TableProperties.PARQUET_VARIANT_BUFFER_SIZE_DEFAULT)
         .parse();
   }
 }

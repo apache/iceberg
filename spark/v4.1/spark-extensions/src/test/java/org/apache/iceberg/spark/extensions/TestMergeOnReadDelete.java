@@ -32,10 +32,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RowDelta;
 import org.apache.iceberg.RowLevelOperationMode;
 import org.apache.iceberg.Snapshot;
+import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.deletes.DeleteGranularity;
@@ -54,10 +54,8 @@ import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.apache.spark.sql.connector.catalog.Identifier;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestMergeOnReadDelete extends TestDelete {
 
   @Override
@@ -71,7 +69,7 @@ public class TestMergeOnReadDelete extends TestDelete {
     TestSparkCatalog.clearTables();
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithExecutorCacheLocality() throws NoSuchTableException {
     createAndInitPartitionedTable();
 
@@ -95,19 +93,19 @@ public class TestMergeOnReadDelete extends TestDelete {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileGranularity() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
     checkDeleteFileGranularity(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testDeletePartitionGranularity() throws NoSuchTableException {
     assumeThat(formatVersion).isEqualTo(2);
     checkDeleteFileGranularity(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesAreMaintainedDuringDelete() throws NoSuchTableException {
     sql(
         "CREATE TABLE %s (id int, data string) USING iceberg PARTITIONED BY (id) TBLPROPERTIES"
@@ -140,14 +138,15 @@ public class TestMergeOnReadDelete extends TestDelete {
 
     Table table = validationCatalog.loadTable(tableIdent);
     Snapshot latest = SnapshotUtil.latestSnapshot(table, branch);
-    assertThat(latest.removedDeleteFiles(table.io())).hasSize(1);
+    assertThat(SnapshotChanges.builderFor(table).snapshot(latest).build().removedDeleteFiles())
+        .hasSize(1);
     assertEquals(
         "Should have expected rows",
         ImmutableList.of(row(1, "b"), row(2, "e")),
         sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedPositionDeletesAreMaintainedDuringDelete()
       throws NoSuchTableException {
     sql(
@@ -181,14 +180,15 @@ public class TestMergeOnReadDelete extends TestDelete {
 
     Table table = validationCatalog.loadTable(tableIdent);
     Snapshot latest = SnapshotUtil.latestSnapshot(table, branch);
-    assertThat(latest.removedDeleteFiles(table.io())).hasSize(1);
+    assertThat(SnapshotChanges.builderFor(table).snapshot(latest).build().removedDeleteFiles())
+        .hasSize(1);
     assertEquals(
         "Should have expected rows",
         ImmutableList.of(row(1, "b"), row(2, "e")),
         sql("SELECT * FROM %s ORDER BY id ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteWithDVAndHistoricalPositionDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
     createTableWithDeleteGranularity(
@@ -263,7 +263,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id ASC, dep ASC", selectTarget()));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitUnknownException() {
     createAndInitTable("id INT, dep STRING, category STRING");
 
@@ -294,7 +294,7 @@ public class TestMergeOnReadDelete extends TestDelete {
     Table spyTable = spy(table);
     when(spyTable.newRowDelta()).thenReturn(spyNewRowDelta);
     SparkTable sparkTable =
-        branch == null ? new SparkTable(spyTable, false) : new SparkTable(spyTable, branch, false);
+        branch == null ? new SparkTable(spyTable) : SparkTable.create(spyTable, branch);
 
     ImmutableMap<String, String> config =
         ImmutableMap.of(
@@ -313,6 +313,11 @@ public class TestMergeOnReadDelete extends TestDelete {
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("Datacenter on Fire");
 
+    // Manually refresh Spark table because it always pins snapshot
+    sparkTable = branch == null ? new SparkTable(spyTable) : SparkTable.create(spyTable, branch);
+    TestSparkCatalog.unsetTable(ident);
+    TestSparkCatalog.setTable(ident, sparkTable);
+
     // Since write and commit succeeded, the rows should be readable
     assertEquals(
         "Should have expected rows",
@@ -320,7 +325,7 @@ public class TestMergeOnReadDelete extends TestDelete {
         sql("SELECT * FROM %s ORDER BY id", "dummy_catalog.default.table"));
   }
 
-  @TestTemplate
+  @Test
   public void testAggregatePushDownInMergeOnReadDelete() {
     createAndInitTable("id LONG, data INT");
     sql(

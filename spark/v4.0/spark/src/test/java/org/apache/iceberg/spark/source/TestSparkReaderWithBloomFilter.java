@@ -40,9 +40,6 @@ import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
@@ -64,6 +61,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.SparkValueConverter;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.spark.sql.Dataset;
@@ -72,11 +70,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "vectorized = {0}, useBloomFilter = {1}")
+@MethodSource("parameters")
 public class TestSparkReaderWithBloomFilter {
 
   protected String tableName = null;
@@ -88,10 +89,10 @@ public class TestSparkReaderWithBloomFilter {
   protected static SparkSession spark = null;
   protected static HiveCatalog catalog = null;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   protected boolean vectorized;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   protected boolean useBloomFilter;
 
   // Schema passed to create tables
@@ -167,7 +168,6 @@ public class TestSparkReaderWithBloomFilter {
     dropTable("test");
   }
 
-  @Parameters(name = "vectorized = {0}, useBloomFilter = {1}")
   public static Object[][] parameters() {
     return new Object[][] {{false, false}, {true, false}, {false, true}, {true, true}};
   }
@@ -182,6 +182,7 @@ public class TestSparkReaderWithBloomFilter {
         SparkSession.builder()
             .master("local[2]")
             .config("spark.hadoop." + METASTOREURIS.varname, hiveConf.get(METASTOREURIS.varname))
+            .config(TestBase.DISABLE_UI)
             .enableHiveSupport()
             .getOrCreate();
 
@@ -339,7 +340,7 @@ public class TestSparkReaderWithBloomFilter {
     return FileFormat.fromString(formatString);
   }
 
-  @TestTemplate
+  @Test
   public void testReadWithFilter() {
     Dataset<org.apache.spark.sql.Row> df =
         spark

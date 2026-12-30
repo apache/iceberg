@@ -195,6 +195,11 @@ class RemoveSnapshots implements ExpireSnapshots {
 
   private TableMetadata internalApply() {
     this.base = ops.refresh();
+    ValidationException.check(
+        CleanupLevel.NONE == cleanupLevel || !hasRootManifestSnapshot(base),
+        "File cleanup for V4 tables is not supported. "
+            + "Use CleanupLevel.NONE to skip file cleanup.");
+
     // attempt to clean expired metadata even if there are no snapshots to expire
     // table metadata builder takes care of the case when this should actually be a no-op
     if (base.snapshots().isEmpty() && !cleanExpiredMetadata) {
@@ -242,14 +247,18 @@ class RemoveSnapshots implements ExpireSnapshots {
       Set<Integer> reachableSchemas = Sets.newConcurrentHashSet();
       reachableSchemas.add(base.currentSchemaId());
 
+      boolean mayHaveExpiredSpecs = base.specs().size() > 1;
+
       Tasks.foreach(idsToRetain)
           .executeWith(planExecutorService())
           .run(
               snapshotId -> {
                 Snapshot snapshot = base.snapshot(snapshotId);
-                snapshot.allManifests(ops.io()).stream()
-                    .map(ManifestFile::partitionSpecId)
-                    .forEach(reachableSpecs::add);
+                if (mayHaveExpiredSpecs && reachableSpecs.size() < base.specs().size()) {
+                  snapshot.allManifests(ops.io()).stream()
+                      .map(ManifestFile::partitionSpecId)
+                      .forEach(reachableSpecs::add);
+                }
                 reachableSchemas.add(snapshot.schemaId());
               });
 
@@ -467,5 +476,10 @@ class RemoveSnapshots implements ExpireSnapshots {
     }
 
     return ancestors;
+  }
+
+  private static boolean hasRootManifestSnapshot(TableMetadata metadata) {
+    return metadata.snapshots().stream()
+        .anyMatch(snapshot -> snapshot.rootManifestLocation() != null);
   }
 }

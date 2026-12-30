@@ -20,6 +20,7 @@ package org.apache.iceberg.spark.source;
 
 import static org.apache.hadoop.hive.conf.HiveConf.ConfVars.METASTOREURIS;
 import static org.apache.iceberg.spark.source.SparkSQLExecutionHelper.lastExecutedMetricValue;
+import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.apache.spark.sql.types.DataTypes.IntegerType;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,9 +44,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -73,9 +71,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ImmutableParquetBatchReadConf;
 import org.apache.iceberg.spark.ParquetBatchReadConf;
-import org.apache.iceberg.spark.ParquetReaderType;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkStructLike;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.data.RandomData;
 import org.apache.iceberg.spark.data.SparkParquetWriters;
 import org.apache.iceberg.spark.source.metrics.NumDeletes;
@@ -90,31 +88,34 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.catalyst.InternalRow;
+import org.apache.spark.sql.execution.SparkPlan;
 import org.apache.spark.sql.internal.SQLConf;
 import org.apache.spark.sql.types.StructType;
 import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import scala.collection.JavaConverters;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
 public class TestSparkReaderDeletes extends DeleteReadTests {
   private static TestHiveMetastore metastore = null;
   protected static SparkSession spark = null;
   protected static HiveCatalog catalog = null;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean vectorized;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
-  @Parameters(name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
   public static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
-    for (int version : TestHelpers.V2_AND_ABOVE) {
+    for (int version : TestHelpers.V2_AND_V3) {
       parameters.add(new Object[] {FileFormat.PARQUET, version, false, PlanningMode.DISTRIBUTED});
       parameters.add(new Object[] {FileFormat.PARQUET, version, true, PlanningMode.LOCAL});
       if (version == 2) {
@@ -138,6 +139,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
             .config("spark.ui.liveUpdate.period", 0)
             .config(SQLConf.PARTITION_OVERWRITE_MODE().key(), "dynamic")
             .config("spark.hadoop." + METASTOREURIS.varname, hiveConf.get(METASTOREURIS.varname))
+            .config(TestBase.DISABLE_UI)
             .enableHiveSupport()
             .getOrCreate();
 
@@ -162,11 +164,14 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     spark = null;
   }
 
+  private static final String EQ_CACHE_TABLE = "test_eq_cache_ordering";
+
   @AfterEach
   @Override
   public void cleanup() throws IOException {
     super.cleanup();
     dropTable("test3");
+    dropTable(EQ_CACHE_TABLE);
   }
 
   @Override
@@ -238,7 +243,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     return set;
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithFilter() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -280,7 +285,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actual).as("Table should contain no rows").hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReadEqualityDeleteRows() throws IOException {
     Schema deleteSchema1 = table.schema().select("data");
     Record dataDelete = GenericRecord.create(deleteSchema1);
@@ -330,7 +335,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
 
     for (CombinedScanTask task : tasks) {
       try (EqualityDeleteRowReader reader =
-          new EqualityDeleteRowReader(task, table, table.schema(), false, true)) {
+          new EqualityDeleteRowReader(task, table, table.io(), table.schema(), false, true)) {
         while (reader.next()) {
           actualRowSet.add(
               new InternalRowWrapper(
@@ -344,7 +349,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualRowSet).as("deleted row should be matched").isEqualTo(expectedRowSet);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesAllRowsInBatch() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -377,7 +382,88 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
+  void posDeletesOnStructColumn() throws IOException {
+    Schema structSchema =
+        new Schema(
+            required(1, "id", Types.IntegerType.get()),
+            optional(
+                2,
+                "struct_col",
+                Types.StructType.of(
+                    required(3, "nested_id", Types.LongType.get()),
+                    optional(4, "nested_data", Types.StringType.get()))));
+
+    String structTableName = "test_struct_pos_deletes";
+    dropTable(structTableName);
+    Table structTable = createTable(structTableName, structSchema, PartitionSpec.unpartitioned());
+
+    Types.StructType nestedType = structSchema.findField("struct_col").type().asStructType();
+    GenericRecord nested = GenericRecord.create(nestedType);
+    GenericRecord row = GenericRecord.create(structSchema);
+    List<Record> structRecords = Lists.newArrayList();
+    for (int idx = 0; idx < 7; idx++) {
+      // rows 2 and 6 hold a null struct, one in each 4-row vectorized batch
+      Record structValue =
+          idx == 2 || idx == 6
+              ? null
+              : nested.copy("nested_id", (long) (idx * 10), "nested_data", "v" + idx);
+      structRecords.add(row.copy("id", idx, "struct_col", structValue));
+    }
+
+    DataFile structDataFile =
+        FileHelpers.writeDataFile(
+            structTable,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            structRecords);
+    structTable.newAppend().appendFile(structDataFile).commit();
+
+    // delete positions 0 and 5 (ids 0 and 5), spanning the 4-row vectorized batch boundary
+    List<Pair<CharSequence, Long>> deletes =
+        Lists.newArrayList(
+            Pair.of(structDataFile.location(), 0L), Pair.of(structDataFile.location(), 5L));
+
+    Pair<DeleteFile, CharSequenceSet> posDeletes =
+        FileHelpers.writeDeleteFile(
+            structTable,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            TestHelpers.Row.of(),
+            deletes,
+            formatVersion);
+
+    structTable
+        .newRowDelta()
+        .addDeletes(posDeletes.first())
+        .validateDataFilesExist(posDeletes.second())
+        .commit();
+
+    StructLikeSet expected = rowSetWithoutIds(structTable, structRecords, 0, 5);
+    StructLikeSet actual = rowSet(structTableName, structTable, "*");
+
+    assertThat(actual)
+        .as("Struct column rows should survive positional deletes")
+        .isEqualTo(expected);
+    checkDeleteCount(2L);
+
+    Dataset<Row> df =
+        spark
+            .read()
+            .format("iceberg")
+            .load(TableIdentifier.of("default", structTableName).toString());
+    List<SparkPlan> leaves =
+        JavaConverters.seqAsJavaList(df.queryExecution().executedPlan().collectLeaves());
+    assertThat(leaves)
+        .singleElement()
+        .satisfies(
+            scan ->
+                assertThat(scan.supportsColumnar())
+                    .as("Struct scan should be columnar only when vectorization is enabled")
+                    .isEqualTo(vectorized));
+
+    dropTable(structTableName);
+  }
+
+  @Test
   public void testPosDeletesWithDeletedColumn() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -411,7 +497,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDeletedColumn() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -441,7 +527,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPosAndEqDeletesWithDeletedColumn() throws IOException {
     Schema dataSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(dataSchema);
@@ -489,7 +575,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterOnDeletedMetadataColumn() throws IOException {
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
@@ -557,7 +643,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualDeleted).as("Table should contain expected row").isEqualTo(expectedDeleted);
   }
 
-  @TestTemplate
+  @Test
   public void testIsDeletedColumnWithoutDeleteFile() {
     StructLikeSet expected = expectedRowSet();
     StructLikeSet actual =
@@ -566,7 +652,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesOnParquetFileWithMultipleRowGroups() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -639,7 +725,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(rowSet(tblName, tbl, "*")).hasSize(193);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDifferentScanAndDeleteColumns() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
     initDateTable();
@@ -669,17 +755,20 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
             TableProperties.SPLIT_LOOKBACK_DEFAULT,
             TableProperties.SPLIT_OPEN_FILE_COST_DEFAULT);
 
-    ParquetBatchReadConf conf =
-        ImmutableParquetBatchReadConf.builder()
-            .batchSize(7)
-            .readerType(ParquetReaderType.ICEBERG)
-            .build();
+    ParquetBatchReadConf conf = ImmutableParquetBatchReadConf.builder().batchSize(7).build();
 
     for (CombinedScanTask task : tasks) {
       try (BatchDataReader reader =
           new BatchDataReader(
               // expected column is id, while the equality filter column is dt
-              dateTable, task, dateTable.schema().select("id"), false, conf, null, true)) {
+              dateTable,
+              dateTable.io(),
+              task,
+              dateTable.schema().select("id"),
+              false,
+              conf,
+              null,
+              true)) {
         while (reader.next()) {
           ColumnarBatch columnarBatch = reader.get();
           int numOfCols = columnarBatch.numCols();
@@ -690,7 +779,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithSchemaEvolution() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -736,6 +825,75 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     StructLikeSet actual = rowSet(tableName, table, "id", "data");
     int expectedRecordCount = records.size() + 2;
     assertThat(actual).hasSize(expectedRecordCount);
+  }
+
+  /**
+   * Covers a bug where equality deletes columns are appended to the required schema in a different
+   * order than the table schema, which can cause different deleteSchema orderings, poisoning the
+   * cache.
+   */
+  @Test
+  public void testEqualityDeletesAppliedWithCachedFieldReordering() throws IOException {
+    Schema eqDeleteTestSchema =
+        new Schema(
+            Types.NestedField.optional(1, "id", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "a", Types.IntegerType.get()),
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()));
+    Table eqTestTable =
+        createTable(EQ_CACHE_TABLE, eqDeleteTestSchema, PartitionSpec.unpartitioned());
+
+    GenericRecord record = GenericRecord.create(eqDeleteTestSchema);
+    List<Record> data = Lists.newArrayList();
+    for (int i = 0; i < 10; i++) {
+      data.add(record.copy("id", i, "a", i * 10, "b", i * 100));
+    }
+
+    DataFile dataFile =
+        FileHelpers.writeDataFile(
+            eqTestTable,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            data);
+    eqTestTable.newAppend().appendFile(dataFile).commit();
+
+    Schema deleteSchema =
+        new Schema(
+            Types.NestedField.optional(3, "b", Types.IntegerType.get()),
+            Types.NestedField.optional(2, "a", Types.IntegerType.get()));
+
+    Record eqDel = GenericRecord.create(deleteSchema);
+    List<Record> deletes =
+        Lists.newArrayList(
+            eqDel.copy("b", 0, "a", 0),
+            eqDel.copy("b", 100, "a", 10),
+            eqDel.copy("b", 200, "a", 20));
+
+    DeleteFile eqFile =
+        FileHelpers.writeDeleteFile(
+            eqTestTable,
+            Files.localOutput(File.createTempFile("junit", null, temp.toFile())),
+            deletes,
+            deleteSchema);
+    eqTestTable.newRowDelta().addDeletes(eqFile).commit();
+
+    String tableRef = TableIdentifier.of("default", EQ_CACHE_TABLE).toString();
+    int expectedRows = data.size() - deletes.size();
+
+    // Narrow projection: Spark will not request a or b columns, so the delete columns are appended
+    // in identifier fields definition order [b, a]
+    long narrowCount =
+        spark.read().format("iceberg").load(tableRef).select("id").collectAsList().size();
+
+    // Wide projection: Spark will request all columns, so the delete columns are already present in
+    // table schema order [a, b].
+    long wideCount =
+        spark.read().format("iceberg").load(tableRef).select("*").collectAsList().size();
+
+    assertThat(narrowCount)
+        .as("Narrow projection should return %d rows after equality deletes", expectedRows)
+        .isEqualTo(expectedRows);
+    assertThat(wideCount)
+        .as("Wide projection should return %d rows after equality deletes", expectedRows)
+        .isEqualTo(expectedRows);
   }
 
   private static final Schema PROJECTION_SCHEMA =

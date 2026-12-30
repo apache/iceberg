@@ -21,14 +21,16 @@ package org.apache.iceberg;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
+import java.io.File;
 import java.util.Map;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.expressions.Expressions;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSnapshotSummary extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummary() {
     assertThat(listManifestFiles()).hasSize(0);
 
@@ -69,7 +71,7 @@ public class TestSnapshotSummary extends TestBase {
         .doesNotContainKey(SnapshotSummary.ADDED_FILE_SIZE_PROP);
   }
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummaryWithDeletes() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -82,14 +84,14 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.ADD_POS_DELETE_FILES_PROP, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testIcebergVersionInSummary() {
     table.newFastAppend().appendFile(FILE_A).commit();
     Map<String, String> summary = table.currentSnapshot().summary();
     assertThat(summary).containsKey("iceberg-version");
   }
 
-  @TestTemplate
+  @Test
   public void fastAppendWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -101,7 +103,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(11)
+        .hasSize(14)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -111,10 +113,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void mergeAppendWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -126,7 +131,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(11)
+        .hasSize(14)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -136,10 +141,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void overwriteWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
     table.newFastAppend().appendFile(FILE_A).commit();
@@ -155,7 +163,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(14)
+        .hasSize(17)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -168,10 +176,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "2")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void deleteWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
     table.newFastAppend().appendFile(FILE_C).appendFile(FILE_D).commit();
@@ -187,7 +198,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(11)
+        .hasSize(14)
         .containsEntry(SnapshotSummary.CHANGED_PARTITION_COUNT_PROP, "2")
         .containsEntry(SnapshotSummary.DELETED_FILES_PROP, "2")
         .containsEntry(SnapshotSummary.DELETED_RECORDS_PROP, "2")
@@ -197,10 +208,56 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "0")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "0");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "0")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
+  public void deleteDuplicateFilesWithConcurrentDeleteRetry() throws Exception {
+    String tableName = "retry-duplicate-delete";
+    File retryTableDir = temp.resolve(tableName).toFile();
+    AtomicBoolean failCommitAfterConcurrentDelete = new AtomicBoolean(false);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, retryTableDir) {
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            if (base != null && failCommitAfterConcurrentDelete.compareAndSet(true, false)) {
+              TestTables.load(retryTableDir, tableName)
+                  .newDelete()
+                  .deleteFromRowFilter(Expressions.alwaysTrue())
+                  .commit();
+              throw new CommitFailedException("Injected concurrent delete");
+            }
+
+            super.commit(base, updatedMetadata);
+          }
+        };
+    this.table =
+        TestTables.create(
+            retryTableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    table.updateProperties().set("random-snapshot-ids", "true").commit();
+
+    DataFile file =
+        DataFiles.builder(SPEC)
+            .withPath("/path/to/concurrent-delete-duplicate.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0")
+            .withRecordCount(1)
+            .build();
+    ManifestFile manifest = writeManifestWithName("concurrent-delete-duplicate", file, file);
+    table.newFastAppend().appendManifest(manifest).commit();
+
+    failCommitAfterConcurrentDelete.set(true);
+    table.newDelete().deleteFromRowFilter(Expressions.alwaysTrue()).commit();
+
+    assertThat(table.currentSnapshot().summary())
+        .doesNotContainKey(SnapshotSummary.DELETED_DUPLICATE_FILES)
+        .doesNotContainKey(SnapshotSummary.DELETED_FILES_PROP);
+  }
+
+  @Test
   public void replacePartitionsWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -212,7 +269,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(12)
+        .hasSize(15)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -223,10 +280,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rowDeltaWithDuplicates() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -238,7 +298,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(11)
+        .hasSize(14)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -248,10 +308,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rowDeltaWithDeletesAndDuplicates() {
     assumeThat(formatVersion).isEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -267,7 +330,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(14)
+        .hasSize(17)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_DELETE_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "20") // size of data + delete file
@@ -280,10 +343,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "1")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "20")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "2")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteWithDuplicateFiles() {
     assertThat(listManifestFiles()).isEmpty();
 
@@ -300,7 +366,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(14)
+        .hasSize(17)
         .containsEntry(SnapshotSummary.ADDED_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADDED_RECORDS_PROP, "1")
@@ -313,10 +379,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "10")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "2")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteWithDeletesAndDuplicates() {
     assumeThat(formatVersion).isEqualTo(2);
     assertThat(listManifestFiles()).isEmpty();
@@ -334,7 +403,7 @@ public class TestSnapshotSummary extends TestBase {
         .commit();
 
     assertThat(table.currentSnapshot().summary())
-        .hasSize(16)
+        .hasSize(19)
         .containsEntry(SnapshotSummary.ADDED_DELETE_FILES_PROP, "1")
         .containsEntry(SnapshotSummary.ADDED_FILE_SIZE_PROP, "10")
         .containsEntry(SnapshotSummary.ADD_POS_DELETE_FILES_PROP, "1")
@@ -349,10 +418,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_POS_DELETES_PROP, "1")
         .containsEntry(SnapshotSummary.TOTAL_FILE_SIZE_PROP, "20")
-        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1");
+        .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "2")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "1");
   }
 
-  @TestTemplate
+  @Test
   public void testFileSizeSummaryWithDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -368,7 +440,7 @@ public class TestSnapshotSummary extends TestBase {
     long totalPosDeletes1 = dv1.recordCount() + dv2.recordCount();
     long totalFileSize1 = dv1.contentSizeInBytes() + dv2.contentSizeInBytes();
     assertThat(summary1)
-        .hasSize(12)
+        .hasSize(15)
         .doesNotContainKey(SnapshotSummary.ADD_POS_DELETE_FILES_PROP)
         .doesNotContainKey(SnapshotSummary.REMOVED_POS_DELETE_FILES_PROP)
         .containsEntry(SnapshotSummary.ADDED_DELETE_FILES_PROP, "1")
@@ -385,7 +457,10 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_DATA_FILES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "0")
-        .containsEntry(SnapshotSummary.CHANGED_PARTITION_COUNT_PROP, "1");
+        .containsEntry(SnapshotSummary.CHANGED_PARTITION_COUNT_PROP, "1")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "1")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "0");
 
     DeleteFile dv3 = newDV(FILE_A);
     table
@@ -404,7 +479,7 @@ public class TestSnapshotSummary extends TestBase {
     long totalPosDeletes2 = dv3.recordCount();
     long totalFileSize2 = dv3.contentSizeInBytes();
     assertThat(summary2)
-        .hasSize(16)
+        .hasSize(19)
         .doesNotContainKey(SnapshotSummary.ADD_POS_DELETE_FILES_PROP)
         .doesNotContainKey(SnapshotSummary.REMOVED_POS_DELETE_FILES_PROP)
         .containsEntry(SnapshotSummary.ADDED_DELETE_FILES_PROP, "1")
@@ -421,10 +496,13 @@ public class TestSnapshotSummary extends TestBase {
         .containsEntry(SnapshotSummary.TOTAL_DATA_FILES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_EQ_DELETES_PROP, "0")
         .containsEntry(SnapshotSummary.TOTAL_RECORDS_PROP, "0")
-        .containsEntry(SnapshotSummary.CHANGED_PARTITION_COUNT_PROP, "2");
+        .containsEntry(SnapshotSummary.CHANGED_PARTITION_COUNT_PROP, "2")
+        .containsEntry(SnapshotSummary.CREATED_MANIFESTS_COUNT, "3")
+        .containsEntry(SnapshotSummary.KEPT_MANIFESTS_COUNT, "0")
+        .containsEntry(SnapshotSummary.REPLACED_MANIFESTS_COUNT, "2");
   }
 
-  @TestTemplate
+  @Test
   public void rewriteManifestsWithDuplicateFiles() {
     assertThat(listManifestFiles()).isEmpty();
 

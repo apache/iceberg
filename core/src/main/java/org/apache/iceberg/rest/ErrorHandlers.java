@@ -30,11 +30,13 @@ import org.apache.iceberg.exceptions.NoSuchPlanIdException;
 import org.apache.iceberg.exceptions.NoSuchPlanTaskException;
 import org.apache.iceberg.exceptions.NoSuchTableException;
 import org.apache.iceberg.exceptions.NoSuchViewException;
+import org.apache.iceberg.exceptions.NoSuchWarehouseException;
 import org.apache.iceberg.exceptions.NotAuthorizedException;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.exceptions.ServiceFailureException;
 import org.apache.iceberg.exceptions.ServiceUnavailableException;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.rest.auth.OAuth2Properties;
 import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.ErrorResponseParser;
@@ -90,6 +92,10 @@ public class ErrorHandlers {
 
   public static Consumer<ErrorResponse> defaultErrorHandler() {
     return DefaultErrorHandler.INSTANCE;
+  }
+
+  public static Consumer<ErrorResponse> configErrorHandler() {
+    return ConfigErrorHandler.INSTANCE;
   }
 
   public static Consumer<ErrorResponse> oauthErrorHandler() {
@@ -295,6 +301,20 @@ public class ErrorHandlers {
     }
   }
 
+  /** Request error handler for config endpoint. */
+  private static class ConfigErrorHandler extends DefaultErrorHandler {
+    private static final ErrorHandler INSTANCE = new ConfigErrorHandler();
+
+    @Override
+    public void accept(ErrorResponse error) {
+      if (error.code() == 404 && error.type() != null) {
+        throw new NoSuchWarehouseException("%s", error.message());
+      }
+
+      super.accept(error);
+    }
+  }
+
   /**
    * Request error handler that handles the common cases that are included with all responses, such
    * as 400, 500, etc.
@@ -318,6 +338,8 @@ public class ErrorHandlers {
         case 400:
           if (IllegalArgumentException.class.getSimpleName().equals(error.type())) {
             throw new IllegalArgumentException(error.message());
+          } else if (ValidationException.class.getSimpleName().equals(error.type())) {
+            throw new ValidationException("%s", error.message());
           }
           throw new BadRequestException("Malformed request: %s", error.message());
         case 401:

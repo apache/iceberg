@@ -72,18 +72,24 @@ public class SingleValueParser {
         return defaultValue.longValue();
       case FLOAT:
         Preconditions.checkArgument(
-            defaultValue.isFloatingPointNumber(),
-            "Cannot parse default as a %s value: %s",
+            defaultValue.isNumber(), "Cannot parse default as a %s value: %s", type, defaultValue);
+        float floatValue = defaultValue.floatValue();
+        Preconditions.checkArgument(
+            Float.isFinite(floatValue),
+            "Cannot parse default as a %s value: %s is out of range",
             type,
             defaultValue);
-        return defaultValue.floatValue();
+        return floatValue;
       case DOUBLE:
         Preconditions.checkArgument(
-            defaultValue.isFloatingPointNumber(),
-            "Cannot parse default as a %s value: %s",
+            defaultValue.isNumber(), "Cannot parse default as a %s value: %s", type, defaultValue);
+        double doubleValue = defaultValue.doubleValue();
+        Preconditions.checkArgument(
+            Double.isFinite(doubleValue),
+            "Cannot parse default as a %s value: %s is out of range",
             type,
             defaultValue);
-        return defaultValue.doubleValue();
+        return doubleValue;
       case DECIMAL:
         Preconditions.checkArgument(
             defaultValue.isTextual(), "Cannot parse default as a %s value: %s", type, defaultValue);

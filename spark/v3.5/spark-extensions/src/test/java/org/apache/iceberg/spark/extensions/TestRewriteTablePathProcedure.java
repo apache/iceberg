@@ -28,22 +28,19 @@ import java.nio.file.Path;
 import java.util.List;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.HasTableOperations;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RewriteTablePathUtil;
+import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
   @TempDir private Path staging;
   @TempDir private Path targetTableDir;
@@ -58,7 +55,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithPositionalArgument() {
     String location = targetTableDir.toFile().toURI().toString();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -80,7 +77,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     checkFileListLocationCount((String) result.get(0)[1], 1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithNamedArgument() {
     Table table = validationCatalog.loadTable(tableIdent);
     String v0Metadata = RewriteTablePathUtil.fileName(TableUtil.metadataFileLocation(table));
@@ -119,7 +116,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     checkFileListLocationCount((String) result.get(0)[1], 4);
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithInvalidInput() {
     String targetLocation = targetTableDir.toFile().toURI().toString();
 
@@ -176,7 +173,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
             "Cannot find provided version file %s in metadata log.", "v11.metadata.json");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithoutFileList() {
     String location = targetTableDir.toFile().toURI().toString();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -201,7 +198,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     assertThat(fileCount).isEqualTo(expectedFileCount);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithManifestAndDeleteCounts() throws IOException {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
     sql("INSERT INTO %s VALUES (2, 'b')", tableName);
@@ -211,17 +208,16 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     List<Pair<CharSequence, Long>> rowsToDelete =
         Lists.newArrayList(
             Pair.of(
-                table.currentSnapshot().addedDataFiles(table.io()).iterator().next().location(),
+                SnapshotChanges.builderFor(table)
+                    .build()
+                    .addedDataFiles()
+                    .iterator()
+                    .next()
+                    .location(),
                 0L));
 
     File file = new File(removePrefix(table.location()) + "/data/deletes.parquet");
     String filePath = file.toURI().toString();
-    if (SparkCatalogConfig.REST.catalogName().equals(catalogName)) {
-      // We applied this special handling because the base path for
-      // matching the RESTCATALOG's Hive BaseLocation is represented
-      // in the form of an AbsolutePath.
-      filePath = file.getAbsolutePath().toString();
-    }
 
     DeleteFile positionDeletes =
         FileHelpers.writeDeleteFile(table, table.io().newOutputFile(filePath), rowsToDelete)

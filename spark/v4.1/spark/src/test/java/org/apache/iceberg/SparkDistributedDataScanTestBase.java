@@ -23,18 +23,18 @@ import static org.apache.iceberg.PlanningMode.LOCAL;
 
 import java.util.Arrays;
 import java.util.List;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
 public abstract class SparkDistributedDataScanTestBase
     extends DataTableScanTestBase<BatchScan, ScanTask, ScanTaskGroup<ScanTask>> {
 
-  @Parameters(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
   public static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {1, LOCAL, LOCAL},
@@ -49,10 +49,10 @@ public abstract class SparkDistributedDataScanTestBase
 
   protected static SparkSession spark = null;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private PlanningMode dataMode;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode deleteMode;
 
   @BeforeEach
@@ -81,7 +81,7 @@ public abstract class SparkDistributedDataScanTestBase
 
   @Override
   protected BatchScan newScan() {
-    SparkReadConf readConf = new SparkReadConf(spark, table, ImmutableMap.of());
+    SparkReadConf readConf = new SparkReadConf(spark, table);
     return new SparkDistributedDataScan(spark, table, readConf);
   }
 
@@ -90,6 +90,7 @@ public abstract class SparkDistributedDataScanTestBase
         .master("local[2]")
         .config("spark.serializer", serializer)
         .config(SQLConf.SHUFFLE_PARTITIONS().key(), "4")
+        .config(TestBase.DISABLE_UI)
         .getOrCreate();
   }
 }

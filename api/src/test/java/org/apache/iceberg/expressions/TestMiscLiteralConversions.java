@@ -22,46 +22,45 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
-import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestMiscLiteralConversions {
-  @Test
-  public void testIdentityConversions() {
-    List<Pair<Literal<?>, Type>> pairs =
-        Arrays.asList(
-            Pair.of(Literal.of(true), Types.BooleanType.get()),
-            Pair.of(Literal.of(34), Types.IntegerType.get()),
-            Pair.of(Literal.of(34L), Types.LongType.get()),
-            Pair.of(Literal.of(34.11F), Types.FloatType.get()),
-            Pair.of(Literal.of(34.55D), Types.DoubleType.get()),
-            Pair.of(Literal.of("34.55"), Types.DecimalType.of(9, 2)),
-            Pair.of(Literal.of("2017-08-18"), Types.DateType.get()),
-            Pair.of(Literal.of("14:21:01.919"), Types.TimeType.get()),
-            Pair.of(Literal.of("2017-08-18T14:21:01.919432"), Types.TimestampType.withoutZone()),
-            Pair.of(
-                Literal.of("2017-08-18T14:21:01.919432755"), Types.TimestampNanoType.withoutZone()),
-            Pair.of(Literal.of("abc"), Types.StringType.get()),
-            Pair.of(Literal.of(UUID.randomUUID()), Types.UUIDType.get()),
-            Pair.of(Literal.of(new byte[] {0, 1, 2}), Types.FixedType.ofLength(3)),
-            Pair.of(Literal.of(ByteBuffer.wrap(new byte[] {0, 1, 2})), Types.BinaryType.get()));
+  private static Stream<Arguments> identityConversions() {
+    return Stream.of(
+        Arguments.of(Literal.of(true), Types.BooleanType.get()),
+        Arguments.of(Literal.of(34), Types.IntegerType.get()),
+        Arguments.of(Literal.of(34L), Types.LongType.get()),
+        Arguments.of(Literal.of(34.11F), Types.FloatType.get()),
+        Arguments.of(Literal.of(34.55D), Types.DoubleType.get()),
+        Arguments.of(Literal.of("34.55"), Types.DecimalType.of(9, 2)),
+        Arguments.of(Literal.of("2017-08-18"), Types.DateType.get()),
+        Arguments.of(Literal.of("14:21:01.919"), Types.TimeType.get()),
+        Arguments.of(Literal.of("2017-08-18T14:21:01.919432"), Types.TimestampType.withoutZone()),
+        Arguments.of(
+            Literal.of("2017-08-18T14:21:01.919432755"), Types.TimestampNanoType.withoutZone()),
+        Arguments.of(Literal.of("abc"), Types.StringType.get()),
+        Arguments.of(Literal.of(UUID.randomUUID()), Types.UUIDType.get()),
+        Arguments.of(Literal.of(new byte[] {0, 1, 2}), Types.FixedType.ofLength(3)),
+        Arguments.of(Literal.of(ByteBuffer.wrap(new byte[] {0, 1, 2})), Types.BinaryType.get()));
+  }
 
-    for (Pair<Literal<?>, Type> pair : pairs) {
-      Literal<?> lit = pair.first();
-      Type type = pair.second();
+  @ParameterizedTest
+  @MethodSource
+  public void identityConversions(Literal<?> lit, Type type) {
+    // first, convert the literal to the target type (date/times start as strings)
+    Literal<?> expected = lit.to(type);
 
-      // first, convert the literal to the target type (date/times start as strings)
-      Literal<?> expected = lit.to(type);
-
-      // then check that converting again to the same type results in an identical literal
-      assertThat(expected.to(type))
-          .as("Converting twice should produce identical values")
-          .isSameAs(expected);
-    }
+    // then check that converting again to the same type results in an identical literal
+    assertThat(expected.to(type))
+        .as("Converting twice should produce identical values")
+        .isSameAs(expected);
   }
 
   @Test
@@ -105,6 +104,62 @@ public class TestMiscLiteralConversions {
     assertThat(binaryLit.value().duplicate())
         .as("Conversion should not change value")
         .isEqualTo(lit.value().duplicate());
+  }
+
+  @Test
+  public void testStringToFixed() {
+    // Test valid hex string to fixed conversion
+    Literal<CharSequence> hexString = Literal.of("000102");
+    Literal<ByteBuffer> fixedLit = hexString.to(Types.FixedType.ofLength(3));
+    assertThat(fixedLit).as("Should convert valid hex string to fixed").isNotNull();
+    assertThat(fixedLit.value().array())
+        .as("Should decode hex string correctly")
+        .isEqualTo(new byte[] {0, 1, 2});
+
+    // Test lowercase hex string
+    Literal<CharSequence> lowercaseHex = Literal.of("0a0b0c");
+    Literal<ByteBuffer> lowercaseFixed = lowercaseHex.to(Types.FixedType.ofLength(3));
+    assertThat(lowercaseFixed).as("Should convert lowercase hex string to fixed").isNotNull();
+    assertThat(lowercaseFixed.value().array())
+        .as("Should decode lowercase hex string correctly")
+        .isEqualTo(new byte[] {10, 11, 12});
+
+    // Test wrong length returns null
+    Literal<CharSequence> wrongLength = Literal.of("0001");
+    assertThat(wrongLength.to(Types.FixedType.ofLength(3)))
+        .as("Should return null for wrong length")
+        .isNull();
+
+    // Test invalid hex string returns null
+    Literal<CharSequence> invalidHex = Literal.of("GGHHII");
+    assertThat(invalidHex.to(Types.FixedType.ofLength(3)))
+        .as("Should return null for invalid hex string")
+        .isNull();
+  }
+
+  @Test
+  public void testStringToBinary() {
+    // Test valid hex string to binary conversion
+    Literal<CharSequence> hexString = Literal.of("000102");
+    Literal<ByteBuffer> binaryLit = hexString.to(Types.BinaryType.get());
+    assertThat(binaryLit).as("Should convert valid hex string to binary").isNotNull();
+    assertThat(binaryLit.value().array())
+        .as("Should decode hex string correctly")
+        .isEqualTo(new byte[] {0, 1, 2});
+
+    // Test lowercase hex string
+    Literal<CharSequence> lowercaseHex = Literal.of("0a0b0c");
+    Literal<ByteBuffer> lowercaseBinary = lowercaseHex.to(Types.BinaryType.get());
+    assertThat(lowercaseBinary).as("Should convert lowercase hex string to binary").isNotNull();
+    assertThat(lowercaseBinary.value().array())
+        .as("Should decode lowercase hex string correctly")
+        .isEqualTo(new byte[] {10, 11, 12});
+
+    // Test invalid hex string returns null
+    Literal<CharSequence> invalidHex = Literal.of("GGHHII");
+    assertThat(invalidHex.to(Types.BinaryType.get()))
+        .as("Should return null for invalid hex string")
+        .isNull();
   }
 
   @Test
@@ -373,28 +428,6 @@ public class TestMiscLiteralConversions {
       assertThat(lit.to(type))
           .as(lit.value().getClass().getName() + " literal to " + type + " is not allowed")
           .isNull();
-    }
-  }
-
-  private static class Pair<X, Y> {
-    public static <X, Y> Pair<X, Y> of(X first, Y second) {
-      return new Pair<>(first, second);
-    }
-
-    private final X first;
-    private final Y second;
-
-    private Pair(X first, Y second) {
-      this.first = first;
-      this.second = second;
-    }
-
-    public X first() {
-      return first;
-    }
-
-    public Y second() {
-      return second;
     }
   }
 }

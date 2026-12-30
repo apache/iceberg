@@ -22,23 +22,31 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.HasTableOperations;
+import org.apache.iceberg.ManifestContent;
 import org.apache.iceberg.ManifestFile;
+import org.apache.iceberg.ManifestFiles;
+import org.apache.iceberg.ManifestReader;
+import org.apache.iceberg.MetadataTableType;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionStatisticsFile;
+import org.apache.iceberg.ReachableFileUtil;
 import org.apache.iceberg.RewriteTablePathUtil;
 import org.apache.iceberg.RewriteTablePathUtil.PositionDeleteReaderWriter;
 import org.apache.iceberg.RewriteTablePathUtil.RewriteResult;
-import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.StaticTableOperations;
 import org.apache.iceberg.StatisticsFile;
@@ -47,44 +55,43 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableMetadata.MetadataLogEntry;
 import org.apache.iceberg.TableMetadataParser;
+import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.actions.ImmutableRewriteTablePath;
 import org.apache.iceberg.actions.RewriteTablePath;
-import org.apache.iceberg.avro.Avro;
 import org.apache.iceberg.data.Record;
-import org.apache.iceberg.data.avro.DataWriter;
-import org.apache.iceberg.data.avro.PlannedDataReader;
-import org.apache.iceberg.data.orc.GenericOrcReader;
-import org.apache.iceberg.data.orc.GenericOrcWriter;
-import org.apache.iceberg.data.parquet.GenericParquetReaders;
-import org.apache.iceberg.data.parquet.GenericParquetWriter;
 import org.apache.iceberg.deletes.PositionDeleteWriter;
+import org.apache.iceberg.encryption.EncryptedFiles;
+import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.exceptions.RuntimeIOException;
+import org.apache.iceberg.formats.FormatModelRegistry;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.OutputFile;
-import org.apache.iceberg.orc.ORC;
-import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.JobGroupInfo;
 import org.apache.iceberg.spark.source.SerializableTableWithSize;
+import org.apache.iceberg.util.DeleteFileSet;
 import org.apache.iceberg.util.Pair;
-import org.apache.spark.api.java.function.ForeachFunction;
+import org.apache.iceberg.util.Tasks;
+import org.apache.spark.api.java.function.FlatMapFunction;
 import org.apache.spark.api.java.function.MapFunction;
 import org.apache.spark.api.java.function.ReduceFunction;
 import org.apache.spark.broadcast.Broadcast;
+import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoder;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
-import org.apache.spark.sql.functions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import scala.Tuple2;
 
 public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePath>
     implements RewriteTablePath {
@@ -99,6 +106,8 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   private String endVersionName;
   private String stagingDir;
   private boolean createFileList = true;
+  private ExecutorService executorService;
+  private Table targetTable;
 
   private final Table table;
   private Broadcast<Table> tableBroadcast = null;
@@ -159,6 +168,19 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   }
 
   @Override
+  public RewriteTablePath targetTable(Table tgtTable) {
+    Preconditions.checkArgument(tgtTable != null, "Invalid target table: null");
+    this.targetTable = tgtTable;
+    return this;
+  }
+
+  @Override
+  public RewriteTablePath executeWith(ExecutorService service) {
+    this.executorService = service;
+    return this;
+  }
+
+  @Override
   public Result execute() {
     validateInputs();
     JobGroupInfo info = newJobGroupInfo("REWRITE-TABLE-PATH", jobDesc());
@@ -182,6 +204,12 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         !sourcePrefix.equals(targetPrefix),
         "Source prefix cannot be the same as target prefix (%s)",
         sourcePrefix);
+    // Reject encrypted tables because this action does not propagate encryption metadata for
+    // rewritten files through manifests, manifest lists, snapshots, and table metadata.
+    // TODO: Add encrypted table support.
+    Preconditions.checkArgument(
+        !(table.io() instanceof EncryptingFileIO),
+        "Cannot rewrite table paths for encrypted tables");
 
     validateAndSetEndVersion();
     validateAndSetStartVersion();
@@ -213,12 +241,78 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   private void validateAndSetStartVersion() {
     TableMetadata tableMetadata = ((HasTableOperations) table).operations().current();
 
-    if (startVersionName != null) {
+    if (targetTable != null) {
+      this.startVersionName = validateTargetTable(tableMetadata);
+    } else if (startVersionName != null) {
       this.startVersionName = validateVersion(tableMetadata, startVersionName);
     }
   }
 
+  private String validateTargetTable(TableMetadata tableMetadata) {
+    Preconditions.checkArgument(
+        startVersionName == null,
+        "Cannot set both start version (%s) and target table (%s)",
+        startVersionName,
+        targetTable.name());
+    String targetMetadataLocation = TableUtil.metadataFileLocation(targetTable);
+    Preconditions.checkArgument(
+        targetMetadataLocation != null,
+        "Cannot resume from target table %s: no committed metadata version",
+        targetTable.name());
+    Preconditions.checkArgument(
+        targetTable.uuid().equals(table.uuid()),
+        "Cannot resume from target table %s: UUID %s does not match the source table UUID %s",
+        targetTable.name(),
+        targetTable.uuid(),
+        table.uuid());
+    String rewrittenLocation =
+        RewriteTablePathUtil.newPath(tableMetadata.location(), sourcePrefix, targetPrefix);
+    Preconditions.checkArgument(
+        RewriteTablePathUtil.maybeAppendFileSeparator(rewrittenLocation)
+            .equals(RewriteTablePathUtil.maybeAppendFileSeparator(targetTable.location())),
+        "Cannot resume from target table %s: location %s does not match the rewritten source"
+            + " location %s",
+        targetTable.name(),
+        targetTable.location(),
+        rewrittenLocation);
+    String targetVersion = RewriteTablePathUtil.fileName(targetMetadataLocation);
+    String startVersion = findVersion(tableMetadata, targetVersion);
+    if (startVersion != null) {
+      Long sourceSnapshotId = currentSnapshotId(newStaticTable(startVersion, table.io()));
+      Long targetSnapshotId = currentSnapshotId(targetTable);
+      Preconditions.checkArgument(
+          Objects.equals(targetSnapshotId, sourceSnapshotId),
+          "Cannot resume from target table %s: current snapshot %s does not match %s in source"
+              + " version %s",
+          targetTable.name(),
+          targetSnapshotId,
+          sourceSnapshotId,
+          targetVersion);
+    }
+
+    // null when a long gap between copies aged the target's version out of the source metadata
+    // log; the copy is still incremental, because the target's metadata takes the place of the
+    // start version in selecting which snapshots, manifests, and statistics files to copy
+    return startVersion;
+  }
+
+  private static Long currentSnapshotId(Table tbl) {
+    Snapshot snapshot = tbl.currentSnapshot();
+    return snapshot != null ? snapshot.snapshotId() : null;
+  }
+
   private String validateVersion(TableMetadata tableMetadata, String versionFileName) {
+    String versionFile = findVersion(tableMetadata, versionFileName);
+    Preconditions.checkArgument(
+        versionFile != null,
+        "Cannot find provided version file %s in metadata log.",
+        versionFileName);
+    Preconditions.checkArgument(
+        fileExist(versionFile), "Version file %s does not exist.", versionFile);
+    return versionFile;
+  }
+
+  private static String findVersion(TableMetadata tableMetadata, String versionFileName) {
     String versionFile = null;
     if (versionInFilePath(tableMetadata.metadataFileLocation(), versionFileName)) {
       versionFile = tableMetadata.metadataFileLocation();
@@ -230,16 +324,10 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       }
     }
 
-    Preconditions.checkArgument(
-        versionFile != null,
-        "Cannot find provided version file %s in metadata log.",
-        versionFileName);
-    Preconditions.checkArgument(
-        fileExist(versionFile), "Version file %s does not exist.", versionFile);
     return versionFile;
   }
 
-  private boolean versionInFilePath(String path, String version) {
+  private static boolean versionInFilePath(String path, String version) {
     return RewriteTablePathUtil.fileName(path).equals(version);
   }
 
@@ -262,53 +350,91 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
    *
    * <ul>
    *   <li>Rebuild version files to staging
-   *   <li>Rebuild manifest list files to staging
-   *   <li>Rebuild manifest to staging
+   *   <li>Read the manifest lists of all valid snapshots
+   *   <li>Rewrite referenced position delete files to staging
+   *   <li>Rebuild manifests to staging
+   *   <li>Rebuild manifest list files to staging, recording each rewritten manifest's length
    *   <li>Get all files needed to move
    * </ul>
    */
   private Result rebuildMetadata() {
-    TableMetadata startMetadata =
-        startVersionName != null
-            ? ((HasTableOperations) newStaticTable(startVersionName, table.io()))
-                .operations()
-                .current()
-            : null;
+    TableMetadata startMetadata = startMetadata();
     TableMetadata endMetadata =
         ((HasTableOperations) newStaticTable(endVersionName, table.io())).operations().current();
 
     // rebuild version files
     RewriteResult<Snapshot> rewriteVersionResult = rewriteVersionFiles(endMetadata);
-    Set<Snapshot> deltaSnapshots = deltaSnapshots(startMetadata, rewriteVersionResult.toRewrite());
+    long startSequenceNumber = startMetadata != null ? startMetadata.lastSequenceNumber() : 0;
+    Set<Snapshot> startSnapshots = snapshotSet(startMetadata);
+    Set<Long> startSnapshotIds = Sets.newHashSet();
+    startSnapshots.forEach(snapshot -> startSnapshotIds.add(snapshot.snapshotId()));
+    if (startMetadata != null && startSequenceNumber == 0) {
+      // without sequence numbers, entries whose snapshot expired before the start look new
+      startSnapshotIds.addAll(snapshotIdsCommittedBeforeStart(startSnapshotIds));
+    }
 
-    Set<String> manifestsToRewrite = manifestsToRewrite(deltaSnapshots, startMetadata);
-    Set<Snapshot> validSnapshots =
-        Sets.difference(snapshotSet(endMetadata), snapshotSet(startMetadata));
+    Set<Snapshot> validSnapshots = Sets.difference(snapshotSet(endMetadata), startSnapshots);
 
-    // rebuild manifest-list files
-    RewriteResult<ManifestFile> rewriteManifestListResult =
-        validSnapshots.stream()
-            .map(snapshot -> rewriteManifestList(snapshot, endMetadata, manifestsToRewrite))
-            .reduce(new RewriteResult<>(), RewriteResult::append);
-
-    // rebuild manifest files
-    Set<ManifestFile> metaFiles = rewriteManifestListResult.toRewrite();
-    RewriteContentFileResult rewriteManifestResult =
-        rewriteManifests(deltaSnapshots, endMetadata, rewriteManifestListResult.toRewrite());
+    // read the manifest lists of all valid snapshots
+    Set<ManifestFile> manifestFiles = Sets.newConcurrentHashSet();
+    Set<String> carriedOverManifests = Sets.newConcurrentHashSet();
+    Tasks.foreach(validSnapshots)
+        .noRetry()
+        .throwFailureWhenFinished()
+        .executeWith(executorService)
+        .run(
+            snapshot -> {
+              for (ManifestFile manifest : snapshot.allManifests(table.io())) {
+                if (committedAfter(manifest, startSequenceNumber, startSnapshotIds)) {
+                  manifestFiles.add(manifest);
+                } else {
+                  carriedOverManifests.add(manifest.path());
+                }
+              }
+            });
+    Map<String, Long> targetManifestLengths =
+        targetTable != null ? targetManifestLengths(carriedOverManifests) : Collections.emptyMap();
 
     // rebuild position delete files
-    Set<DeleteFile> deleteFiles =
-        rewriteManifestResult.toRewrite().stream()
-            .filter(e -> e instanceof DeleteFile)
-            .map(e -> (DeleteFile) e)
+    Set<ManifestFile> deleteManifests =
+        manifestFiles.stream()
+            .filter(manifest -> manifest.content() == ManifestContent.DELETES)
             .collect(Collectors.toSet());
-    rewritePositionDeletes(deleteFiles);
+    Set<DeleteFile> deleteFilesToRewrite = positionDeletesToRewrite(deleteManifests);
+    Map<String, Long> rewrittenDeleteFileSizes = rewritePositionDeletes(deleteFilesToRewrite);
+
+    // rebuild manifest files
+    RewriteContentFileResult rewriteManifestResult =
+        rewriteManifests(
+            startSequenceNumber,
+            startSnapshotIds,
+            endMetadata,
+            manifestFiles,
+            sparkContext().broadcast(rewrittenDeleteFileSizes));
+
+    // rebuild manifest-list files
+    Set<RewriteResult<ManifestFile>> manifestListResults = Sets.newConcurrentHashSet();
+    Tasks.foreach(validSnapshots)
+        .noRetry()
+        .throwFailureWhenFinished()
+        .executeWith(executorService)
+        .run(
+            snapshot ->
+                manifestListResults.add(
+                    rewriteManifestList(
+                        snapshot,
+                        endMetadata.formatVersion(),
+                        rewriteManifestResult.rewrittenManifestLengths(),
+                        targetManifestLengths)));
+
+    RewriteResult<ManifestFile> rewriteManifestListResult = new RewriteResult<>();
+    manifestListResults.forEach(rewriteManifestListResult::append);
 
     ImmutableRewriteTablePath.Result.Builder builder =
         ImmutableRewriteTablePath.Result.builder()
             .stagingLocation(stagingDir)
-            .rewrittenDeleteFilePathsCount(deleteFiles.size())
-            .rewrittenManifestFilePathsCount(metaFiles.size())
+            .rewrittenDeleteFilePathsCount(deleteFilesToRewrite.size())
+            .rewrittenManifestFilePathsCount(manifestFiles.size())
             .latestVersion(RewriteTablePathUtil.fileName(endVersionName));
 
     if (!createFileList) {
@@ -317,11 +443,26 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
 
     Set<Pair<String, String>> copyPlan = Sets.newHashSet();
     copyPlan.addAll(rewriteVersionResult.copyPlan());
+    copyPlan.addAll(endVersionStatisticsCopyPlan(startMetadata, endMetadata));
     copyPlan.addAll(rewriteManifestListResult.copyPlan());
     copyPlan.addAll(rewriteManifestResult.copyPlan());
     String fileListLocation = saveFileList(copyPlan);
 
     return builder.fileListLocation(fileListLocation).build();
+  }
+
+  private TableMetadata startMetadata() {
+    if (targetTable != null) {
+      return new StaticTableOperations(
+              TableUtil.metadataFileLocation(targetTable), targetTable.io())
+          .current();
+    } else if (startVersionName != null) {
+      return ((HasTableOperations) newStaticTable(startVersionName, table.io()))
+          .operations()
+          .current();
+    } else {
+      return null;
+    }
   }
 
   private String saveFileList(Set<Pair<String, String>> filesToMove) {
@@ -344,24 +485,61 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     }
   }
 
-  private Set<Snapshot> deltaSnapshots(TableMetadata startMetadata, Set<Snapshot> allSnapshots) {
-    if (startMetadata == null) {
-      return allSnapshots;
-    } else {
-      Set<Long> startSnapshotIds =
-          startMetadata.snapshots().stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
-      return allSnapshots.stream()
-          .filter(s -> !startSnapshotIds.contains(s.snapshotId()))
-          .collect(Collectors.toSet());
+  private Set<Long> snapshotIdsCommittedBeforeStart(Set<Long> startSnapshotIds) {
+    Set<Long> readableStartSnapshotIds = Sets.newHashSet();
+    for (long snapshotId : startSnapshotIds) {
+      if (table.snapshot(snapshotId) != null) {
+        readableStartSnapshotIds.add(snapshotId);
+      }
     }
+
+    if (readableStartSnapshotIds.isEmpty()) {
+      return Sets.newHashSet();
+    }
+
+    Dataset<Row> startManifestDF =
+        manifestBeanDS(table, readableStartSnapshotIds)
+            .selectExpr("path AS manifest", "addedSnapshotId AS snapshot_id");
+    Dataset<Row> entryDF =
+        loadMetadataTable(table, MetadataTableType.ALL_ENTRIES)
+            .filter("status < 2") // select only live entries
+            .selectExpr("input_file_name() AS manifest", "snapshot_id");
+    Column joinCond = startManifestDF.col("manifest").equalTo(entryDF.col("manifest"));
+    // rewriting a manifest changes its added snapshot ID, not the snapshot IDs of its entries
+    Dataset<Row> entrySnapshotIds =
+        entryDF.join(startManifestDF, joinCond, "left_semi").select("snapshot_id");
+
+    return Sets.newHashSet(
+        startManifestDF
+            .select("snapshot_id")
+            .union(entrySnapshotIds)
+            .where("snapshot_id IS NOT NULL")
+            .distinct()
+            .as(Encoders.LONG())
+            .collectAsList());
+  }
+
+  @VisibleForTesting
+  static boolean committedAfter(
+      ManifestFile manifest, long startSequenceNumber, Set<Long> startSnapshotIds) {
+    // an equal sequence number can come from a retried replace, so the snapshot decides
+    if (startSequenceNumber > 0 && manifest.sequenceNumber() != startSequenceNumber) {
+      return manifest.sequenceNumber() > startSequenceNumber;
+    }
+
+    return !startSnapshotIds.contains(manifest.snapshotId());
   }
 
   private RewriteResult<Snapshot> rewriteVersionFiles(TableMetadata endMetadata) {
     RewriteResult<Snapshot> result = new RewriteResult<>();
-    result.toRewrite().addAll(endMetadata.snapshots());
+    if (endVersionName.equals(startVersionName)) {
+      return result;
+    }
+
     result.copyPlan().addAll(rewriteVersionFile(endMetadata, endVersionName));
 
     List<MetadataLogEntry> versions = endMetadata.previousFiles();
+    List<String> versionFilePaths = Lists.newArrayList();
     for (int i = versions.size() - 1; i >= 0; i--) {
       String versionFilePath = versions.get(i).file();
       if (versionFilePath.equals(startVersionName)) {
@@ -371,12 +549,22 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       Preconditions.checkArgument(
           fileExist(versionFilePath),
           String.format("Version file %s doesn't exist", versionFilePath));
-      TableMetadata tableMetadata =
-          new StaticTableOperations(versionFilePath, table.io()).current();
-
-      result.toRewrite().addAll(tableMetadata.snapshots());
-      result.copyPlan().addAll(rewriteVersionFile(tableMetadata, versionFilePath));
+      versionFilePaths.add(versionFilePath);
     }
+
+    Set<Pair<String, String>> allCopyPlan = Sets.newConcurrentHashSet();
+    Tasks.foreach(versionFilePaths)
+        .noRetry()
+        .throwFailureWhenFinished()
+        .executeWith(executorService)
+        .run(
+            versionFilePath -> {
+              TableMetadata tableMetadata =
+                  new StaticTableOperations(versionFilePath, table.io()).current();
+              allCopyPlan.addAll(rewriteVersionFile(tableMetadata, versionFilePath));
+            });
+
+    result.copyPlan().addAll(allCopyPlan);
 
     return result;
   }
@@ -393,13 +581,31 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         Pair.of(
             stagingPath,
             RewriteTablePathUtil.newPath(versionFilePath, sourcePrefix, targetPrefix)));
+    return result;
+  }
 
-    // include statistics files in copy plan
+  private Set<Pair<String, String>> endVersionStatisticsCopyPlan(
+      TableMetadata startMetadata, TableMetadata endMetadata) {
+    TableMetadata newEndMetadata =
+        RewriteTablePathUtil.replacePaths(endMetadata, sourcePrefix, targetPrefix);
+    Set<Pair<String, String>> result = Sets.newHashSet();
     result.addAll(
-        statsFileCopyPlan(metadata.statisticsFiles(), newTableMetadata.statisticsFiles()));
+        statsFileCopyPlan(endMetadata.statisticsFiles(), newEndMetadata.statisticsFiles()));
     result.addAll(
         partitionStatsFileCopyPlan(
-            metadata.partitionStatisticsFiles(), newTableMetadata.partitionStatisticsFiles()));
+            endMetadata.partitionStatisticsFiles(), newEndMetadata.partitionStatisticsFiles()));
+
+    if (startMetadata != null) {
+      Set<String> startStatisticsFiles =
+          Sets.newHashSet(
+              ReachableFileUtil.statisticsFilesLocations(
+                  newStaticTable(startMetadata, table.io())));
+      // a target table lists its statistics files by their target paths
+      result.removeIf(
+          pair ->
+              startStatisticsFiles.contains(targetTable != null ? pair.second() : pair.first()));
+    }
+
     return result;
   }
 
@@ -449,13 +655,18 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
    * Rewrite a manifest list representing a snapshot.
    *
    * @param snapshot snapshot represented by the manifest list
-   * @param tableMetadata metadata of table
-   * @param manifestsToRewrite filter of manifests to rewrite.
+   * @param formatVersion format version of the table
+   * @param rewrittenManifestLengths byte length of each rewritten manifest, keyed by source path
+   * @param targetManifestLengths byte length at the target of each manifest that is not rewritten,
+   *     keyed by source path
    * @return a result including a copy plan for the manifests contained in the manifest list, as
    *     well as for the manifest list itself
    */
   private RewriteResult<ManifestFile> rewriteManifestList(
-      Snapshot snapshot, TableMetadata tableMetadata, Set<String> manifestsToRewrite) {
+      Snapshot snapshot,
+      int formatVersion,
+      Map<String, Long> rewrittenManifestLengths,
+      Map<String, Long> targetManifestLengths) {
     RewriteResult<ManifestFile> result = new RewriteResult<>();
 
     String path = snapshot.manifestListLocation();
@@ -464,8 +675,9 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
         RewriteTablePathUtil.rewriteManifestList(
             snapshot,
             table.io(),
-            tableMetadata,
-            manifestsToRewrite,
+            formatVersion,
+            rewrittenManifestLengths,
+            targetManifestLengths,
             sourcePrefix,
             targetPrefix,
             stagingDir,
@@ -479,32 +691,26 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     return result;
   }
 
-  private Set<String> manifestsToRewrite(
-      Set<Snapshot> deltaSnapshots, TableMetadata startMetadata) {
-    try {
-      Table endStaticTable = newStaticTable(endVersionName, table.io());
-      Dataset<Row> lastVersionFiles = manifestDS(endStaticTable).select("path");
-      if (startMetadata == null) {
-        return Sets.newHashSet(lastVersionFiles.distinct().as(Encoders.STRING()).collectAsList());
-      } else {
-        Set<Long> deltaSnapshotIds =
-            deltaSnapshots.stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
-        return Sets.newHashSet(
-            lastVersionFiles
-                .distinct()
-                .filter(
-                    functions
-                        .column(ManifestFile.SNAPSHOT_ID.name())
-                        .isInCollection(deltaSnapshotIds))
-                .as(Encoders.STRING())
-                .collectAsList());
-      }
-    } catch (Exception e) {
-      throw new UnsupportedOperationException(
-          "Unable to build the manifest files dataframe. The end version in use may contain invalid snapshots. "
-              + "Please choose an earlier version without invalid snapshots.",
-          e);
-    }
+  private Map<String, Long> targetManifestLengths(Set<String> manifestPaths) {
+    Map<String, Long> lengths = Maps.newConcurrentMap();
+    Tasks.foreach(manifestPaths)
+        .noRetry()
+        .stopOnFailure()
+        .throwFailureWhenFinished()
+        .executeWith(executorService)
+        .run(
+            path -> {
+              String targetPath = RewriteTablePathUtil.newPath(path, sourcePrefix, targetPrefix);
+              InputFile manifest = targetTable.io().newInputFile(targetPath);
+              Preconditions.checkArgument(
+                  manifest.exists(),
+                  "Cannot resume from target table %s: missing manifest %s",
+                  targetTable.name(),
+                  targetPath);
+              lengths.put(path, manifest.getLength());
+            });
+
+    return lengths;
   }
 
   public static class RewriteContentFileResult extends RewriteResult<ContentFile<?>> {
@@ -512,25 +718,32 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     public RewriteContentFileResult append(RewriteResult<ContentFile<?>> r1) {
       this.copyPlan().addAll(r1.copyPlan());
       this.toRewrite().addAll(r1.toRewrite());
+      r1.rewrittenManifestLengths().forEach(this::addRewrittenManifestLength);
       return this;
     }
 
     public RewriteContentFileResult appendDataFile(RewriteResult<DataFile> r1) {
       this.copyPlan().addAll(r1.copyPlan());
       this.toRewrite().addAll(r1.toRewrite());
+      r1.rewrittenManifestLengths().forEach(this::addRewrittenManifestLength);
       return this;
     }
 
     public RewriteContentFileResult appendDeleteFile(RewriteResult<DeleteFile> r1) {
       this.copyPlan().addAll(r1.copyPlan());
       this.toRewrite().addAll(r1.toRewrite());
+      r1.rewrittenManifestLengths().forEach(this::addRewrittenManifestLength);
       return this;
     }
   }
 
   /** Rewrite manifest files in a distributed manner and return rewritten data files path pairs. */
   private RewriteContentFileResult rewriteManifests(
-      Set<Snapshot> deltaSnapshots, TableMetadata tableMetadata, Set<ManifestFile> toRewrite) {
+      long startSequenceNumber,
+      Set<Long> startSnapshotIds,
+      TableMetadata tableMetadata,
+      Set<ManifestFile> toRewrite,
+      Broadcast<Map<String, Long>> rewrittenDeleteFileSizes) {
     if (toRewrite.isEmpty()) {
       return new RewriteContentFileResult();
     }
@@ -538,19 +751,18 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
     Encoder<ManifestFile> manifestFileEncoder = Encoders.javaSerialization(ManifestFile.class);
     Dataset<ManifestFile> manifestDS =
         spark().createDataset(Lists.newArrayList(toRewrite), manifestFileEncoder);
-    Set<Long> deltaSnapshotIds =
-        deltaSnapshots.stream().map(Snapshot::snapshotId).collect(Collectors.toSet());
-
     return manifestDS
         .repartition(toRewrite.size())
         .map(
             toManifests(
                 tableBroadcast(),
-                sparkContext().broadcast(deltaSnapshotIds),
+                startSequenceNumber,
+                sparkContext().broadcast(startSnapshotIds),
                 stagingDir,
                 tableMetadata.formatVersion(),
                 sourcePrefix,
-                targetPrefix),
+                targetPrefix,
+                rewrittenDeleteFileSizes),
             Encoders.bean(RewriteContentFileResult.class))
         // duplicates are expected here as the same data file can have different statuses
         // (e.g. added and deleted)
@@ -559,11 +771,13 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
 
   private static MapFunction<ManifestFile, RewriteContentFileResult> toManifests(
       Broadcast<Table> table,
-      Broadcast<Set<Long>> deltaSnapshotIds,
+      long startSequenceNumber,
+      Broadcast<Set<Long>> startSnapshotIds,
       String stagingLocation,
       int format,
       String sourcePrefix,
-      String targetPrefix) {
+      String targetPrefix,
+      Broadcast<Map<String, Long>> rewrittenDeleteFileSizes) {
 
     return manifestFile -> {
       RewriteContentFileResult result = new RewriteContentFileResult();
@@ -573,7 +787,8 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
               writeDataManifest(
                   manifestFile,
                   table,
-                  deltaSnapshotIds,
+                  startSequenceNumber,
+                  startSnapshotIds,
                   stagingLocation,
                   format,
                   sourcePrefix,
@@ -584,11 +799,13 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
               writeDeleteManifest(
                   manifestFile,
                   table,
-                  deltaSnapshotIds,
+                  startSequenceNumber,
+                  startSnapshotIds,
                   stagingLocation,
                   format,
                   sourcePrefix,
-                  targetPrefix));
+                  targetPrefix,
+                  rewrittenDeleteFileSizes));
           break;
         default:
           throw new UnsupportedOperationException(
@@ -601,7 +818,8 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   private static RewriteResult<DataFile> writeDataManifest(
       ManifestFile manifestFile,
       Broadcast<Table> table,
-      Broadcast<Set<Long>> snapshotIds,
+      long startSequenceNumber,
+      Broadcast<Set<Long>> startSnapshotIds,
       String stagingLocation,
       int format,
       String sourcePrefix,
@@ -612,10 +830,10 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
       FileIO io = table.getValue().io();
       OutputFile outputFile = io.newOutputFile(stagingPath);
       Map<Integer, PartitionSpec> specsById = table.getValue().specs();
-      Set<Long> deltaSnapshotIds = snapshotIds.value();
       return RewriteTablePathUtil.rewriteDataManifest(
           manifestFile,
-          deltaSnapshotIds,
+          startSequenceNumber,
+          startSnapshotIds.value(),
           outputFile,
           io,
           format,
@@ -630,70 +848,120 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
   private static RewriteResult<DeleteFile> writeDeleteManifest(
       ManifestFile manifestFile,
       Broadcast<Table> table,
-      Broadcast<Set<Long>> snapshotIds,
+      long startSequenceNumber,
+      Broadcast<Set<Long>> startSnapshotIds,
       String stagingLocation,
       int format,
       String sourcePrefix,
-      String targetPrefix) {
+      String targetPrefix,
+      Broadcast<Map<String, Long>> rewrittenDeleteFileSizes) {
     try {
       String stagingPath =
           RewriteTablePathUtil.stagingPath(manifestFile.path(), sourcePrefix, stagingLocation);
       FileIO io = table.getValue().io();
       OutputFile outputFile = io.newOutputFile(stagingPath);
       Map<Integer, PartitionSpec> specsById = table.getValue().specs();
-      Set<Long> deltaSnapshotIds = snapshotIds.value();
       return RewriteTablePathUtil.rewriteDeleteManifest(
           manifestFile,
-          deltaSnapshotIds,
+          startSequenceNumber,
+          startSnapshotIds.value(),
           outputFile,
           io,
           format,
           specsById,
           sourcePrefix,
           targetPrefix,
-          stagingLocation);
+          stagingLocation,
+          rewrittenDeleteFileSizes.value());
     } catch (IOException e) {
       throw new RuntimeIOException(e);
     }
   }
 
-  private void rewritePositionDeletes(Set<DeleteFile> toRewrite) {
-    if (toRewrite.isEmpty()) {
-      return;
+  /**
+   * Enumerate the distinct position delete files referenced by the given delete manifests. Deduped
+   * by identity (location, offset, size) so a file shared across manifests is counted once; the
+   * physical rewrite is further deduped by location in {@link #rewritePositionDeletes}.
+   */
+  private Set<DeleteFile> positionDeletesToRewrite(Set<ManifestFile> deleteManifests) {
+    if (deleteManifests.isEmpty()) {
+      return Collections.emptySet();
     }
+
+    Encoder<ManifestFile> manifestFileEncoder = Encoders.javaSerialization(ManifestFile.class);
+    Dataset<ManifestFile> manifestDS =
+        spark().createDataset(Lists.newArrayList(deleteManifests), manifestFileEncoder);
+    Encoder<DeleteFile> deleteFileEncoder = Encoders.javaSerialization(DeleteFile.class);
+
+    List<DeleteFile> referencedDeleteFiles =
+        manifestDS
+            .repartition(deleteManifests.size())
+            .flatMap(positionDeletesInManifest(tableBroadcast()), deleteFileEncoder)
+            .collectAsList();
+
+    return DeleteFileSet.of(referencedDeleteFiles);
+  }
+
+  private static FlatMapFunction<ManifestFile, DeleteFile> positionDeletesInManifest(
+      Broadcast<Table> tableArg) {
+    return manifestFile -> {
+      Table table = tableArg.getValue();
+      List<DeleteFile> deleteFiles = Lists.newArrayList();
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifestFile, table.io(), table.specs())) {
+        for (DeleteFile deleteFile : reader) {
+          if (deleteFile.content() == FileContent.POSITION_DELETES) {
+            deleteFiles.add(deleteFile.copy());
+          }
+        }
+      }
+      return deleteFiles.iterator();
+    };
+  }
+
+  /**
+   * Rewrite the given position delete files in parallel, returning a map from each source delete
+   * file path to the size of its rewritten file. Physical files are deduped by location, so a
+   * Puffin file holding multiple DVs is rewritten once and its size keyed once.
+   */
+  private Map<String, Long> rewritePositionDeletes(Set<DeleteFile> toRewrite) {
+    if (toRewrite.isEmpty()) {
+      return Collections.emptyMap();
+    }
+
+    // Multiple DVs can share one Puffin file at different blob offsets; rewrite each physical file
+    // once. The measured size is keyed by location and applied to every referencing manifest entry.
+    Map<String, DeleteFile> byLocation = Maps.newHashMapWithExpectedSize(toRewrite.size());
+    for (DeleteFile deleteFile : toRewrite) {
+      byLocation.putIfAbsent(deleteFile.location(), deleteFile);
+    }
+    List<DeleteFile> physicalFiles = Lists.newArrayList(byLocation.values());
 
     Encoder<DeleteFile> deleteFileEncoder = Encoders.javaSerialization(DeleteFile.class);
-    Dataset<DeleteFile> deleteFileDs =
-        spark().createDataset(Lists.newArrayList(toRewrite), deleteFileEncoder);
+    Dataset<DeleteFile> deleteFileDS = spark().createDataset(physicalFiles, deleteFileEncoder);
 
     PositionDeleteReaderWriter posDeleteReaderWriter = new SparkPositionDeleteReaderWriter();
-    deleteFileDs
-        .repartition(toRewrite.size())
-        .foreach(
-            rewritePositionDelete(
-                tableBroadcast(), sourcePrefix, targetPrefix, stagingDir, posDeleteReaderWriter));
+    List<Tuple2<String, Long>> rewrittenSizes =
+        deleteFileDS
+            .repartition(physicalFiles.size())
+            .map(
+                rewritePositionDelete(
+                    tableBroadcast(),
+                    sourcePrefix,
+                    targetPrefix,
+                    stagingDir,
+                    posDeleteReaderWriter),
+                Encoders.tuple(Encoders.STRING(), Encoders.LONG()))
+            .collectAsList();
+
+    Map<String, Long> sizesBySourcePath = Maps.newHashMapWithExpectedSize(rewrittenSizes.size());
+    for (Tuple2<String, Long> entry : rewrittenSizes) {
+      sizesBySourcePath.put(entry._1(), entry._2());
+    }
+    return sizesBySourcePath;
   }
 
-  private static class SparkPositionDeleteReaderWriter implements PositionDeleteReaderWriter {
-    @Override
-    public CloseableIterable<Record> reader(
-        InputFile inputFile, FileFormat format, PartitionSpec spec) {
-      return positionDeletesReader(inputFile, format, spec);
-    }
-
-    @Override
-    public PositionDeleteWriter<Record> writer(
-        OutputFile outputFile,
-        FileFormat format,
-        PartitionSpec spec,
-        StructLike partition,
-        Schema rowSchema)
-        throws IOException {
-      return positionDeletesWriter(outputFile, format, spec, partition, rowSchema);
-    }
-  }
-
-  private ForeachFunction<DeleteFile> rewritePositionDelete(
+  private static MapFunction<DeleteFile, Tuple2<String, Long>> rewritePositionDelete(
       Broadcast<Table> tableArg,
       String sourcePrefixArg,
       String targetPrefixArg,
@@ -706,79 +974,50 @@ public class RewriteTablePathSparkAction extends BaseSparkAction<RewriteTablePat
               deleteFile.location(), sourcePrefixArg, stagingLocationArg);
       OutputFile outputFile = io.newOutputFile(newPath);
       PartitionSpec spec = tableArg.getValue().specs().get(deleteFile.specId());
-      RewriteTablePathUtil.rewritePositionDeleteFile(
-          deleteFile,
-          outputFile,
-          io,
-          spec,
-          sourcePrefixArg,
-          targetPrefixArg,
-          posDeleteReaderWriter);
+      long rewrittenLength =
+          RewriteTablePathUtil.rewritePositionDelete(
+              deleteFile,
+              outputFile,
+              io,
+              spec,
+              sourcePrefixArg,
+              targetPrefixArg,
+              posDeleteReaderWriter);
+      return new Tuple2<>(deleteFile.location(), rewrittenLength);
     };
+  }
+
+  private static class SparkPositionDeleteReaderWriter implements PositionDeleteReaderWriter {
+    @Override
+    public CloseableIterable<Record> reader(
+        InputFile inputFile, FileFormat format, PartitionSpec spec) {
+      return positionDeletesReader(inputFile, format, spec);
+    }
+
+    @Override
+    public PositionDeleteWriter<Record> writer(
+        OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition)
+        throws IOException {
+      return positionDeletesWriter(outputFile, format, spec, partition);
+    }
   }
 
   private static CloseableIterable<Record> positionDeletesReader(
       InputFile inputFile, FileFormat format, PartitionSpec spec) {
-    Schema deleteSchema = DeleteSchemaUtil.posDeleteReadSchema(spec.schema());
-    switch (format) {
-      case AVRO:
-        return Avro.read(inputFile)
-            .project(deleteSchema)
-            .reuseContainers()
-            .createReaderFunc(fileSchema -> PlannedDataReader.create(deleteSchema))
-            .build();
-
-      case PARQUET:
-        return Parquet.read(inputFile)
-            .project(deleteSchema)
-            .reuseContainers()
-            .createReaderFunc(
-                fileSchema -> GenericParquetReaders.buildReader(deleteSchema, fileSchema))
-            .build();
-
-      case ORC:
-        return ORC.read(inputFile)
-            .project(deleteSchema)
-            .createReaderFunc(fileSchema -> GenericOrcReader.buildReader(deleteSchema, fileSchema))
-            .build();
-
-      default:
-        throw new UnsupportedOperationException("Unsupported file format: " + format);
-    }
+    return FormatModelRegistry.readBuilder(format, Record.class, inputFile)
+        .project(DeleteSchemaUtil.posDeleteReadSchema(spec.schema()))
+        .reuseContainers()
+        .build();
   }
 
   private static PositionDeleteWriter<Record> positionDeletesWriter(
-      OutputFile outputFile,
-      FileFormat format,
-      PartitionSpec spec,
-      StructLike partition,
-      Schema rowSchema)
+      OutputFile outputFile, FileFormat format, PartitionSpec spec, StructLike partition)
       throws IOException {
-    switch (format) {
-      case AVRO:
-        return Avro.writeDeletes(outputFile)
-            .createWriterFunc(DataWriter::create)
-            .withPartition(partition)
-            .rowSchema(rowSchema)
-            .withSpec(spec)
-            .buildPositionWriter();
-      case PARQUET:
-        return Parquet.writeDeletes(outputFile)
-            .createWriterFunc(GenericParquetWriter::create)
-            .withPartition(partition)
-            .rowSchema(rowSchema)
-            .withSpec(spec)
-            .buildPositionWriter();
-      case ORC:
-        return ORC.writeDeletes(outputFile)
-            .createWriterFunc(GenericOrcWriter::buildWriter)
-            .withPartition(partition)
-            .rowSchema(rowSchema)
-            .withSpec(spec)
-            .buildPositionWriter();
-      default:
-        throw new UnsupportedOperationException("Unsupported file format: " + format);
-    }
+    return FormatModelRegistry.<Record>positionDeleteWriteBuilder(
+            format, EncryptedFiles.plainAsEncryptedOutput(outputFile))
+        .partition(partition)
+        .spec(spec)
+        .build();
   }
 
   private Set<Snapshot> snapshotSet(TableMetadata metadata) {

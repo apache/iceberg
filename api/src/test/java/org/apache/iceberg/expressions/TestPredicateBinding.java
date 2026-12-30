@@ -32,8 +32,6 @@ import static org.apache.iceberg.expressions.Expression.Operation.NOT_EQ;
 import static org.apache.iceberg.expressions.Expression.Operation.NOT_IN;
 import static org.apache.iceberg.expressions.Expression.Operation.NOT_NAN;
 import static org.apache.iceberg.expressions.Expression.Operation.NOT_NULL;
-import static org.apache.iceberg.expressions.Expression.Operation.NOT_STARTS_WITH;
-import static org.apache.iceberg.expressions.Expression.Operation.STARTS_WITH;
 import static org.apache.iceberg.expressions.Expressions.ref;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
@@ -48,6 +46,9 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestPredicateBinding {
   private static final List<Expression.Operation> COMPARISONS =
@@ -84,73 +85,71 @@ public class TestPredicateBinding {
         .hasMessageContaining("Cannot find field 'missing' in struct:");
   }
 
-  @Test
-  public void testComparisonPredicateBinding() {
+  @ParameterizedTest
+  @FieldSource("COMPARISONS")
+  public void comparisonPredicateBinding(Expression.Operation op) {
     StructType struct = StructType.of(required(14, "x", Types.IntegerType.get()));
 
-    for (Expression.Operation op : COMPARISONS) {
-      UnboundPredicate<Integer> unbound = new UnboundPredicate<>(op, ref("x"), 5);
+    UnboundPredicate<Integer> unbound = new UnboundPredicate<>(op, ref("x"), 5);
 
-      Expression expr = unbound.bind(struct);
-      BoundPredicate<Integer> bound = assertAndUnwrap(expr);
+    Expression expr = unbound.bind(struct);
+    BoundPredicate<Integer> bound = assertAndUnwrap(expr);
 
-      assertThat(bound.isLiteralPredicate()).isTrue();
-      assertThat(bound.asLiteralPredicate().literal().value())
-          .as("Should not alter literal value")
-          .isEqualTo(5);
-      assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(14);
-      assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
-    }
+    assertThat(bound.isLiteralPredicate()).isTrue();
+    assertThat(bound.asLiteralPredicate().literal().value())
+        .as("Should not alter literal value")
+        .isEqualTo(5);
+    assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(14);
+    assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
   }
 
-  @Test
-  public void testPredicateBindingForStringPrefixComparisons() {
+  @ParameterizedTest
+  @EnumSource(
+      value = Expression.Operation.class,
+      names = {"STARTS_WITH", "NOT_STARTS_WITH"})
+  public void predicateBindingForStringPrefixComparisons(Expression.Operation op) {
     StructType struct = StructType.of(required(17, "x", Types.StringType.get()));
 
-    for (Expression.Operation op : Arrays.asList(STARTS_WITH, NOT_STARTS_WITH)) {
-      UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("x"), "s");
+    UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("x"), "s");
 
-      Expression expr = unbound.bind(struct);
-      BoundPredicate<Integer> bound = assertAndUnwrap(expr);
+    Expression expr = unbound.bind(struct);
+    BoundPredicate<Integer> bound = assertAndUnwrap(expr);
 
-      assertThat(bound.isLiteralPredicate()).isTrue();
-      assertThat(String.valueOf(bound.asLiteralPredicate().literal().value()))
-          .as("Should not alter literal value")
-          .isEqualTo("s");
-      assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(17);
-      assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
-    }
+    assertThat(bound.isLiteralPredicate()).isTrue();
+    assertThat(String.valueOf(bound.asLiteralPredicate().literal().value()))
+        .as("Should not alter literal value")
+        .isEqualTo("s");
+    assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(17);
+    assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
   }
 
-  @Test
-  public void testLiteralConversion() {
+  @ParameterizedTest
+  @FieldSource("COMPARISONS")
+  public void literalConversion(Expression.Operation op) {
     StructType struct = StructType.of(required(15, "d", Types.DecimalType.of(9, 2)));
 
-    for (Expression.Operation op : COMPARISONS) {
-      UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("d"), "12.40");
+    UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("d"), "12.40");
 
-      Expression expr = unbound.bind(struct);
-      BoundPredicate<BigDecimal> bound = assertAndUnwrap(expr);
-      assertThat(bound.isLiteralPredicate()).isTrue();
-      assertThat(bound.asLiteralPredicate().literal().value())
-          .as("Should convert literal value to decimal")
-          .isEqualTo(new BigDecimal("12.40"));
-      assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(15);
-      assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
-    }
+    Expression expr = unbound.bind(struct);
+    BoundPredicate<BigDecimal> bound = assertAndUnwrap(expr);
+    assertThat(bound.isLiteralPredicate()).isTrue();
+    assertThat(bound.asLiteralPredicate().literal().value())
+        .as("Should convert literal value to decimal")
+        .isEqualTo(new BigDecimal("12.40"));
+    assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(15);
+    assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
   }
 
-  @Test
-  public void testInvalidConversions() {
+  @ParameterizedTest
+  @FieldSource("COMPARISONS")
+  public void invalidConversions(Expression.Operation op) {
     StructType struct = StructType.of(required(16, "f", Types.FloatType.get()));
 
-    for (Expression.Operation op : COMPARISONS) {
-      UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("f"), "12.40");
+    UnboundPredicate<String> unbound = new UnboundPredicate<>(op, ref("f"), "12.40");
 
-      assertThatThrownBy(() -> unbound.bind(struct))
-          .isInstanceOf(ValidationException.class)
-          .hasMessage("Invalid value for conversion to type float: 12.40 (java.lang.String)");
-    }
+    assertThatThrownBy(() -> unbound.bind(struct))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid value for conversion to type float: 12.40 (java.lang.String)");
   }
 
   @Test
@@ -526,6 +525,54 @@ public class TestPredicateBinding {
     assertThat(expr)
         .as("Should change IN to alwaysFalse expression")
         .isEqualTo(Expressions.alwaysFalse());
+  }
+
+  @Test
+  public void testInPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(36, "s", Types.StringType.get()));
+
+    Expression expr = Expressions.in("s", "abc", "abd").bind(struct);
+    BoundSetPredicate<CharSequence> bound = assertAndUnwrapBoundSet(expr);
+
+    assertThat(bound.test((CharSequence) null)).as("null in [abc, abd] => false").isFalse();
+    assertThat(bound.test("abc")).as("abc in [abc, abd] => true").isTrue();
+    assertThat(bound.test("xyz")).as("xyz in [abc, abd] => false").isFalse();
+  }
+
+  @Test
+  public void testNotInPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(37, "s", Types.StringType.get()));
+
+    Expression expr = Expressions.notIn("s", "abc", "abd").bind(struct);
+    BoundSetPredicate<CharSequence> bound = assertAndUnwrapBoundSet(expr);
+
+    assertThat(bound.test((CharSequence) null)).as("null not in [abc, abd] => true").isTrue();
+    assertThat(bound.test("abc")).as("abc not in [abc, abd] => false").isFalse();
+    assertThat(bound.test("xyz")).as("xyz not in [abc, abd] => true").isTrue();
+  }
+
+  @Test
+  void testStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(38, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.startsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null startsWith nu => false").isFalse();
+    assertThat(bound.test("nut")).as("nut startsWith nu => true").isTrue();
+    assertThat(bound.test("xyz")).as("xyz startsWith nu => false").isFalse();
+  }
+
+  @Test
+  void testNotStartsWithPredicateTestWithNull() {
+    StructType struct = StructType.of(optional(39, "s", Types.StringType.get()));
+
+    UnboundPredicate<String> unbound = Expressions.notStartsWith("s", "nu");
+    BoundPredicate<CharSequence> bound = assertAndUnwrap(unbound.bind(struct));
+
+    assertThat(bound.test((CharSequence) null)).as("null notStartsWith nu => true").isTrue();
+    assertThat(bound.test("nut")).as("nut notStartsWith nu => false").isFalse();
+    assertThat(bound.test("xyz")).as("xyz notStartsWith nu => true").isTrue();
   }
 
   @Test

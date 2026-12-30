@@ -19,11 +19,13 @@
 package org.apache.iceberg.arrow.vectorized.parquet;
 
 import java.io.IOException;
+import java.util.List;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.IntVector;
 import org.apache.iceberg.arrow.vectorized.NullabilityHolder;
 import org.apache.iceberg.parquet.BasePageIterator;
 import org.apache.iceberg.parquet.ParquetUtil;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.parquet.CorruptDeltaByteArrays;
 import org.apache.parquet.bytes.ByteBufferInputStream;
 import org.apache.parquet.bytes.BytesUtils;
@@ -34,6 +36,7 @@ import org.apache.parquet.column.page.DataPageV2;
 import org.apache.parquet.column.values.RequiresPreviousReader;
 import org.apache.parquet.column.values.ValuesReader;
 import org.apache.parquet.io.ParquetDecodingException;
+import org.apache.parquet.schema.PrimitiveType;
 
 public class VectorizedPageIterator extends BasePageIterator {
   private final boolean setArrowValidityVector;
@@ -56,6 +59,19 @@ public class VectorizedPageIterator extends BasePageIterator {
   }
 
   private DictionaryDecodeMode dictionaryDecodeMode;
+
+  private final List<VectorizedParquetDefinitionLevelReader.StructPresence> structPresences =
+      Lists.newArrayList();
+
+  void addStructPresence(NullabilityHolder structNulls, int structDefinitionLevel) {
+    structPresences.add(
+        new VectorizedParquetDefinitionLevelReader.StructPresence(
+            structNulls, structDefinitionLevel));
+  }
+
+  void clearStructPresences() {
+    structPresences.clear();
+  }
 
   public void setAllPagesDictEncoded(boolean allDictEncoded) {
     this.allPagesDictEncoded = allDictEncoded;
@@ -100,6 +116,17 @@ public class VectorizedPageIterator extends BasePageIterator {
         case DELTA_BINARY_PACKED:
           valuesReader = new VectorizedDeltaEncodedValuesReader();
           break;
+        case DELTA_LENGTH_BYTE_ARRAY:
+          valuesReader = new VectorizedDeltaLengthByteArrayValuesReader();
+          break;
+        case DELTA_BYTE_ARRAY:
+          valuesReader = new VectorizedDeltaByteArrayValuesReader();
+          break;
+        case BYTE_STREAM_SPLIT:
+          valuesReader =
+              new VectorizedByteStreamSplitValuesReader(
+                  byteStreamSplitElementSize(desc.getPrimitiveType()));
+          break;
         default:
           throw new UnsupportedOperationException(
               "Cannot support vectorized reads for column "
@@ -136,6 +163,7 @@ public class VectorizedPageIterator extends BasePageIterator {
     this.vectorizedDefinitionLevelReader =
         new VectorizedParquetDefinitionLevelReader(
             bitWidth, desc.getMaxDefinitionLevel(), setArrowValidityVector);
+    this.vectorizedDefinitionLevelReader.setStructPresences(structPresences);
     this.vectorizedDefinitionLevelReader.initFromPage(triplesCount, in);
   }
 
@@ -147,6 +175,7 @@ public class VectorizedPageIterator extends BasePageIterator {
     this.vectorizedDefinitionLevelReader =
         new VectorizedParquetDefinitionLevelReader(
             bitWidth, desc.getMaxDefinitionLevel(), false, setArrowValidityVector);
+    this.vectorizedDefinitionLevelReader.setStructPresences(structPresences);
     this.vectorizedDefinitionLevelReader.initFromPage(
         dataPageV2.getValueCount(), dataPageV2.getDefinitionLevels().toInputStream());
   }
@@ -368,6 +397,22 @@ public class VectorizedPageIterator extends BasePageIterator {
               holder,
               dictionaryEncodedValuesReader,
               dictionary);
+    }
+  }
+
+  private static int byteStreamSplitElementSize(PrimitiveType type) {
+    switch (type.getPrimitiveTypeName()) {
+      case INT32:
+      case FLOAT:
+        return VectorizedValuesReader.INT_SIZE;
+      case INT64:
+      case DOUBLE:
+        return VectorizedValuesReader.LONG_SIZE;
+      case FIXED_LEN_BYTE_ARRAY:
+        return type.getTypeLength();
+      default:
+        throw new UnsupportedOperationException(
+            "Byte stream split encoding is not supported for type " + type.getPrimitiveTypeName());
     }
   }
 

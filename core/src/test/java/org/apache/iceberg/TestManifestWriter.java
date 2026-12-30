@@ -29,19 +29,17 @@ import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestManifestWriter extends TestBase {
   private static final int FILE_SIZE_CHECK_ROWS_DIVISOR = 250;
   private static final long SMALL_FILE_SIZE = 10L;
 
-  @TestTemplate
+  @Test
   public void testManifestStats() throws IOException {
     ManifestFile manifest =
         writeManifest(
-            "manifest.avro",
+            manifestFormat().addExtension("manifest"),
             manifestEntry(Status.ADDED, null, newFile(10)),
             manifestEntry(Status.ADDED, null, newFile(20)),
             manifestEntry(Status.ADDED, null, newFile(5)),
@@ -63,11 +61,11 @@ public class TestManifestWriter extends TestBase {
     assertThat(manifest.deletedRowsCount()).isEqualTo(7);
   }
 
-  @TestTemplate
+  @Test
   public void testManifestPartitionStats() throws IOException {
     ManifestFile manifest =
         writeManifest(
-            "manifest.avro",
+            manifestFormat().addExtension("manifest"),
             manifestEntry(Status.ADDED, null, newFile(10, TestHelpers.Row.of(1))),
             manifestEntry(Status.EXISTING, null, newFile(15, TestHelpers.Row.of(2))),
             manifestEntry(Status.DELETED, null, newFile(2, TestHelpers.Row.of(3))));
@@ -89,10 +87,11 @@ public class TestManifestWriter extends TestBase {
         .isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteManifestWithSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
-    File manifestFile = temp.resolve("manifest" + System.nanoTime() + ".avro").toFile();
+    File manifestFile =
+        temp.resolve(manifestFormat().addExtension("manifest" + System.nanoTime())).toFile();
     OutputFile outputFile = table.ops().io().newOutputFile(manifestFile.getCanonicalPath());
     ManifestWriter<DataFile> writer =
         ManifestFiles.write(formatVersion, table.spec(), outputFile, 1L);
@@ -100,14 +99,15 @@ public class TestManifestWriter extends TestBase {
     writer.close();
     ManifestFile manifest = writer.toManifestFile();
     assertThat(manifest.sequenceNumber()).isEqualTo(-1);
-    ManifestReader<DataFile> manifestReader = ManifestFiles.read(manifest, table.io());
+    ManifestReader<DataFile> manifestReader =
+        ManifestFiles.read(manifest, table.io(), table.specs());
     for (ManifestEntry<DataFile> entry : manifestReader.entries()) {
       assertThat(entry.dataSequenceNumber()).isEqualTo(1000);
       assertThat(entry.fileSequenceNumber()).isEqualTo(ManifestWriter.UNASSIGNED_SEQ);
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCommitManifestWithExplicitDataSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -118,7 +118,7 @@ public class TestManifestWriter extends TestBase {
 
     ManifestFile manifest =
         writeManifest(
-            "manifest.avro",
+            manifestFormat().addExtension("manifest"),
             manifestEntry(Status.ADDED, null, dataSequenceNumber, null, file1),
             manifestEntry(Status.ADDED, null, dataSequenceNumber, null, file2));
 
@@ -143,7 +143,7 @@ public class TestManifestWriter extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testCommitManifestWithExistingEntriesWithoutFileSequenceNumber() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
 
@@ -160,7 +160,7 @@ public class TestManifestWriter extends TestBase {
 
     ManifestFile newManifest =
         writeManifest(
-            "manifest.avro",
+            manifestFormat().addExtension("manifest"),
             manifestEntry(Status.EXISTING, appendSnapshotId, appendSequenceNumber, null, file1),
             manifestEntry(Status.EXISTING, appendSnapshotId, appendSequenceNumber, null, file2));
 
@@ -185,7 +185,7 @@ public class TestManifestWriter extends TestBase {
         statuses(Status.EXISTING, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testRollingManifestWriterNoRecords() throws IOException {
     RollingManifestWriter<DataFile> writer = newRollingWriteManifest(SMALL_FILE_SIZE);
 
@@ -196,7 +196,7 @@ public class TestManifestWriter extends TestBase {
     assertThat(writer.toManifestFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDeleteManifestWriterNoRecords() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
     RollingManifestWriter<DeleteFile> writer = newRollingWriteDeleteManifest(SMALL_FILE_SIZE);
@@ -208,7 +208,7 @@ public class TestManifestWriter extends TestBase {
     assertThat(writer.toManifestFiles()).isEmpty();
   }
 
-  @TestTemplate
+  @Test
   public void testRollingManifestWriterSplitFiles() throws IOException {
     RollingManifestWriter<DataFile> writer = newRollingWriteManifest(SMALL_FILE_SIZE);
 
@@ -264,7 +264,7 @@ public class TestManifestWriter extends TestBase {
         deletedRowCounts);
   }
 
-  @TestTemplate
+  @Test
   public void testRollingDeleteManifestWriterSplitFiles() throws IOException {
     assumeThat(formatVersion).isGreaterThan(1);
     RollingManifestWriter<DeleteFile> writer = newRollingWriteDeleteManifest(SMALL_FILE_SIZE);

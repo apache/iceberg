@@ -27,6 +27,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -43,24 +45,17 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
       ImmutableMap.of(TableProperties.DEFAULT_FILE_FORMAT, format().name());
 
   @Test
-  public void testEmptyTable() throws Exception {
+  public void testEmptyTable() {
     Table testTable =
-        TestTables.create(
-            tempDir("scan_empty_table"), "scan_empty_table", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "scan_empty_table", SCHEMA, SPEC, 2, fileFormatProperty);
 
     assertThat(Lists.newArrayList(testTable.newPartitionStatisticsScan().scan())).isEmpty();
   }
 
   @Test
-  public void testInvalidSnapshotId() throws Exception {
+  public void testInvalidSnapshotId() {
     Table testTable =
-        TestTables.create(
-            tempDir("scan_invalid_snapshot"),
-            "scan_invalid_snapshot",
-            SCHEMA,
-            SPEC,
-            2,
-            fileFormatProperty);
+        TestTables.create(tempDir, "scan_invalid_snapshot", SCHEMA, SPEC, 2, fileFormatProperty);
 
     assertThatThrownBy(() -> testTable.newPartitionStatisticsScan().useSnapshot(1234L).scan())
         .isInstanceOf(IllegalArgumentException.class)
@@ -68,10 +63,9 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
   }
 
   @Test
-  public void testNoStatsForSnapshot() throws Exception {
+  public void testNoStatsForSnapshot() {
     Table testTable =
-        TestTables.create(
-            tempDir("scan_no_stats"), "scan_no_stats", SCHEMA, SPEC, 2, fileFormatProperty);
+        TestTables.create(tempDir, "scan_no_stats", SCHEMA, SPEC, 2, fileFormatProperty);
 
     DataFile dataFile =
         DataFiles.builder(SPEC)
@@ -90,13 +84,7 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
   public void testReadingStatsWithInvalidSchema() throws Exception {
     PartitionSpec spec = PartitionSpec.builderFor(SCHEMA).identity("c1").build();
     Table testTable =
-        TestTables.create(
-            tempDir("scan_with_old_schema"),
-            "scan_with_old_schema",
-            SCHEMA,
-            spec,
-            2,
-            fileFormatProperty);
+        TestTables.create(tempDir, "scan_with_old_schema", SCHEMA, spec, 2, fileFormatProperty);
     Types.StructType partitionType = Partitioning.partitionType(testTable);
     Schema oldSchema = invalidOldSchema(partitionType);
 
@@ -140,12 +128,7 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
   public void testV2toV3SchemaEvolution() throws Exception {
     Table testTable =
         TestTables.create(
-            tempDir("scan_with_schema_evolution"),
-            "scan_with_schema_evolution",
-            SCHEMA,
-            SPEC,
-            2,
-            fileFormatProperty);
+            tempDir, "scan_with_schema_evolution", SCHEMA, SPEC, 2, fileFormatProperty);
 
     // write stats file using v2 schema
     DataFile dataFile =
@@ -188,13 +171,7 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
   @Test
   public void testScanPartitionStatsForCurrentSnapshot() throws Exception {
     Table testTable =
-        TestTables.create(
-            tempDir("scan_partition_stats"),
-            "scan_partition_stats",
-            SCHEMA,
-            SPEC,
-            2,
-            fileFormatProperty);
+        TestTables.create(tempDir, "scan_partition_stats", SCHEMA, SPEC, 2, fileFormatProperty);
 
     DataFile dataFile1 =
         FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
@@ -360,13 +337,7 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
   @Test
   public void testScanPartitionStatsForOlderSnapshot() throws Exception {
     Table testTable =
-        TestTables.create(
-            tempDir("scan_older_snapshot"),
-            "scan_older_snapshot",
-            SCHEMA,
-            SPEC,
-            2,
-            fileFormatProperty);
+        TestTables.create(tempDir, "scan_older_snapshot", SCHEMA, SPEC, 2, fileFormatProperty);
 
     DataFile dataFile1 =
         FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
@@ -415,6 +386,439 @@ public abstract class PartitionStatisticsScanTestBase extends PartitionStatistic
             firstSnapshot.timestampMillis(),
             firstSnapshot.snapshotId(),
             null));
+  }
+
+  @Test
+  public void testProjectStatFields() throws Exception {
+    Table testTable =
+        TestTables.create(tempDir, "scan_project_subset", SCHEMA, SPEC, 3, fileFormatProperty);
+
+    DataFile dataFile1 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
+    DataFile dataFile2 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "B"));
+    testTable.newAppend().appendFile(dataFile1).appendFile(dataFile2).commit();
+
+    long snapshotId = testTable.currentSnapshot().snapshotId();
+    PartitionStatisticsFile result =
+        PartitionStatsHandler.computeAndWriteStatsFile(testTable, snapshotId);
+    testTable.updatePartitionStatistics().setPartitionStatistics(result).commit();
+
+    Schema projection =
+        new Schema(
+            PartitionStatistics.EMPTY_PARTITION_FIELD,
+            PartitionStatistics.DATA_RECORD_COUNT,
+            PartitionStatistics.DATA_FILE_COUNT,
+            PartitionStatistics.LAST_UPDATED_SNAPSHOT_ID);
+
+    List<PartitionStatistics> partitionStats;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable.newPartitionStatisticsScan().project(projection).scan()) {
+      partitionStats = Lists.newArrayList(recordIterator);
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(partitionStats)
+        .extracting(
+            PartitionStatistics::partition,
+            PartitionStatistics::dataRecordCount,
+            PartitionStatistics::dataFileCount,
+            PartitionStatistics::lastUpdatedSnapshotId)
+        .containsExactlyInAnyOrder(
+            Tuple.tuple(
+                partitionRecord(partitionType, "foo", "A"), dataFile1.recordCount(), 1, snapshotId),
+            Tuple.tuple(
+                partitionRecord(partitionType, "foo", "B"),
+                dataFile2.recordCount(),
+                1,
+                snapshotId));
+
+    assertThat(partitionStats)
+        .allSatisfy(
+            stats -> {
+              assertThat(stats.specId()).isNull();
+              assertThat(stats.totalDataFileSizeInBytes()).isNull();
+              assertThat(stats.positionDeleteRecordCount()).isNull();
+              assertThat(stats.positionDeleteFileCount()).isNull();
+              assertThat(stats.equalityDeleteRecordCount()).isNull();
+              assertThat(stats.equalityDeleteFileCount()).isNull();
+              assertThat(stats.totalRecords()).isNull();
+              assertThat(stats.lastUpdatedAt()).isNull();
+              assertThat(stats.dvCount()).isNull();
+            });
+  }
+
+  @Test
+  public void testProjectNullSchemaIsRejected() {
+    Table testTable =
+        TestTables.create(tempDir, "scan_project_null", SCHEMA, SPEC, 2, fileFormatProperty);
+
+    assertThatThrownBy(() -> testTable.newPartitionStatisticsScan().project(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Invalid projection schema");
+  }
+
+  @Test
+  public void testProjectIgnoresUnknownField() throws Exception {
+    Table testTable =
+        TestTables.create(tempDir, "scan_project_unknown", SCHEMA, SPEC, 3, fileFormatProperty);
+
+    DataFile dataFile1 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
+    DataFile dataFile2 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "B"));
+    testTable.newAppend().appendFile(dataFile1).appendFile(dataFile2).commit();
+
+    long snapshotId = testTable.currentSnapshot().snapshotId();
+    testTable
+        .updatePartitionStatistics()
+        .setPartitionStatistics(
+            PartitionStatsHandler.computeAndWriteStatsFile(testTable, snapshotId))
+        .commit();
+
+    Schema projection =
+        new Schema(
+            PartitionStatistics.EMPTY_PARTITION_FIELD,
+            PartitionStatistics.DATA_RECORD_COUNT,
+            Types.NestedField.optional(9999, "not_a_stats_field", Types.StringType.get()));
+
+    List<PartitionStatistics> partitionStats;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable.newPartitionStatisticsScan().project(projection).scan()) {
+      partitionStats = Lists.newArrayList(recordIterator);
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    // only the valid projected fields are populated
+    assertThat(partitionStats)
+        .extracting(PartitionStatistics::partition, PartitionStatistics::dataRecordCount)
+        .containsExactlyInAnyOrder(
+            Tuple.tuple(partitionRecord(partitionType, "foo", "A"), dataFile1.recordCount()),
+            Tuple.tuple(partitionRecord(partitionType, "foo", "B"), dataFile2.recordCount()));
+
+    assertThat(partitionStats)
+        .allSatisfy(
+            stats -> {
+              assertThat(stats.specId()).isNull();
+              assertThat(stats.dataFileCount()).isNull();
+              assertThat(stats.totalDataFileSizeInBytes()).isNull();
+              assertThat(stats.positionDeleteRecordCount()).isNull();
+              assertThat(stats.positionDeleteFileCount()).isNull();
+              assertThat(stats.equalityDeleteRecordCount()).isNull();
+              assertThat(stats.equalityDeleteFileCount()).isNull();
+              assertThat(stats.totalRecords()).isNull();
+              assertThat(stats.lastUpdatedAt()).isNull();
+              assertThat(stats.lastUpdatedSnapshotId()).isNull();
+              assertThat(stats.dvCount()).isNull();
+            });
+  }
+
+  @Test
+  public void testNullFilter() {
+    Table testTable =
+        TestTables.create(tempDir, "scan_filter_null", SCHEMA, SPEC, 2, fileFormatProperty);
+
+    assertThatThrownBy(() -> testTable.newPartitionStatisticsScan().filter(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Invalid filter");
+  }
+
+  @Test
+  public void testAlwaysTrueFilter() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_always_true");
+
+    List<PartitionStatistics> partitionStats;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable.newPartitionStatisticsScan().filter(Expressions.alwaysTrue()).scan()) {
+      partitionStats = Lists.newArrayList(recordIterator);
+    }
+
+    assertThat(partitionStats).hasSize(2);
+  }
+
+  @Test
+  public void testAlwaysFalseFilter() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_always_false");
+
+    List<PartitionStatistics> partitionStats;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable.newPartitionStatisticsScan().filter(Expressions.alwaysFalse()).scan()) {
+      partitionStats = Lists.newArrayList(recordIterator);
+    }
+
+    assertThat(partitionStats).isEmpty();
+  }
+
+  @Test
+  public void testFilterOnPartitionColumn() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_partition_col");
+
+    List<PartitionStatistics> results;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable
+            .newPartitionStatisticsScan()
+            .filter(
+                Expressions.and(
+                    Expressions.equal("partition.c2", "foo"),
+                    Expressions.equal("partition.c3", "A")))
+            .scan()) {
+      results = Lists.newArrayList(recordIterator);
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(results)
+        .extracting(PartitionStatistics::partition)
+        .containsExactlyInAnyOrder(partitionRecord(partitionType, "foo", "A"));
+  }
+
+  @Test
+  public void testFilterOnStatsField() throws Exception {
+    Table testTable = tableWithUnevenPartitions("scan_filter_stats_field");
+
+    List<PartitionStatistics> results;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable
+            .newPartitionStatisticsScan()
+            .filter(Expressions.greaterThan("data_file_count", 2))
+            .scan()) {
+      results = Lists.newArrayList(recordIterator);
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(results)
+        .extracting(PartitionStatistics::partition, PartitionStatistics::dataFileCount)
+        .containsExactlyInAnyOrder(Tuple.tuple(partitionRecord(partitionType, "foo", "A"), 3));
+  }
+
+  @Test
+  public void testFilterOnUnknownColumnFails() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_unknown_col");
+
+    assertThatThrownBy(
+            () ->
+                testTable
+                    .newPartitionStatisticsScan()
+                    .filter(Expressions.equal("does_not_exist", 1))
+                    .scan())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot find field 'does_not_exist'");
+  }
+
+  @Test
+  public void testFilterOnUnknownPartitionSubFieldFails() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_unknown_partition");
+
+    assertThatThrownBy(
+            () ->
+                testTable
+                    .newPartitionStatisticsScan()
+                    .filter(Expressions.equal("partition.no_such_col", "foo"))
+                    .scan())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot find field 'partition.no_such_col'");
+  }
+
+  @Test
+  public void testFilterDvCountOnV2Stats() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_v2_dvcount");
+
+    assertThatThrownBy(
+            () ->
+                testTable
+                    .newPartitionStatisticsScan()
+                    .filter(Expressions.isNull("dv_count"))
+                    .scan())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot find field 'dv_count'");
+  }
+
+  @Test
+  public void testFilterColumnIncludedInProjection() throws Exception {
+    Table testTable = tableWithUnevenPartitions("scan_filter_in_projection");
+
+    Schema projection =
+        new Schema(
+            PartitionStatistics.EMPTY_PARTITION_FIELD,
+            PartitionStatistics.DATA_FILE_COUNT,
+            PartitionStatistics.DATA_RECORD_COUNT);
+
+    List<PartitionStatistics> results;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable
+            .newPartitionStatisticsScan()
+            .filter(Expressions.greaterThan("data_file_count", 2L))
+            .project(projection)
+            .scan()) {
+      results = Lists.newArrayList(recordIterator);
+    }
+
+    long expectedDataRecordCount = 0L;
+    try (CloseableIterable<FileScanTask> tasks = testTable.newScan().planFiles()) {
+      for (FileScanTask task : tasks) {
+        if ("A".equals(task.file().partition().get(1, String.class))) {
+          expectedDataRecordCount += task.file().recordCount();
+        }
+      }
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(results)
+        .extracting(
+            PartitionStatistics::partition,
+            PartitionStatistics::dataFileCount,
+            PartitionStatistics::dataRecordCount)
+        .containsExactlyInAnyOrder(
+            Tuple.tuple(partitionRecord(partitionType, "foo", "A"), 3, expectedDataRecordCount));
+
+    assertThat(results)
+        .allSatisfy(
+            stats -> {
+              assertThat(stats.specId()).isNull();
+              assertThat(stats.totalDataFileSizeInBytes()).isNull();
+              assertThat(stats.positionDeleteRecordCount()).isNull();
+              assertThat(stats.positionDeleteFileCount()).isNull();
+              assertThat(stats.equalityDeleteRecordCount()).isNull();
+              assertThat(stats.equalityDeleteFileCount()).isNull();
+              assertThat(stats.totalRecords()).isNull();
+              assertThat(stats.lastUpdatedAt()).isNull();
+              assertThat(stats.lastUpdatedSnapshotId()).isNull();
+              assertThat(stats.dvCount()).isNull();
+            });
+  }
+
+  @Test
+  public void testFilterColumnNotInProjection() throws Exception {
+    Table testTable = tableWithUnevenPartitions("scan_filter_outside_projection");
+
+    Schema projection =
+        new Schema(
+            PartitionStatistics.EMPTY_PARTITION_FIELD, PartitionStatistics.DATA_RECORD_COUNT);
+
+    List<PartitionStatistics> results;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable
+            .newPartitionStatisticsScan()
+            .filter(Expressions.greaterThan("data_file_count", 2L))
+            .project(projection)
+            .scan()) {
+      results = Lists.newArrayList(recordIterator);
+    }
+
+    long expectedDataRecordCount = 0L;
+    try (CloseableIterable<FileScanTask> tasks = testTable.newScan().planFiles()) {
+      for (FileScanTask task : tasks) {
+        if ("A".equals(task.file().partition().get(1, String.class))) {
+          expectedDataRecordCount += task.file().recordCount();
+        }
+      }
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(results)
+        .extracting(
+            PartitionStatistics::partition,
+            PartitionStatistics::dataFileCount,
+            PartitionStatistics::dataRecordCount)
+        .containsExactlyInAnyOrder(
+            Tuple.tuple(partitionRecord(partitionType, "foo", "A"), 3, expectedDataRecordCount));
+
+    assertThat(results)
+        .allSatisfy(
+            stats -> {
+              assertThat(stats.specId()).isNull();
+              assertThat(stats.totalDataFileSizeInBytes()).isNull();
+              assertThat(stats.positionDeleteRecordCount()).isNull();
+              assertThat(stats.positionDeleteFileCount()).isNull();
+              assertThat(stats.equalityDeleteRecordCount()).isNull();
+              assertThat(stats.equalityDeleteFileCount()).isNull();
+              assertThat(stats.totalRecords()).isNull();
+              assertThat(stats.lastUpdatedAt()).isNull();
+              assertThat(stats.lastUpdatedSnapshotId()).isNull();
+              assertThat(stats.dvCount()).isNull();
+            });
+  }
+
+  @Test
+  public void testCaseSensitiveFilterFailsOnUppercaseRef() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_case_sensitive");
+
+    assertThatThrownBy(
+            () ->
+                testTable
+                    .newPartitionStatisticsScan()
+                    .filter(Expressions.greaterThan("DATA_RECORD_COUNT", 0L))
+                    .scan())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Cannot find field 'DATA_RECORD_COUNT'");
+  }
+
+  @Test
+  public void testCaseInsensitiveFilterMatchesUppercaseRef() throws Exception {
+    Table testTable = tableWithTwoPartitions("scan_filter_case_insensitive");
+
+    List<PartitionStatistics> results;
+    try (CloseableIterable<PartitionStatistics> recordIterator =
+        testTable
+            .newPartitionStatisticsScan()
+            .filter(Expressions.equal("partition.C3", "B"))
+            .caseSensitive(false)
+            .scan()) {
+      results = Lists.newArrayList(recordIterator);
+    }
+
+    Types.StructType partitionType = Partitioning.partitionType(testTable);
+
+    assertThat(results)
+        .extracting(PartitionStatistics::partition)
+        .containsExactlyInAnyOrder(partitionRecord(partitionType, "foo", "B"));
+  }
+
+  private Table tableWithTwoPartitions(String name) throws IOException {
+    Table testTable = TestTables.create(tempDir, name, SCHEMA, SPEC, 2, fileFormatProperty);
+
+    DataFile dataFile1 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A"));
+    DataFile dataFile2 =
+        FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "B"));
+    testTable.newAppend().appendFile(dataFile1).appendFile(dataFile2).commit();
+
+    long snapshotId = testTable.currentSnapshot().snapshotId();
+    testTable
+        .updatePartitionStatistics()
+        .setPartitionStatistics(
+            PartitionStatsHandler.computeAndWriteStatsFile(testTable, snapshotId))
+        .commit();
+    return testTable;
+  }
+
+  private Table tableWithUnevenPartitions(String name) throws IOException {
+    Table testTable = TestTables.create(tempDir, name, SCHEMA, SPEC, 2, fileFormatProperty);
+
+    for (int i = 0; i < 3; i++) {
+      testTable
+          .newAppend()
+          .appendFile(
+              FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "A")))
+          .commit();
+    }
+    testTable
+        .newAppend()
+        .appendFile(FileGenerationUtil.generateDataFile(testTable, TestHelpers.Row.of("foo", "B")))
+        .commit();
+
+    long snapshotId = testTable.currentSnapshot().snapshotId();
+    testTable
+        .updatePartitionStatistics()
+        .setPartitionStatistics(
+            PartitionStatsHandler.computeAndWriteStatsFile(testTable, snapshotId))
+        .commit();
+    return testTable;
   }
 
   private static void computeAndValidatePartitionStats(

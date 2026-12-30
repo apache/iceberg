@@ -25,18 +25,19 @@ import java.util.Arrays;
 import java.util.List;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.spark.SparkReadConf;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
 public class TestSparkDistributedDataScanDeletes
     extends DeleteFileIndexTestBase<BatchScan, ScanTask, ScanTaskGroup<ScanTask>> {
 
-  @Parameters(name = "formatVersion = {0}, dataMode = {1}, deleteMode = {2}")
   public static List<Object> parameters() {
     return Arrays.asList(
         new Object[] {2, LOCAL, LOCAL},
@@ -51,10 +52,10 @@ public class TestSparkDistributedDataScanDeletes
 
   private static SparkSession spark = null;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private PlanningMode dataMode;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode deleteMode;
 
   @BeforeEach
@@ -73,6 +74,7 @@ public class TestSparkDistributedDataScanDeletes
             .master("local[2]")
             .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
             .config(SQLConf.SHUFFLE_PARTITIONS().key(), "4")
+            .config(TestBase.DISABLE_UI)
             .getOrCreate();
   }
 

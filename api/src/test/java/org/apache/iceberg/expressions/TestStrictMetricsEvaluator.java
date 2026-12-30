@@ -32,13 +32,16 @@ import static org.apache.iceberg.expressions.Expressions.notEqual;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
 import static org.apache.iceberg.expressions.Expressions.notNull;
+import static org.apache.iceberg.expressions.Expressions.notStartsWith;
 import static org.apache.iceberg.expressions.Expressions.or;
+import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.apache.iceberg.types.Conversions.toByteBuffer;
 import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers.Row;
@@ -49,6 +52,8 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.IntegerType;
 import org.apache.iceberg.types.Types.StringType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestStrictMetricsEvaluator {
   private static final Schema SCHEMA =
@@ -72,8 +77,8 @@ public class TestStrictMetricsEvaluator {
               "struct",
               Types.StructType.of(
                   Types.NestedField.optional(16, "nested_col_no_stats", Types.IntegerType.get()),
-                  Types.NestedField.optional(
-                      17, "nested_col_with_stats", Types.IntegerType.get()))));
+                  Types.NestedField.optional(17, "nested_col_with_stats", Types.IntegerType.get()),
+                  Types.NestedField.optional(18, "nested_string_col", Types.StringType.get()))));
 
   private static final int INT_MIN_VALUE = 30;
   private static final int INT_MAX_VALUE = 79;
@@ -171,6 +176,40 @@ public class TestStrictMetricsEvaluator {
           ImmutableMap.of(5, toByteBuffer(StringType.get(), "bbb")),
           // upper bounds
           ImmutableMap.of(5, toByteBuffer(StringType.get(), "bbb")));
+
+  // String-focused file: required column 3 has no nulls and string bounds ["abc", "abd"]
+  private static final DataFile STRING_FILE =
+      new TestDataFile(
+          "string_file.avro",
+          Row.of(),
+          50,
+          // any value counts, including nulls
+          ImmutableMap.of(3, 50L),
+          // null value counts
+          ImmutableMap.of(),
+          // nan value counts
+          null,
+          // lower bounds
+          ImmutableMap.of(3, toByteBuffer(StringType.get(), "abc")),
+          // upper bounds
+          ImmutableMap.of(3, toByteBuffer(StringType.get(), "abd")));
+
+  // String file with wider range: required column 3 has no nulls and bounds ["aa", "dC"]
+  private static final DataFile STRING_FILE_2 =
+      new TestDataFile(
+          "string_file_2.avro",
+          Row.of(),
+          50,
+          // any value counts, including nulls
+          ImmutableMap.of(3, 50L),
+          // null value counts
+          ImmutableMap.of(),
+          // nan value counts
+          null,
+          // lower bounds
+          ImmutableMap.of(3, toByteBuffer(StringType.get(), "aa")),
+          // upper bounds
+          ImmutableMap.of(3, toByteBuffer(StringType.get(), "dC")));
 
   @Test
   public void testAllNulls() {
@@ -296,12 +335,8 @@ public class TestStrictMetricsEvaluator {
         .hasMessageContaining("Cannot find field 'missing'");
   }
 
-  @Test
-  public void testMissingStats() {
-    DataFile missingStats = new TestDataFile("file.parquet", Row.of(), 50);
-
-    Expression[] exprs =
-        new Expression[] {
+  private static final List<Expression> MISSING_STATS_EXPRESSIONS =
+      List.of(
           lessThan("no_stats", 5),
           lessThanOrEqual("no_stats", 30),
           equal("no_stats", 70),
@@ -311,23 +346,10 @@ public class TestStrictMetricsEvaluator {
           isNull("no_stats"),
           notNull("no_stats"),
           isNaN("all_nans"),
-          notNaN("all_nans")
-        };
+          notNaN("all_nans"));
 
-    for (Expression expr : exprs) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(missingStats);
-      assertThat(shouldRead)
-          .as("Should never match when stats are missing for expr: " + expr)
-          .isFalse();
-    }
-  }
-
-  @Test
-  public void testZeroRecordFile() {
-    DataFile empty = new TestDataFile("file.parquet", Row.of(), 0);
-
-    Expression[] exprs =
-        new Expression[] {
+  private static final List<Expression> ZERO_RECORD_FILE_EXPRESSIONS =
+      List.of(
           lessThan("id", 5),
           lessThanOrEqual("id", 30),
           equal("id", 70),
@@ -337,13 +359,26 @@ public class TestStrictMetricsEvaluator {
           isNull("some_nulls"),
           notNull("some_nulls"),
           isNaN("all_nans"),
-          notNaN("all_nans")
-        };
+          notNaN("all_nans"));
 
-    for (Expression expr : exprs) {
-      boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(empty);
-      assertThat(shouldRead).as("Should always match 0-record file: " + expr).isTrue();
-    }
+  @ParameterizedTest
+  @FieldSource("MISSING_STATS_EXPRESSIONS")
+  public void missingStats(Expression expr) {
+    DataFile missingStats = new TestDataFile("file.parquet", Row.of(), 50);
+
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(missingStats);
+    assertThat(shouldRead)
+        .as("Should never match when stats are missing for expr: " + expr)
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @FieldSource("ZERO_RECORD_FILE_EXPRESSIONS")
+  public void zeroRecordFile(Expression expr) {
+    DataFile empty = new TestDataFile("file.parquet", Row.of(), 0);
+
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, expr).eval(empty);
+    assertThat(shouldRead).as("Should always match 0-record file: " + expr).isTrue();
   }
 
   @Test
@@ -683,5 +718,206 @@ public class TestStrictMetricsEvaluator {
     shouldRead =
         new StrictMetricsEvaluator(SCHEMA, notNull("struct.nested_col_with_stats")).eval(FILE);
     assertThat(shouldRead).as("notNull nested column should not match").isFalse();
+  }
+
+  @Test
+  public void testNotStartsWithAllNulls() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("all_nulls", "a")).eval(FILE);
+    assertThat(shouldRead).as("Should match: all null values satisfy notStartsWith").isTrue();
+  }
+
+  @Test
+  public void testNotStartsWithBoundsAbovePrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "aaa")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: all values are above the prefix range").isTrue();
+  }
+
+  @Test
+  public void testNotStartsWithBoundsBelowPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "zzz")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: all values are below the prefix range").isTrue();
+  }
+
+  @Test
+  public void testNotStartsWithBoundsOverlapPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "ab")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: bounds overlap the prefix range").isFalse();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "abc")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: lower bound starts with the prefix").isFalse();
+  }
+
+  @Test
+  public void testNotStartsWithWiderRange() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "e")).eval(STRING_FILE_2);
+    assertThat(shouldRead).as("Should match: all values are below the prefix").isTrue();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "a")).eval(STRING_FILE_2);
+    assertThat(shouldRead).as("Should not match: lower bound starts with the prefix").isFalse();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "c")).eval(STRING_FILE_2);
+    assertThat(shouldRead).as("Should not match: prefix is within the bounds range").isFalse();
+  }
+
+  @Test
+  public void testNotStartsWithNoStats() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "a")).eval(FILE);
+    assertThat(shouldRead).as("Should not match: no bounds available for column").isFalse();
+  }
+
+  @Test
+  void testStartsWithBothBoundsMatchPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "ab")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: both bounds start with the prefix").isTrue();
+  }
+
+  @Test
+  void testStartsWithSingleCharPrefixBothBoundsMatch() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "a")).eval(STRING_FILE);
+    assertThat(shouldRead)
+        .as("Should match: both bounds start with the single char prefix")
+        .isTrue();
+  }
+
+  @Test
+  void testStartsWithOnlyLowerBoundMatchesPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "abc")).eval(STRING_FILE);
+    assertThat(shouldRead)
+        .as("Should not match: upper bound does not start with the prefix")
+        .isFalse();
+  }
+
+  @Test
+  void testStartsWithBoundsDoNotMatchPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "zzz")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: no bounds start with the prefix").isFalse();
+  }
+
+  @Test
+  void testStartsWithWiderRange() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "a")).eval(STRING_FILE_2);
+    assertThat(shouldRead)
+        .as("Should not match: upper bound does not start with the prefix")
+        .isFalse();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "e")).eval(STRING_FILE_2);
+    assertThat(shouldRead).as("Should not match: no bounds start with the prefix").isFalse();
+  }
+
+  @Test
+  void testStartsWithNoStats() {
+    boolean shouldRead = new StrictMetricsEvaluator(SCHEMA, startsWith("required", "a")).eval(FILE);
+    assertThat(shouldRead).as("Should not match: no bounds available for column").isFalse();
+  }
+
+  @Test
+  public void testNotStartsWithSomeNullsBoundsOutsidePrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("some_nulls", "zzz")).eval(FILE_2);
+    assertThat(shouldRead).as("Should match: all values are below the prefix").isTrue();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("some_nulls", "aaa")).eval(FILE_2);
+    assertThat(shouldRead).as("Should match: all values are above the prefix").isTrue();
+  }
+
+  @Test
+  public void testNotStartsWithPrefixLongerThanBounds() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "aaaaaaa")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: all values are above the long prefix").isTrue();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "zzzzzzz")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: all values are below the long prefix").isTrue();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "abcdef")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: prefix overlaps with bound range").isFalse();
+  }
+
+  @Test
+  void testNotStartsWithEmptyPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("required", "")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: all strings start with empty prefix").isFalse();
+  }
+
+  @Test
+  void testNotStartsWithExactBoundMatch() {
+    // FILE_3 has column 5 (some_nulls) with exact bounds ["bbb", "bbb"]
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("some_nulls", "bbb")).eval(FILE_3);
+    assertThat(shouldRead).as("Should not match: bounds exactly equal the prefix").isFalse();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("some_nulls", "zzz")).eval(FILE_3);
+    assertThat(shouldRead).as("Should match: all values are below the prefix").isTrue();
+
+    shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("some_nulls", "aaa")).eval(FILE_3);
+    assertThat(shouldRead).as("Should match: all values are above the prefix").isTrue();
+  }
+
+  @Test
+  public void testNotStartsWithNestedColumn() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, notStartsWith("struct.nested_string_col", "a"))
+            .eval(FILE);
+    assertThat(shouldRead).as("notStartsWith nested column should not match").isFalse();
+  }
+
+  @Test
+  void testStartsWithAllNulls() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("all_nulls", "a")).eval(FILE);
+    assertThat(shouldRead)
+        .as("Should not match: all null values do not satisfy startsWith")
+        .isFalse();
+  }
+
+  @Test
+  void testStartsWithSomeNulls() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("some_nulls", "b")).eval(FILE_2);
+    assertThat(shouldRead)
+        .as("Should not match: some nulls means not all rows can satisfy startsWith")
+        .isFalse();
+  }
+
+  @Test
+  void testStartsWithPrefixLongerThanBounds() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "abcdef")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should not match: prefix is longer than the bounds").isFalse();
+  }
+
+  @Test
+  void testStartsWithEmptyPrefix() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("required", "")).eval(STRING_FILE);
+    assertThat(shouldRead).as("Should match: all strings start with empty prefix").isTrue();
+  }
+
+  @Test
+  void testStartsWithNestedColumn() {
+    boolean shouldRead =
+        new StrictMetricsEvaluator(SCHEMA, startsWith("struct.nested_string_col", "a")).eval(FILE);
+    assertThat(shouldRead).as("Should not match: nested column is not supported").isFalse();
   }
 }

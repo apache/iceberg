@@ -19,6 +19,7 @@
 package org.apache.iceberg.rest;
 
 import static org.apache.iceberg.TestBase.FILE_A;
+import static org.apache.iceberg.TestBase.FILE_B;
 import static org.apache.iceberg.TestBase.SCHEMA;
 import static org.apache.iceberg.rest.RESTTableCache.SessionIdTableId;
 import static org.apache.iceberg.rest.RESTTableCache.TableWithETag;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verify;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -42,6 +44,7 @@ import org.apache.http.HttpHeaders;
 import org.apache.iceberg.BaseMetadataTable;
 import org.apache.iceberg.BaseTable;
 import org.apache.iceberg.CatalogProperties;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.catalog.SessionCatalog;
@@ -57,6 +60,7 @@ import org.apache.iceberg.rest.responses.ErrorResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.FakeTicker;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -317,6 +321,31 @@ public class TestFreshnessAwareLoading extends TestBaseWithRESTServer {
     Mockito.verify(adapterForRESTServer, times(2))
         .execute(
             matches(HTTPRequest.HTTPMethod.GET, RESOURCE_PATHS.table(TABLE)), any(), any(), any());
+  }
+
+  @Test
+  public void freshnessAwareLoadingWithLowercaseETagHeader() {
+    RESTCatalogAdapter adapter = adapterWithLowercaseResponseHeaders();
+    RESTCatalog catalog = new RESTCatalog(DEFAULT_SESSION_CONTEXT, config -> adapter);
+    catalog.initialize(
+        "test",
+        ImmutableMap.of(
+            CatalogProperties.FILE_IO_IMPL, "org.apache.iceberg.inmemory.InMemoryFileIO"));
+    catalog.createNamespace(TABLE.namespace());
+    catalog.createTable(TABLE, SCHEMA);
+
+    Cache<SessionIdTableId, TableWithETag> tableCache =
+        catalog.sessionCatalog().tableCache().cache();
+    BaseTable tableAfterFirstLoad = (BaseTable) catalog.loadTable(TABLE);
+
+    assertThat(tableCache.asMap())
+        .containsOnlyKeys(SessionIdTableId.of(DEFAULT_SESSION_CONTEXT.sessionId(), TABLE));
+
+    expectNotModifiedResponseForLoadTable(TABLE, adapter);
+    BaseTable tableAfterSecondLoad = (BaseTable) catalog.loadTable(TABLE);
+
+    assertThat(tableAfterSecondLoad.operations().current().metadataFileLocation())
+        .isEqualTo(tableAfterFirstLoad.operations().current().metadataFileLocation());
   }
 
   @Test
@@ -741,8 +770,18 @@ public class TestFreshnessAwareLoading extends TestBaseWithRESTServer {
           Supplier<Map<String, String>> mutationHeaders,
           FileIO io,
           TableMetadata current,
-          Set<Endpoint> endpoints) {
-        super(client, path, readHeaders, mutationHeaders, io, current, endpoints);
+          Set<Endpoint> endpoints,
+          Map<String, String> readQueryParams) {
+        super(
+            client,
+            path,
+            readHeaders,
+            mutationHeaders,
+            io,
+            null,
+            current,
+            endpoints,
+            readQueryParams);
       }
     }
 
@@ -761,9 +800,17 @@ public class TestFreshnessAwareLoading extends TestBaseWithRESTServer {
           Supplier<Map<String, String>> mutationHeaders,
           FileIO fileIO,
           TableMetadata current,
-          Set<Endpoint> supportedEndpoints) {
+          Set<Endpoint> supportedEndpoints,
+          Map<String, String> readQueryParams) {
         return new CustomTableOps(
-            restClient, path, readHeaders, mutationHeaders, fileIO, current, supportedEndpoints);
+            restClient,
+            path,
+            readHeaders,
+            mutationHeaders,
+            fileIO,
+            current,
+            supportedEndpoints,
+            readQueryParams);
       }
     }
 
@@ -782,6 +829,126 @@ public class TestFreshnessAwareLoading extends TestBaseWithRESTServer {
     expectNotModifiedResponseForLoadTable(TABLE, adapter);
     table = (BaseTable) catalog.loadTable(TABLE);
     assertThat(table.operations()).isInstanceOf(CustomTableOps.class);
+  }
+
+  @Test
+  public void tableCacheWithLazySnapshotLoading() {
+    Map<String, String> responseHeaders = Maps.newHashMap();
+    RESTCatalogAdapter adapter = adapterCapturingResponseHeaders(responseHeaders);
+    SessionCatalog.SessionContext sessionContext = SessionCatalog.SessionContext.createEmpty();
+    RESTCatalog catalog = new RESTCatalog(sessionContext, config -> adapter);
+    catalog.initialize(
+        "test",
+        ImmutableMap.of(
+            RESTCatalogProperties.SNAPSHOT_LOADING_MODE,
+            RESTCatalogProperties.SnapshotMode.REFS.name()));
+
+    catalog.createNamespace(TABLE.namespace());
+    Table table = catalog.createTable(TABLE, SCHEMA);
+    table.newAppend().appendFile(FILE_A).commit();
+    table.newAppend().appendFile(FILE_B).commit();
+
+    Table refsTable = catalog.loadTable(TABLE);
+    String eTag = responseHeaders.get(HttpHeaders.ETAG);
+    assertThat(eTag).isNotNull();
+
+    // Verify that only the current snapshot was loaded (refs mode). Access the snapshots field
+    // directly to avoid triggering lazy loading of all snapshots.
+    assertThat(((BaseTable) refsTable).operations().current())
+        .extracting("snapshots")
+        .asInstanceOf(InstanceOfAssertFactories.list(Snapshot.class))
+        .hasSize(1);
+
+    Cache<SessionIdTableId, TableWithETag> tableCache =
+        catalog.sessionCatalog().tableCache().cache();
+    assertThat(tableCache.estimatedSize()).isEqualTo(1);
+    SessionIdTableId tableCacheKey = SessionIdTableId.of(sessionContext.sessionId(), TABLE);
+    TableWithETag tableWithEtag = tableCache.asMap().get(tableCacheKey);
+    assertThat(tableWithEtag).isNotNull();
+
+    // Trigger loading all snapshots via the lazy loading mechanism
+    assertThat(refsTable.snapshots()).hasSize(2);
+
+    // After lazy snapshot loading, the cache entry remains the same object. However, the
+    // underlying TableMetadata was refreshed with the full list of snapshots.
+    assertThat(tableCache.estimatedSize()).isEqualTo(1);
+    assertThat(tableWithEtag).isSameAs(tableCache.asMap().get(tableCacheKey));
+    // Lazy snapshot loading doesn't go through the cache
+    assertThat(tableCache.stats().hitCount()).isZero();
+
+    // The next loadTable should hit the cache and return a table with the full snapshot list
+    Table reloadedTable = catalog.loadTable(TABLE);
+    assertThat(tableCache.stats().hitCount()).isOne();
+    assertThat(((BaseTable) reloadedTable).operations().current())
+        .extracting("snapshots")
+        .asInstanceOf(InstanceOfAssertFactories.list(Snapshot.class))
+        .hasSize(2);
+
+    // Accessing snapshots again doesn't trigger another load
+    assertThat(reloadedTable.snapshots()).hasSize(2);
+    // Verify the loaded snapshots match the original table's snapshots
+    assertThat(refsTable.snapshots()).containsExactlyInAnyOrderElementsOf(table.snapshots());
+
+    // Verify that the initial table load used the refs query parameter
+    verify(adapter, times(1))
+        .execute(
+            matches(
+                HTTPRequest.HTTPMethod.GET,
+                RESOURCE_PATHS.table(TABLE),
+                Map.of(),
+                Map.of("snapshots", "refs")),
+            eq(LoadTableResponse.class),
+            any(),
+            any());
+
+    // Verify the second load table (cache hit) included the IF_NONE_MATCH header
+    verify(adapter, times(1))
+        .execute(
+            matches(
+                HTTPRequest.HTTPMethod.GET,
+                RESOURCE_PATHS.table(TABLE),
+                Map.of(HttpHeaders.IF_NONE_MATCH, eTag),
+                Map.of("snapshots", "refs")),
+            eq(LoadTableResponse.class),
+            any(),
+            any());
+
+    // Verify that lazy snapshot loading triggered exactly one request with snapshots=all
+    verify(adapter, times(1))
+        .execute(
+            matches(
+                HTTPRequest.HTTPMethod.GET,
+                RESOURCE_PATHS.table(TABLE),
+                Map.of(),
+                Map.of("snapshots", "all")),
+            eq(LoadTableResponse.class),
+            any(),
+            any());
+  }
+
+  /**
+   * An adapter that reports its response headers in the lowercase form HTTP/2 mandates, which any
+   * server is also free to use over HTTP/1, instead of the traditional "ETag" spelling.
+   */
+  private RESTCatalogAdapter adapterWithLowercaseResponseHeaders() {
+    return Mockito.spy(
+        new RESTCatalogAdapter(backendCatalog) {
+          @Override
+          public <T extends RESTResponse> T execute(
+              HTTPRequest request,
+              Class<T> responseType,
+              Consumer<ErrorResponse> errorHandler,
+              Consumer<Map<String, String>> responseHeaders) {
+            Consumer<Map<String, String>> lowercased =
+                headers -> {
+                  Map<String, String> renamed = Maps.newHashMap();
+                  headers.forEach(
+                      (name, value) -> renamed.put(name.toLowerCase(Locale.ROOT), value));
+                  responseHeaders.accept(renamed);
+                };
+            return super.execute(request, responseType, errorHandler, lowercased);
+          }
+        });
   }
 
   private RESTCatalogAdapter adapterCapturingResponseHeaders(Map<String, String> respHeaders) {

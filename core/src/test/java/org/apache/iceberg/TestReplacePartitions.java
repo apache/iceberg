@@ -29,10 +29,11 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.ManifestEntry.Status;
 import org.apache.iceberg.exceptions.ValidationException;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestReplacePartitions extends TestBase {
 
   static final DataFile FILE_E =
@@ -119,18 +120,17 @@ public class TestReplacePartitions extends TestBase {
           .withRecordCount(1)
           .build();
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v -> Stream.of(new Object[] {v, SnapshotRef.MAIN_BRANCH}, new Object[] {v, "branch"}))
         .collect(Collectors.toList());
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceOnePartition() {
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -157,7 +157,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceAndMergeOnePartition() {
     // ensure the overwrite results in a merge
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
@@ -180,7 +180,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.ADDED, Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceWithUnpartitionedTable() throws IOException {
     Table unpartitioned =
         TestTables.create(
@@ -188,14 +188,17 @@ public class TestReplacePartitions extends TestBase {
 
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(0);
 
-    commit(table, unpartitioned.newAppend().appendFile(FILE_A), branch);
+    commit(unpartitioned, unpartitioned.newAppend().appendFile(FILE_A), branch);
     // make sure the data was successfully added
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(1);
     validateSnapshot(
-        null, latestSnapshot(TestTables.readMetadata("unpartitioned"), branch), FILE_A);
+        unpartitioned,
+        null,
+        latestSnapshot(TestTables.readMetadata("unpartitioned"), branch),
+        FILE_A);
 
     ReplacePartitions replacePartitions = unpartitioned.newReplacePartitions().addFile(FILE_B);
-    commit(table, replacePartitions, branch);
+    commit(unpartitioned, replacePartitions, branch);
 
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(2);
     TableMetadata replaceMetadata = TestTables.readMetadata("unpartitioned");
@@ -204,25 +207,28 @@ public class TestReplacePartitions extends TestBase {
     assertThat(latestSnapshot(replaceMetadata, branch).allManifests(unpartitioned.io())).hasSize(2);
 
     validateManifestEntries(
+        unpartitioned,
         latestSnapshot(replaceMetadata, branch).allManifests(unpartitioned.io()).get(0),
         ids(replaceId),
         files(FILE_B),
         statuses(Status.ADDED));
 
     validateManifestEntries(
+        unpartitioned,
         latestSnapshot(replaceMetadata, branch).allManifests(unpartitioned.io()).get(1),
         ids(replaceId),
         files(FILE_A),
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceAllVoidUnpartitionedTable() {
     Table tableVoid =
         TestTables.create(tableDir, "allvoidUnpartitioned", SCHEMA, SPEC_ALL_VOID, formatVersion);
 
     commit(tableVoid, tableVoid.newAppend().appendFile(FILE_ALL_VOID_UNPARTITIONED_A), branch);
     validateSnapshot(
+        tableVoid,
         null,
         latestSnapshot(TestTables.readMetadata("allvoidUnpartitioned"), branch),
         FILE_ALL_VOID_UNPARTITIONED_A);
@@ -240,19 +246,21 @@ public class TestReplacePartitions extends TestBase {
     assertThat(manifestFiles).hasSize(2);
 
     validateManifestEntries(
+        tableVoid,
         manifestFiles.get(0),
         ids(replaceId),
         files(FILE_ALL_VOID_UNPARTITIONED_B),
         statuses(Status.ADDED));
 
     validateManifestEntries(
+        tableVoid,
         manifestFiles.get(1),
         ids(replaceId),
         files(FILE_ALL_VOID_UNPARTITIONED_A),
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceAndMergeWithUnpartitionedTable() throws IOException {
     Table unpartitioned =
         TestTables.create(
@@ -264,15 +272,18 @@ public class TestReplacePartitions extends TestBase {
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(1);
 
     AppendFiles appendFiles = unpartitioned.newAppend().appendFile(FILE_A);
-    commit(table, appendFiles, branch);
+    commit(unpartitioned, appendFiles, branch);
 
     // make sure the data was successfully added
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(2);
     validateSnapshot(
-        null, latestSnapshot(TestTables.readMetadata("unpartitioned"), branch), FILE_A);
+        unpartitioned,
+        null,
+        latestSnapshot(TestTables.readMetadata("unpartitioned"), branch),
+        FILE_A);
 
     ReplacePartitions replacePartitions = unpartitioned.newReplacePartitions().addFile(FILE_B);
-    commit(table, replacePartitions, branch);
+    commit(unpartitioned, replacePartitions, branch);
 
     assertThat(TestTables.metadataVersion("unpartitioned")).isEqualTo(3);
     TableMetadata replaceMetadata = TestTables.readMetadata("unpartitioned");
@@ -281,13 +292,14 @@ public class TestReplacePartitions extends TestBase {
     assertThat(latestSnapshot(replaceMetadata, branch).allManifests(unpartitioned.io())).hasSize(1);
 
     validateManifestEntries(
+        unpartitioned,
         latestSnapshot(replaceMetadata, branch).allManifests(unpartitioned.io()).get(0),
         ids(replaceId, replaceId),
         files(FILE_B, FILE_A),
         statuses(Status.ADDED, Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidationFailure() {
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -299,12 +311,12 @@ public class TestReplacePartitions extends TestBase {
 
     assertThatThrownBy(() -> commit(table, replace, branch))
         .isInstanceOf(ValidationException.class)
-        .hasMessageStartingWith("Cannot commit file that conflicts with existing partition");
+        .hasMessageStartingWith("Operation would delete existing data");
 
     assertThat(latestSnapshot(readMetadata(), branch).snapshotId()).isEqualTo(baseId);
   }
 
-  @TestTemplate
+  @Test
   public void testValidationSuccess() {
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -331,7 +343,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.ADDED, Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidationNotInvoked() {
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
 
@@ -368,7 +380,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testValidateWithDefaultSnapshotId() {
     commit(table, table.newReplacePartitions().addFile(FILE_A), branch);
 
@@ -387,10 +399,10 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting files that can contain records matching partitions "
-                + "[data_bucket=0, data_bucket=1]: [/path/to/data-a.parquet]");
+                + "[{data_bucket=0}, {data_bucket=1}]: [/path/to/data-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testValidateWithNullPartition() {
     commit(table, table.newReplacePartitions().addFile(FILE_NULL_PARTITION), branch);
 
@@ -409,10 +421,10 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting files that can contain records matching partitions "
-                + "[data_bucket=null, data_bucket=1]: [/path/to/data-null-partition.parquet]");
+                + "[{data_bucket=null}, {data_bucket=1}]: [/path/to/data-null-partition.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testValidateWithVoidTransform() throws IOException {
     Table tableVoid = TestTables.create(tableDir, "tablevoid", SCHEMA, SPEC_VOID, formatVersion);
     commit(tableVoid, tableVoid.newReplacePartitions().addFile(FILE_A_VOID_PARTITION), branch);
@@ -432,11 +444,11 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting files that can contain records matching partitions "
-                + "[id_null=null, data_bucket=1, id_null=null, data_bucket=0]: "
+                + "[{id_null=null, data_bucket=1}, {id_null=null, data_bucket=0}]: "
                 + "[/path/to/data-a-void-partition.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentReplaceConflict() {
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
 
@@ -461,10 +473,10 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting files that can contain records matching partitions "
-                + "[data_bucket=0, data_bucket=1]: [/path/to/data-a.parquet]");
+                + "[{data_bucket=0}, {data_bucket=1}]: [/path/to/data-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentReplaceNoConflict() {
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
 
@@ -499,7 +511,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testConcurrentReplaceConflictNonPartitioned() {
     Table unpartitioned =
         TestTables.create(
@@ -529,7 +541,7 @@ public class TestReplacePartitions extends TestBase {
                 + "[/path/to/data-unpartitioned-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendReplaceConflict() {
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
 
@@ -554,10 +566,10 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting files that can contain records matching partitions "
-                + "[data_bucket=0, data_bucket=1]: [/path/to/data-b.parquet]");
+                + "[{data_bucket=0}, {data_bucket=1}]: [/path/to/data-b.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testAppendReplaceNoConflict() {
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
 
@@ -598,7 +610,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testAppendReplaceConflictNonPartitioned() {
     Table unpartitioned =
         TestTables.create(
@@ -628,7 +640,7 @@ public class TestReplacePartitions extends TestBase {
                 + "[/path/to/data-unpartitioned-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteReplaceConflict() {
     assumeThat(formatVersion).isEqualTo(2);
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
@@ -654,10 +666,50 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found new conflicting delete files that can apply to records matching "
-                + "[data_bucket=0]: [/path/to/data-a-deletes.parquet]");
+                + "[{data_bucket=0}]: [/path/to/data-a-deletes.parquet]");
   }
 
-  @TestTemplate
+  @Test
+  public void testConcurrentSuccessiveDVsReplaceConflict() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newFastAppend().appendFile(FILE_A), branch);
+
+    TableMetadata base = readMetadata();
+    long baseId = latestSnapshot(base, branch).snapshotId();
+
+    DeleteFile dv1 = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv1).validateFromSnapshot(baseId), branch);
+
+    long dvSnapshotId = latestSnapshot(readMetadata(), branch).snapshotId();
+
+    DeleteFile dv2 = newDV(FILE_A);
+    commit(
+        table,
+        table.newRowDelta().removeDeletes(dv1).addDeletes(dv2).validateFromSnapshot(dvSnapshotId),
+        branch);
+
+    assertThatThrownBy(
+            () ->
+                commit(
+                    table,
+                    table
+                        .newReplacePartitions()
+                        .validateFromSnapshot(baseId)
+                        .validateNoConflictingDeletes()
+                        .addFile(FILE_A),
+                    branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Found new conflicting delete files that can apply to records matching "
+                + "[{data_bucket=0}]: ["
+                + dv2.location()
+                + ", "
+                + dv1.location()
+                + "]");
+  }
+
+  @Test
   public void testDeleteReplaceConflictNonPartitioned() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -689,7 +741,7 @@ public class TestReplacePartitions extends TestBase {
                 + "[/path/to/data-unpartitioned-a-deletes.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteReplaceNoConflict() {
     assumeThat(formatVersion).isEqualTo(2);
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
@@ -741,7 +793,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteReplaceConflict() {
     assumeThat(formatVersion).isEqualTo(2);
     commit(table, table.newFastAppend().appendFile(FILE_A), branch);
@@ -766,10 +818,10 @@ public class TestReplacePartitions extends TestBase {
         .isInstanceOf(ValidationException.class)
         .hasMessage(
             "Found conflicting deleted files that can apply to records matching "
-                + "[data_bucket=0]: [/path/to/data-a.parquet]");
+                + "[{data_bucket=0}]: [/path/to/data-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteReplaceNoConflict() {
     assumeThat(formatVersion).isEqualTo(2);
     commit(table, table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
@@ -806,7 +858,7 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.DELETED));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteReplaceConflictNonPartitioned() {
     assumeThat(formatVersion).isEqualTo(2);
 
@@ -839,7 +891,7 @@ public class TestReplacePartitions extends TestBase {
                 + "[/path/to/data-unpartitioned-a.parquet]");
   }
 
-  @TestTemplate
+  @Test
   public void testValidateOnlyDeletes() {
     commit(table, table.newAppend().appendFile(FILE_A), branch);
     long baseId = latestSnapshot(readMetadata(), branch).snapshotId();
@@ -875,12 +927,12 @@ public class TestReplacePartitions extends TestBase {
         statuses(Status.ADDED));
   }
 
-  @TestTemplate
+  @Test
   public void testEmptyPartitionPathWithUnpartitionedTable() {
     DataFiles.builder(PartitionSpec.unpartitioned()).withPartitionPath("");
   }
 
-  @TestTemplate
+  @Test
   public void replacingAndMergingOnePartitionAlsoRemovesDV() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     // ensure the overwrite results in a merge

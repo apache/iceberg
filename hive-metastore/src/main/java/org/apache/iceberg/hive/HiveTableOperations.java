@@ -22,7 +22,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
@@ -35,6 +34,7 @@ import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
 import org.apache.hadoop.hive.metastore.api.Table;
 import org.apache.iceberg.BaseMetastoreOperations;
 import org.apache.iceberg.BaseMetastoreTableOperations;
+import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.ClientPool;
 import org.apache.iceberg.LocationProviders;
 import org.apache.iceberg.TableMetadata;
@@ -46,7 +46,6 @@ import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.encryption.EncryptionUtil;
 import org.apache.iceberg.encryption.KeyManagementClient;
 import org.apache.iceberg.encryption.PlaintextEncryptionManager;
-import org.apache.iceberg.encryption.StandardEncryptionManager;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
@@ -56,7 +55,8 @@ import org.apache.iceberg.hadoop.ConfigProperties;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
-import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.thrift.TException;
@@ -142,15 +142,18 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
     }
 
     if (tableKeyId != null) {
-      if (keyManagementClient == null) {
-        throw new RuntimeException(
-            "Can't create encryption manager, because key management client is not set");
-      }
+      Preconditions.checkArgument(
+          keyManagementClient != null,
+          "Cannot create encryption manager without a key management client. Consider setting the '%s' or '%s' catalog property",
+          CatalogProperties.ENCRYPTION_KMS_TYPE,
+          CatalogProperties.ENCRYPTION_KMS_IMPL);
 
-      Map<String, String> encryptionProperties = Maps.newHashMap();
-      encryptionProperties.put(TableProperties.ENCRYPTION_TABLE_KEY, tableKeyId);
-      encryptionProperties.put(
-          TableProperties.ENCRYPTION_DEK_LENGTH, String.valueOf(encryptionDekLength));
+      Map<String, String> encryptionProperties =
+          ImmutableMap.of(
+              TableProperties.ENCRYPTION_TABLE_KEY,
+              tableKeyId,
+              TableProperties.ENCRYPTION_DEK_LENGTH,
+              String.valueOf(encryptionDekLength));
 
       encryptionManager =
           EncryptionUtil.createEncryptionManager(
@@ -210,21 +213,16 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
               ? Integer.parseInt(dekLengthFromHMS)
               : TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT;
 
-      encryptedKeys =
-          Optional.ofNullable(current().encryptionKeys())
-              .map(Lists::newLinkedList)
-              .orElseGet(Lists::newLinkedList);
-
-      if (encryptionManager != null) {
-        Set<String> keyIdsFromMetadata =
-            encryptedKeys.stream().map(EncryptedKey::keyId).collect(Collectors.toSet());
-
-        for (EncryptedKey keyFromEM : EncryptionUtil.encryptionKeys(encryptionManager).values()) {
-          if (!keyIdsFromMetadata.contains(keyFromEM.keyId())) {
-            encryptedKeys.add(keyFromEM);
-          }
-        }
-      }
+      // Open transactions may still need keys that are not in committed metadata. After an
+      // earlier refresh discarded the manager, those keys are only in encryptedKeys.
+      Iterable<EncryptedKey> knownKeys =
+          encryptionManager != null
+              ? EncryptionUtil.encryptionKeys(encryptionManager).values()
+              : encryptedKeys;
+      Map<String, EncryptedKey> keysById = Maps.newLinkedHashMap();
+      current().encryptionKeys().forEach(key -> keysById.put(key.keyId(), key));
+      knownKeys.forEach(key -> keysById.putIfAbsent(key.keyId(), key));
+      encryptedKeys = List.copyOf(keysById.values());
 
       // Force re-creation of encryption manager with updated keys
       encryptingFileIO = null;
@@ -236,34 +234,18 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
   @Override
   protected void doCommit(TableMetadata base, TableMetadata metadata) {
     boolean newTable = base == null;
-    final TableMetadata tableMetadata;
     encryptionPropsFromMetadata(metadata.properties());
 
-    String newMetadataLocation;
-    EncryptionManager encrManager = encryption();
-    if (encrManager instanceof StandardEncryptionManager) {
-      // Add new encryption keys to the metadata
-      TableMetadata.Builder builder = TableMetadata.buildFrom(metadata);
-      for (Map.Entry<String, EncryptedKey> entry :
-          EncryptionUtil.encryptionKeys(encrManager).entrySet()) {
-        builder.addEncryptionKey(entry.getValue());
-      }
+    String newMetadataLocation = writeNewMetadataIfRequired(newTable, metadata);
 
-      tableMetadata = builder.build();
-    } else {
-      tableMetadata = metadata;
-    }
-
-    newMetadataLocation = writeNewMetadataIfRequired(newTable, tableMetadata);
-
-    boolean hiveEngineEnabled = hiveEngineEnabled(tableMetadata, conf);
+    boolean hiveEngineEnabled = hiveEngineEnabled(metadata, conf);
     boolean keepHiveStats = conf.getBoolean(ConfigProperties.KEEP_HIVE_STATS, false);
 
     BaseMetastoreOperations.CommitStatus commitStatus =
         BaseMetastoreOperations.CommitStatus.FAILURE;
     boolean updateHiveTable = false;
 
-    HiveLock lock = lockObject(base != null ? base : tableMetadata);
+    HiveLock lock = lockObject(base != null ? base : metadata);
     try {
       lock.lock();
 
@@ -287,14 +269,14 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
       } else {
         tbl =
             newHmsTable(
-                tableMetadata.property(HiveCatalog.HMS_TABLE_OWNER, HiveHadoopUtil.currentUser()));
+                metadata.property(HiveCatalog.HMS_TABLE_OWNER, HiveHadoopUtil.currentUser()));
         LOG.debug("Committing new table: {}", fullName);
       }
 
       tbl.setSd(
           HiveOperationsBase.storageDescriptor(
-              tableMetadata.schema(),
-              tableMetadata.location(),
+              metadata.schema(),
+              metadata.location(),
               hiveEngineEnabled)); // set to pickup any schema changes
 
       String metadataLocation = tbl.getParameters().get(METADATA_LOCATION_PROP);
@@ -310,25 +292,29 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
       if (base != null) {
         removedProps =
             base.properties().keySet().stream()
-                .filter(key -> !tableMetadata.properties().containsKey(key))
+                .filter(key -> !metadata.properties().containsKey(key))
                 .collect(Collectors.toSet());
-      }
 
-      if (removedProps.contains(TableProperties.ENCRYPTION_TABLE_KEY)) {
-        throw new IllegalArgumentException("Cannot remove key in encrypted table");
-      }
+        Preconditions.checkArgument(
+            !removedProps.contains(TableProperties.ENCRYPTION_TABLE_KEY),
+            "Cannot remove key ID from an encrypted table");
 
-      if (base != null
-          && !Objects.equals(
-              base.properties().get(TableProperties.ENCRYPTION_TABLE_KEY),
-              metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY))) {
-        throw new IllegalArgumentException("Cannot modify key in encrypted table");
+        Preconditions.checkArgument(
+            base.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY)
+                || !metadata.properties().containsKey(TableProperties.ENCRYPTION_TABLE_KEY),
+            "Cannot add key ID to an existing table");
+
+        Preconditions.checkArgument(
+            Objects.equals(
+                base.properties().get(TableProperties.ENCRYPTION_TABLE_KEY),
+                metadata.properties().get(TableProperties.ENCRYPTION_TABLE_KEY)),
+            "Cannot modify key ID of an encrypted table");
       }
 
       HMSTablePropertyHelper.updateHmsTableForIcebergTable(
           newMetadataLocation,
           tbl,
-          tableMetadata,
+          metadata,
           removedProps,
           hiveEngineEnabled,
           maxHiveTablePropertySize,
@@ -356,7 +342,23 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
                 + "iceberg.hive.lock-heartbeat-interval-ms.",
             le);
       } catch (org.apache.hadoop.hive.metastore.api.AlreadyExistsException e) {
-        throw new AlreadyExistsException(e, "Table already exists: %s.%s", database, tableName);
+        // The HMS client can incorrectly retry a successful create_table and trigger this
+        // exception, so double-check whether the existing table is the one this commit created
+        commitStatus = BaseMetastoreOperations.CommitStatus.UNKNOWN;
+        commitStatus =
+            checkCommitStatusStrict(
+                tableName(),
+                newMetadataLocation,
+                metadata.properties(),
+                () -> checkCurrentTable(metadata.uuid(), newMetadataLocation));
+        switch (commitStatus) {
+          case SUCCESS:
+            break;
+          case FAILURE:
+            throw new AlreadyExistsException(e, "Table already exists: %s.%s", database, tableName);
+          case UNKNOWN:
+            throw new CommitStateUnknownException(e);
+        }
 
       } catch (InvalidObjectException e) {
         throw new ValidationException(e, "Invalid Hive object for %s.%s", database, tableName);
@@ -385,7 +387,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
           // issue for example, and triggers this exception. So we need double-check to make sure
           // this is really a concurrent modification. Hitting this exception means no pending
           // requests, if any, can succeed later, so it's safe to check status in strict mode
-          commitStatus = checkCommitStatusStrict(newMetadataLocation, tableMetadata);
+          commitStatus = checkCommitStatusStrict(newMetadataLocation, metadata);
           if (commitStatus == BaseMetastoreOperations.CommitStatus.FAILURE) {
             throw new CommitFailedException(
                 e, "The table %s.%s has been modified concurrently", database, tableName);
@@ -396,7 +398,7 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
               database,
               tableName,
               e);
-          commitStatus = checkCommitStatus(newMetadataLocation, tableMetadata);
+          commitStatus = checkCommitStatus(newMetadataLocation, metadata);
         }
 
         switch (commitStatus) {
@@ -420,11 +422,33 @@ public class HiveTableOperations extends BaseMetastoreTableOperations
       throw new CommitFailedException(e);
 
     } finally {
-      HiveOperationsBase.cleanupMetadataAndUnlock(io(), commitStatus, newMetadataLocation, lock);
+      HiveOperationsBase.cleanupMetadataAndUnlock(
+          io(), commitStatus, newMetadataLocation, metadata.metadataFileLocation(), lock);
     }
 
     LOG.info(
         "Committed to table {} with the new metadata location {}", fullName, newMetadataLocation);
+  }
+
+  private boolean checkCurrentTable(String uuid, String newMetadataLocation) {
+    try {
+      TableMetadata refreshed = refresh();
+      if (refreshed == null) {
+        return false;
+      }
+
+      if (uuid != null) {
+        return uuid.equals(refreshed.uuid());
+      }
+
+      // Format v1 metadata may have no UUID
+      return refreshed.metadataFileLocation().equals(newMetadataLocation)
+          || refreshed.previousFiles().stream()
+              .anyMatch(log -> log.file().equals(newMetadataLocation));
+    } catch (NoSuchTableException e) {
+      // A view or a table that is not an Iceberg table holds the name
+      return false;
+    }
   }
 
   @Override

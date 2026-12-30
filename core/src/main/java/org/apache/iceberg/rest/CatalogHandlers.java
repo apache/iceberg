@@ -53,6 +53,7 @@ import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.IncrementalAppendScan;
 import org.apache.iceberg.MetadataUpdate.UpgradeFormatVersion;
 import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.RetryableValidationException;
 import org.apache.iceberg.Scan;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SortOrder;
@@ -94,11 +95,13 @@ import org.apache.iceberg.rest.responses.FetchPlanningResultResponse;
 import org.apache.iceberg.rest.responses.FetchScanTasksResponse;
 import org.apache.iceberg.rest.responses.GetNamespaceResponse;
 import org.apache.iceberg.rest.responses.ImmutableLoadViewResponse;
+import org.apache.iceberg.rest.responses.ImmutableUnregisterTableResponse;
 import org.apache.iceberg.rest.responses.ListNamespacesResponse;
 import org.apache.iceberg.rest.responses.ListTablesResponse;
 import org.apache.iceberg.rest.responses.LoadTableResponse;
 import org.apache.iceberg.rest.responses.LoadViewResponse;
 import org.apache.iceberg.rest.responses.PlanTableScanResponse;
+import org.apache.iceberg.rest.responses.UnregisterTableResponse;
 import org.apache.iceberg.rest.responses.UpdateNamespacePropertiesResponse;
 import org.apache.iceberg.util.Pair;
 import org.apache.iceberg.util.Tasks;
@@ -469,7 +472,8 @@ public class CatalogHandlers {
     request.validate();
 
     TableIdentifier identifier = TableIdentifier.of(namespace, request.name());
-    Table table = catalog.registerTable(identifier, request.metadataLocation());
+    Table table =
+        catalog.registerTable(identifier, request.metadataLocation(), request.overwrite());
     if (table instanceof BaseTable) {
       return LoadTableResponse.builder()
           .withTableMetadata(((BaseTable) table).operations().current())
@@ -486,6 +490,20 @@ public class CatalogHandlers {
     }
   }
 
+  public static UnregisterTableResponse unregisterTable(Catalog catalog, TableIdentifier ident) {
+    Table table = catalog.unregisterTable(ident);
+    if (!(table instanceof BaseTable)) {
+      throw new IllegalStateException("Cannot wrap catalog that does not produce BaseTable");
+    }
+
+    TableMetadata metadata = ((BaseTable) table).operations().current();
+
+    return ImmutableUnregisterTableResponse.builder()
+        .metadataLocation(metadata.metadataFileLocation())
+        .metadata(metadata)
+        .build();
+  }
+
   public static void purgeTable(Catalog catalog, TableIdentifier ident) {
     boolean dropped = catalog.dropTable(ident, true);
     if (!dropped) {
@@ -498,15 +516,6 @@ public class CatalogHandlers {
     if (!exists) {
       throw new NoSuchTableException("Table does not exist: %s", ident);
     }
-  }
-
-  /**
-   * @deprecated since 1.11.0, will be removed in 1.12.0. Use {@link #loadTable(Catalog,
-   *     TableIdentifier, SnapshotMode)} instead.
-   */
-  @Deprecated
-  public static LoadTableResponse loadTable(Catalog catalog, TableIdentifier ident) {
-    return loadTable(catalog, ident, SnapshotMode.ALL);
   }
 
   public static LoadTableResponse loadTable(
@@ -535,7 +544,7 @@ public class CatalogHandlers {
       return LoadTableResponse.builder().withTableMetadata(metadata).build();
     } else if (table instanceof BaseMetadataTable) {
       // metadata tables are loaded on the client side, return NoSuchTableException for now
-      throw new NoSuchTableException("Table does not exist: %s", ident.toString());
+      throw new NoSuchTableException("Table does not exist: %s", ident);
     }
 
     throw new IllegalStateException("Cannot wrap catalog that does not produce BaseTable");
@@ -634,7 +643,17 @@ public class CatalogHandlers {
 
                 // apply changes
                 TableMetadata.Builder metadataBuilder = TableMetadata.buildFrom(base);
-                request.updates().forEach(update -> update.applyTo(metadataBuilder));
+                try {
+                  request.updates().forEach(update -> update.applyTo(metadataBuilder));
+                } catch (RetryableValidationException e) {
+                  // Validation failed because the commit includes stale values (e.g. sequence
+                  // number or first-row-id behind the current table state). This is not a conflict.
+                  // Server-side retry won't help since the stale values are in the request itself.
+                  // Wrap as CommitFailedException so the client can retry with refreshed metadata.
+                  throw new ValidationFailureException(
+                      new CommitFailedException(
+                          e, "Validation failed, please retry: %s", e.getMessage()));
+                }
 
                 TableMetadata updated = metadataBuilder.build();
                 if (updated.changes().isEmpty()) {
@@ -843,11 +862,11 @@ public class CatalogHandlers {
           configuredScan,
           asyncPlanId,
           table.uuid().toString(),
-          tasksPerPlanTask.applyAsInt(configuredScan));
-      return PlanTableScanResponse.builder()
+          tasksPerPlanTask.applyAsInt(configuredScan),
+          request.minRowsRequested());
+      return PlanTableScanResponse.builder(table.specs())
           .withPlanId(asyncPlanId)
           .withPlanStatus(PlanStatus.SUBMITTED)
-          .withSpecsById(table.specs())
           .build();
     }
 
@@ -857,17 +876,17 @@ public class CatalogHandlers {
             configuredScan,
             planId,
             table.uuid().toString(),
-            tasksPerPlanTask.applyAsInt(configuredScan));
+            tasksPerPlanTask.applyAsInt(configuredScan),
+            request.minRowsRequested());
     List<String> nextPlanTasks =
         initial.second() == null
             ? Collections.emptyList()
             : IN_MEMORY_PLANNING_STATE.nextPlanTask(initial.second());
     PlanTableScanResponse.Builder builder =
-        PlanTableScanResponse.builder()
+        PlanTableScanResponse.builder(table.specs())
             .withPlanStatus(PlanStatus.COMPLETED)
             .withPlanId(planId)
-            .withFileScanTasks(initial.first())
-            .withSpecsById(table.specs());
+            .withFileScanTasks(initial.first());
 
     if (!nextPlanTasks.isEmpty()) {
       builder.withPlanTasks(nextPlanTasks);
@@ -893,11 +912,10 @@ public class CatalogHandlers {
     }
 
     Pair<List<FileScanTask>, String> initial = IN_MEMORY_PLANNING_STATE.initialScanTasksFor(planId);
-    return FetchPlanningResultResponse.builder()
+    return FetchPlanningResultResponse.builder(table.specs())
         .withPlanStatus(PlanStatus.COMPLETED)
         .withFileScanTasks(initial.first())
         .withPlanTasks(IN_MEMORY_PLANNING_STATE.nextPlanTask(initial.second()))
-        .withSpecsById(table.specs())
         .build();
   }
 
@@ -915,10 +933,9 @@ public class CatalogHandlers {
     String planTask = request.planTask();
     List<FileScanTask> fileScanTasks = IN_MEMORY_PLANNING_STATE.fileScanTasksForPlanTask(planTask);
 
-    return FetchScanTasksResponse.builder()
+    return FetchScanTasksResponse.builder(table.specs())
         .withFileScanTasks(fileScanTasks)
         .withPlanTasks(IN_MEMORY_PLANNING_STATE.nextPlanTask(planTask))
-        .withSpecsById(table.specs())
         .build();
   }
 
@@ -956,22 +973,33 @@ public class CatalogHandlers {
     if (request.statsFields() != null) {
       configuredScan = configuredScan.includeColumnStats(request.statsFields());
     }
+    if (request.minRowsRequested() != null) {
+      configuredScan = configuredScan.minRowsRequested(request.minRowsRequested());
+    }
     configuredScan = configuredScan.caseSensitive(request.caseSensitive());
 
     return configuredScan;
   }
 
   /**
-   * Plans file scan tasks for a table scan, grouping them into plan tasks for pagination.
+   * Plans file scan tasks for a table scan, grouping them into plan tasks for pagination. Note that
+   * minRowsRequested is used as a hint to the server to not have to return more rows than
+   * necessary. It is not required for the server to return that many rows since the scan may not
+   * produce that many rows. The server can also return more rows than requested.
    *
    * @param scan the table scan to plan files for
    * @param planId the unique identifier for this plan
    * @param tableId the uuid of the table being scanned
    * @param tasksPerPlanTask number of file scan tasks to group per plan task
+   * @param minRowsRequested number of rows requested for the scan
    * @return the initial file scan tasks and the first plan task key
    */
   private static Pair<List<FileScanTask>, String> planFilesFor(
-      Scan<?, FileScanTask, ?> scan, String planId, String tableId, int tasksPerPlanTask) {
+      Scan<?, FileScanTask, ?> scan,
+      String planId,
+      String tableId,
+      int tasksPerPlanTask,
+      Long minRowsRequested) {
     try (CloseableIterable<FileScanTask> planTasks = scan.planFiles()) {
       String planTaskPrefix = planId + "-" + tableId + "-";
 
@@ -983,7 +1011,12 @@ public class CatalogHandlers {
         return Pair.of(Collections.emptyList(), planTaskKey);
       }
 
-      Iterable<List<FileScanTask>> taskGroupings = Iterables.partition(planTasks, tasksPerPlanTask);
+      Iterable<FileScanTask> limitedTasks =
+          null != minRowsRequested
+              ? Iterables.limit(planTasks, (int) Math.min(minRowsRequested, Integer.MAX_VALUE))
+              : planTasks;
+      Iterable<List<FileScanTask>> taskGroupings =
+          Iterables.partition(limitedTasks, tasksPerPlanTask);
       int planTaskSequence = 0;
       String previousPlanTask = null;
       String firstPlanTaskKey = null;
@@ -1008,12 +1041,14 @@ public class CatalogHandlers {
 
   @SuppressWarnings("FutureReturnValueIgnored")
   private static void asyncPlanFiles(
-      Scan<?, FileScanTask, ?> scan, String asyncPlanId, String tableId, int tasksPerPlanTask) {
+      Scan<?, FileScanTask, ?> scan,
+      String asyncPlanId,
+      String tableId,
+      int tasksPerPlanTask,
+      Long minRowsRequested) {
     IN_MEMORY_PLANNING_STATE.addAsyncPlan(asyncPlanId);
     CompletableFuture.runAsync(
-            () -> {
-              planFilesFor(scan, asyncPlanId, tableId, tasksPerPlanTask);
-            },
+            () -> planFilesFor(scan, asyncPlanId, tableId, tasksPerPlanTask, minRowsRequested),
             ASYNC_PLANNING_POOL)
         .whenComplete(
             (result, exception) -> {

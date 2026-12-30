@@ -31,15 +31,13 @@ import java.net.InetAddress;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -54,13 +52,13 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.SparkReadOptions;
 import org.apache.iceberg.spark.SparkWriteOptions;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.data.GenericsHelpers;
 import org.apache.iceberg.types.Types;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
-import org.apache.spark.sql.catalyst.expressions.UnsafeRow;
 import org.apache.spark.sql.connector.expressions.filter.Predicate;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.InputPartition;
@@ -78,11 +76,14 @@ import org.assertj.core.api.AbstractObjectAssert;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "format = {0}, vectorized = {1}, planningMode = {2}")
+@MethodSource("parameters")
 public class TestFilteredScan {
   private static final Configuration CONF = new Configuration();
   private static final HadoopTables TABLES = new HadoopTables(CONF);
@@ -116,6 +117,7 @@ public class TestFilteredScan {
         SparkSession.builder()
             .master("local[2]")
             .config("spark.driver.host", InetAddress.getLoopbackAddress().getHostAddress())
+            .config(TestBase.DISABLE_UI)
             .getOrCreate();
   }
 
@@ -128,16 +130,15 @@ public class TestFilteredScan {
 
   @TempDir private Path temp;
 
-  @Parameter(index = 0)
+  @Parameter(0)
   private FileFormat fileFormat;
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private boolean vectorized;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private PlanningMode planningMode;
 
-  @Parameters(name = "format = {0}, vectorized = {1}, planningMode = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {FileFormat.PARQUET, false, LOCAL},
@@ -190,7 +191,7 @@ public class TestFilteredScan {
     table.newAppend().appendFile(file).commit();
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedIDFilters() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -210,7 +211,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedCaseInsensitiveIDFilters() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -220,11 +221,9 @@ public class TestFilteredScan {
     TestFilteredScan.spark.conf().set("spark.sql.caseSensitive", "false");
 
     try {
-
       for (int i = 0; i < 10; i += 1) {
         SparkScanBuilder builder =
-            new SparkScanBuilder(spark, TABLES.load(options.get("path")), options)
-                .caseSensitive(false);
+            new SparkScanBuilder(spark, TABLES.load(options.get("path")), options);
 
         pushFilters(
             builder,
@@ -246,7 +245,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTimestampFilter() {
     CaseInsensitiveStringMap options =
         new CaseInsensitiveStringMap(ImmutableMap.of("path", unpartitioned.toString()));
@@ -269,7 +268,7 @@ public class TestFilteredScan {
             "ts < cast('2017-12-22 00:00:00+00:00' as timestamp)"));
   }
 
-  @TestTemplate
+  @Test
   public void limitPushedDownToSparkScan() {
     assumeThat(fileFormat)
         .as("no need to run this across the entire test matrix")
@@ -294,13 +293,6 @@ public class TestFilteredScan {
 
     scanAssert.extracting("context").extracting("minRowsRequested").isEqualTo(limit);
 
-    // verify changelog scan
-    assertThat(builder.buildChangelogScan())
-        .extracting("scan")
-        .extracting("context")
-        .extracting("minRowsRequested")
-        .isEqualTo(limit);
-
     // verify CoW scan
     scanAssert = assertThat(builder.buildCopyOnWriteScan()).extracting("scan");
     if (LOCAL == planningMode) {
@@ -310,7 +302,7 @@ public class TestFilteredScan {
     scanAssert.extracting("context").extracting("minRowsRequested").isEqualTo(limit);
 
     // verify MoR scan
-    scanAssert = assertThat(builder.buildMergeOnReadScan()).extracting("scan");
+    scanAssert = assertThat(builder.build()).extracting("scan");
     if (LOCAL == planningMode) {
       scanAssert = scanAssert.extracting("scan");
     }
@@ -318,7 +310,7 @@ public class TestFilteredScan {
     scanAssert.extracting("context").extracting("minRowsRequested").isEqualTo(limit);
   }
 
-  @TestTemplate
+  @Test
   public void limitPushedDownToSparkScanForMetadataTable() {
     assumeThat(fileFormat)
         .as("no need to run this across the entire test matrix")
@@ -351,17 +343,9 @@ public class TestFilteredScan {
         .extracting("context")
         .extracting("minRowsRequested")
         .isEqualTo(limit);
-
-    // verify MoR scan
-    assertThat(builder.buildMergeOnReadScan())
-        .extracting("scan")
-        .extracting("scan")
-        .extracting("context")
-        .extracting("minRowsRequested")
-        .isEqualTo(limit);
   }
 
-  @TestTemplate
+  @Test
   public void testBucketPartitionedIDFilters() {
     Table table = buildPartitionedTable("bucketed_by_id", BUCKET_BY_ID);
     CaseInsensitiveStringMap options =
@@ -392,7 +376,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testDayPartitionedTimestampFilters() {
     Table table = buildPartitionedTable("partitioned_by_day", PARTITION_BY_DAY);
     CaseInsensitiveStringMap options =
@@ -447,7 +431,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testHourPartitionedTimestampFilters() {
     Table table = buildPartitionedTable("partitioned_by_hour", PARTITION_BY_HOUR);
 
@@ -472,7 +456,7 @@ public class TestFilteredScan {
 
       assertEqualsSafe(
           SCHEMA.asStruct(),
-          expected(8, 9, 7, 6, 5),
+          expected(5, 6, 7, 8, 9),
           read(
               table.location(), vectorized, "ts < cast('2017-12-22 00:00:00+00:00' as timestamp)"));
     }
@@ -493,7 +477,7 @@ public class TestFilteredScan {
 
       assertEqualsSafe(
           SCHEMA.asStruct(),
-          expected(2, 1),
+          expected(1, 2),
           read(
               table.location(),
               vectorized,
@@ -503,7 +487,7 @@ public class TestFilteredScan {
   }
 
   @SuppressWarnings("checkstyle:AvoidNestedBlocks")
-  @TestTemplate
+  @Test
   public void testFilterByNonProjectedColumn() {
     {
       Schema actualProjection = SCHEMA.select("id", "data");
@@ -544,7 +528,7 @@ public class TestFilteredScan {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByDataStartsWithFilter() {
     Table table = buildPartitionedTable("partitioned_by_data", PARTITION_BY_DATA);
     CaseInsensitiveStringMap options =
@@ -559,7 +543,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByDataNotStartsWithFilter() {
     Table table = buildPartitionedTable("partitioned_by_data", PARTITION_BY_DATA);
     CaseInsensitiveStringMap options =
@@ -574,7 +558,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(9);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByIdStartsWith() {
     Table table = buildPartitionedTable("partitioned_by_id", PARTITION_BY_ID);
 
@@ -590,7 +574,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedByIdNotStartsWith() {
     Table table = buildPartitionedTable("partitioned_by_id", PARTITION_BY_ID);
 
@@ -606,7 +590,7 @@ public class TestFilteredScan {
     assertThat(scan.planInputPartitions()).hasSize(9);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedStartsWith() {
     Dataset<Row> df =
         spark
@@ -621,7 +605,7 @@ public class TestFilteredScan {
     assertThat(matchedData).singleElement().isEqualTo("junction");
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedNotStartsWith() {
     Dataset<Row> df =
         spark
@@ -652,24 +636,12 @@ public class TestFilteredScan {
     return result;
   }
 
-  public static void assertEqualsUnsafe(
-      Types.StructType struct, List<Record> expected, List<UnsafeRow> actual) {
-    // TODO: match records by ID
-    int numRecords = Math.min(expected.size(), actual.size());
-    for (int i = 0; i < numRecords; i += 1) {
-      GenericsHelpers.assertEqualsUnsafe(struct, expected.get(i), actual.get(i));
-    }
-    assertThat(actual).as("Number of results should match expected").hasSameSizeAs(expected);
-  }
-
   public static void assertEqualsSafe(
       Types.StructType struct, List<Record> expected, List<Row> actual) {
-    // TODO: match records by ID
-    int numRecords = Math.min(expected.size(), actual.size());
-    for (int i = 0; i < numRecords; i += 1) {
+    assertThat(actual).as("Should have the expected number of rows").hasSameSizeAs(expected);
+    for (int i = 0; i < expected.size(); i += 1) {
       GenericsHelpers.assertEqualsSafe(struct, expected.get(i), actual.get(i));
     }
-    assertThat(actual).as("Number of results should match expected").hasSameSizeAs(expected);
   }
 
   private List<Record> expected(int... ordinals) {
@@ -743,7 +715,9 @@ public class TestFilteredScan {
             .load(table)
             .filter(expr)
             .select(select0, selectN);
-    return dataset.collectAsList();
+    List<Row> rows = dataset.collectAsList();
+    rows.sort(Comparator.comparingLong(row -> row.<Long>getAs("id")));
+    return rows;
   }
 
   private static OffsetDateTime parse(String timestamp) {

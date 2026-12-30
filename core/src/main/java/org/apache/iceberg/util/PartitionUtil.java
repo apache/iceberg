@@ -62,7 +62,14 @@ public class PartitionUtil {
 
     idToConstant.put(
         MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId(),
-        convertConstant.apply(Types.LongType.get(), task.file().fileSequenceNumber()));
+        convertConstant.apply(Types.LongType.get(), task.file().dataSequenceNumber()));
+
+    if (task.file().lastUpdatedTimestampMicros() != null) {
+      idToConstant.put(
+          MetadataColumns.LAST_UPDATED_TIMESTAMP.fieldId(),
+          convertConstant.apply(
+              Types.TimestampType.withZone(), task.file().lastUpdatedTimestampMicros()));
+    }
 
     // add _file
     idToConstant.put(

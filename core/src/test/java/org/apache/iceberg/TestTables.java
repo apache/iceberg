@@ -22,9 +22,12 @@ import static org.apache.iceberg.TableMetadata.newTableMetadata;
 
 import java.io.File;
 import java.util.Map;
+import org.apache.iceberg.encryption.EncryptingFileIO;
+import org.apache.iceberg.encryption.EncryptionManager;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.CommitStateUnknownException;
+import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.FileIO;
@@ -117,6 +120,27 @@ public class TestTables {
         temp, null, name, schema, spec, formatVersion, properties, SortOrder.unsorted(), null, ops);
   }
 
+  public static TestTable createEncrypted(
+      File temp,
+      String name,
+      Schema schema,
+      PartitionSpec spec,
+      int formatVersion,
+      Map<String, String> properties,
+      EncryptionManager encryptionManager) {
+    TestTableOperations ops =
+        new TestTableOperations(
+            name, temp, EncryptingFileIO.combine(new LocalFileIO(), encryptionManager)) {
+          @Override
+          public EncryptionManager encryption() {
+            return encryptionManager;
+          }
+        };
+
+    return createTable(
+        temp, null, name, schema, spec, formatVersion, properties, SortOrder.unsorted(), null, ops);
+  }
+
   private static TestTable createTable(
       File temp,
       File metaTemp,
@@ -133,7 +157,8 @@ public class TestTables {
     }
 
     TableMetadata metadata =
-        newTableMetadata(schema, spec, sortOrder, temp.toString(), properties, formatVersion);
+        newTableMetadata(
+            schema, spec, sortOrder, temp.toURI().toString(), properties, formatVersion);
 
     if (metaTemp != null) {
       metadata =
@@ -164,7 +189,7 @@ public class TestTables {
     }
 
     TableMetadata metadata =
-        newTableMetadata(schema, spec, sortOrder, temp.toString(), ImmutableMap.of(), 1);
+        newTableMetadata(schema, spec, sortOrder, temp.toURI().toString(), ImmutableMap.of(), 1);
 
     return Transactions.createTableTransaction(name, ops, metadata);
   }
@@ -206,7 +231,7 @@ public class TestTables {
       metadata = current.buildReplacement(schema, spec, sortOrder, current.location(), properties);
       return Transactions.replaceTableTransaction(name, ops, metadata);
     } else {
-      metadata = newTableMetadata(schema, spec, sortOrder, temp.toString(), properties);
+      metadata = newTableMetadata(schema, spec, sortOrder, temp.toURI().toString(), properties);
       return Transactions.createTableTransaction(name, ops, metadata);
     }
   }
@@ -276,7 +301,7 @@ public class TestTables {
     private final String tableName;
     private final File metadata;
     private final FileIO fileIO;
-    private TableMetadata current = null;
+    protected TableMetadata current = null;
     private long lastSnapshotId = 0;
     private int failCommits = 0;
 
@@ -358,7 +383,7 @@ public class TestTables {
 
     @Override
     public String metadataFileLocation(String fileName) {
-      return new File(metadata, fileName).getAbsolutePath();
+      return new File(metadata, fileName).toURI().toString();
     }
 
     @Override
@@ -389,7 +414,13 @@ public class TestTables {
 
     @Override
     public void deleteFile(String path) {
-      if (!new File(path).delete()) {
+      String localPath = path.startsWith("file:") ? path.replaceFirst("file:", "") : path;
+      File file = new File(localPath);
+      if (!file.delete()) {
+        if (!file.exists()) {
+          throw new NotFoundException("File does not exist: %s", path);
+        }
+
         throw new RuntimeIOException("Failed to delete file: " + path);
       }
     }

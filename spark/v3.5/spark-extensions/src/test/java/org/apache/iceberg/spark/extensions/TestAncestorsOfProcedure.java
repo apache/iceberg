@@ -21,15 +21,12 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestAncestorsOfProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -37,7 +34,7 @@ public class TestAncestorsOfProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testAncestorOfUsingEmptyArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -58,7 +55,7 @@ public class TestAncestorsOfProcedure extends ExtensionsTestBase {
         output);
   }
 
-  @TestTemplate
+  @Test
   public void testAncestorOfUsingSnapshotId() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -82,7 +79,7 @@ public class TestAncestorsOfProcedure extends ExtensionsTestBase {
         sql("CALL %s.system.ancestors_of('%s', %dL)", catalogName, tableIdent, preSnapshotId));
   }
 
-  @TestTemplate
+  @Test
   public void testAncestorOfWithRollBack() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     Table table = validationCatalog.loadTable(tableIdent);
@@ -126,7 +123,7 @@ public class TestAncestorsOfProcedure extends ExtensionsTestBase {
         sql("CALL %s.system.ancestors_of('%s', %dL)", catalogName, tableIdent, thirdSnapshotId));
   }
 
-  @TestTemplate
+  @Test
   public void testAncestorOfUsingNamedArgs() {
     sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -143,7 +140,7 @@ public class TestAncestorsOfProcedure extends ExtensionsTestBase {
             catalogName, firstSnapshotId, tableIdent));
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidAncestorOfCases() {
     assertThatThrownBy(() -> sql("CALL %s.system.ancestors_of()", catalogName))
         .isInstanceOf(AnalysisException.class)

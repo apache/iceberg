@@ -34,6 +34,7 @@ import static org.apache.iceberg.TableProperties.ORC_COMPRESSION;
 import static org.apache.iceberg.TableProperties.ORC_COMPRESSION_STRATEGY;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION_LEVEL;
+import static org.apache.iceberg.TableProperties.PARQUET_SHRED_VARIANTS;
 import static org.apache.iceberg.TableProperties.UPDATE_DISTRIBUTION_MODE;
 import static org.apache.iceberg.TableProperties.WRITE_DISTRIBUTION_MODE;
 import static org.apache.iceberg.TableProperties.WRITE_DISTRIBUTION_MODE_HASH;
@@ -45,6 +46,7 @@ import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.DEL
 import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.MERGE;
 import static org.apache.spark.sql.connector.write.RowLevelOperation.Command.UPDATE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
@@ -52,7 +54,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.iceberg.DistributionMode;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.SortOrder;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.UpdateProperties;
@@ -60,12 +63,11 @@ import org.apache.iceberg.deletes.DeleteGranularity;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.spark.sql.internal.SQLConf;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkWriteConf extends TestBaseWithCatalog {
 
   @BeforeEach
@@ -83,7 +85,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testOptionCaseInsensitive() {
     Table table = validationCatalog.loadTable(tableIdent);
     Map<String, String> options = ImmutableMap.of("option", "value");
@@ -92,7 +94,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     assertThat(parsedValue).isEqualTo("value");
   }
 
-  @TestTemplate
+  @Test
   public void testCamelCaseSparkSessionConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     String confName = "spark.sql.iceberg.some-int-conf";
@@ -107,7 +109,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testCamelCaseSparkOption() {
     Table table = validationCatalog.loadTable(tableIdent);
     String option = "some-int-option";
@@ -118,7 +120,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     assertThat(value).isEqualTo(1);
   }
 
-  @TestTemplate
+  @Test
   public void testDurationConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     String confName = "spark.sql.iceberg.some-duration-conf";
@@ -140,16 +142,16 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteGranularityDefault() {
     Table table = validationCatalog.loadTable(tableIdent);
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
     DeleteGranularity value = writeConf.deleteGranularity();
     assertThat(value).isEqualTo(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteGranularityTableProperty() {
     Table table = validationCatalog.loadTable(tableIdent);
 
@@ -158,13 +160,13 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         .set(TableProperties.DELETE_GRANULARITY, DeleteGranularity.PARTITION.toString())
         .commit();
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
     DeleteGranularity value = writeConf.deleteGranularity();
     assertThat(value).isEqualTo(DeleteGranularity.PARTITION);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteGranularityWriteOption() {
     Table table = validationCatalog.loadTable(tableIdent);
 
@@ -176,30 +178,31 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     Map<String, String> options =
         ImmutableMap.of(SparkWriteOptions.DELETE_GRANULARITY, DeleteGranularity.FILE.toString());
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, options);
+    SparkWriteConf writeConf =
+        new SparkWriteConf(spark, table, new CaseInsensitiveStringMap(options));
 
     DeleteGranularity value = writeConf.deleteGranularity();
     assertThat(value).isEqualTo(DeleteGranularity.FILE);
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteGranularityInvalidValue() {
     Table table = validationCatalog.loadTable(tableIdent);
 
     table.updateProperties().set(TableProperties.DELETE_GRANULARITY, "invalid").commit();
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
     assertThatThrownBy(writeConf::deleteGranularity)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Unknown delete granularity");
   }
 
-  @TestTemplate
+  @Test
   public void testAdvisoryPartitionSize() {
     Table table = validationCatalog.loadTable(tableIdent);
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
     long value1 = writeConf.writeRequirements().advisoryPartitionSize();
     assertThat(value1).isGreaterThan(64L * 1024 * 1024).isLessThan(2L * 1024 * 1024 * 1024);
@@ -213,38 +216,39 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     assertThat(value3).isGreaterThan(10L * 1024 * 1024);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionDefault() {
     Table table = validationCatalog.loadTable(tableIdent);
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
     checkMode(DistributionMode.HASH, writeConf);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithWriteOption() {
     Table table = validationCatalog.loadTable(tableIdent);
 
-    Map<String, String> writeOptions =
-        ImmutableMap.of(SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName());
+    CaseInsensitiveStringMap writeOptions =
+        new CaseInsensitiveStringMap(
+            ImmutableMap.of(SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName()));
 
     SparkWriteConf writeConf = new SparkWriteConf(spark, table, writeOptions);
     checkMode(DistributionMode.NONE, writeConf);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithSessionConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.DISTRIBUTION_MODE, DistributionMode.NONE.modeName()),
         () -> {
           Table table = validationCatalog.loadTable(tableIdent);
-          SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
           checkMode(DistributionMode.NONE, writeConf);
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithTableProperties() {
     Table table = validationCatalog.loadTable(tableIdent);
 
@@ -256,11 +260,11 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         .set(MERGE_DISTRIBUTION_MODE, WRITE_DISTRIBUTION_MODE_NONE)
         .commit();
 
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
     checkMode(DistributionMode.NONE, writeConf);
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithTblPropAndSessionConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.DISTRIBUTION_MODE, DistributionMode.NONE.modeName()),
@@ -275,22 +279,23 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
               .set(MERGE_DISTRIBUTION_MODE, WRITE_DISTRIBUTION_MODE_RANGE)
               .commit();
 
-          SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
           // session config overwrite the table properties
           checkMode(DistributionMode.NONE, writeConf);
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithWriteOptionAndSessionConfig() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.DISTRIBUTION_MODE, DistributionMode.RANGE.modeName()),
         () -> {
           Table table = validationCatalog.loadTable(tableIdent);
 
-          Map<String, String> writeOptions =
-              ImmutableMap.of(
-                  SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName());
+          CaseInsensitiveStringMap writeOptions =
+              new CaseInsensitiveStringMap(
+                  ImmutableMap.of(
+                      SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName()));
 
           SparkWriteConf writeConf = new SparkWriteConf(spark, table, writeOptions);
           // write options overwrite the session config
@@ -298,16 +303,17 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSparkWriteConfDistributionModeWithEverything() {
     withSQLConf(
         ImmutableMap.of(SparkSQLProperties.DISTRIBUTION_MODE, DistributionMode.RANGE.modeName()),
         () -> {
           Table table = validationCatalog.loadTable(tableIdent);
 
-          Map<String, String> writeOptions =
-              ImmutableMap.of(
-                  SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName());
+          CaseInsensitiveStringMap writeOptions =
+              new CaseInsensitiveStringMap(
+                  ImmutableMap.of(
+                      SparkWriteOptions.DISTRIBUTION_MODE, DistributionMode.NONE.modeName()));
 
           table
               .updateProperties()
@@ -323,7 +329,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testSparkConfOverride() {
     List<List<Map<String, String>>> propertiesSuites =
         Lists.newArrayList(
@@ -339,6 +345,8 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
                     TableProperties.DELETE_PARQUET_COMPRESSION,
                     "snappy"),
                 ImmutableMap.of(
+                    PARQUET_SHRED_VARIANTS,
+                    "false",
                     DELETE_PARQUET_COMPRESSION,
                     "zstd",
                     PARQUET_COMPRESSION,
@@ -396,13 +404,13 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadataReflectsSessionConfig() {
     withSQLConf(
         ImmutableMap.of("spark.sql.iceberg.snapshot-property.test-key", "session-value"),
         () -> {
           Table table = validationCatalog.loadTable(tableIdent);
-          SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
 
           Map<String, String> metadata = writeConf.extraSnapshotMetadata();
 
@@ -410,14 +418,15 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadataWriteOptionsOverrideSessionConfig() {
     withSQLConf(
         ImmutableMap.of("spark.sql.iceberg.snapshot-property.test-key", "session-value"),
         () -> {
           Table table = validationCatalog.loadTable(tableIdent);
-          Map<String, String> writeOptions =
-              ImmutableMap.of("snapshot-property.test-key", "write-option-value");
+          CaseInsensitiveStringMap writeOptions =
+              new CaseInsensitiveStringMap(
+                  ImmutableMap.of("snapshot-property.test-key", "write-option-value"));
           SparkWriteConf writeConf = new SparkWriteConf(spark, table, writeOptions);
 
           Map<String, String> metadata = writeConf.extraSnapshotMetadata();
@@ -427,7 +436,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testExtraSnapshotMetadataPersistedOnWrite() {
     String propertyKey = "test-key";
     String propertyValue = "session-value";
@@ -444,7 +453,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
         });
   }
 
-  @TestTemplate
+  @Test
   public void testDataPropsDefaultsAsDeleteProps() {
     List<List<Map<String, String>>> propertiesSuites =
         Lists.newArrayList(
@@ -460,6 +469,8 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
                     PARQUET_COMPRESSION_LEVEL,
                     "5"),
                 ImmutableMap.of(
+                    PARQUET_SHRED_VARIANTS,
+                    "false",
                     DELETE_PARQUET_COMPRESSION,
                     "zstd",
                     PARQUET_COMPRESSION,
@@ -513,7 +524,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDeleteFileWriteConf() {
     List<List<Map<String, String>>> propertiesSuites =
         Lists.newArrayList(
@@ -531,6 +542,8 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
                     DELETE_PARQUET_COMPRESSION_LEVEL,
                     "6"),
                 ImmutableMap.of(
+                    PARQUET_SHRED_VARIANTS,
+                    "false",
                     DELETE_PARQUET_COMPRESSION,
                     "zstd",
                     PARQUET_COMPRESSION,
@@ -592,12 +605,87 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testDVWriteConf() {
     Table table = validationCatalog.loadTable(tableIdent);
     table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
-    SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
     assertThat(writeConf.deleteFileFormat()).isEqualTo(FileFormat.PUFFIN);
+  }
+
+  @Test
+  public void testSortOrderWriteConf() {
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    table.replaceSortOrder().asc("id").commit();
+
+    SparkWriteConf writeConf =
+        new SparkWriteConf(
+            spark,
+            table,
+            new CaseInsensitiveStringMap(
+                ImmutableMap.of(SparkWriteOptions.OUTPUT_SORT_ORDER_ID, "1")));
+
+    assertThat(writeConf.outputSortOrderId(SparkWriteRequirements.EMPTY))
+        .isEqualTo(table.sortOrder().orderId());
+  }
+
+  @Test
+  public void testSortOrderWriteConfWithInvalidId() {
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    table.replaceSortOrder().asc("id").commit();
+
+    SparkWriteConf writeConfForUnknownSortOrder =
+        new SparkWriteConf(
+            spark,
+            table,
+            new CaseInsensitiveStringMap(
+                ImmutableMap.of(SparkWriteOptions.OUTPUT_SORT_ORDER_ID, "999")));
+
+    assertThatIllegalArgumentException()
+        .isThrownBy(
+            () -> writeConfForUnknownSortOrder.outputSortOrderId(SparkWriteRequirements.EMPTY))
+        .withMessage(
+            "Cannot use output sort order id 999 because the table does not contain a sort order with that id");
+  }
+
+  @Test
+  public void testSortOrderWriteConfWithNoOption() {
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    table.replaceSortOrder().asc("id").commit();
+
+    SparkWriteConf writeConfNoOption = new SparkWriteConf(spark, table);
+
+    assertThat(writeConfNoOption.outputSortOrderId(writeConfNoOption.writeRequirements()))
+        .isEqualTo(table.sortOrder().orderId());
+
+    assertThat(writeConfNoOption.outputSortOrderId(SparkWriteRequirements.EMPTY)).isEqualTo(0);
+  }
+
+  @Test
+  void sortOrderWriteConfWithUnsortedId() {
+    Schema schema = validationCatalog.loadTable(tableIdent).schema();
+    validationCatalog.dropTable(tableIdent);
+    Table table =
+        validationCatalog
+            .buildTable(tableIdent, schema)
+            .withSortOrder(SortOrder.builderFor(schema).asc("id").build())
+            .create();
+    assertThat(table.sortOrders()).doesNotContainKey(SortOrder.unsorted().orderId());
+
+    SparkWriteConf writeConf =
+        new SparkWriteConf(
+            spark,
+            table,
+            new CaseInsensitiveStringMap(
+                ImmutableMap.of(
+                    SparkWriteOptions.OUTPUT_SORT_ORDER_ID,
+                    String.valueOf(SortOrder.unsorted().orderId()))));
+
+    assertThat(writeConf.outputSortOrderId(SparkWriteRequirements.EMPTY))
+        .isEqualTo(SortOrder.unsorted().orderId());
   }
 
   private void testWriteProperties(List<Map<String, String>> propertiesSuite) {
@@ -613,7 +701,7 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
 
           updateProperties.commit();
 
-          SparkWriteConf writeConf = new SparkWriteConf(spark, table, ImmutableMap.of());
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
           Map<String, String> writeProperties = writeConf.writeProperties();
           Map<String, String> expectedProperties = propertiesSuite.get(2);
           assertThat(writeConf.writeProperties()).hasSameSizeAs(expectedProperties);
@@ -639,5 +727,82 @@ public class TestSparkWriteConf extends TestBaseWithCatalog {
     assertThat(writeConf.positionDeltaDistributionMode(UPDATE)).isEqualTo(expectedMode);
     assertThat(writeConf.copyOnWriteDistributionMode(MERGE)).isEqualTo(expectedMode);
     assertThat(writeConf.positionDeltaDistributionMode(MERGE)).isEqualTo(expectedMode);
+  }
+
+  @Test
+  public void testShredVariantsDefault() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+    assertThat(writeConf.shredVariants()).isFalse();
+  }
+
+  @Test
+  public void testVariantInferenceBufferSizeDefault() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+    assertThat(writeConf.variantInferenceBufferSize())
+        .isEqualTo(TableProperties.PARQUET_VARIANT_BUFFER_SIZE_DEFAULT);
+  }
+
+  @Test
+  public void testVariantInferenceBufferSizeTableProperty() {
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    table.updateProperties().set(TableProperties.PARQUET_VARIANT_BUFFER_SIZE, "500").commit();
+
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+    assertThat(writeConf.variantInferenceBufferSize()).isEqualTo(500);
+  }
+
+  @Test
+  public void testShredVariantsSessionOverridesTableProperty() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateProperties().set(TableProperties.PARQUET_SHRED_VARIANTS, "false").commit();
+
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.SHRED_VARIANTS, "true"),
+        () -> {
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+          assertThat(writeConf.shredVariants()).isTrue();
+        });
+  }
+
+  @Test
+  public void testShredVariantsWriteOptionOverridesSessionConf() {
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.SHRED_VARIANTS, "false"),
+        () -> {
+          Table table = validationCatalog.loadTable(tableIdent);
+          SparkWriteConf writeConf =
+              new SparkWriteConf(
+                  spark,
+                  table,
+                  new CaseInsensitiveStringMap(
+                      ImmutableMap.of(SparkWriteOptions.SHRED_VARIANTS, "true")));
+          assertThat(writeConf.shredVariants()).isTrue();
+        });
+  }
+
+  @Test
+  public void testVariantInferenceBufferSizeSessionConf() {
+    withSQLConf(
+        ImmutableMap.of(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "250"),
+        () -> {
+          Table table = validationCatalog.loadTable(tableIdent);
+          SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+          assertThat(writeConf.variantInferenceBufferSize()).isEqualTo(250);
+        });
+  }
+
+  @Test
+  public void testWritePropertiesIncludeVariantShredding() {
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateProperties().set(TableProperties.PARQUET_SHRED_VARIANTS, "true").commit();
+    table.updateProperties().set(TableProperties.PARQUET_VARIANT_BUFFER_SIZE, "200").commit();
+
+    SparkWriteConf writeConf = new SparkWriteConf(spark, table);
+    Map<String, String> writeProperties = writeConf.writeProperties();
+    assertThat(writeProperties).containsEntry(PARQUET_SHRED_VARIANTS, "true");
+    assertThat(writeProperties).containsEntry(TableProperties.PARQUET_VARIANT_BUFFER_SIZE, "200");
   }
 }

@@ -21,6 +21,7 @@ package org.apache.iceberg.encryption;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.apache.iceberg.CatalogProperties;
@@ -53,8 +54,22 @@ public class EncryptionUtil {
         kmsType,
         kmsImpl);
 
-    // TODO: Add KMS implementations
-    Preconditions.checkArgument(kmsType == null, "Unsupported KMS type: %s", kmsType);
+    if (kmsType != null) {
+      kmsImpl =
+          switch (kmsType.toLowerCase(Locale.ROOT)) {
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_AWS ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_AWS;
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_AZURE ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_AZURE;
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_GCP ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_GCP;
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_ALIYUN ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_ALIYUN;
+            case CatalogProperties.ENCRYPTION_KMS_TYPE_SNOWFLAKE ->
+                CatalogProperties.ENCRYPTION_KMS_IMPL_SNOWFLAKE;
+            default -> throw new IllegalArgumentException("Unsupported KMS type: " + kmsType);
+          };
+    }
 
     KeyManagementClient kmsClient;
     DynConstructors.Ctor<KeyManagementClient> ctor;
@@ -102,11 +117,6 @@ public class EncryptionUtil {
             tableProperties,
             TableProperties.ENCRYPTION_DEK_LENGTH,
             TableProperties.ENCRYPTION_DEK_LENGTH_DEFAULT);
-
-    Preconditions.checkState(
-        dataKeyLength == 16 || dataKeyLength == 24 || dataKeyLength == 32,
-        "Invalid data key length: %s (must be 16, 24, or 32)",
-        dataKeyLength);
 
     return new StandardEncryptionManager(keys, tableKeyId, dataKeyLength, kmsClient);
   }

@@ -89,6 +89,7 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
   // be important (RewriteDataFiles first, and then RewriteManifestFiles later)
   private transient int startsFrom = 0;
   private transient boolean triggered = false;
+  private transient long lastEmittedTimestamp;
 
   public TriggerManager(
       TableLoader tableLoader,
@@ -226,7 +227,8 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
     }
 
     Integer taskToStart =
-        nextTrigger(evaluators, accumulatedChanges, lastTriggerTimes, current, startsFrom);
+        TriggerUtil.nextTrigger(
+            evaluators, accumulatedChanges, lastTriggerTimes, current, startsFrom);
     if (taskToStart == null) {
       // Nothing to execute
       if (!triggered) {
@@ -244,8 +246,17 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
 
     if (lock.tryLock()) {
       TableChange change = accumulatedChanges.get(taskToStart);
-      out.collect(Trigger.create(current, taskToStart));
-      LOG.debug("Fired event with time: {}, collected: {} for {}", current, change, tableName);
+      // LockRemover releases the lock when the watermark of this trigger arrives, and Flink
+      // drops watermarks that don't increase. Keep trigger timestamps strictly increasing when
+      // the processing time goes backwards.
+      this.lastEmittedTimestamp = Math.max(current, lastEmittedTimestamp + 1);
+      out.collect(Trigger.create(lastEmittedTimestamp, taskToStart));
+      LOG.debug(
+          "Fired event with time: {}, processing time: {}, collected: {} for {}",
+          lastEmittedTimestamp,
+          current,
+          change,
+          tableName);
       triggerCounters.get(taskToStart).inc();
       accumulatedChanges.set(taskToStart, TableChange.empty());
       lastTriggerTimes.set(taskToStart, current);
@@ -267,26 +278,6 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
   private void schedule(TimerService timerService, long time) {
     this.nextEvaluationTime = time;
     timerService.registerProcessingTimeTimer(time);
-  }
-
-  private static Integer nextTrigger(
-      List<TriggerEvaluator> evaluators,
-      List<TableChange> changes,
-      List<Long> lastTriggerTimes,
-      long currentTime,
-      int startPos) {
-    int current = startPos;
-    do {
-      if (evaluators
-          .get(current)
-          .check(changes.get(current), lastTriggerTimes.get(current), currentTime)) {
-        return current;
-      }
-
-      current = (current + 1) % evaluators.size();
-    } while (current != startPos);
-
-    return null;
   }
 
   private void init(Collector<Trigger> out, TimerService timerService) throws Exception {
@@ -315,6 +306,7 @@ public class TriggerManager extends KeyedProcessFunction<Boolean, TableChange, T
         // in the end. The result of the 'tryLock' is ignored as an already existing lock prevents
         // collisions as well.
         recoveryLock.tryLock();
+        this.lastEmittedTimestamp = current;
         out.collect(Trigger.recovery(current));
         if (nextEvaluationTime == null) {
           schedule(timerService, current + minFireDelayMs);

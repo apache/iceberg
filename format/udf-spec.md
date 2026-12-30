@@ -63,6 +63,7 @@ The UDF metadata file has the following fields:
 | *optional*  | `doc`            | `string`               | Documentation string.                                                     |
 
 Notes:
+
 1. When `secure` is set to `true`, engines should prevent leakage of sensitive information to end users. Each engine
    may have its own security definition and mechanisms. It is the administrator's responsibility to ensure that
    UDFs marked as secure are properly configured and protected in their environment.
@@ -79,6 +80,7 @@ must produce values of the declared `return-type`.
 | Requirement | Field name           | Type                           | Description                                                                                       |
 |-------------|----------------------|--------------------------------|---------------------------------------------------------------------------------------------------|
 | *required*  | `definition-id`      | `string`                       | An identifier derived from canonical parameter-type tuple (see [Definition ID](#definition-id)).  |
+| *optional*  | `specific-name`      | `string`                       | A user-assignable name for this definition; must be unique (see [Specific Name](#specific-name)).  |
 | *required*  | `parameters`         | `list<parameter>`              | Ordered list of [function parameters](#parameter). Invocation order **must** match this list.     |
 | *required*  | `return-type`        | `string` or `object`           | Declared return type using [Types](#types).                                                       |
 | *optional*  | `return-nullable`    | `boolean`                      | A hint to indicate whether the return value is nullable or not. Default: `true`.                  |
@@ -95,37 +97,58 @@ must produce values of the declared `return-type`.
 | *optional*  | `doc`  | `string` | Parameter documentation.                   |
 
 Notes:
+
 1. Variadic (vararg) parameters are not supported. Each definition must declare a fixed number of parameters.
 2. Parameterized signatures are not supported (e.g., `<E> array_agg(E)`).
 3. All types, including parameters and return types, are considered nullable.
 
 #### Types
-[iceberg-type-json]: https://iceberg.apache.org/spec/#appendix-c-json-serialization
-Types are based on the [Iceberg Type](https://iceberg.apache.org/spec/#schemas-and-data-types).
+[iceberg-type-json]: spec.md#appendix-c-json-serialization
+Types are based on the [Iceberg Type](spec.md#schemas-and-data-types).
 
 Primitive and semi-structured type strings are encoded based on [Iceberg Type JSON Representation][iceberg-type-json]
-(e.g., `int`, `string`, `timestamp`, `decimal(9,2)`, `variant`). Type strings must contain no spaces or quote characters.
+(e.g., `int`, `string`, `timestamp`, `decimal(9, 2)`, `variant`). Type strings must contain no quote characters.
+
+Readers should accept optional whitespace around parameters and separators in parameterized type strings, as
+described in [Appendix C][iceberg-type-json]. Such whitespace must not affect type equality. However, whitespace within
+parameter values, such as the space in the CRS value for `geometry(srid: 3857)`, is significant and must be preserved.
 
 Nested types (`struct`, `list`, `map`) use the [Iceberg Type JSON Representation][iceberg-type-json] with the
 following fields required. Any other fields must be ignored.
+
 * `list` requires `type` and `element`, e.g., `{ "type": "list", "element": "string" }`
 * `map` requires `type`, `key`, and `value`, e.g., `{ "type": "map", "key": "string", "value": "int" }`
 * `struct` requires `type` and `fields`, where each field requires `name` and `type`,
   e.g., `{ "type": "struct", "fields": [ { "name": "id", "type": "int" }, { "name": "name", "type": "string" } ] }`
 
 #### Definition ID
-The `definition-id` is a canonical string derived from the parameter types, formatted as a comma-separated list with no
-spaces. Each type uses the following string representation:
+The `definition-id` is a canonical string derived from the parameter types in parameter order, formatted as a
+comma-separated list. No additional spaces may be inserted after commas separating function parameters, map key and
+value types, or struct fields, or after colons separating struct field names from their types. Embedded type strings
+may contain spaces as described in the [Types](#types) section. Each type uses the following string representation:
 
 * Primitives and semi-structured: the type name (e.g., `int`, `variant`)
 * List: `list<element-type>` (e.g., `list<int>`)
 * Map: `map<key-type,value-type>` (e.g., `map<string,int>`)
 * Struct: `struct<name1:type1,name2:type2,...>` with field names and types (e.g., `struct<id:int,name:string>`)
 
+In a struct field name, `\`, `:`, `,`, `<`, and `>` must be prefixed with `\`.
+
 Examples of complete definition-id signatures:
+
 * `int` – single int parameter
 * `int,string` – two parameters: int and string
 * `int,list<int>,struct<id:int,name:string>` – three parameters: an int, a list and a struct
+* `decimal(9, 2),geometry(srid: 3857)` – two parameterized parameters, each keeping its own spaces
+* `geometry(OGC:CRS84)` – a geometry parameter declared as `geometry`, since canonical form always carries a CRS
+* `struct<a\:int\,b:int>` – one field named `a:int,b` of type int, distinct from `struct<a:int,b:int>`, which is two fields
+
+#### Specific Name
+
+The `specific-name` is an optional, user-assignable name for a single definition, analogous to the SQL standard's
+routine *specific name*. It provides a stable, human-readable handle for a definition that is independent of its
+signature (e.g., for SQL statements such as `DROP SPECIFIC FUNCTION`).
+When present, `specific-name` **must** be unique among all definitions within the UDF metadata.
 
 ### Definition Version
 
@@ -140,9 +163,9 @@ A `definition version` represents a specific implementation of that definition a
 | *optional*  | `on-null-input`   | `string` (`"return-null"` or `"call"`, default `"call"`) | Defines how the UDF behaves when any input parameter is NULL.  |
 | *required*  | `timestamp-ms`    | `long` (unix epoch millis)                               | Creation timestamp of this version.                            |
 
-
 #### Null Input Handling
 `on-null-input` provides an optimization hint for query engines:
+
 1. If set to `return-null`, the function always returns `NULL` if any input argument is `NULL`. This allows engines to
    apply predicate pushdown or skip function evaluation for rows with `NULL` inputs. For a function `f(x, y) = x + y`,
    the engine can safely rewrite `WHERE f(a,b) > 0` as `WHERE a IS NOT NULL AND b IS NOT NULL AND f(a,b) > 0`.
@@ -151,6 +174,7 @@ A `definition version` represents a specific implementation of that definition a
 
 ### Representation
 Each representation is an object with at least one common field, `type`, that is one of the following:
+
 * `sql`: a SQL expression that defines the function body
 
 Representations further define metadata for each type.
@@ -167,6 +191,7 @@ The SQL representation stores the function body as a SQL expression, with metada
 | *required*  | `sql`      | `string` | SQL expression text.                                 |
 
 Notes:
+
 1. The `sql` must reference parameters using the names declared in the definition's `parameters` field.
 
 ### Definition Log

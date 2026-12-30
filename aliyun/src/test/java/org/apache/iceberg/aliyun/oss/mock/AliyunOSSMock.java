@@ -43,7 +43,7 @@ public class AliyunOSSMock {
   static final String ROOT_DIR_DEFAULT = "/tmp";
 
   static final String PROP_HTTP_PORT = "server.port";
-  static final int PORT_HTTP_PORT_DEFAULT = 9393;
+  static final int PORT_HTTP_PORT_DEFAULT = 0;
 
   private final AliyunOSSMockLocalStore localStore;
   private final HttpServer httpServer;
@@ -63,6 +63,10 @@ public class AliyunOSSMock {
     httpServer = HttpServer.create(new InetSocketAddress("localhost", serverPort), 0);
   }
 
+  int port() {
+    return httpServer.getAddress().getPort();
+  }
+
   private void start() {
     httpServer.createContext("/", new AliyunHttpHandler());
     httpServer.start();
@@ -77,9 +81,9 @@ public class AliyunOSSMock {
     @Override
     public void handle(HttpExchange httpExchange) throws IOException {
       String request = httpExchange.getRequestURI().getPath().substring(1);
-      String[] requests = request.split("/");
+      String[] requests = request.split("/", 2);
       String bucketName = requests[0];
-      if (requests.length == 1) {
+      if (requests.length == 1 || requests[1].isEmpty()) {
         // bucket operations
         if (httpExchange.getRequestMethod().equals("PUT")) {
           putBucket(bucketName, httpExchange);

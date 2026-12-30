@@ -24,6 +24,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -36,6 +37,7 @@ import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.variants.PhysicalType;
@@ -145,21 +147,28 @@ public class ExpressionUtil {
   }
 
   /**
-   * Extracts an expression that references only the given column IDs from the given expression.
+   * Returns an expression that retains only predicates which reference one of the given field IDs.
    *
-   * <p>The result is inclusive. If a row would match the original filter, it must match the result
-   * filter.
-   *
-   * @param expression a filter Expression
-   * @param schema a Schema
+   * @param expression a filter expression
+   * @param schema schema for binding references
    * @param caseSensitive whether binding is case sensitive
-   * @param ids field IDs used to match predicates to extract from the expression
-   * @return an Expression that selects at least the same rows as the original using only the IDs
+   * @param ids field IDs to retain predicates for
+   * @return expression containing only predicates that reference the given IDs
    */
   public static Expression extractByIdInclusive(
       Expression expression, Schema schema, boolean caseSensitive, int... ids) {
-    PartitionSpec spec = identitySpec(schema, ids);
-    return Projections.inclusive(spec, caseSensitive).project(Expressions.rewriteNot(expression));
+    if (ids == null || ids.length == 0) {
+      return Expressions.alwaysTrue();
+    }
+
+    ImmutableSet.Builder<Integer> retainIds = ImmutableSet.builder();
+    for (int id : ids) {
+      retainIds.add(id);
+    }
+
+    return ExpressionVisitors.visit(
+        Expressions.rewriteNot(expression),
+        new RetainPredicatesByFieldIdVisitor(schema, caseSensitive, retainIds.build()));
   }
 
   /**
@@ -262,6 +271,61 @@ public class ExpressionUtil {
     throw new UnsupportedOperationException("Cannot unbind unsupported term: " + term);
   }
 
+  private static class RetainPredicatesByFieldIdVisitor
+      extends ExpressionVisitors.ExpressionVisitor<Expression> {
+    private final Schema schema;
+    private final boolean caseSensitive;
+    private final Set<Integer> retainFieldIds;
+
+    RetainPredicatesByFieldIdVisitor(
+        Schema schema, boolean caseSensitive, Set<Integer> retainFieldIds) {
+      this.schema = schema;
+      this.caseSensitive = caseSensitive;
+      this.retainFieldIds = retainFieldIds;
+    }
+
+    @Override
+    public Expression alwaysTrue() {
+      return Expressions.alwaysTrue();
+    }
+
+    @Override
+    public Expression alwaysFalse() {
+      return Expressions.alwaysFalse();
+    }
+
+    @Override
+    public Expression not(Expression result) {
+      return Expressions.not(result);
+    }
+
+    @Override
+    public Expression and(Expression leftResult, Expression rightResult) {
+      return Expressions.and(leftResult, rightResult);
+    }
+
+    @Override
+    public Expression or(Expression leftResult, Expression rightResult) {
+      return Expressions.or(leftResult, rightResult);
+    }
+
+    @Override
+    public <T> Expression predicate(BoundPredicate<T> pred) {
+      return retainFieldIds.contains(pred.ref().fieldId()) ? pred : Expressions.alwaysTrue();
+    }
+
+    @Override
+    public <T> Expression predicate(UnboundPredicate<T> pred) {
+      Expression bound = Binder.bind(schema.asStruct(), pred, caseSensitive);
+      if (bound instanceof BoundPredicate) {
+        return retainFieldIds.contains(((BoundPredicate<?>) bound).ref().fieldId())
+            ? pred
+            : Expressions.alwaysTrue();
+      }
+      return Expressions.alwaysTrue();
+    }
+  }
+
   private static class ExpressionSanitizer
       extends ExpressionVisitors.ExpressionVisitor<Expression> {
     private final long now;
@@ -314,7 +378,7 @@ public class ExpressionUtil {
         Iterable<T> iter =
             () ->
                 bound.literalSet().stream()
-                    .map(lit -> (T) sanitize((Literal<?>) lit, now, today))
+                    .map(lit -> (T) sanitize(bound.term().type(), lit, now, today))
                     .iterator();
         return new UnboundPredicate<>(pred.op(), unbind(pred.term()), iter);
       }
@@ -423,7 +487,7 @@ public class ExpressionUtil {
               + " IN "
               + abbreviateValues(
                       pred.asSetPredicate().literalSet().stream()
-                          .map(lit -> sanitize((Literal<?>) lit, nowMicros, today))
+                          .map(lit -> sanitize(pred.term().type(), lit, nowMicros, today))
                           .collect(Collectors.toList()))
                   .stream()
                   .collect(Collectors.joining(", ", "(", ")"));
@@ -432,7 +496,7 @@ public class ExpressionUtil {
               + " NOT IN "
               + abbreviateValues(
                       pred.asSetPredicate().literalSet().stream()
-                          .map(lit -> sanitize((Literal<?>) lit, nowMicros, today))
+                          .map(lit -> sanitize(pred.term().type(), lit, nowMicros, today))
                           .collect(Collectors.toList()))
                   .stream()
                   .collect(Collectors.joining(", ", "(", ")"));
@@ -545,6 +609,40 @@ public class ExpressionUtil {
       // for uuid, decimal, fixed and binary, match the string result
       return sanitizeSimpleString(literal.value().toString());
     }
+  }
+
+  private static String sanitize(Type type, Object value, long now, int today) {
+    switch (type.typeId()) {
+      case INTEGER:
+      case LONG:
+        return sanitizeNumber((Number) value, "int");
+      case FLOAT:
+      case DOUBLE:
+        return sanitizeNumber((Number) value, "float");
+      case DATE:
+        return sanitizeDate((int) value, today);
+      case TIME:
+        return "(time)";
+      case TIMESTAMP:
+        return sanitizeTimestamp((long) value, now);
+      case TIMESTAMP_NANO:
+        return sanitizeTimestamp(DateTimeUtil.nanosToMicros((long) value), now);
+      case STRING:
+        return sanitizeString((CharSequence) value, now, today);
+      case VARIANT:
+        return sanitizeVariant((Variant) value, now, today);
+      case UNKNOWN:
+        return "(unknown)";
+      case BOOLEAN:
+      case UUID:
+      case DECIMAL:
+      case FIXED:
+      case BINARY:
+        // for boolean, uuid, decimal, fixed and binary, match the string result
+        return sanitizeSimpleString(value.toString());
+    }
+    throw new UnsupportedOperationException(
+        String.format("Cannot sanitize value for unsupported type %s: %s", type, value));
   }
 
   private static String sanitizeDate(int days, int today) {
@@ -696,15 +794,5 @@ public class ExpressionUtil {
         break;
     }
     return builder.toString();
-  }
-
-  private static PartitionSpec identitySpec(Schema schema, int... ids) {
-    PartitionSpec.Builder specBuilder = PartitionSpec.builderFor(schema);
-
-    for (int id : ids) {
-      specBuilder.identity(schema.findColumnName(id));
-    }
-
-    return specBuilder.build();
   }
 }

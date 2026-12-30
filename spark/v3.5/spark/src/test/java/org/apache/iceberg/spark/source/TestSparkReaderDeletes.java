@@ -43,9 +43,6 @@ import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Files;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PlanningMode;
 import org.apache.iceberg.Schema;
@@ -73,9 +70,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.ImmutableParquetBatchReadConf;
 import org.apache.iceberg.spark.ParquetBatchReadConf;
-import org.apache.iceberg.spark.ParquetReaderType;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.SparkStructLike;
+import org.apache.iceberg.spark.TestBase;
 import org.apache.iceberg.spark.data.RandomData;
 import org.apache.iceberg.spark.data.SparkParquetWriters;
 import org.apache.iceberg.spark.source.metrics.NumDeletes;
@@ -96,25 +93,26 @@ import org.apache.spark.sql.vectorized.ColumnarBatch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(
+    name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
 public class TestSparkReaderDeletes extends DeleteReadTests {
   private static TestHiveMetastore metastore = null;
   protected static SparkSession spark = null;
   protected static HiveCatalog catalog = null;
 
-  @Parameter(index = 2)
+  @Parameter(2)
   private boolean vectorized;
 
-  @Parameter(index = 3)
+  @Parameter(3)
   private PlanningMode planningMode;
 
-  @Parameters(name = "fileFormat = {0}, formatVersion = {1}, vectorized = {2}, planningMode = {3}")
   public static Object[][] parameters() {
     List<Object[]> parameters = Lists.newArrayList();
-    for (int version : TestHelpers.V2_AND_ABOVE) {
+    for (int version : TestHelpers.V2_AND_V3) {
       parameters.add(new Object[] {FileFormat.PARQUET, version, false, PlanningMode.DISTRIBUTED});
       parameters.add(new Object[] {FileFormat.PARQUET, version, true, PlanningMode.LOCAL});
       if (version == 2) {
@@ -138,6 +136,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
             .config("spark.ui.liveUpdate.period", 0)
             .config(SQLConf.PARTITION_OVERWRITE_MODE().key(), "dynamic")
             .config("spark.hadoop." + METASTOREURIS.varname, hiveConf.get(METASTOREURIS.varname))
+            .config(TestBase.DISABLE_UI)
             .enableHiveSupport()
             .getOrCreate();
 
@@ -238,7 +237,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     return set;
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithFilter() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -280,7 +279,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actual).as("Table should contain no rows").hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testReadEqualityDeleteRows() throws IOException {
     Schema deleteSchema1 = table.schema().select("data");
     Record dataDelete = GenericRecord.create(deleteSchema1);
@@ -330,7 +329,8 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
 
     for (CombinedScanTask task : tasks) {
       try (EqualityDeleteRowReader reader =
-          new EqualityDeleteRowReader(task, table, table.schema(), table.schema(), false, true)) {
+          new EqualityDeleteRowReader(
+              task, table, table.io(), table.schema(), table.schema(), false, true)) {
         while (reader.next()) {
           actualRowSet.add(
               new InternalRowWrapper(
@@ -344,7 +344,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualRowSet).as("deleted row should be matched").isEqualTo(expectedRowSet);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesAllRowsInBatch() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -377,7 +377,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesWithDeletedColumn() throws IOException {
     // read.parquet.vectorization.batch-size is set to 4, so the 4 rows in the first batch are all
     // deleted.
@@ -411,7 +411,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDeletedColumn() throws IOException {
     String tableName = table.name().substring(table.name().lastIndexOf(".") + 1);
     Schema deleteRowSchema = table.schema().select("data");
@@ -441,7 +441,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(3L);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPosAndEqDeletesWithDeletedColumn() throws IOException {
     Schema dataSchema = table.schema().select("data");
     Record dataDelete = GenericRecord.create(dataSchema);
@@ -489,7 +489,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(4L);
   }
 
-  @TestTemplate
+  @Test
   public void testFilterOnDeletedMetadataColumn() throws IOException {
     List<Pair<CharSequence, Long>> deletes =
         Lists.newArrayList(
@@ -557,7 +557,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(actualDeleted).as("Table should contain expected row").isEqualTo(expectedDeleted);
   }
 
-  @TestTemplate
+  @Test
   public void testIsDeletedColumnWithoutDeleteFile() {
     StructLikeSet expected = expectedRowSet();
     StructLikeSet actual =
@@ -566,7 +566,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     checkDeleteCount(0L);
   }
 
-  @TestTemplate
+  @Test
   public void testPosDeletesOnParquetFileWithMultipleRowGroups() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
 
@@ -639,7 +639,7 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
     assertThat(rowSet(tblName, tbl, "*")).hasSize(193);
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeleteWithDifferentScanAndDeleteColumns() throws IOException {
     assumeThat(format).isEqualTo(FileFormat.PARQUET);
     initDateTable();
@@ -669,17 +669,14 @@ public class TestSparkReaderDeletes extends DeleteReadTests {
             TableProperties.SPLIT_LOOKBACK_DEFAULT,
             TableProperties.SPLIT_OPEN_FILE_COST_DEFAULT);
 
-    ParquetBatchReadConf conf =
-        ImmutableParquetBatchReadConf.builder()
-            .batchSize(7)
-            .readerType(ParquetReaderType.ICEBERG)
-            .build();
+    ParquetBatchReadConf conf = ImmutableParquetBatchReadConf.builder().batchSize(7).build();
 
     for (CombinedScanTask task : tasks) {
       try (BatchDataReader reader =
           new BatchDataReader(
               // expected column is id, while the equality filter column is dt
               dateTable,
+              dateTable.io(),
               task,
               dateTable.schema(),
               dateTable.schema().select("id"),

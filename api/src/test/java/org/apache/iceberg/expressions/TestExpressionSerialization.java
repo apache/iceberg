@@ -25,51 +25,51 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.expressions.Expression.Operation;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestExpressionSerialization {
-  @Test
-  public void testExpressions() throws Exception {
-    Schema schema =
-        new Schema(
-            Types.NestedField.optional(34, "a", Types.IntegerType.get()),
-            Types.NestedField.required(35, "s", Types.StringType.get()));
+  private static final Schema SCHEMA =
+      new Schema(
+          Types.NestedField.optional(34, "a", Types.IntegerType.get()),
+          Types.NestedField.required(35, "s", Types.StringType.get()));
 
-    Expression[] expressions =
-        new Expression[] {
-          Expressions.alwaysFalse(),
-          Expressions.alwaysTrue(),
-          Expressions.lessThan("x", 5),
-          Expressions.lessThanOrEqual("y", -3),
-          Expressions.greaterThan("z", 0),
-          Expressions.greaterThanOrEqual("t", 129),
-          Expressions.equal("col", "data"),
-          Expressions.in("col", "a", "b"),
-          Expressions.notIn("col", 1, 2, 3),
-          Expressions.notEqual("col", "abc"),
-          Expressions.notNull("maybeNull"),
-          Expressions.isNull("maybeNull2"),
-          Expressions.isNaN("maybeNaN"),
-          Expressions.notNaN("maybeNaN2"),
-          Expressions.startsWith("col", "abc"),
-          Expressions.notStartsWith("col", "abc"),
-          Expressions.not(Expressions.greaterThan("a", 10)),
-          Expressions.and(Expressions.greaterThanOrEqual("a", 0), Expressions.lessThan("a", 3)),
-          Expressions.or(Expressions.lessThan("a", 0), Expressions.greaterThan("a", 10)),
-          Expressions.equal("a", 5).bind(schema.asStruct()),
-          Expressions.in("a", 5, 6, 7).bind(schema.asStruct()),
-          Expressions.notIn("s", "abc", "xyz").bind(schema.asStruct()),
-          Expressions.isNull("a").bind(schema.asStruct()),
-          Expressions.startsWith("s", "abc").bind(schema.asStruct()),
-          Expressions.notStartsWith("s", "xyz").bind(schema.asStruct())
-        };
+  private static final Expression[] EXPRESSIONS =
+      new Expression[] {
+        Expressions.alwaysFalse(),
+        Expressions.alwaysTrue(),
+        Expressions.lessThan("x", 5),
+        Expressions.lessThanOrEqual("y", -3),
+        Expressions.greaterThan("z", 0),
+        Expressions.greaterThanOrEqual("t", 129),
+        Expressions.equal("col", "data"),
+        Expressions.in("col", "a", "b"),
+        Expressions.notIn("col", 1, 2, 3),
+        Expressions.notEqual("col", "abc"),
+        Expressions.notNull("maybeNull"),
+        Expressions.isNull("maybeNull2"),
+        Expressions.isNaN("maybeNaN"),
+        Expressions.notNaN("maybeNaN2"),
+        Expressions.startsWith("col", "abc"),
+        Expressions.notStartsWith("col", "abc"),
+        Expressions.not(Expressions.greaterThan("a", 10)),
+        Expressions.and(Expressions.greaterThanOrEqual("a", 0), Expressions.lessThan("a", 3)),
+        Expressions.or(Expressions.lessThan("a", 0), Expressions.greaterThan("a", 10)),
+        Expressions.equal("a", 5).bind(SCHEMA.asStruct()),
+        Expressions.in("a", 5, 6, 7).bind(SCHEMA.asStruct()),
+        Expressions.notIn("s", "abc", "xyz").bind(SCHEMA.asStruct()),
+        Expressions.isNull("a").bind(SCHEMA.asStruct()),
+        Expressions.startsWith("s", "abc").bind(SCHEMA.asStruct()),
+        Expressions.notStartsWith("s", "xyz").bind(SCHEMA.asStruct())
+      };
 
-    for (Expression expression : expressions) {
-      Expression copy = TestHelpers.roundTripSerialize(expression);
-      assertThat(equals(expression, copy))
-          .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
-          .isTrue();
-    }
+  @ParameterizedTest
+  @FieldSource("EXPRESSIONS")
+  public void expressions(Expression expression) throws Exception {
+    Expression copy = TestHelpers.roundTripSerialize(expression);
+    assertThat(equals(expression, copy))
+        .as("Expression should equal the deserialized copy: " + expression + " != " + copy)
+        .isTrue();
   }
 
   // You may be wondering why this isn't implemented as Expression.equals. The reason is that

@@ -59,8 +59,8 @@ public class Types {
           .put(BinaryType.get().toString(), BinaryType.get())
           .put(UnknownType.get().toString(), UnknownType.get())
           .put(VariantType.get().toString(), VariantType.get())
-          .put(GeometryType.crs84().toString(), GeometryType.crs84())
-          .put(GeographyType.crs84().toString(), GeographyType.crs84())
+          .put(GeometryType.NAME, GeometryType.crs84())
+          .put(GeographyType.NAME, GeographyType.crs84())
           .buildOrThrow();
 
   private static final Pattern FIXED = Pattern.compile("fixed\\[\\s*(\\d+)\\s*\\]");
@@ -71,6 +71,8 @@ public class Types {
           "geography\\s*(?:\\(\\s*([^,]*?)\\s*(?:,\\s*(\\w*)\\s*)?\\))?", Pattern.CASE_INSENSITIVE);
   private static final Pattern DECIMAL =
       Pattern.compile("decimal\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)");
+  private static final Pattern VECTOR =
+      Pattern.compile("vector\\(\\s*(\\w+)\\s*,\\s*(\\d+)\\s*\\)", Pattern.CASE_INSENSITIVE);
 
   public static Type fromTypeName(String typeString) {
     String lowerTypeString = typeString.toLowerCase(Locale.ROOT);
@@ -101,6 +103,13 @@ public class Types {
     Matcher decimal = DECIMAL.matcher(lowerTypeString);
     if (decimal.matches()) {
       return DecimalType.of(Integer.parseInt(decimal.group(1)), Integer.parseInt(decimal.group(2)));
+    }
+
+    Matcher vector = VECTOR.matcher(typeString);
+    if (vector.matches()) {
+      VectorType.ElementType elementType = VectorType.ElementType.fromName(vector.group(1));
+      int dimension = Integer.parseInt(vector.group(2));
+      return VectorType.of(elementType, dimension);
     }
 
     throw new IllegalArgumentException("Cannot parse type string to primitive: " + typeString);
@@ -570,8 +579,10 @@ public class Types {
     }
   }
 
+  /** A geometry type, optionally parameterized by a CRS. The default CRS is {@code OGC:CRS84}. */
   public static class GeometryType extends PrimitiveType {
     public static final String DEFAULT_CRS = "OGC:CRS84";
+    private static final String NAME = "geometry";
 
     public static GeometryType crs84() {
       return new GeometryType();
@@ -584,12 +595,14 @@ public class Types {
     private final String crs;
 
     private GeometryType() {
-      crs = null;
+      this(null);
     }
 
     private GeometryType(String crs) {
       Preconditions.checkArgument(crs == null || !crs.isEmpty(), "Invalid CRS: (empty string)");
-      this.crs = DEFAULT_CRS.equalsIgnoreCase(crs) ? null : crs;
+      // an omitted CRS canonicalizes to the default; a provided value is kept as-is (case
+      // preserved)
+      this.crs = crs == null ? DEFAULT_CRS : crs;
     }
 
     @Override
@@ -598,9 +611,13 @@ public class Types {
     }
 
     public String crs() {
-      return crs != null ? crs : DEFAULT_CRS;
+      return crs;
     }
 
+    /**
+     * Two geometry types are equal when their CRS match case-insensitively, so {@code OGC:CRS84}
+     * and {@code ogc:crs84} are equal.
+     */
     @Override
     public boolean equals(Object o) {
       if (this == o) {
@@ -610,27 +627,29 @@ public class Types {
       }
 
       GeometryType that = (GeometryType) o;
-      return Objects.equals(crs, that.crs);
+      return crs.equalsIgnoreCase(that.crs);
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(GeometryType.class, crs);
+      // hash the upper-cased CRS so it stays consistent with the case-insensitive equals
+      return Objects.hash(GeometryType.class, crs.toUpperCase(Locale.ROOT));
     }
 
     @Override
     public String toString() {
-      if (crs == null) {
-        return "geometry";
-      }
-
-      return String.format("geometry(%s)", crs);
+      return String.format("%s(%s)", NAME, crs());
     }
   }
 
+  /**
+   * A geography type, optionally parameterized by a CRS and an edge-interpolation algorithm. The
+   * default CRS is {@code OGC:CRS84} and the default algorithm is {@code spherical}.
+   */
   public static class GeographyType extends PrimitiveType {
     public static final String DEFAULT_CRS = "OGC:CRS84";
     public static final EdgeAlgorithm DEFAULT_ALGORITHM = EdgeAlgorithm.SPHERICAL;
+    private static final String NAME = "geography";
 
     public static GeographyType crs84() {
       return new GeographyType();
@@ -648,14 +667,15 @@ public class Types {
     private final EdgeAlgorithm algorithm;
 
     private GeographyType() {
-      this.crs = null;
-      this.algorithm = null;
+      this(null, null);
     }
 
     private GeographyType(String crs, EdgeAlgorithm algorithm) {
       Preconditions.checkArgument(crs == null || !crs.isEmpty(), "Invalid CRS: (empty string)");
-      this.crs = DEFAULT_CRS.equalsIgnoreCase(crs) ? null : crs;
-      this.algorithm = algorithm;
+      // an omitted CRS/algorithm canonicalizes to the default; a provided CRS is kept as-is (case
+      // preserved)
+      this.crs = crs == null ? DEFAULT_CRS : crs;
+      this.algorithm = algorithm == null ? DEFAULT_ALGORITHM : algorithm;
     }
 
     @Override
@@ -664,13 +684,17 @@ public class Types {
     }
 
     public String crs() {
-      return crs != null ? crs : DEFAULT_CRS;
+      return crs;
     }
 
     public EdgeAlgorithm algorithm() {
-      return algorithm != null ? algorithm : DEFAULT_ALGORITHM;
+      return algorithm;
     }
 
+    /**
+     * Two geography types are equal when their edge algorithms are equal and their CRS match
+     * case-insensitively, so {@code OGC:CRS84} and {@code ogc:crs84} are equal.
+     */
     @Override
     public boolean equals(Object o) {
       if (this == o) {
@@ -680,23 +704,110 @@ public class Types {
       }
 
       GeographyType that = (GeographyType) o;
-      return Objects.equals(crs, that.crs) && Objects.equals(algorithm, that.algorithm);
+      return crs.equalsIgnoreCase(that.crs) && Objects.equals(algorithm, that.algorithm);
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(GeographyType.class, crs, algorithm);
+      // hash the upper-cased CRS so it stays consistent with the case-insensitive equals
+      return Objects.hash(GeographyType.class, crs.toUpperCase(Locale.ROOT), algorithm);
     }
 
     @Override
     public String toString() {
-      if (algorithm != null) {
-        return String.format("geography(%s, %s)", crs != null ? crs : DEFAULT_CRS, algorithm);
-      } else if (crs != null) {
-        return String.format("geography(%s)", crs);
-      } else {
-        return "geography";
+      return String.format("%s(%s, %s)", NAME, crs(), algorithm());
+    }
+  }
+
+  /**
+   * A fixed-length vector type, parameterized by the type of its elements and its dimension (the
+   * number of elements, at least 1). Serializes as {@code vector(<element-type>, <dimension>)},
+   * e.g. {@code vector(int32, 768)}.
+   */
+  public static class VectorType extends PrimitiveType {
+    private static final String NAME = "vector";
+
+    /** The element types a vector may hold. */
+    public enum ElementType {
+      /** 8-bit signed integer */
+      INT8,
+      /** 16-bit signed integer */
+      INT16,
+      /** 32-bit signed integer */
+      INT32,
+      /** 64-bit signed integer */
+      INT64,
+      /** 16-bit IEEE 754 floating point */
+      FLOAT16,
+      /** 32-bit IEEE 754 floating point */
+      FLOAT32,
+      /** 64-bit IEEE 754 floating point */
+      FLOAT64;
+
+      public static ElementType fromName(String name) {
+        Preconditions.checkNotNull(name, "Invalid vector element type: null");
+        try {
+          return ElementType.valueOf(name.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              String.format("Invalid vector element type: %s", name), e);
+        }
       }
+
+      @Override
+      public String toString() {
+        return name().toLowerCase(Locale.ROOT);
+      }
+    }
+
+    public static VectorType of(ElementType elementType, int dimension) {
+      return new VectorType(elementType, dimension);
+    }
+
+    private final ElementType elementType;
+    private final int dimension;
+
+    private VectorType(ElementType elementType, int dimension) {
+      Preconditions.checkArgument(elementType != null, "Vector element type cannot be null");
+      Preconditions.checkArgument(
+          dimension >= 1, "Vector dimension must be at least 1: %s", dimension);
+      this.elementType = elementType;
+      this.dimension = dimension;
+    }
+
+    public ElementType elementType() {
+      return elementType;
+    }
+
+    public int dimension() {
+      return dimension;
+    }
+
+    @Override
+    public TypeID typeId() {
+      return TypeID.VECTOR;
+    }
+
+    @Override
+    public String toString() {
+      return String.format(Locale.ROOT, "%s(%s, %d)", NAME, elementType, dimension);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      } else if (!(o instanceof VectorType)) {
+        return false;
+      }
+
+      VectorType that = (VectorType) o;
+      return elementType == that.elementType && dimension == that.dimension;
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(VectorType.class, elementType, dimension);
     }
   }
 
@@ -883,7 +994,7 @@ public class Types {
     }
 
     private static Literal<?> castDefault(Literal<?> defaultValue, Type type) {
-      if (type.isNestedType() && defaultValue != null) {
+      if (defaultValue != null && (type.isNestedType() || type.typeId() == Type.TypeID.VECTOR)) {
         throw new IllegalArgumentException(
             String.format("Invalid default value for %s: %s (must be null)", type, defaultValue));
       } else if (defaultValue != null) {
@@ -1142,6 +1253,154 @@ public class Types {
         this.fieldsById = byIdBuilder.build();
       }
       return fieldsById;
+    }
+  }
+
+  public static final class FileType extends NestedType {
+    public static final String NAME = "file";
+    public static final int NUM_NESTED_FIELDS = 6;
+    private static final int URI_ID_OFFSET = 1;
+    private static final int OFFSET_ID_OFFSET = 2;
+    private static final int SIZE_ID_OFFSET = 3;
+    private static final int CONTENT_TYPE_ID_OFFSET = 4;
+    private static final int CHECKSUM_ID_OFFSET = 5;
+    private static final int INLINE_ID_OFFSET = 6;
+
+    private static final String URI = "uri";
+    private static final String OFFSET = "offset";
+    private static final String SIZE = "size";
+    private static final String CONTENT_TYPE = "content_type";
+    private static final String CHECKSUM = "checksum";
+    private static final String INLINE = "inline";
+
+    /**
+     * Returns a file type for the field with the given ID.
+     *
+     * <p>The nested fields of the file use the {@link #NUM_NESTED_FIELDS} IDs that follow {@code
+     * baseId}. {@code baseId} must be the ID of the field that holds this type. UpdateSchema
+     * assigns new IDs to each column that it adds. A file type for a new column can use any {@code
+     * baseId}.
+     *
+     * @param baseId the ID of the field that holds this type
+     * @return a file type with nested field IDs derived from baseId
+     */
+    public static FileType of(int baseId) {
+      return new FileType(baseId);
+    }
+
+    private final int baseId;
+
+    // Lazy and derived from baseId
+    private transient List<NestedField> fieldList = null;
+
+    private FileType(int baseId) {
+      this.baseId = baseId;
+    }
+
+    /** Returns the ID of the field that holds this type. */
+    public int baseId() {
+      return baseId;
+    }
+
+    @Override
+    public TypeID typeId() {
+      return TypeID.FILE;
+    }
+
+    @Override
+    public boolean isFileType() {
+      return true;
+    }
+
+    @Override
+    public FileType asFileType() {
+      return this;
+    }
+
+    @Override
+    public List<NestedField> fields() {
+      return lazyFieldList();
+    }
+
+    public NestedField field(String name) {
+      for (NestedField field : fields()) {
+        if (field.name().equals(name)) {
+          return field;
+        }
+      }
+
+      return null;
+    }
+
+    @Override
+    public NestedField field(int id) {
+      int index = id - baseId - 1;
+      if (index >= 0 && index < NUM_NESTED_FIELDS) {
+        return fields().get(index);
+      }
+
+      return null;
+    }
+
+    public NestedField caseInsensitiveField(String name) {
+      for (NestedField field : fields()) {
+        if (field.name().equalsIgnoreCase(name)) {
+          return field;
+        }
+      }
+
+      return null;
+    }
+
+    @Override
+    public Type fieldType(String name) {
+      NestedField field = field(name);
+      if (field != null) {
+        return field.type();
+      }
+      return null;
+    }
+
+    /** Returns the nested fields of this type as a struct. */
+    public StructType asStruct() {
+      return StructType.of(fields());
+    }
+
+    @Override
+    public String toString() {
+      return NAME;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) {
+        return true;
+      } else if (!(other instanceof FileType)) {
+        return false;
+      }
+
+      return baseId == ((FileType) other).baseId;
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(FileType.class, baseId);
+    }
+
+    private List<NestedField> lazyFieldList() {
+      if (fieldList == null) {
+        this.fieldList =
+            ImmutableList.of(
+                NestedField.optional(baseId + URI_ID_OFFSET, URI, StringType.get()),
+                NestedField.optional(baseId + OFFSET_ID_OFFSET, OFFSET, LongType.get()),
+                NestedField.optional(baseId + SIZE_ID_OFFSET, SIZE, LongType.get()),
+                NestedField.optional(
+                    baseId + CONTENT_TYPE_ID_OFFSET, CONTENT_TYPE, StringType.get()),
+                NestedField.optional(baseId + CHECKSUM_ID_OFFSET, CHECKSUM, StringType.get()),
+                NestedField.optional(baseId + INLINE_ID_OFFSET, INLINE, BinaryType.get()));
+      }
+
+      return fieldList;
     }
   }
 
