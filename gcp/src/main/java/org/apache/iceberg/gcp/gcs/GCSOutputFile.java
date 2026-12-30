@@ -60,6 +60,10 @@ class GCSOutputFile extends BaseGCSFile implements OutputFile {
    */
   @Override
   public PositionOutputStream create() {
+    if (gcpProperties().writeGenerationMatchEnabled()) {
+      return newStream(false);
+    }
+
     if (!exists()) {
       return createOrOverwrite();
     } else {
@@ -69,8 +73,12 @@ class GCSOutputFile extends BaseGCSFile implements OutputFile {
 
   @Override
   public PositionOutputStream createOrOverwrite() {
+    return newStream(true);
+  }
+
+  private PositionOutputStream newStream(boolean overwrite) {
     try {
-      return new GCSOutputStream(storage(), blobId(), gcpProperties(), metrics());
+      return new GCSOutputStream(storage(), blobId(), gcpProperties(), metrics(), overwrite);
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to create output stream for location: " + uri(), e);
     }

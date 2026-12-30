@@ -61,6 +61,10 @@ public class GCPProperties implements Serializable {
   public static final String GCS_CHANNEL_READ_CHUNK_SIZE = "gcs.channel.read.chunk-size-bytes";
   public static final String GCS_CHANNEL_WRITE_CHUNK_SIZE = "gcs.channel.write.chunk-size-bytes";
 
+  /** Enables generation-guarded uploads and rejects concurrent replacements. Defaults to false. */
+  public static final String GCS_WRITE_GENERATION_MATCH_ENABLED =
+      "gcs.write.generation-match-enabled";
+
   public static final String GCS_OAUTH2_TOKEN = "gcs.oauth2.token";
   public static final String GCS_OAUTH2_TOKEN_EXPIRES_AT = "gcs.oauth2.token-expires-at";
   // Boolean to explicitly configure "no authentication" for testing purposes using a GCS emulator
@@ -107,6 +111,7 @@ public class GCPProperties implements Serializable {
 
   private Integer gcsChannelReadChunkSize;
   private Integer gcsChannelWriteChunkSize;
+  private boolean gcsWriteGenerationMatchEnabled;
 
   private boolean gcsNoAuth;
   private String gcsOAuth2Token;
@@ -185,6 +190,9 @@ public class GCPProperties implements Serializable {
       gcsChannelWriteChunkSize = Integer.parseInt(properties.get(GCS_CHANNEL_WRITE_CHUNK_SIZE));
     }
 
+    gcsWriteGenerationMatchEnabled =
+        PropertyUtil.propertyAsBoolean(properties, GCS_WRITE_GENERATION_MATCH_ENABLED, false);
+
     gcsOAuth2Token = properties.get(GCS_OAUTH2_TOKEN);
     if (properties.containsKey(GCS_OAUTH2_TOKEN_EXPIRES_AT)) {
       gcsOAuth2TokenExpiresAt =
@@ -229,6 +237,11 @@ public class GCPProperties implements Serializable {
 
   public Optional<Integer> channelWriteChunkSize() {
     return Optional.ofNullable(gcsChannelWriteChunkSize);
+  }
+
+  /** Returns whether uploads use generation preconditions to enable safe retries. */
+  public boolean writeGenerationMatchEnabled() {
+    return gcsWriteGenerationMatchEnabled;
   }
 
   public Optional<String> clientLibToken() {

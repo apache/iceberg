@@ -39,3 +39,25 @@ Different FileIO implementations are used depending on the type of storage. Iceb
 - Object Service Storage (including https)
 - Dell Enterprise Cloud Storage
 - Hadoop (adapts any Hadoop FileSystem implementation)
+
+## Google Cloud Storage
+
+`GCSFileIO` supports the following catalog property for uploads:
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `gcs.write.generation-match-enabled` | `false` | Use generation preconditions to make uploads retryable under the Google client's default retry strategy. |
+
+When enabled, `create()` requires that the object does not exist. `createOrOverwrite()` reads
+the current object generation before opening the upload and requires that generation to remain
+unchanged until the upload completes. For an absent object, it requires that no object has been
+created in the meantime. The condition stays fixed across retries; a concurrent write can cause
+the upload to fail with a precondition error instead of replacing that write.
+
+Enabling this property adds a metadata request to each `createOrOverwrite()` call and requires
+`storage.objects.get` permission, including for new objects. Metadata access failures fail the write;
+there is no fallback to an unconditioned upload. The metadata request honors `gcs.user-project`
+for requester-pays buckets. Retry limits and delays remain controlled by the Google client.
+
+With the property disabled, uploads retain their existing behavior, including last-writer-wins
+overwrites and the Google client's default retry eligibility. This property does not change deletions.

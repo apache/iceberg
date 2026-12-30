@@ -78,7 +78,8 @@ public class TestGCSOutputStream {
   @Test
   public void testMultipleClose() throws IOException {
     GCSOutputStream stream =
-        new GCSOutputStream(storage, randomBlobId(), properties, MetricsContext.nullMetrics());
+        new GCSOutputStream(
+            storage, randomBlobId(), properties, MetricsContext.nullMetrics(), true);
     stream.close();
     stream.close();
   }
@@ -90,7 +91,7 @@ public class TestGCSOutputStream {
   private void writeAndVerify(
       Storage client, BlobId uri, byte[] data, boolean arrayWrite, GCPProperties gcpProperties) {
     try (GCSOutputStream stream =
-        new GCSOutputStream(client, uri, gcpProperties, MetricsContext.nullMetrics())) {
+        new GCSOutputStream(client, uri, gcpProperties, MetricsContext.nullMetrics(), true)) {
       if (arrayWrite) {
         stream.write(data);
         assertThat(stream.getPos()).isEqualTo(data.length);
