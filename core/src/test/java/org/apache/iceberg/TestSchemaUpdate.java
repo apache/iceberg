@@ -2964,4 +2964,33 @@ public class TestSchemaUpdate {
 
     assertThat(updated.asStruct()).isEqualTo(expected.asStruct());
   }
+
+  @Test
+  void unknownTypePromotion() {
+    Schema schema = new Schema(optional(1, "unknown_col", Types.UnknownType.get()));
+
+    // Verify promotion from UnknownType to primitive types succeeds
+    Schema updatedSchema =
+        new SchemaUpdate(schema, 1).updateColumn("unknown_col", Types.StringType.get()).apply();
+
+    assertThat(updatedSchema.findField("unknown_col").type()).isEqualTo(Types.StringType.get());
+  }
+
+  @Test
+  void nestedUnknownTypePromotion() {
+    Schema schema =
+        new Schema(
+            optional(
+                1,
+                "nested",
+                Types.StructType.of(optional(2, "unknown_col", Types.UnknownType.get()))));
+
+    Schema updatedSchema =
+        new SchemaUpdate(schema, 1)
+            .updateColumn("nested.unknown_col", Types.StringType.get())
+            .apply();
+
+    assertThat(updatedSchema.findField("nested.unknown_col").type())
+        .isEqualTo(Types.StringType.get());
+  }
 }

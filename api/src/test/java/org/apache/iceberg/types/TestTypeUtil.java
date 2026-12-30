@@ -1383,4 +1383,15 @@ public class TestTypeUtil {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Not a file: %s", photoType);
   }
+
+  @Test
+  void unknownTypePromotion() {
+    assertThat(TypeUtil.isPromotionAllowed(Types.UnknownType.get(), Types.StringType.get()))
+        .isTrue();
+    assertThat(TypeUtil.isPromotionAllowed(Types.UnknownType.get(), Types.IntegerType.get()))
+        .isTrue();
+    assertThat(TypeUtil.isPromotionAllowed(Types.UnknownType.get(), Types.LongType.get())).isTrue();
+    assertThat(TypeUtil.isPromotionAllowed(Types.UnknownType.get(), Types.DoubleType.get()))
+        .isTrue();
+  }
 }
