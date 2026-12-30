@@ -104,6 +104,8 @@ public class TestHiveMetastore {
       DERBY_PATH = new File(HIVE_LOCAL_DIR, "metastore_db").getPath();
       File derbyLogFile = new File(HIVE_LOCAL_DIR, "derby.log");
       System.setProperty("derby.stream.error.file", derbyLogFile.getAbsolutePath());
+      // Detect HMS lock-ordering deadlocks quickly instead of the 20s default
+      System.setProperty("derby.locks.deadlockTimeout", "1");
       setupMetastoreDB("jdbc:derby:" + DERBY_PATH + ";create=true");
       Runtime.getRuntime()
           .addShutdownHook(
@@ -279,6 +281,7 @@ public class TestHiveMetastore {
     conf.set(HiveConf.ConfVars.METASTORE_TRY_DIRECT_SQL.varname, String.valueOf(directSql));
     conf.set(HiveConf.ConfVars.METASTORE_DISALLOW_INCOMPATIBLE_COL_TYPE_CHANGES.varname, "false");
     conf.set("iceberg.hive.client-pool-size", "2");
+    conf.set(HiveConf.ConfVars.HMSHANDLERINTERVAL.varname, "10ms");
     // Setting this to avoid thrift exception during running Iceberg tests outside Iceberg.
     conf.set(
         HiveConf.ConfVars.HIVE_IN_TEST.varname, HiveConf.ConfVars.HIVE_IN_TEST.getDefaultValue());
