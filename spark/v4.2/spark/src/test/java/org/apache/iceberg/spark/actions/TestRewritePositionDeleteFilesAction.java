@@ -1367,4 +1367,26 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     }
     return result;
   }
+
+  @Test
+  public void testPartitionFieldRenamedAndReused() {
+    sql(
+        "CREATE TABLE %s (id INT, p INT) USING iceberg PARTITIONED BY (p) "
+            + "TBLPROPERTIES ('write.delete.mode'='merge-on-read', 'format-version'='2')",
+        tableName);
+    sql("INSERT INTO %s VALUES (1, 1), (2, 1), (3, 1)", tableName);
+    sql("DELETE FROM %s WHERE id IN (1, 2)", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    table.updateSpec().renameField("p", "p_old").commit();
+    table.updateSpec().addField("p", Expressions.truncate("p", 10)).commit();
+    table.refresh();
+
+    SparkActions.get(spark)
+        .rewritePositionDeletes(table)
+        .option(SizeBasedFileRewritePlanner.REWRITE_ALL, "true")
+        .execute();
+
+    assertThat(sql("SELECT id FROM %s ORDER BY id", tableName)).containsExactly(row(3));
+  }
 }
