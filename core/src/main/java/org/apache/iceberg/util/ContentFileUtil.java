@@ -96,9 +96,26 @@ public class ContentFileUtil {
    * @param sourcePrefix source prefix which will be replaced
    * @param targetPrefix target prefix which will replace it
    * @return metrics for the new delete file entry
+   * @deprecated since 1.13.0, will be removed in 1.14.0; use {@link #replacePathBounds(DeleteFile,
+   *     RewriteTablePathUtil.PrefixMapping)} instead.
    */
+  @Deprecated
   public static Metrics replacePathBounds(
       DeleteFile deleteFile, String sourcePrefix, String targetPrefix) {
+    return replacePathBounds(
+        deleteFile, RewriteTablePathUtil.PrefixMapping.of(sourcePrefix, targetPrefix));
+  }
+
+  /**
+   * Replace file_path reference for a delete file manifest entry, if file_path field's lower_bound
+   * and upper_bound metrics are equal. Else clear file_path lower and upper bounds.
+   *
+   * @param deleteFile delete file whose entry will be replaced
+   * @param prefixes source prefixes and the target prefixes that replace them
+   * @return metrics for the new delete file entry
+   */
+  public static Metrics replacePathBounds(
+      DeleteFile deleteFile, RewriteTablePathUtil.PrefixMapping prefixes) {
     Preconditions.checkArgument(
         deleteFile.content() == FileContent.POSITION_DELETES,
         "Only position delete files supported");
@@ -117,9 +134,7 @@ public class ContentFileUtil {
 
     if (lowerPathBound.equals(upperPathBound)) {
       CharBuffer path = Conversions.fromByteBuffer(PATH_TYPE, lowerPathBound);
-      CharBuffer newPath =
-          CharBuffer.wrap(
-              RewriteTablePathUtil.newPath(path.toString(), sourcePrefix, targetPrefix));
+      CharBuffer newPath = CharBuffer.wrap(prefixes.newPath(path.toString()));
       ByteBuffer newBytes = Conversions.toByteBuffer(PATH_TYPE, newPath);
       return metricsWithPathBounds(deleteFile, newBytes);
     } else {

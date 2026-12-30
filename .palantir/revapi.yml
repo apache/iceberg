@@ -1073,6 +1073,19 @@ acceptedBreaks:
         \ java.lang.Long>) throws java.io.IOException"
         justification: "Add sequence number overload for RewriteTablePath copy plan"
       - code: "java.method.numberOfParametersChanged"
+        old: "method org.apache.iceberg.RewriteTablePathUtil.RewriteResult<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.RewriteTablePathUtil::rewriteDeleteManifest(org.apache.iceberg.ManifestFile,\
+        \ java.util.Set<java.lang.Long>, org.apache.iceberg.io.OutputFile, org.apache.iceberg.io.FileIO,\
+        \ int, java.util.Map<java.lang.Integer, org.apache.iceberg.PartitionSpec>,\
+        \ java.lang.String, java.lang.String, java.lang.String) throws java.io.IOException"
+        new: "method org.apache.iceberg.RewriteTablePathUtil.RewriteResult<org.apache.iceberg.DeleteFile>\
+        \ org.apache.iceberg.RewriteTablePathUtil::rewriteDeleteManifest(org.apache.iceberg.ManifestFile,\
+        \ long, java.util.Set<java.lang.Long>, org.apache.iceberg.io.OutputFile, org.apache.iceberg.io.FileIO,\
+        \ int, java.util.Map<java.lang.Integer, org.apache.iceberg.PartitionSpec>,\
+        \ org.apache.iceberg.RewriteTablePathUtil.PrefixMapping, java.lang.String, java.util.Map<java.lang.String,\
+        \ java.lang.Long>) throws java.io.IOException"
+        justification: "Removing deprecations for 1.13.0"
+      - code: "java.method.numberOfParametersChanged"
         old: "method void org.apache.iceberg.MergingSnapshotProducer<ThisT>::validateNoNewDeletesForDataFiles(org.apache.iceberg.TableMetadata,\
         \ java.lang.Long, java.lang.Iterable<org.apache.iceberg.DataFile>, org.apache.iceberg.Snapshot)\
         \ @ org.apache.iceberg.BaseOverwriteFiles"
