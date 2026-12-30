@@ -19,12 +19,17 @@
 package org.apache.iceberg.flink.source.enumerator;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.util.Collection;
+import org.apache.avro.util.ByteBufferOutputStream;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.core.io.SimpleVersionedSerializer;
 import org.apache.flink.core.memory.DataInputDeserializer;
 import org.apache.flink.core.memory.DataOutputSerializer;
+import org.apache.flink.core.memory.DataOutputView;
+import org.apache.flink.core.memory.DataOutputViewStreamWrapper;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplit;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitSerializer;
 import org.apache.iceberg.flink.source.split.IcebergSourceSplitState;
@@ -35,27 +40,43 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 public class IcebergEnumeratorStateSerializer
     implements SimpleVersionedSerializer<IcebergEnumeratorState> {
 
-  private static final int VERSION = 2;
-
   private static final ThreadLocal<DataOutputSerializer> SERIALIZER_CACHE =
       ThreadLocal.withInitial(() -> new DataOutputSerializer(1024));
 
   private final IcebergEnumeratorPositionSerializer positionSerializer =
       IcebergEnumeratorPositionSerializer.INSTANCE;
   private final IcebergSourceSplitSerializer splitSerializer;
+  private final boolean caseSensitive;
+  private final boolean useV3;
 
   public IcebergEnumeratorStateSerializer(boolean caseSensitive) {
+    this(caseSensitive, false);
+  }
+
+  public IcebergEnumeratorStateSerializer(boolean caseSensitive, boolean useV3) {
     this.splitSerializer = new IcebergSourceSplitSerializer(caseSensitive);
+    this.caseSensitive = caseSensitive;
+    this.useV3 = useV3;
   }
 
   @Override
   public int getVersion() {
-    return VERSION;
+    return useV3 ? 3 : 2;
   }
 
   @Override
   public byte[] serialize(IcebergEnumeratorState enumState) throws IOException {
-    return serializeV2(enumState);
+    return useV3 ? serializeV3(enumState) : serializeV2(enumState);
+  }
+
+  private byte[] serializeV3(IcebergEnumeratorState enumState) throws IOException {
+    // Write into fixed-size pages and assemble the single array required by Flink at the end.
+    CheckpointBuffer buffer = new CheckpointBuffer();
+    DataOutputView out = new DataOutputViewStreamWrapper(buffer);
+    serializeEnumeratorPosition(out, enumState.lastEnumeratedPosition(), positionSerializer);
+    IcebergEnumeratorSplitSerializer.serialize(out, enumState.pendingSplits());
+    serializeEnumerationSplitCountHistory(out, enumState.enumerationSplitCountHistory());
+    return buffer.toByteArray();
   }
 
   @Override
@@ -65,6 +86,8 @@ public class IcebergEnumeratorStateSerializer
         return deserializeV1(serialized);
       case 2:
         return deserializeV2(serialized);
+      case 3:
+        return deserializeV3(serialized);
       default:
         throw new IOException("Unknown version: " + version);
     }
@@ -90,8 +113,7 @@ public class IcebergEnumeratorStateSerializer
     return new IcebergEnumeratorState(enumeratorPosition, pendingSplits);
   }
 
-  @VisibleForTesting
-  byte[] serializeV2(IcebergEnumeratorState enumState) throws IOException {
+  private byte[] serializeV2(IcebergEnumeratorState enumState) throws IOException {
     DataOutputSerializer out = SERIALIZER_CACHE.get();
     serializeEnumeratorPosition(out, enumState.lastEnumeratedPosition(), positionSerializer);
     serializePendingSplits(out, enumState.pendingSplits(), splitSerializer);
@@ -113,8 +135,19 @@ public class IcebergEnumeratorStateSerializer
         enumeratorPosition, pendingSplits, enumerationSplitCountHistory);
   }
 
+  private IcebergEnumeratorState deserializeV3(byte[] serialized) throws IOException {
+    DataInputDeserializer in = new DataInputDeserializer(serialized);
+    IcebergEnumeratorPosition enumeratorPosition =
+        deserializeEnumeratorPosition(in, positionSerializer);
+    Collection<IcebergSourceSplitState> pendingSplits =
+        IcebergEnumeratorSplitSerializer.deserialize(in, caseSensitive);
+    int[] enumerationSplitCountHistory = deserializeEnumerationSplitCountHistory(in);
+    return new IcebergEnumeratorState(
+        enumeratorPosition, pendingSplits, enumerationSplitCountHistory);
+  }
+
   private static void serializeEnumeratorPosition(
-      DataOutputSerializer out,
+      DataOutputView out,
       IcebergEnumeratorPosition enumeratorPosition,
       IcebergEnumeratorPositionSerializer positionSerializer)
       throws IOException {
@@ -172,7 +205,7 @@ public class IcebergEnumeratorStateSerializer
   }
 
   private static void serializeEnumerationSplitCountHistory(
-      DataOutputSerializer out, int[] enumerationSplitCountHistory) throws IOException {
+      DataOutputView out, int[] enumerationSplitCountHistory) throws IOException {
     out.writeInt(enumerationSplitCountHistory.length);
     for (int enumerationSplitCount : enumerationSplitCountHistory) {
       out.writeInt(enumerationSplitCount);
@@ -190,5 +223,45 @@ public class IcebergEnumeratorStateSerializer
     }
 
     return history;
+  }
+
+  private static class CheckpointBuffer extends OutputStream {
+    private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+
+    private final ByteBufferOutputStream pages = new ByteBufferOutputStream();
+    private int size;
+
+    @Override
+    public void write(int value) throws IOException {
+      checkSize(1);
+      pages.write(value);
+      size += 1;
+    }
+
+    @Override
+    public void write(byte[] bytes, int offset, int length) throws IOException {
+      checkSize(length);
+      pages.write(bytes, offset, length);
+      size += length;
+    }
+
+    private void checkSize(int length) throws IOException {
+      if (length > MAX_ARRAY_SIZE - size) {
+        throw new IOException(
+            "Serialization failed because the record length would exceed 2GB (max addressable array size in Java).");
+      }
+    }
+
+    byte[] toByteArray() {
+      byte[] serialized = new byte[size];
+      int offset = 0;
+      for (ByteBuffer page : pages.getBufferList()) {
+        int length = page.remaining();
+        page.get(serialized, offset, length);
+        offset += length;
+      }
+
+      return serialized;
+    }
   }
 }

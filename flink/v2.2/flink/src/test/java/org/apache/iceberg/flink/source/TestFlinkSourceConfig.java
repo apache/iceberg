@@ -20,8 +20,10 @@ package org.apache.iceberg.flink.source;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.List;
+import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.flink.FlinkReadOptions;
 import org.junit.jupiter.api.Test;
@@ -57,5 +59,18 @@ public class TestFlinkSourceConfig extends TableSourceTestBase {
 
     result = sql("SELECT * FROM %s /*+ OPTIONS('limit'='3')*/", TABLE);
     assertThat(result).hasSize(3);
+  }
+
+  @Test
+  public void enumeratorCheckpointVersionHint() {
+    assumeTrue(useFlip27Source);
+    TableEnvironment tableEnv = getTableEnv();
+    tableEnv.getConfig().set(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION_OPTION, 4);
+    String query = "SELECT * FROM " + TABLE;
+
+    assertThatThrownBy(() -> tableEnv.explainSql(query))
+        .hasStackTraceContaining("enumerator-checkpoint-version must be 2 or 3: 4");
+    assertThat(tableEnv.explainSql(query + " /*+ OPTIONS('enumerator-checkpoint-version'='3') */"))
+        .isNotBlank();
   }
 }

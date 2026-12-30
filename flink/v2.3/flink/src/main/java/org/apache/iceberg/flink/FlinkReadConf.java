@@ -162,6 +162,15 @@ public class FlinkReadConf {
         .parse();
   }
 
+  public int enumeratorCheckpointVersion() {
+    return confParser
+        .intConf()
+        .option(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION)
+        .flinkConfig(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION_OPTION)
+        .defaultValue(FlinkReadOptions.ENUMERATOR_CHECKPOINT_VERSION_OPTION.defaultValue())
+        .parse();
+  }
+
   public String nameMapping() {
     return confParser.stringConf().option(TableProperties.DEFAULT_NAME_MAPPING).parseOptional();
   }

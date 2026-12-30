@@ -35,9 +35,22 @@ public class TestFileScanTaskParser {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid scan task: null");
 
+    assertThatThrownBy(() -> FileScanTaskParser.toJsonWithoutSchemaAndSpec(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Invalid file scan task: null");
+
     assertThatThrownBy(() -> ScanTaskParser.fromJson(null, true))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Invalid JSON string for scan task: null");
+  }
+
+  @Test
+  public void testFileTasksSupportExternalSchemaAndSpec() {
+    FileScanTask task = createFileScanTask(TestBase.SPEC, true);
+    assertThat(FileScanTaskParser.supportsJsonWithoutSchemaAndSpec(task)).isTrue();
+    assertThat(task.split(task.length() / 2))
+        .hasSize(2)
+        .allMatch(FileScanTaskParser::supportsJsonWithoutSchemaAndSpec);
   }
 
   @ParameterizedTest

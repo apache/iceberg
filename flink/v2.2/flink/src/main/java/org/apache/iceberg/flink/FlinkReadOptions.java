@@ -98,6 +98,10 @@ public class FlinkReadOptions {
           .intType()
           .defaultValue(Integer.MAX_VALUE);
 
+  public static final String ENUMERATOR_CHECKPOINT_VERSION = "enumerator-checkpoint-version";
+  public static final ConfigOption<Integer> ENUMERATOR_CHECKPOINT_VERSION_OPTION =
+      ConfigOptions.key(PREFIX + ENUMERATOR_CHECKPOINT_VERSION).intType().defaultValue(2);
+
   public static final String LIMIT = "limit";
   public static final ConfigOption<Long> LIMIT_OPTION =
       ConfigOptions.key(PREFIX + LIMIT).longType().defaultValue(-1L);
