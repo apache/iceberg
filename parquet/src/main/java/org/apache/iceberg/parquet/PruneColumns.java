@@ -30,6 +30,7 @@ import org.apache.iceberg.types.Types.ListType;
 import org.apache.iceberg.types.Types.MapType;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.types.Types.StructType;
+import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
@@ -39,10 +40,13 @@ import org.apache.parquet.schema.Types;
 
 class PruneColumns extends TypeWithSchemaVisitor<Type> {
   private final Set<Integer> selectedIds;
+  private final Set<ColumnPath> presenceColumns;
 
-  PruneColumns(Set<Integer> selectedIds) {
+  PruneColumns(Set<Integer> selectedIds, Set<ColumnPath> presenceColumns) {
     Preconditions.checkNotNull(selectedIds, "Selected field ids cannot be null");
+    Preconditions.checkNotNull(presenceColumns, "Presence columns cannot be null");
     this.selectedIds = selectedIds;
+    this.presenceColumns = presenceColumns;
   }
 
   @Override
@@ -158,6 +162,8 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
         return map.withNewFields(repeated.withNewFields(originalKey, value));
       }
       return map;
+    } else if (key != null) {
+      return map;
     }
 
     return null;
@@ -166,6 +172,10 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
   @Override
   public Type variant(
       org.apache.iceberg.types.Types.VariantType expected, GroupType variantGroup, Type variant) {
+    if (presenceColumns.contains(ColumnPath.get(path(ParquetVariantVisitor.METADATA)))) {
+      return variantGroup.withNewFields(variantGroup.getType(ParquetVariantVisitor.METADATA));
+    }
+
     return variant;
   }
 
@@ -173,7 +183,7 @@ class PruneColumns extends TypeWithSchemaVisitor<Type> {
   public Type primitive(
       org.apache.iceberg.types.Type.PrimitiveType expected, PrimitiveType primitive) {
     validatePrimitive(expected, primitive, String.join(".", currentPath()));
-    return null;
+    return presenceColumns.contains(ColumnPath.get(currentPath())) ? primitive : null;
   }
 
   static void validatePrimitive(

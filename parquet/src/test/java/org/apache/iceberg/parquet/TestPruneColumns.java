@@ -37,6 +37,7 @@ import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.types.Types.VariantType;
 import org.apache.iceberg.variants.Variant;
 import org.apache.parquet.column.schema.EdgeInterpolationAlgorithm;
+import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
@@ -459,9 +460,33 @@ public class TestPruneColumns {
   }
 
   @Test
-  public void testMapWithoutValueLeavesKeepsKey() {
-    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).id(4).named("key"));
-    MessageType fileSchema = struct(map, buildVariantType(7, "sibling"));
+  public void testAddedFieldKeepsVariantMetadata() {
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+    Type metadata = Types.required(PrimitiveTypeName.BINARY).named("metadata");
+    Type value = Types.optional(PrimitiveTypeName.BINARY).named("value");
+    Type typedValue = Types.optional(PrimitiveTypeName.INT32).named("typed_value");
+
+    GroupType annotated = buildVariantType(3, "data").asGroupType();
+    GroupType unannotated = buildUnannotatedVariantType(3, "data").asGroupType();
+    for (GroupType variant : ImmutableList.of(annotated, unannotated)) {
+      // the variant's fields are matched by name and can be in any order
+      for (GroupType file :
+          ImmutableList.of(
+              variant.withNewFields(value, metadata),
+              variant.withNewFields(typedValue, metadata),
+              variant.withNewFields(typedValue, value, metadata))) {
+        MessageType actual = ParquetSchemaUtil.pruneColumns(struct(file), projection);
+        assertThat(actual).isEqualTo(struct(variant.withNewFields(metadata)));
+      }
+    }
+  }
+
+  @Test
+  public void testAddedMapValueFieldKeepsKeyAndVariantMetadata() {
+    Type sibling = buildVariantType(7, "sibling");
     Schema projection =
         new Schema(
             NestedField.optional(
@@ -471,29 +496,63 @@ public class TestPruneColumns {
                     mapWithAddedValueField(),
                     NestedField.optional(7, "sibling", VariantType.get()))));
 
+    // the map reader reads the key by position, so the key does not need an id
+    for (Type key :
+        ImmutableList.of(
+            Types.required(PrimitiveTypeName.INT32).id(4).named("key"),
+            Types.required(PrimitiveTypeName.INT32).named("key"))) {
+      GroupType variant = buildVariantType(6, "data").asGroupType();
+      Type metadataOnly = variant.withNewFields(variant.getType("metadata"));
+      MessageType actual =
+          ParquetSchemaUtil.pruneColumns(
+              struct(
+                  Types.optional(PrimitiveTypeName.INT32).id(2).named("pad"),
+                  mapOfStruct(key, variant),
+                  sibling),
+              projection);
+      assertThat(actual).isEqualTo(struct(mapOfStruct(key, metadataOnly), sibling));
+    }
+  }
+
+  @Test
+  public void testMapKeyIsPresenceColumn() {
+    // the only leaf with an id is in the key, so the map is kept for it
+    Type key =
+        Types.requiredGroup()
+            .addField(Types.optional(PrimitiveTypeName.INT32).id(8).named("k"))
+            .id(4)
+            .named("key");
+    MessageType fileSchema = struct(mapOfStruct(key, buildVariantType(6, "data")));
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+
     MessageType actual = ParquetSchemaUtil.pruneColumns(fileSchema, projection);
-    assertThat(actual).as("The map reader needs the key column").isEqualTo(fileSchema);
+    assertThat(actual).isEqualTo(fileSchema);
   }
 
   @Test
-  public void testMapWithoutValueLeavesDoesNotKeepSibling() {
-    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).id(4).named("key"));
+  public void testUnprojectedStructAndMapAreDropped() {
+    Type projected = Types.optional(PrimitiveTypeName.INT32).id(2).named("x");
+    Type unprojectedStruct =
+        Types.optionalGroup()
+            .addField(Types.optional(PrimitiveTypeName.INT32).id(8).named("y"))
+            .id(7)
+            .named("unprojected");
+    Type unprojectedMap =
+        mapOfStruct(
+            Types.required(PrimitiveTypeName.INT32).id(4).named("key"),
+            buildVariantType(6, "data"));
     Schema projection =
-        new Schema(NestedField.optional(1, "s", StructType.of(mapWithAddedValueField())));
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(2, "x", IntegerType.get()))));
 
-    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(map), projection);
-    assertThat(actual).isEqualTo(struct(map));
-  }
-
-  @Test
-  public void testMapKeyWithoutIdKeepsPresenceColumn() {
-    Type map = mapOfVariantStruct(Types.required(PrimitiveTypeName.INT32).named("key"));
-    Schema projection =
-        new Schema(NestedField.optional(1, "s", StructType.of(mapWithAddedValueField())));
-
-    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(map), projection);
-    assertThat(actual)
-        .isEqualTo(struct(Types.optional(PrimitiveTypeName.INT32).id(2).named("pad")));
+    MessageType actual =
+        ParquetSchemaUtil.pruneColumns(
+            struct(projected, unprojectedStruct, unprojectedMap), projection);
+    assertThat(actual).isEqualTo(struct(projected));
   }
 
   @Test
@@ -519,11 +578,36 @@ public class TestPruneColumns {
   }
 
   @Test
-  public void testLeafInGroupWithoutIdDoesNotKeepSibling() {
+  public void testLeafInGroupWithoutIdKeepsPresenceColumn() {
+    // the readers match a field by its id, so they do not read the leaves under these groups
+    Type list = Types.optionalList().element(buildVariantType(4, "element")).named("list");
+    NestedField listField =
+        NestedField.optional(3, "list", ListType.ofOptional(4, VariantType.get()));
     Type inner =
         Types.optionalGroup()
             .addField(Types.optional(PrimitiveTypeName.INT32).id(4).named("x"))
             .named("inner");
+    NestedField innerField =
+        NestedField.optional(
+            3, "inner", StructType.of(NestedField.optional(4, "x", IntegerType.get())));
+
+    Schema listProjection = new Schema(NestedField.optional(1, "s", StructType.of(listField)));
+    assertThat(ParquetSchemaUtil.pruneColumns(structWithPad(list), listProjection))
+        .isEqualTo(structWithPad(list));
+
+    Schema innerProjection = new Schema(NestedField.optional(1, "s", StructType.of(innerField)));
+    assertThat(ParquetSchemaUtil.pruneColumns(structWithPad(inner), innerProjection))
+        .isEqualTo(structWithPad(inner));
+  }
+
+  @Test
+  public void testMapValueWithoutIdDoesNotKeepSibling() {
+    Type map =
+        Types.optionalMap()
+            .key(Types.required(PrimitiveTypeName.INT32).id(4).named("key"))
+            .value(Types.optional(PrimitiveTypeName.INT32).named("value"))
+            .id(3)
+            .named("m");
     Schema projection =
         new Schema(
             NestedField.optional(
@@ -531,12 +615,43 @@ public class TestPruneColumns {
                 "s",
                 StructType.of(
                     NestedField.optional(
-                        3,
-                        "inner",
-                        StructType.of(NestedField.optional(4, "x", IntegerType.get()))))));
+                        3, "m", MapType.ofOptional(4, 5, IntegerType.get(), IntegerType.get())))));
 
-    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(inner), projection);
-    assertThat(actual).isEqualTo(struct(inner));
+    MessageType actual = ParquetSchemaUtil.pruneColumns(structWithPad(map), projection);
+    assertThat(actual).isEqualTo(struct(map));
+  }
+
+  @Test
+  public void testPresenceColumnPrefersLeafWithId() {
+    Type list =
+        Types.optionalList()
+            .element(Types.optional(PrimitiveTypeName.INT32).id(5).named("element"))
+            .id(4)
+            .named("l");
+    Schema projection =
+        new Schema(
+            NestedField.optional(
+                1, "s", StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
+
+    MessageType actual =
+        ParquetSchemaUtil.pruneColumns(struct(buildVariantType(3, "data"), list), projection);
+    assertThat(actual).isEqualTo(struct(list));
+  }
+
+  @Test
+  public void testMetadataWithoutVariantIdIsNotPresenceColumn() {
+    Type metadata = Types.optional(PrimitiveTypeName.BINARY).named("metadata");
+    Type value = Types.optional(PrimitiveTypeName.BINARY).named("value");
+    Type groupWithId = Types.optionalGroup().addField(metadata).id(3).named("inner");
+    Type variantWithoutId = Types.optionalGroup().addField(metadata).addField(value).named("inner");
+    ImmutableList<NestedField> expected =
+        ImmutableList.of(NestedField.optional(9, "added", IntegerType.get()));
+
+    for (MessageType fileSchema :
+        ImmutableList.of(struct(metadata, value), struct(groupWithId), struct(variantWithoutId))) {
+      assertThat(ParquetSchemaUtil.presenceColumn(fileSchema, new String[] {"s"}, expected))
+          .isNull();
+    }
   }
 
   private static NestedField mapWithAddedValueField() {
@@ -550,10 +665,10 @@ public class TestPruneColumns {
             StructType.of(NestedField.optional(9, "added", IntegerType.get()))));
   }
 
-  private static Type mapOfVariantStruct(Type key) {
+  private static Type mapOfStruct(Type key, Type valueField) {
     return Types.optionalMap()
         .key(key)
-        .value(Types.optionalGroup().addField(buildVariantType(6, "data")).id(5).named("value"))
+        .value(Types.optionalGroup().addField(valueField).id(5).named("value"))
         .id(3)
         .named("m");
   }
