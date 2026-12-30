@@ -34,6 +34,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import org.apache.iceberg.exceptions.BadRequestException;
+import org.apache.iceberg.exceptions.ForbiddenException;
+import org.apache.iceberg.exceptions.NotAuthorizedException;
+import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Joiner;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -416,6 +420,8 @@ public class OAuth2Util {
     private static int tokenRefreshNumRetries = 5;
     private static final long MAX_REFRESH_WINDOW_MILLIS = 300_000; // 5 minutes
     private static final long MIN_REFRESH_WAIT_MILLIS = 10;
+    private static final long MIN_REFRESH_RETRY_WAIT_MILLIS = 1_000; // 1 second
+    private static final long MAX_REFRESH_RETRY_WAIT_MILLIS = 60_000; // 1 minute
     private volatile Map<String, String> headers;
     private volatile AuthConfig config;
 
@@ -498,6 +504,15 @@ public class OAuth2Util {
      * @return interval to wait before calling refresh again, or null if no refresh is needed
      */
     public Pair<Integer, TimeUnit> refresh(RESTClient client) {
+      try {
+        return refreshOrThrow(client);
+      } catch (RESTException e) {
+        LOG.warn("Failed to refresh token", e);
+        return null;
+      }
+    }
+
+    private Pair<Integer, TimeUnit> refreshOrThrow(RESTClient client) {
       if (token() != null && config.keepRefreshed()) {
         if (!config.exchangeEnabled() && !config.clientCredentialsRefreshEnabled()) {
           LOG.warn(
@@ -506,17 +521,16 @@ public class OAuth2Util {
         }
 
         AtomicReference<OAuthTokenResponse> ref = new AtomicReference<>(null);
+        AtomicReference<Exception> failure = new AtomicReference<>(null);
         boolean isSuccessful =
             Tasks.foreach(ref)
                 .suppressFailureWhenFinished()
                 .retry(tokenRefreshNumRetries)
                 .onFailure(
                     (holder, err) -> {
+                      failure.set(err);
                       // attempt to refresh using the client credential instead of the parent token
                       holder.set(refreshExpiredToken(client));
-                      if (holder.get() == null) {
-                        LOG.warn("Failed to refresh token", err);
-                      }
                     })
                 .exponentialBackoff(
                     COMMIT_MIN_RETRY_WAIT_MS_DEFAULT,
@@ -524,6 +538,11 @@ public class OAuth2Util {
                     COMMIT_TOTAL_RETRY_TIME_MS_DEFAULT,
                     2.0 /* exponential */)
                 .run(holder -> holder.set(refreshCurrentToken(client)));
+
+        if (ref.get() == null && failure.get() != null) {
+          throw new RESTException(
+              failure.get(), "Failed to refresh token: %s", failure.get().getMessage());
+        }
 
         if (!isSuccessful || ref.get() == null) {
           return null;
@@ -596,10 +615,46 @@ public class OAuth2Util {
       // how much time to actually wait
       long timeToWait = Math.max(waitIntervalMillis, MIN_REFRESH_WAIT_MILLIS);
 
+      scheduleRefreshAttempt(client, executor, session, timeToWait, MIN_REFRESH_RETRY_WAIT_MILLIS);
+    }
+
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private static void scheduleRefreshAttempt(
+        RESTClient client,
+        ScheduledExecutorService executor,
+        AuthSession session,
+        long delayMillis,
+        long retryWaitMillis) {
       executor.schedule(
           () -> {
             long refreshStartTime = System.currentTimeMillis();
-            Pair<Integer, TimeUnit> expiration = session.refresh(client);
+            Pair<Integer, TimeUnit> expiration;
+            try {
+              expiration = session.refreshOrThrow(client);
+            } catch (RuntimeException e) {
+              if (isClientError(e)) {
+                LOG.warn("Failed to refresh token, not retrying", e);
+                return;
+              }
+
+              if (retryWaitMillis == MIN_REFRESH_RETRY_WAIT_MILLIS) {
+                LOG.warn("Failed to refresh token, retrying in {} ms", retryWaitMillis, e);
+              } else {
+                LOG.warn(
+                    "Failed to refresh token, retrying in {} ms: {}",
+                    retryWaitMillis,
+                    e.getMessage());
+              }
+
+              scheduleRefreshAttempt(
+                  client,
+                  executor,
+                  session,
+                  retryWaitMillis,
+                  Math.min(retryWaitMillis * 2, MAX_REFRESH_RETRY_WAIT_MILLIS));
+              return;
+            }
+
             if (expiration != null) {
               scheduleTokenRefresh(
                   client,
@@ -608,8 +663,15 @@ public class OAuth2Util {
                   refreshStartTime + expiration.second().toMillis(expiration.first()));
             }
           },
-          timeToWait,
+          delayMillis,
           TimeUnit.MILLISECONDS);
+    }
+
+    private static boolean isClientError(Throwable error) {
+      return error instanceof BadRequestException
+          || error instanceof NotAuthorizedException
+          || error instanceof ForbiddenException
+          || (error.getCause() != null && isClientError(error.getCause()));
     }
 
     public static AuthSession fromAccessToken(
