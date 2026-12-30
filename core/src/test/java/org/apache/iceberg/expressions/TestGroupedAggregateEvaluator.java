@@ -22,6 +22,8 @@ import static org.apache.iceberg.types.Types.NestedField.optional;
 import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -250,6 +252,15 @@ class TestGroupedAggregateEvaluator {
   }
 
   @Test
+  void looseBoundsInOneGroup() {
+    GroupedAggregateEvaluator evaluator = create(2);
+    evaluator.update(file(CATEGORY_SPEC, Row.of("a"), 10, 1, 20));
+    evaluator.update(fileWithBounds(CATEGORY_SPEC, Row.of("b"), 1, 40, 50));
+
+    assertThat(evaluator.allAggregatorsValid()).isFalse();
+  }
+
+  @Test
   void resultType() {
     GroupedAggregateEvaluator evaluator = create(3, 2);
 
@@ -289,10 +300,10 @@ class TestGroupedAggregateEvaluator {
             optional(2, "level", Types.IntegerType.get()));
     PartitionSpec spec = PartitionSpec.builderFor(schema).identity("level").build();
     Table table = TestTables.create(tableDir, "promoted_level", schema, spec, 2);
-    table.newAppend().appendFile(file(table.spec(), Row.of(1), 10, 1, 20)).commit();
+    table.newAppend().appendFile(fileWithBounds(table.spec(), Row.of(1), 10, 1, 20)).commit();
 
     table.updateSchema().updateColumn("level", Types.LongType.get()).commit();
-    table.newAppend().appendFile(file(table.spec(), Row.of(1L), 5, 21, 30)).commit();
+    table.newAppend().appendFile(fileWithBounds(table.spec(), Row.of(1L), 5, 21, 30)).commit();
 
     GroupedAggregateEvaluator evaluator =
         GroupedAggregateEvaluator.create(
@@ -322,6 +333,13 @@ class TestGroupedAggregateEvaluator {
   }
 
   private static DataFile file(
+      PartitionSpec spec, StructLike partition, long recordCount, int minId, int maxId) {
+    DataFile file = spy(fileWithBounds(spec, partition, recordCount, minId, maxId));
+    when(file.tightStats()).thenReturn(true);
+    return file;
+  }
+
+  private static DataFile fileWithBounds(
       PartitionSpec spec, StructLike partition, long recordCount, int minId, int maxId) {
     DataFiles.Builder builder =
         DataFiles.builder(spec)

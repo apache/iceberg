@@ -20,15 +20,23 @@ package org.apache.iceberg.spark.sql;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.apache.iceberg.CatalogUtil;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.Metrics;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.hive.HiveCatalog;
 import org.apache.iceberg.hive.TestHiveMetastore;
@@ -36,7 +44,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkReadOptions;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.TestBase;
+import org.apache.iceberg.types.Conversions;
+import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
@@ -45,6 +57,8 @@ import org.apache.spark.sql.functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestAggregatePushDown extends CatalogTestBase {
 
@@ -59,7 +73,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     TestBase.spark =
         SparkSession.builder()
             .master("local[2]")
-            .config("spark.sql.iceberg.aggregate_pushdown", "true")
+            .config(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "true")
             .config(TestBase.DISABLE_UI)
             .enableHiveSupport()
             .getOrCreate();
@@ -79,6 +93,56 @@ public class TestAggregatePushDown extends CatalogTestBase {
   @AfterEach
   public void removeTables() {
     sql("DROP TABLE IF EXISTS %s", tableName);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3})
+  public void testInexactTimestampBounds(int formatVersion) throws IOException {
+    sql(
+        "CREATE TABLE %s (ts TIMESTAMP) USING iceberg TBLPROPERTIES ('format-version'='%s')",
+        tableName, formatVersion);
+    Table table = validationCatalog.loadTable(tableIdent);
+    Types.NestedField ts = table.schema().findField("ts");
+    DataFile file =
+        FileHelpers.writeDataFile(
+            table,
+            table.io().newOutputFile(temp.resolve("data.parquet").toUri().toString()),
+            List.of(
+                GenericRecord.create(table.schema())
+                    .copy("ts", DateTimeUtil.timestamptzFromMicros(123_000L))));
+    Metrics metrics =
+        new Metrics(
+            file.recordCount(),
+            file.columnSizes(),
+            file.valueCounts(),
+            file.nullValueCounts(),
+            file.nanValueCounts(),
+            Map.of(ts.fieldId(), Conversions.toByteBuffer(ts.type(), 122_000L)),
+            Map.of(ts.fieldId(), Conversions.toByteBuffer(ts.type(), 123_999L)));
+    table
+        .newAppend()
+        .appendFile(DataFiles.builder(table.spec()).copy(file).withMetrics(metrics).build())
+        .commit();
+    sql("REFRESH TABLE %s", tableName);
+
+    Object value = scalarSql("SELECT ts FROM %s", tableName);
+    String query = "SELECT min(ts), max(ts) FROM %s";
+    List<Object[]> enabled = sql(query, tableName);
+    withSQLConf(
+        Map.of(SparkSQLProperties.AGGREGATE_PUSH_DOWN_ENABLED, "false"),
+        () -> {
+          List<Object[]> disabled = sql(query, tableName);
+          assertThat(disabled).containsExactly(row(value, value));
+          assertEquals("MIN/MAX with aggregate pushdown enabled", disabled, enabled);
+        });
+
+    withUnavailableFiles(
+        List.of(file),
+        () -> {
+          assertThat(scalarSql("SELECT count(ts) FROM %s", tableName)).isEqualTo(1L);
+          assertThat(sql("SELECT ts FROM %s WHERE ts > timestamp_micros(123999)", tableName))
+              .isEmpty();
+        });
   }
 
   @Test
@@ -107,7 +171,6 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertThat(actual.get(0)[0]).isEqualTo(2L);
   }
 
-  @SuppressWarnings("checkstyle:CyclomaticComplexity")
   private void testDifferentDataTypesAggregatePushDown(boolean hasPartitionCol) {
     String createTable;
     if (hasPartitionCol) {
@@ -139,34 +202,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
             + "max(double_data), min(double_data), count(double_data), "
             + "max(decimal_data), min(decimal_data), count(decimal_data) FROM %s";
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("count(*)")
-        && explainString.contains("max(id)")
-        && explainString.contains("min(id)")
-        && explainString.contains("count(id)")
-        && explainString.contains("max(int_data)")
-        && explainString.contains("min(int_data)")
-        && explainString.contains("count(int_data)")
-        && explainString.contains("max(boolean_data)")
-        && explainString.contains("min(boolean_data)")
-        && explainString.contains("count(boolean_data)")
-        && explainString.contains("max(float_data)")
-        && explainString.contains("min(float_data)")
-        && explainString.contains("count(float_data)")
-        && explainString.contains("max(double_data)")
-        && explainString.contains("min(double_data)")
-        && explainString.contains("count(double_data)")
-        && explainString.contains("max(decimal_data)")
-        && explainString.contains("min(decimal_data)")
-        && explainString.contains("count(decimal_data)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    assertThat(explainContainsPushDownAggregates)
-        .as("explain should contain the pushed down aggregates")
-        .isTrue();
+    assertScanType("BatchScan", select, tableName);
 
     List<Object[]> actual = sql(select, tableName);
     List<Object[]> expected = Lists.newArrayList();
@@ -192,7 +228,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
           new BigDecimal("11.11"),
           6L
         });
-    assertEquals("min/max/count push down", expected, actual);
+    assertEquals("min/max/count", expected, actual);
   }
 
   @Test
@@ -210,21 +246,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         tableName);
     String select = "SELECT max(d), min(d), count(d), max(ts), min(ts), count(ts) FROM %s";
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("max(d)")
-        && explainString.contains("min(d)")
-        && explainString.contains("count(d)")
-        && explainString.contains("max(ts)")
-        && explainString.contains("min(ts)")
-        && explainString.contains("count(ts)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    assertThat(explainContainsPushDownAggregates)
-        .as("explain should contain the pushed down aggregates")
-        .isTrue();
+    assertScanType("BatchScan", select, tableName);
 
     List<Object[]> actual = sql(select, tableName);
     List<Object[]> expected = Lists.newArrayList();
@@ -237,7 +259,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
           Timestamp.valueOf("2021-11-11 22:22:22.0"),
           4L
         });
-    assertEquals("min/max/count push down", expected, actual);
+    assertEquals("min/max/count", expected, actual);
   }
 
   @Test
@@ -485,9 +507,9 @@ public class TestAggregatePushDown extends CatalogTestBase {
     testAggregatePushDownWithFilter(true);
   }
 
-  private void testAggregatePushDownWithFilter(boolean partitionFilerOnly) {
+  private void testAggregatePushDownWithFilter(boolean partitionFilterOnly) {
     String createTable;
-    if (!partitionFilerOnly) {
+    if (!partitionFilterOnly) {
       createTable = "CREATE TABLE %s (id LONG, data INT) USING iceberg";
     } else {
       createTable = "CREATE TABLE %s (id LONG, data INT) USING iceberg PARTITIONED BY (id)";
@@ -505,31 +527,13 @@ public class TestAggregatePushDown extends CatalogTestBase {
             + " (3, 66) ",
         tableName);
 
-    String select = "SELECT MIN(data) FROM %s WHERE id > 1";
+    String min = "SELECT min(data) FROM %s WHERE id > 1";
+    assertScanType("BatchScan", min, tableName);
+    assertThat(scalarSql(min, tableName)).isEqualTo(33);
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("min(data)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    if (!partitionFilerOnly) {
-      // Filters are not completely pushed down, we can't push down aggregates
-      assertThat(explainContainsPushDownAggregates)
-          .as("explain should not contain the pushed down aggregates")
-          .isFalse();
-    } else {
-      // Filters are not completely pushed down, we can push down aggregates
-      assertThat(explainContainsPushDownAggregates)
-          .as("explain should contain the pushed down aggregates")
-          .isTrue();
-    }
-
-    List<Object[]> actual = sql(select, tableName);
-    List<Object[]> expected = Lists.newArrayList();
-    expected.add(new Object[] {33});
-    assertEquals("expected and actual should equal", expected, actual);
+    String count = "SELECT count(data) FROM %s WHERE id > 1";
+    assertScanType(partitionFilterOnly ? "LocalTableScan" : "BatchScan", count, tableName);
+    assertThat(scalarSql(count, tableName)).isEqualTo(4L);
   }
 
   @Test
@@ -579,11 +583,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     String query = "SELECT COUNT(%s), MAX(%s), MIN(%s) FROM %s";
     String aggField = "struct_with_int.c1";
     assertAggregates(sql(query, aggField, aggField, aggField, tableName), 2L, 3L, 2L);
-    assertExplainContains(
-        sql("EXPLAIN " + query, aggField, aggField, aggField, tableName),
-        "count(struct_with_int.c1)",
-        "max(struct_with_int.c1)",
-        "min(struct_with_int.c1)");
+    assertScanType("BatchScan", query, aggField, aggField, aggField, tableName);
   }
 
   @Test
@@ -606,11 +606,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
 
     assertAggregates(sql(query, aggField, aggField, aggField, tableName), 2L, 3L, 2L);
 
-    assertExplainContains(
-        sql("EXPLAIN " + query, aggField, aggField, aggField, tableName),
-        "count(struct_with_int.c1.c2.c3.c4)",
-        "max(struct_with_int.c1.c2.c3.c4)",
-        "min(struct_with_int.c1.c2.c3.c4)");
+    assertScanType("BatchScan", query, aggField, aggField, aggField, tableName);
   }
 
   @Test
@@ -635,11 +631,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
         new Timestamp(1675117403000L),
         new Timestamp(1675117342000L));
 
-    assertExplainContains(
-        sql("EXPLAIN " + query, aggField, aggField, aggField, tableName),
-        "count(struct_with_ts.c1)",
-        "max(struct_with_ts.c1)",
-        "min(struct_with_ts.c1)");
+    assertScanType("BatchScan", query, aggField, aggField, aggField, tableName);
   }
 
   @Test
@@ -655,11 +647,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     String query = "SELECT COUNT(%s), MAX(%s), MIN(%s) FROM %s";
     String aggField = "id";
     assertAggregates(sql(query, aggField, aggField, aggField, tableName), 2L, 2L, 1L);
-    assertExplainContains(
-        sql("EXPLAIN " + query, aggField, aggField, aggField, tableName),
-        "count(id)",
-        "max(id)",
-        "min(id)");
+    assertScanType("BatchScan", query, aggField, aggField, aggField, tableName);
   }
 
   private void assertAggregates(
@@ -673,14 +661,8 @@ public class TestAggregatePushDown extends CatalogTestBase {
     assertThat(actualMin).as("Expected and actual min should equal").isEqualTo(expectedMin);
   }
 
-  private void assertExplainContains(List<Object[]> explain, String... expectedFragments) {
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    Arrays.stream(expectedFragments)
-        .forEach(
-            fragment ->
-                assertThat(explainString)
-                    .as("Expected to find plan fragment in explain plan")
-                    .contains(fragment));
+  private void assertScanType(String expectedScan, String query, Object... args) {
+    assertThat(scalarSql("EXPLAIN " + query, args)).asString().contains(expectedScan);
   }
 
   @Test
@@ -691,24 +673,12 @@ public class TestAggregatePushDown extends CatalogTestBase {
         tableName);
     sql("DELETE FROM %s WHERE data = 1111", tableName);
     String select = "SELECT max(data), min(data), count(data) FROM %s";
+    assertScanType("BatchScan", select, tableName);
+    assertThat(sql(select, tableName)).containsExactly(row(6666, 2222, 5L));
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("max(data)")
-        && explainString.contains("min(data)")
-        && explainString.contains("count(data)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    assertThat(explainContainsPushDownAggregates)
-        .as("min/max/count pushed down for deleted")
-        .isTrue();
-
-    List<Object[]> actual = sql(select, tableName);
-    List<Object[]> expected = Lists.newArrayList();
-    expected.add(new Object[] {6666, 2222, 5L});
-    assertEquals("min/max/count push down", expected, actual);
+    String count = "SELECT count(data) FROM %s";
+    assertScanType("LocalTableScan", count, tableName);
+    assertThat(scalarSql(count, tableName)).isEqualTo(5L);
   }
 
   @Test
@@ -763,23 +733,12 @@ public class TestAggregatePushDown extends CatalogTestBase {
         tableName);
     String select = "SELECT count(*), max(data), min(data), count(data) FROM %s";
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("max(data)")
-        && explainString.contains("min(data)")
-        && explainString.contains("count(data)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    assertThat(explainContainsPushDownAggregates)
-        .as("explain should contain the pushed down aggregates")
-        .isTrue();
+    assertScanType("BatchScan", select, tableName);
 
     List<Object[]> actual = sql(select, tableName);
     List<Object[]> expected = Lists.newArrayList();
     expected.add(new Object[] {6L, null, null, 0L});
-    assertEquals("min/max/count push down", expected, actual);
+    assertEquals("min/max/count", expected, actual);
   }
 
   @Test
@@ -907,24 +866,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
     String select =
         "SELECT count(*), max(data1), min(data1), count(data1), max(data2), min(data2), count(data2), max(data3), min(data3), count(data3) FROM %s";
 
-    List<Object[]> explain = sql("EXPLAIN " + select, tableName);
-    String explainString = explain.get(0)[0].toString().toLowerCase(Locale.ROOT);
-    boolean explainContainsPushDownAggregates = false;
-    if (explainString.contains("max(data1)")
-        && explainString.contains("min(data1)")
-        && explainString.contains("count(data1)")
-        && explainString.contains("max(data2)")
-        && explainString.contains("min(data2)")
-        && explainString.contains("count(data2)")
-        && explainString.contains("max(data3)")
-        && explainString.contains("min(data3)")
-        && explainString.contains("count(data3)")) {
-      explainContainsPushDownAggregates = true;
-    }
-
-    assertThat(explainContainsPushDownAggregates)
-        .as("explain should contain the pushed down aggregates")
-        .isTrue();
+    assertScanType("BatchScan", select, tableName);
 
     List<Object[]> actual = sql(select, tableName);
     List<Object[]> expected = Lists.newArrayList();
@@ -941,7 +883,7 @@ public class TestAggregatePushDown extends CatalogTestBase {
           Double.NEGATIVE_INFINITY,
           6L
         });
-    assertEquals("min/max/count push down", expected, actual);
+    assertEquals("min/max/count", expected, actual);
   }
 
   @Test
@@ -957,35 +899,33 @@ public class TestAggregatePushDown extends CatalogTestBase {
     long snapshotId3 = validationCatalog.loadTable(tableIdent).currentSnapshot().snapshotId();
     sql("INSERT INTO %s VALUES (8, 7777), (9, 9999)", tableName);
 
-    Dataset<Row> pushdownDs =
+    Dataset<Row> bounded =
         spark
             .read()
             .format("iceberg")
             .option(SparkReadOptions.START_SNAPSHOT_ID, snapshotId2)
             .option(SparkReadOptions.END_SNAPSHOT_ID, snapshotId3)
-            .load(tableName)
-            .agg(functions.min("data"), functions.max("data"), functions.count("data"));
-    String explain1 = pushdownDs.queryExecution().explainString(ExplainMode.fromString("simple"));
-    assertThat(explain1).contains("LocalTableScan", "min(data)", "max(data)", "count(data)");
+            .load(tableName);
+    assertIncrementalAggregates(bounded, -7777, 8888, 2L);
 
-    List<Object[]> expected1 = Lists.newArrayList();
-    expected1.add(new Object[] {-7777, 8888, 2L});
-    assertEquals("min/max/count push down", expected1, rowsToJava(pushdownDs.collectAsList()));
-
-    Dataset<Row> unboundedPushdownDs =
+    Dataset<Row> unbounded =
         spark
             .read()
             .format("iceberg")
             .option(SparkReadOptions.START_SNAPSHOT_ID, snapshotId1)
-            .load(tableName)
-            .agg(functions.min("data"), functions.max("data"), functions.count("data"));
-    String explain2 =
-        unboundedPushdownDs.queryExecution().explainString(ExplainMode.fromString("simple"));
-    assertThat(explain2).contains("LocalTableScan", "min(data)", "max(data)", "count(data)");
+            .load(tableName);
+    assertIncrementalAggregates(unbounded, -7777, 9999, 6L);
+  }
 
-    List<Object[]> expected2 = Lists.newArrayList();
-    expected2.add(new Object[] {-7777, 9999, 6L});
-    assertEquals(
-        "min/max/count push down", expected2, rowsToJava(unboundedPushdownDs.collectAsList()));
+  private void assertIncrementalAggregates(Dataset<Row> scan, int min, int max, long count) {
+    ExplainMode mode = ExplainMode.fromString("simple");
+    Dataset<Row> aggregates =
+        scan.agg(functions.min("data"), functions.max("data"), functions.count("data"));
+    assertThat(aggregates.queryExecution().explainString(mode)).contains("BatchScan");
+    assertThat(rowsToJava(aggregates.collectAsList())).containsExactly(row(min, max, count));
+
+    Dataset<Row> counts = scan.agg(functions.count("data"));
+    assertThat(counts.queryExecution().explainString(mode)).contains("LocalTableScan");
+    assertThat(rowsToJava(counts.collectAsList())).containsExactly(row(count));
   }
 }
