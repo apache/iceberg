@@ -38,7 +38,12 @@ public interface DeleteOrphanFiles extends Action<DeleteOrphanFiles, DeleteOrpha
    * <p>If not set, the root table location will be scanned potentially removing both orphan data
    * and metadata files.
    *
-   * @param location the location where to look for orphan files
+   * <p>The location is interpreted as a directory: only files contained within the directory
+   * subtree are considered for removal. Files that share the location's path prefix without being
+   * nested under it (for example a sibling directory such as {@code .../table-backup} relative to a
+   * {@code .../table} location) are out of scope.
+   *
+   * @param location the root directory under which to look for orphan files
    * @return this for method chaining
    */
   DeleteOrphanFiles location(String location);
