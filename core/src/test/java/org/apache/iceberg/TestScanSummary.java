@@ -28,6 +28,8 @@ import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
@@ -77,6 +79,29 @@ public class TestScanSummary extends TestBase {
     assertThatThrownBy(() -> new ScanSummary.Builder(scan).build())
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot satisfy time filters: time range may include expired snapshots");
+  }
+
+  @Test
+  public void rejectsInexactTimestampBounds() {
+    ScanSummary.Builder summary = ScanSummary.of(table.newScan());
+    String timestamp = "1970-01-01T00:00:00.000001500";
+
+    assertThatThrownBy(() -> summary.after(timestamp))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid timestamp: %s", timestamp);
+    assertThatThrownBy(() -> summary.before(timestamp))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid timestamp: %s", timestamp);
+  }
+
+  @Test
+  public void rejectsInexactTimestampFilter() {
+    table.newAppend().appendFile(FILE_A).commit();
+    TableScan scan = table.newScan().filter(lessThan("dateCreated", Expressions.nanos(1500L)));
+
+    assertThatThrownBy(() -> ScanSummary.of(scan).build())
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid timestamp: 1500");
   }
 
   @Test

@@ -24,9 +24,9 @@ import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.newDataF
 import static org.apache.iceberg.flink.maintenance.operator.RewriteUtil.planDataFileRewrite;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -272,7 +272,10 @@ class TestDataFileRewritePlanner extends OperatorTestBase {
                     () ->
                         Expressions.greaterThanOrEqual(
                             "ts",
-                            LocalDateTime.now(ZoneOffset.UTC).minus(Duration.ofDays(3)).toString()),
+                            LocalDateTime.now(ZoneOffset.UTC)
+                                .minusDays(3)
+                                .truncatedTo(ChronoUnit.MICROS)
+                                .toString()),
                     SnapshotRef.MAIN_BRANCH))) {
       testHarness.open();
 

@@ -84,7 +84,7 @@ public class TestExpressionHelpers {
     long ts = 1510842668000000001L;
     Literal<Long> nanos = Expressions.nanos(ts);
     assertThat(nanos.value()).isEqualTo(ts);
-    assertThat(nanos.to(Types.TimestampType.withoutZone()).value()).isEqualTo(1510842668000000L);
+    assertThat(nanos.to(Types.TimestampType.withoutZone())).isNull();
   }
 
   @Test

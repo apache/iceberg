@@ -41,14 +41,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestPredicateBinding {
   private static final List<Expression.Operation> COMPARISONS =
@@ -150,6 +154,66 @@ public class TestPredicateBinding {
     assertThatThrownBy(() -> unbound.bind(struct))
         .isInstanceOf(ValidationException.class)
         .hasMessage("Invalid value for conversion to type float: 12.40 (java.lang.String)");
+  }
+
+  private static List<Arguments> lossyTimestampConversions() {
+    return List.of(
+        Arguments.of(Types.DateType.get(), Expressions.micros(TimeUnit.HOURS.toMicros(12))),
+        Arguments.of(Types.DateType.get(), Expressions.nanos(-1L)),
+        Arguments.of(Types.TimestampType.withoutZone(), Expressions.nanos(1500L)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("lossyTimestampConversions")
+  void rejectsLossyTimestampComparison(Type type, Literal<Long> literal) {
+    StructType struct = StructType.of(required(1, "x", type));
+    UnboundPredicate<Long> predicate = Expressions.predicate(LT, "x", literal);
+
+    assertThatThrownBy(() -> predicate.bind(struct))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Invalid value for conversion to type %s: %s (java.lang.Long)", type, literal.value());
+  }
+
+  @Test
+  void rejectsLossyTimestampString() {
+    StructType struct = StructType.of(required(1, "ts", Types.TimestampType.withoutZone()));
+    UnboundPredicate<String> predicate =
+        Expressions.lessThan("ts", "1970-01-01T00:00:00.000001500");
+
+    assertThatThrownBy(() -> predicate.bind(struct))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Invalid value for conversion to type timestamp: 1970-01-01T00:00:00.000001500"
+                + " (java.lang.String)");
+  }
+
+  @Test
+  void rejectsLossyTimestampInSet() {
+    StructType struct = StructType.of(required(1, "ts", Types.TimestampType.withoutZone()));
+    UnboundPredicate<?> predicate =
+        Expressions.in("ts", Expressions.nanos(1000L), Expressions.nanos(1500L));
+
+    assertThatThrownBy(() -> predicate.bind(struct))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Invalid value for conversion to type timestamp: 1500 (");
+  }
+
+  private static List<Literal<Long>> midnightTimestamps() {
+    return List.of(
+        Expressions.micros(TimeUnit.DAYS.toMicros(-1)),
+        Expressions.nanos(TimeUnit.DAYS.toNanos(-1)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("midnightTimestamps")
+  void bindsTimestampAtMidnightToDate(Literal<Long> midnight) {
+    StructType struct = StructType.of(required(1, "d", Types.DateType.get()));
+
+    BoundPredicate<Integer> bound =
+        assertAndUnwrap(Expressions.predicate(LT, "d", midnight).bind(struct));
+    assertThat(bound.op()).isEqualTo(LT);
+    assertThat(bound.asLiteralPredicate().literal().value()).isEqualTo(-1);
   }
 
   @Test
