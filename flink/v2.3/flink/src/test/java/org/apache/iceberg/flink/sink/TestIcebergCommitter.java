@@ -1306,6 +1306,87 @@ class TestIcebergCommitter extends TestBase {
     }
   }
 
+  /**
+   * The writers emit their results for checkpoint 1, but checkpoint 1 is aborted before the
+   * aggregator flushes them. The aggregator must not merge them with the results of checkpoint 2,
+   * because the equality deletes of checkpoint 2 would then get the same data sequence number as
+   * the data files of checkpoint 1 and would not delete them.
+   */
+  @Test
+  public void testAggregatorDoesNotMergeResultsOfAbortedCheckpoint() throws Exception {
+    assumeThat(formatVersion)
+        .as("Only support equality-delete in format v2 or later.")
+        .isGreaterThan(1);
+
+    FileWriterFactory<RowData> writerFactory =
+        new FlinkFileWriterFactory.Builder(table)
+            .dataFileFormat(FileFormat.PARQUET)
+            .dataSchema(table.schema())
+            .deleteFileFormat(FileFormat.PARQUET)
+            .equalityFieldIds(new int[] {table.schema().findField("id").fieldId()})
+            .equalityDeleteRowSchema(table.schema())
+            .build();
+
+    RowData upsert1 = SimpleDataUtil.createInsert(1, "aaa");
+    RowData upsert2 = SimpleDataUtil.createInsert(1, "bbb");
+    WriteResult result1 =
+        WriteResult.builder()
+            .addDataFiles(writeDataFile("data-file-1", ImmutableList.of(upsert1)))
+            .addDeleteFiles(
+                writeEqDeleteFile(
+                    writerFactory, "delete-file-1", ImmutableList.of(upsert1), table.spec()))
+            .build();
+    WriteResult result2 =
+        WriteResult.builder()
+            .addDataFiles(writeDataFile("data-file-2", ImmutableList.of(upsert2)))
+            .addDeleteFiles(
+                writeEqDeleteFile(
+                    writerFactory, "delete-file-2", ImmutableList.of(upsert2), table.spec()))
+            .build();
+
+    try (OneInputStreamOperatorTestHarness<
+                CommittableMessage<WriteResult>, CommittableMessage<IcebergCommittable>>
+            aggregatorHarness =
+                new OneInputStreamOperatorTestHarness<>(
+                    new IcebergWriteAggregator(tableLoader.clone(), SINK_ID));
+        OneInputStreamOperatorTestHarness<
+                CommittableMessage<IcebergCommittable>, CommittableMessage<IcebergCommittable>>
+            committerHarness = getTestHarness()) {
+      aggregatorHarness.setup(committableMessageTypeSerializer);
+      aggregatorHarness.open();
+      committerHarness.open();
+
+      // Checkpoint 1 is aborted after the writer emitted its results, so the aggregator never
+      // receives prepareSnapshotPreBarrier(1).
+      aggregatorHarness.processElement(
+          new StreamRecord<>(new CommittableWithLineage<>(result1, 1L, 0)));
+      aggregatorHarness.processElement(
+          new StreamRecord<>(new CommittableWithLineage<>(result2, 2L, 0)));
+      aggregatorHarness.prepareSnapshotPreBarrier(2L);
+
+      List<CommittableMessage<IcebergCommittable>> messages =
+          aggregatorHarness.extractOutputValues();
+      for (CommittableMessage<IcebergCommittable> message : messages) {
+        committerHarness.processElement(new StreamRecord<>(message));
+      }
+
+      committerHarness.notifyOfCompletedCheckpoint(2L);
+
+      SimpleDataUtil.assertTableRows(table, ImmutableList.of(upsert2), branch);
+      assertSnapshotSize(2);
+
+      assertThat(messages).hasSize(3);
+      SinkV2Assertions.assertThat((CommittableSummary<?>) messages.get(0))
+          .hasCheckpointId(2L)
+          .hasOverallCommittables(2)
+          .hasFailedCommittables(0);
+      assertThat(messages.subList(1, 3))
+          .map(message -> ((CommittableWithLineage<IcebergCommittable>) message).getCommittable())
+          .map(IcebergCommittable::checkpointId)
+          .containsExactly(1L, 2L);
+    }
+  }
+
   @Test
   public void testCommitterSubtaskZeroCommits() throws Exception {
     try (OneInputStreamOperatorTestHarness<
