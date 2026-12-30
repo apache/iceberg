@@ -95,27 +95,36 @@ Writers must write `index-type` in lower case. Readers must match it case-insens
 
 #### Extract Schema
 
-The extract schema is an Iceberg [schema](spec.md#schemas-and-data-types) and follows the same rules as a table schema.
-It defines the fields of an index entry and is used to read region files. It contains identity columns, which store a
-value of the indexed row as is. [`identity-fields`](#identity-fields) maps each source field to its identity column. A
-source field is a source table field that is not nested in a list or map, or a
-[metadata column](spec.md#reserved-field-ids), except `_deleted`, `_partition`, the changelog columns (`_change_type`,
-`_change_ordinal`, `_commit_snapshot_id`), and the delete file columns (`file_path`, `pos`, `row`).
+The extract schema is an Iceberg [schema](spec.md#schemas-and-data-types) that defines the fields of an index entry and
+is used to read region files. It follows the same rules as a table schema. Extract schemas are stored in `schemas`, and
+each extract references one by `extract-schema-id`.
 
-Extract schemas are stored in `schemas`, and each extract references one by `extract-schema-id`. Each identity column
-must have the type of its source field: for a table field, as defined by the schema of the extract's source table
-snapshot, which must have a `schema-id`; for a metadata column, as defined by the table specification. If no existing
-extract schema matches, a new one is added. If the source field of an identity column is dropped, no new extracts can be
-created.
+Each field of an extract schema, including nested fields, is an identity column, which stores the value of a source
+field as is. [`identity-fields`](#identity-fields) maps each source field to its identity column. A source field is one
+of the following:
 
-An identity column must be optional if its source field is optional or nested in an optional struct. Identity columns of
-metadata columns must be required, so a snapshot in which one is null cannot be indexed.
+* A source table field, as defined by the schema of the extract's source table snapshot, which must have a `schema-id`
+* A [metadata column](spec.md#reserved-field-ids), except `_deleted`, `_partition`, the changelog columns
+  (`_change_type`, `_change_ordinal`, `_commit_snapshot_id`), and the delete file columns (`file_path`, `pos`, `row`)
+
+Identity columns must follow these rules:
+
+* **Nesting** -- The source field of a top-level column may be nested in a struct, but not in a list or map. The source
+  field of a nested column must be a direct child of the source field of its parent column.
+* **Type** -- A column must have the type of its source field, except that structs contain only the fields that are
+  mapped.
+* **Nullability** -- A column must be optional if its source field is optional. A top-level column must also be optional
+  if its source field is nested in an optional struct. A column must be required if its source field is a metadata
+  column, so a snapshot in which that metadata column is null cannot be indexed.
 
 ##### Extract Schema Evolution
 
-New extract schemas are appended to `schemas` and must have the same field IDs, names, order, and nesting as the last
-schema in the list. Each field must have the same type or a valid [type promotion](spec.md#schema-evolution), and may
-become optional but not required. An extract schema may be removed when no extract references it.
+If no existing extract schema matches the source fields of a snapshot, a new one is appended to `schemas`. It must have
+the same field IDs, names, order, and nesting as the last schema in the list. Each field must have the same type or a
+valid [type promotion](spec.md#schema-evolution), and may become optional but not required. If the source field of an
+identity column is dropped, no new extracts can be created.
+
+An extract schema may be removed when no extract references it.
 
 Stats-only fields are shared by all extracts and must not change, except that `data-type` is promoted when a new extract
 schema requires it: the result type of `expr` under each extract schema must be `data-type` or a type that can be
@@ -136,7 +145,8 @@ Readers can use these statistics to prune region files.
 Stats-only fields of an index follow the table specification, with the following additional constraints:
 * `field-id` must be unique across extract schema field IDs and other stats-only field IDs.
 * `type` must be `expr-value`, as an index has no partition spec.
-* `expr` may reference only identity columns, by extract schema field ID, and must be [pure](#pure-expressions).
+* `expr` may reference only identity columns that are not nested in a list or map, by extract schema field ID, and must
+  be [pure](#pure-expressions).
 
 If an expression has no result for a row, a writer must omit the field's stats for that region file. If the field is in
 `ordering-key`, the snapshot cannot be indexed.
@@ -365,6 +375,10 @@ its type changes with the partition spec.
 
 `identity-fields` gives the extract schema its own field ID space, so its IDs cannot clash with IDs the source table
 assigns later or with reserved IDs, such as `_pos`, which a reader synthesizes from the region file row position.
+
+Nested fields are mapped as well, so that readers find them by ID. Renaming a source field, or adding a field to a
+source struct, does not affect the index, and a field that is dropped and added again is not mistaken for the original
+one.
 
 ### Ordering and Pruning
 
