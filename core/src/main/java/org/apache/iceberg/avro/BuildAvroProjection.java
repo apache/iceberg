@@ -57,11 +57,11 @@ class BuildAvroProjection extends AvroCustomOrderSchemaVisitor<Schema, Schema.Fi
   @SuppressWarnings("checkstyle:CyclomaticComplexity")
   public Schema record(Schema record, List<String> names, Iterable<Schema.Field> schemaIterable) {
     Preconditions.checkArgument(
-        current.isNestedType() && current.asNestedType().isStructType(),
-        "Cannot project non-struct: %s",
+        current.isStructType() || current.isFileType(),
+        "Cannot project a type that is not a struct or file: %s",
         current);
 
-    Types.StructType struct = current.asNestedType().asStructType();
+    Type.NestedType struct = current.asNestedType();
 
     boolean hasChange = false;
     List<Schema.Field> fields = record.getFields();
@@ -132,7 +132,7 @@ class BuildAvroProjection extends AvroCustomOrderSchemaVisitor<Schema, Schema.Fi
 
   @Override
   public Schema.Field field(Schema.Field field, Supplier<Schema> fieldResult) {
-    Types.StructType struct = current.asNestedType().asStructType();
+    Type.NestedType struct = current.asNestedType();
     int fieldId = AvroSchemaUtil.getFieldId(field);
     Types.NestedField expectedField = struct.field(fieldId);
 

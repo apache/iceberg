@@ -46,7 +46,7 @@ public class AvroWithPartnerVisitor<P, R> {
 
     @Override
     public Type fieldPartner(Type partner, Integer fieldId, String name) {
-      Types.NestedField field = partner.asStructType().field(fieldId);
+      Types.NestedField field = partner.asNestedType().field(fieldId);
       return field != null ? field.type() : null;
     }
 

@@ -96,7 +96,8 @@ public class PlannedDataReader<T> implements DatumReader<T>, SupportsRowPosition
         return ValueReaders.skipStruct(fieldReaders);
       }
 
-      Types.StructType expected = partner.asStructType();
+      Types.StructType expected =
+          partner.isFileType() ? partner.asFileType().asStruct() : partner.asStructType();
       List<Pair<Integer, ValueReader<?>>> readPlan =
           ValueReaders.buildReadPlan(
               expected, record, fieldReaders, idToConstant, GenericDataUtil::internalToGeneric);
