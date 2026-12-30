@@ -26,6 +26,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.DataFile;
@@ -99,6 +100,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
   private final long targetFileSize;
   private final Schema writeSchema;
   private final StructType dsSchema;
+  private final Schema inputSchema;
+  private final StructType inputDsSchema;
   private final Map<String, String> extraSnapshotMetadata;
   private final boolean useFanoutWriter;
   private final boolean useMergeAppendForStreaming;
@@ -115,6 +118,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
       String applicationId,
       Schema writeSchema,
       StructType dsSchema,
+      Schema inputSchema,
+      StructType inputDsSchema,
       SparkWriteRequirements writeRequirements) {
     this.sparkContext = JavaSparkContext.fromSparkContext(spark.sparkContext());
     this.table = table;
@@ -128,6 +133,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
     this.targetFileSize = writeConf.targetDataFileSize();
     this.writeSchema = writeSchema;
     this.dsSchema = dsSchema;
+    this.inputSchema = inputSchema;
+    this.inputDsSchema = inputDsSchema;
     this.extraSnapshotMetadata = writeConf.extraSnapshotMetadata();
     this.useFanoutWriter = writeConf.useFanoutWriter(writeRequirements);
     this.useMergeAppendForStreaming = writeConf.useMergeAppendForStreaming();
@@ -204,6 +211,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
         targetFileSize,
         writeSchema,
         dsSchema,
+        inputSchema,
+        inputDsSchema,
         useFanoutWriter,
         writeProperties,
         sortOrderId);
@@ -673,6 +682,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
     private final long targetFileSize;
     private final Schema writeSchema;
     private final StructType dsSchema;
+    private final Schema inputSchema;
+    private final StructType inputDsSchema;
     private final boolean useFanoutWriter;
     private final String queryId;
     private final Map<String, String> writeProperties;
@@ -686,6 +697,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
         long targetFileSize,
         Schema writeSchema,
         StructType dsSchema,
+        Schema inputSchema,
+        StructType inputDsSchema,
         boolean useFanoutWriter,
         Map<String, String> writeProperties,
         int sortOrderId) {
@@ -695,6 +708,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
       this.targetFileSize = targetFileSize;
       this.writeSchema = writeSchema;
       this.dsSchema = dsSchema;
+      this.inputSchema = inputSchema;
+      this.inputDsSchema = inputDsSchema;
       this.useFanoutWriter = useFanoutWriter;
       this.queryId = queryId;
       this.writeProperties = writeProperties;
@@ -725,9 +740,14 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
               .writeProperties(writeProperties)
               .dataSortOrder(table.sortOrders().get(sortOrderId))
               .build();
+      Function<InternalRow, InternalRow> rowAdapter =
+          inputSchema != null
+              ? SparkWriteDefaults.rowAdapter(inputSchema, inputDsSchema, writeSchema, dsSchema)
+              : null;
 
       if (spec.isUnpartitioned()) {
-        return new UnpartitionedDataWriter(writerFactory, fileFactory, io, spec, targetFileSize);
+        return new UnpartitionedDataWriter(
+            writerFactory, fileFactory, io, spec, targetFileSize, rowAdapter);
 
       } else {
         return new PartitionedDataWriter(
@@ -738,7 +758,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
             writeSchema,
             dsSchema,
             targetFileSize,
-            useFanoutWriter);
+            useFanoutWriter,
+            rowAdapter);
       }
     }
   }
@@ -746,21 +767,24 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
   private static class UnpartitionedDataWriter implements DataWriter<InternalRow> {
     private final FileWriter<InternalRow, DataWriteResult> delegate;
     private final FileIO io;
+    private final Function<InternalRow, InternalRow> rowAdapter;
 
     private UnpartitionedDataWriter(
         SparkFileWriterFactory writerFactory,
         OutputFileFactory fileFactory,
         FileIO io,
         PartitionSpec spec,
-        long targetFileSize) {
+        long targetFileSize,
+        Function<InternalRow, InternalRow> rowAdapter) {
       this.delegate =
           new RollingDataWriter<>(writerFactory, fileFactory, io, targetFileSize, spec, null);
       this.io = io;
+      this.rowAdapter = rowAdapter;
     }
 
     @Override
     public void write(InternalRow record) throws IOException {
-      delegate.write(record);
+      delegate.write(rowAdapter != null ? rowAdapter.apply(record) : record);
     }
 
     @Override
@@ -793,6 +817,7 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
     private final PartitionSpec spec;
     private final PartitionKey partitionKey;
     private final InternalRowWrapper internalRowWrapper;
+    private final Function<InternalRow, InternalRow> rowAdapter;
 
     private PartitionedDataWriter(
         SparkFileWriterFactory writerFactory,
@@ -802,7 +827,8 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
         Schema dataSchema,
         StructType dataSparkType,
         long targetFileSize,
-        boolean fanoutEnabled) {
+        boolean fanoutEnabled,
+        Function<InternalRow, InternalRow> rowAdapter) {
       if (fanoutEnabled) {
         this.delegate = new FanoutDataWriter<>(writerFactory, fileFactory, io, targetFileSize);
       } else {
@@ -812,12 +838,14 @@ abstract class SparkWrite implements Write, RequiresDistributionAndOrdering {
       this.spec = spec;
       this.partitionKey = new PartitionKey(spec, dataSchema);
       this.internalRowWrapper = new InternalRowWrapper(dataSparkType, dataSchema.asStruct());
+      this.rowAdapter = rowAdapter;
     }
 
     @Override
     public void write(InternalRow row) throws IOException {
-      partitionKey.partition(internalRowWrapper.wrap(row));
-      delegate.write(row, spec, partitionKey);
+      InternalRow adaptedRow = rowAdapter != null ? rowAdapter.apply(row) : row;
+      partitionKey.partition(internalRowWrapper.wrap(adaptedRow));
+      delegate.write(adaptedRow, spec, partitionKey);
     }
 
     @Override

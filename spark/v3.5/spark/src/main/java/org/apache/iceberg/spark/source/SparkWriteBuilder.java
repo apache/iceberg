@@ -136,15 +136,34 @@ class SparkWriteBuilder implements WriteBuilder, SupportsDynamicOverwrite, Suppo
               MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name(), LongType$.MODULE$);
     }
 
-    Schema writeSchema =
-        validateOrMergeWriteSchema(table, sparkWriteSchema, writeConf, writeRequiresRowLineage);
+    SparkWriteDefaults.MaterializedSchema materialized =
+        validateOrMergeWriteSchema(
+            table,
+            dsSchema,
+            sparkWriteSchema,
+            writeConf,
+            writeRequiresRowLineage,
+            writeAlreadyIncludesLineage);
+    Schema writeSchema = materialized.writeSchema();
+    if (writeRequiresRowLineage && !writeAlreadyIncludesLineage) {
+      writeSchema = MetadataColumns.schemaWithRowLineage(writeSchema);
+    }
     SparkUtil.validatePartitionTransforms(table.spec());
 
     // Get application id
     String appId = spark.sparkContext().applicationId();
 
     return new SparkWrite(
-        spark, table, writeConf, writeInfo, appId, writeSchema, dsSchema, writeRequirements()) {
+        spark,
+        table,
+        writeConf,
+        writeInfo,
+        appId,
+        writeSchema,
+        materialized.writeSparkSchema(),
+        materialized.hasOmittedFields() ? materialized.inputSchema() : null,
+        materialized.hasOmittedFields() ? materialized.inputSparkSchema() : null,
+        writeRequirements()) {
 
       @Override
       public BatchWrite toBatch() {
@@ -189,42 +208,60 @@ class SparkWriteBuilder implements WriteBuilder, SupportsDynamicOverwrite, Suppo
     }
   }
 
-  private static Schema validateOrMergeWriteSchema(
-      Table table, StructType dsSchema, SparkWriteConf writeConf, boolean writeIncludesRowLineage) {
-    Schema writeSchema;
+  private static SparkWriteDefaults.MaterializedSchema validateOrMergeWriteSchema(
+      Table table,
+      StructType dsSchema,
+      StructType sparkWriteSchema,
+      SparkWriteConf writeConf,
+      boolean writeIncludesRowLineage,
+      boolean writeAlreadyIncludesLineage) {
+    SparkWriteDefaults.MaterializedSchema materialized;
     boolean caseSensitive = writeConf.caseSensitive();
     if (writeConf.mergeSchema()) {
       // convert the dataset schema and assign fresh ids for new fields
       Schema newSchema =
-          SparkSchemaUtil.convertWithFreshIds(table.schema(), dsSchema, caseSensitive);
+          SparkSchemaUtil.convertWithFreshIds(table.schema(), sparkWriteSchema, caseSensitive);
 
       // update the table to get final id assignments and validate the changes
       UpdateSchema update =
           table.updateSchema().caseSensitive(caseSensitive).unionByNameWith(newSchema);
       Schema mergedSchema = update.apply();
+      Schema targetSchema = mergedSchema;
       if (writeIncludesRowLineage) {
-        mergedSchema =
+        targetSchema =
             TypeUtil.join(mergedSchema, MetadataColumns.schemaWithRowLineage(table.schema()));
       }
 
       // reconvert the dsSchema without assignment to use the ids assigned by UpdateSchema
-      writeSchema = SparkSchemaUtil.convert(mergedSchema, dsSchema, caseSensitive);
+      Schema inputWriteSchema = SparkSchemaUtil.convert(targetSchema, dsSchema, caseSensitive);
+      materialized =
+          SparkWriteDefaults.materializeOmittedFields(mergedSchema, inputWriteSchema, dsSchema);
+      Schema validationSchema =
+          writeIncludesRowLineage && !writeAlreadyIncludesLineage
+              ? MetadataColumns.schemaWithRowLineage(materialized.writeSchema())
+              : materialized.writeSchema();
 
       TypeUtil.validateWriteSchema(
-          mergedSchema, writeSchema, writeConf.checkNullability(), writeConf.checkOrdering());
+          targetSchema, validationSchema, writeConf.checkNullability(), writeConf.checkOrdering());
 
       // if the validation passed, update the table schema
       update.commit();
     } else {
-      Schema schema =
-          writeIncludesRowLineage
-              ? MetadataColumns.schemaWithRowLineage(table.schema())
-              : table.schema();
-      writeSchema = SparkSchemaUtil.convert(schema, dsSchema, caseSensitive);
+      Schema tableSchema = table.schema();
+      Schema targetSchema =
+          writeIncludesRowLineage ? MetadataColumns.schemaWithRowLineage(tableSchema) : tableSchema;
+      Schema inputWriteSchema = SparkSchemaUtil.convert(targetSchema, dsSchema, caseSensitive);
+      materialized =
+          SparkWriteDefaults.materializeOmittedFields(tableSchema, inputWriteSchema, dsSchema);
+      Schema validationSchema =
+          writeIncludesRowLineage && !writeAlreadyIncludesLineage
+              ? MetadataColumns.schemaWithRowLineage(materialized.writeSchema())
+              : materialized.writeSchema();
+
       TypeUtil.validateWriteSchema(
-          table.schema(), writeSchema, writeConf.checkNullability(), writeConf.checkOrdering());
+          tableSchema, validationSchema, writeConf.checkNullability(), writeConf.checkOrdering());
     }
 
-    return writeSchema;
+    return materialized;
   }
 }
