@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.rest;
 
+import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.util.Map;
@@ -48,6 +49,7 @@ public class RESTCatalogServer {
   static final String CATALOG_NAME_DEFAULT = "rest_backend";
 
   private Server httpServer;
+  private CatalogContext catalogContext;
   private final Map<String, String> config;
 
   RESTCatalogServer() {
@@ -108,7 +110,7 @@ public class RESTCatalogServer {
   }
 
   public void start(boolean join) throws Exception {
-    CatalogContext catalogContext = initializeBackendCatalog();
+    this.catalogContext = initializeBackendCatalog();
 
     RESTCatalogAdapter adapter = new RESTServerCatalogAdapter(catalogContext);
     RESTCatalogServlet servlet = new RESTCatalogServlet(adapter);
@@ -135,9 +137,19 @@ public class RESTCatalogServer {
   }
 
   public void stop() throws Exception {
-    if (httpServer != null) {
-      httpServer.stop();
+    try {
+      if (httpServer != null) {
+        httpServer.stop();
+      }
+    } finally {
+      if (catalogContext != null && catalogContext.catalog() instanceof Closeable closeable) {
+        closeable.close();
+      }
     }
+  }
+
+  CatalogContext catalogContext() {
+    return catalogContext;
   }
 
   public static void main(String[] args) throws Exception {
