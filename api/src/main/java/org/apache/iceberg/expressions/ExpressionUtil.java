@@ -178,16 +178,25 @@ public class ExpressionUtil {
    * same input. However, if this returns false the expressions may return the same evaluation for
    * the same input. That is, expressions may be equivalent even if this returns false.
    *
-   * @param left an unbound expression
-   * @param right an unbound expression
+   * @param left an expression, bound or unbound
+   * @param right an expression, bound or unbound
    * @param struct a struct type for binding
    * @param caseSensitive whether to bind expressions using case-sensitive matching
    * @return true if the expressions are equivalent
    */
   public static boolean equivalent(
       Expression left, Expression right, Types.StructType struct, boolean caseSensitive) {
-    return Binder.bind(struct, Expressions.rewriteNot(left), caseSensitive)
-        .isEquivalentTo(Binder.bind(struct, Expressions.rewriteNot(right), caseSensitive));
+    return bindIfNeeded(left, struct, caseSensitive)
+        .isEquivalentTo(bindIfNeeded(right, struct, caseSensitive));
+  }
+
+  private static Expression bindIfNeeded(
+      Expression expr, Types.StructType struct, boolean caseSensitive) {
+    if (Binder.isBound(expr)) {
+      return expr;
+    }
+
+    return Binder.bind(struct, Expressions.rewriteNot(expr), caseSensitive);
   }
 
   /**
@@ -196,7 +205,7 @@ public class ExpressionUtil {
    * <p>For example, ts &lt; '2021-03-09T10:00:00.000' selects whole partitions in an hourly spec,
    * [hours(ts)], but does not select whole partitions in a daily spec, [days(ts)].
    *
-   * @param expr an unbound expression
+   * @param expr an expression, bound or unbound
    * @param table a table
    * @param caseSensitive whether expression binding should be case sensitive
    * @return true if the expression will select whole partitions in all table specs
@@ -212,7 +221,7 @@ public class ExpressionUtil {
    * <p>For example, ts &lt; '2021-03-09T10:00:00.000' selects whole partitions in an hourly spec,
    * [hours(ts)], but does not select whole partitions in a daily spec, [days(ts)].
    *
-   * @param expr an unbound expression
+   * @param expr an expression, bound or unbound
    * @param spec a partition spec
    * @return true if the expression will select whole partitions in the given spec
    */
