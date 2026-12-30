@@ -34,7 +34,6 @@ import org.apache.iceberg.io.DelegatingInputStream;
 import org.apache.iceberg.io.DelegatingOutputStream;
 import org.apache.iceberg.io.FileRange;
 import org.apache.iceberg.io.RangeReadable;
-import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.parquet.bytes.ByteBufferAllocator;
 import org.apache.parquet.conf.ParquetConfiguration;
 import org.apache.parquet.hadoop.util.ConfigurationUtil;
@@ -139,25 +138,48 @@ class ParquetIO {
     }
   }
 
-  @VisibleForTesting
   static class ParquetRangeReadableInputStreamAdapter<
           T extends org.apache.iceberg.io.SeekableInputStream & RangeReadable>
       extends DelegatingSeekableInputStream implements RangeReadable {
     private final T delegate;
+    private final BufferedRangeInputStream<T> stream;
 
     ParquetRangeReadableInputStreamAdapter(T delegate) {
-      super(delegate);
+      this(delegate, new BufferedRangeInputStream<>(delegate));
+    }
+
+    private ParquetRangeReadableInputStreamAdapter(T delegate, BufferedRangeInputStream<T> stream) {
+      super(stream);
       this.delegate = delegate;
+      this.stream = stream;
+    }
+
+    /**
+     * Reads a range of the file that is used to serve stream reads until {@link #clearBuffer()}.
+     *
+     * <p>This stream is positioned at the start of the range.
+     */
+    void buffer(long position, int length) throws IOException {
+      stream.buffer(position, length);
+    }
+
+    /**
+     * Releases the buffered range.
+     *
+     * <p>Callers must seek before reading from this stream.
+     */
+    void clearBuffer() {
+      stream.clearBuffer();
     }
 
     @Override
     public long getPos() throws IOException {
-      return delegate.getPos();
+      return stream.getPos();
     }
 
     @Override
     public void seek(long newPos) throws IOException {
-      delegate.seek(newPos);
+      stream.seek(newPos);
     }
 
     @Override
@@ -194,6 +216,83 @@ class ParquetIO {
                     parquetFileRange.getLength());
               })
           .collect(Collectors.toList());
+    }
+  }
+
+  private static class BufferedRangeInputStream<
+          T extends org.apache.iceberg.io.SeekableInputStream & RangeReadable>
+      extends org.apache.iceberg.io.SeekableInputStream {
+    private final T delegate;
+    private byte[] buffer = null;
+    private long bufferStart = 0;
+    private long pos = 0;
+
+    private BufferedRangeInputStream(T delegate) {
+      this.delegate = delegate;
+    }
+
+    private void buffer(long position, int length) throws IOException {
+      byte[] bytes = new byte[length];
+      delegate.readFully(position, bytes);
+      this.buffer = bytes;
+      this.bufferStart = position;
+      this.pos = position;
+    }
+
+    private void clearBuffer() {
+      this.buffer = null;
+    }
+
+    @Override
+    public long getPos() throws IOException {
+      return buffer != null ? pos : delegate.getPos();
+    }
+
+    @Override
+    public void seek(long newPos) throws IOException {
+      if (buffer != null) {
+        this.pos = newPos;
+      } else {
+        delegate.seek(newPos);
+      }
+    }
+
+    @Override
+    public int read() throws IOException {
+      if (buffer == null) {
+        return delegate.read();
+      }
+
+      byte[] single = new byte[1];
+      return read(single, 0, 1) < 0 ? -1 : Byte.toUnsignedInt(single[0]);
+    }
+
+    @Override
+    public int read(byte[] bytes, int offset, int length) throws IOException {
+      if (buffer == null) {
+        return delegate.read(bytes, offset, length);
+      }
+
+      int bytesRead;
+      if (pos >= bufferStart && pos < bufferStart + buffer.length) {
+        int bufferOffset = (int) (pos - bufferStart);
+        bytesRead = Math.min(length, buffer.length - bufferOffset);
+        System.arraycopy(buffer, bufferOffset, bytes, offset, bytesRead);
+      } else {
+        delegate.seek(pos);
+        bytesRead = delegate.read(bytes, offset, length);
+      }
+
+      if (bytesRead > 0) {
+        this.pos += bytesRead;
+      }
+
+      return bytesRead;
+    }
+
+    @Override
+    public void close() throws IOException {
+      delegate.close();
     }
   }
 
