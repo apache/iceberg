@@ -27,10 +27,15 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.relocated.com.google.common.base.Function;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.util.concurrent.MoreExecutors;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.NestedField;
 import org.apache.iceberg.util.PartitionUtil;
@@ -922,5 +927,109 @@ public class TestRowLineageAssignment {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  @Test
+  public void testAllFilesHasFirstRowIdAfterUpgrade(@TempDir File upgradeLocation)
+      throws IOException {
+    BaseTable upgradeTable =
+        TestTables.create(
+            upgradeLocation, "test_upgrade", SCHEMA, PartitionSpec.unpartitioned(), 2);
+    upgradeTable.newAppend().appendFile(FILE_A).commit();
+
+    TestTables.upgrade(upgradeLocation, "test_upgrade", 3);
+    upgradeTable.refresh();
+
+    // assign first_row_id to the metadata tree
+    upgradeTable.newAppend().appendFile(FILE_B).commit();
+
+    ExecutorService directExecutor = MoreExecutors.newDirectExecutorService();
+    Map<String, Long> expected =
+        firstRowIdsByPath(
+            new FilesTable(upgradeTable).newScan().select("file_path", "first_row_id"));
+    Map<String, Long> actual =
+        firstRowIdsByPath(
+            new AllFilesTable(upgradeTable)
+                .newScan()
+                .select("file_path", "first_row_id")
+                .planWith(directExecutor));
+
+    assertThat(actual).isEqualTo(expected);
+    assertThat(actual.values()).doesNotContainNull();
+
+    List<Snapshot> snapshots = ImmutableList.copyOf(upgradeTable.snapshots());
+    assertThat(snapshots).hasSize(2);
+    ManifestFile unassigned =
+        Iterables.getOnlyElement(snapshots.get(0).dataManifests(upgradeTable.io()));
+    String sharedManifestPath = unassigned.path();
+    ManifestFile assigned =
+        Iterables.find(
+            snapshots.get(1).dataManifests(upgradeTable.io()),
+            manifest -> manifest.path().equals(sharedManifestPath));
+    assertThat(unassigned.firstRowId()).isNull();
+    assertThat(assigned.firstRowId()).isNotNull();
+
+    TestAllMetadataTableScan scan =
+        new TestAllMetadataTableScan(
+            upgradeTable, new AllFilesTable(upgradeTable).schema(), TableScanContext.empty());
+    BaseAllMetadataTableScan directScan = (BaseAllMetadataTableScan) scan.planWith(directExecutor);
+
+    assertThat(reachableManifests(directScan, snapshots, unassigned, assigned))
+        .containsExactly(assigned);
+    assertThat(reachableManifests(directScan, snapshots, assigned, unassigned))
+        .containsExactly(assigned);
+  }
+
+  private static List<ManifestFile> reachableManifests(
+      BaseAllMetadataTableScan scan,
+      List<Snapshot> snapshots,
+      ManifestFile firstManifest,
+      ManifestFile secondManifest)
+      throws IOException {
+    Function<Snapshot, Iterable<ManifestFile>> toManifests =
+        snapshot ->
+            ImmutableList.of(
+                snapshot.snapshotId() == snapshots.get(0).snapshotId()
+                    ? firstManifest
+                    : secondManifest);
+
+    try (CloseableIterable<ManifestFile> manifests = scan.reachableManifests(toManifests)) {
+      return ImmutableList.copyOf(manifests);
+    }
+  }
+
+  private static class TestAllMetadataTableScan extends BaseAllMetadataTableScan {
+    TestAllMetadataTableScan(Table table, Schema schema, TableScanContext context) {
+      super(table, schema, MetadataTableType.ALL_FILES, context);
+    }
+
+    @Override
+    protected TableScan newRefinedScan(Table table, Schema schema, TableScanContext context) {
+      return new TestAllMetadataTableScan(table, schema, context);
+    }
+
+    @Override
+    protected CloseableIterable<FileScanTask> doPlanFiles() {
+      throw new UnsupportedOperationException();
+    }
+  }
+
+  private static Map<String, Long> firstRowIdsByPath(TableScan scan) throws IOException {
+    Accessor<StructLike> path = scan.schema().accessorForField(DataFile.FILE_PATH.fieldId());
+    Accessor<StructLike> firstRowId =
+        scan.schema().accessorForField(DataFile.FIRST_ROW_ID.fieldId());
+
+    Map<String, Long> firstRowIds = Maps.newHashMap();
+    try (CloseableIterable<FileScanTask> tasks = scan.planFiles()) {
+      for (FileScanTask task : tasks) {
+        try (CloseableIterable<StructLike> rows = task.asDataTask().rows()) {
+          for (StructLike row : rows) {
+            firstRowIds.put((String) path.get(row), (Long) firstRowId.get(row));
+          }
+        }
+      }
+    }
+
+    return firstRowIds;
   }
 }
