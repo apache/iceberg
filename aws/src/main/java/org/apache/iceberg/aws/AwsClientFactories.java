@@ -91,7 +91,7 @@ public class AwsClientFactories {
     return factory;
   }
 
-  static class DefaultAwsClientFactory implements AwsClientFactory {
+  static class DefaultAwsClientFactory implements AwsClientFactory, MetricsPublisherOwner {
     private AwsProperties awsProperties;
     private AwsClientProperties awsClientProperties;
     private S3FileIOProperties s3FileIOProperties;
@@ -118,6 +118,7 @@ public class AwsClientFactories {
           .applyMutation(s3FileIOProperties::applyS3AccessGrantsConfigurations)
           .applyMutation(s3FileIOProperties::applyUserAgentConfigurations)
           .applyMutation(s3FileIOProperties::applyRetryConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
 
@@ -130,6 +131,7 @@ public class AwsClientFactories {
                 b -> s3FileIOProperties.applyCredentialConfigurations(awsClientProperties, b))
             .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
             .applyMutation(s3FileIOProperties::applyS3CrtConfigurations)
+            .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
             .build();
       }
       return S3AsyncClient.builder()
@@ -138,6 +140,7 @@ public class AwsClientFactories {
           .applyMutation(
               b -> s3FileIOProperties.applyCredentialConfigurations(awsClientProperties, b))
           .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
 
@@ -149,6 +152,7 @@ public class AwsClientFactories {
           .applyMutation(awsProperties::applyGlueEndpointConfigurations)
           .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
           .applyMutation(awsClientProperties::applyRetryConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
 
@@ -160,6 +164,7 @@ public class AwsClientFactories {
           .applyMutation(awsProperties::applyKmsEndpointConfigurations)
           .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
           .applyMutation(awsClientProperties::applyRetryConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
 
@@ -171,7 +176,13 @@ public class AwsClientFactories {
           .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
           .applyMutation(awsProperties::applyDynamoDbEndpointConfigurations)
           .applyMutation(awsClientProperties::applyRetryConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
+    }
+
+    @Override
+    public void closeMetricsPublisher() {
+      awsClientProperties.closeMetricsPublisher();
     }
 
     @Override

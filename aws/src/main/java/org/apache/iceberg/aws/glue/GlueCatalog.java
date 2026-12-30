@@ -34,6 +34,7 @@ import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsClientFactory;
 import org.apache.iceberg.aws.AwsProperties;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import org.apache.iceberg.aws.lakeformation.LakeFormationAwsClientFactory;
 import org.apache.iceberg.aws.s3.S3FileIOProperties;
 import org.apache.iceberg.catalog.Namespace;
@@ -55,6 +56,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.LockManagers;
 import org.apache.iceberg.util.PropertyUtil;
@@ -115,13 +117,13 @@ public class GlueCatalog extends BaseMetastoreCatalog
   @Override
   public void initialize(String name, Map<String, String> properties) {
     this.catalogProperties = ImmutableMap.copyOf(properties);
-    AwsClientFactory awsClientFactory;
-    if (PropertyUtil.propertyAsBoolean(
-        properties,
-        AwsProperties.GLUE_LAKEFORMATION_ENABLED,
-        AwsProperties.GLUE_LAKEFORMATION_ENABLED_DEFAULT)) {
-      String factoryImpl =
-          PropertyUtil.propertyAsString(properties, AwsProperties.CLIENT_FACTORY, null);
+    boolean lakeFormationEnabled =
+        PropertyUtil.propertyAsBoolean(
+            properties,
+            AwsProperties.GLUE_LAKEFORMATION_ENABLED,
+            AwsProperties.GLUE_LAKEFORMATION_ENABLED_DEFAULT);
+    String factoryImpl = properties.get(AwsProperties.CLIENT_FACTORY);
+    if (lakeFormationEnabled) {
       ImmutableMap.Builder<String, String> builder =
           ImmutableMap.<String, String>builder().putAll(properties);
       if (factoryImpl == null) {
@@ -129,27 +131,44 @@ public class GlueCatalog extends BaseMetastoreCatalog
       }
 
       this.catalogProperties = builder.buildOrThrow();
-      awsClientFactory = AwsClientFactories.from(catalogProperties);
+    }
+
+    AwsClientFactory awsClientFactory = AwsClientFactories.from(catalogProperties);
+    CloseableGroup resources = new CloseableGroup();
+    resources.setSuppressCloseFailure(true);
+    try {
       Preconditions.checkArgument(
-          awsClientFactory instanceof LakeFormationAwsClientFactory,
+          !lakeFormationEnabled || awsClientFactory instanceof LakeFormationAwsClientFactory,
           "Detected LakeFormation enabled for Glue catalog, should use a client factory that extends %s, but found %s",
           LakeFormationAwsClientFactory.class.getName(),
           factoryImpl);
-    } else {
-      awsClientFactory = AwsClientFactories.from(properties);
+
+      GlueClient client = awsClientFactory.glue();
+      resources.addCloseable(client);
+      LockManager lock = initializeLockManager(properties);
+      if (lock != LockManagers.defaultLockManager()) {
+        resources.addCloseable(lock);
+      }
+      initialize(
+          name,
+          properties.get(CatalogProperties.WAREHOUSE_LOCATION),
+          new AwsProperties(properties),
+          new S3FileIOProperties(properties),
+          client,
+          lock,
+          PropertyUtil.propertyAsBoolean(
+              properties,
+              CatalogProperties.UNIQUE_TABLE_LOCATION,
+              CatalogProperties.UNIQUE_TABLE_LOCATION_DEFAULT),
+          resources);
+    } catch (RuntimeException | Error failure) {
+      resources.addCloseable(() -> MetricsPublisherOwner.close(awsClientFactory));
+      Exceptions.close(resources, true);
+      throw failure;
     }
 
-    initialize(
-        name,
-        properties.get(CatalogProperties.WAREHOUSE_LOCATION),
-        new AwsProperties(properties),
-        new S3FileIOProperties(properties),
-        awsClientFactory.glue(),
-        initializeLockManager(properties),
-        PropertyUtil.propertyAsBoolean(
-            properties,
-            CatalogProperties.UNIQUE_TABLE_LOCATION,
-            CatalogProperties.UNIQUE_TABLE_LOCATION_DEFAULT));
+    resources.addCloseable(() -> MetricsPublisherOwner.close(awsClientFactory));
+    this.closeableGroup = resources;
   }
 
   private LockManager initializeLockManager(Map<String, String> properties) {
@@ -199,6 +218,23 @@ public class GlueCatalog extends BaseMetastoreCatalog
       GlueClient client,
       LockManager lock,
       boolean uniqTableLocation) {
+    CloseableGroup resources = new CloseableGroup();
+    resources.setSuppressCloseFailure(true);
+    resources.addCloseable(client);
+    resources.addCloseable(lock);
+    initialize(name, path, properties, s3Properties, client, lock, uniqTableLocation, resources);
+    this.closeableGroup = resources;
+  }
+
+  private void initialize(
+      String name,
+      String path,
+      AwsProperties properties,
+      S3FileIOProperties s3Properties,
+      GlueClient client,
+      LockManager lock,
+      boolean uniqTableLocation,
+      CloseableGroup resources) {
     this.catalogName = name;
     this.awsProperties = properties;
     this.s3FileIOProperties = s3Properties;
@@ -207,13 +243,9 @@ public class GlueCatalog extends BaseMetastoreCatalog
     this.lockManager = lock;
     this.uniqueTableLocation = uniqTableLocation;
 
-    this.closeableGroup = new CloseableGroup();
+    resources.addCloseable(metricsReporter());
     this.fileIOTracker = new FileIOTracker();
-    closeableGroup.addCloseable(glue);
-    closeableGroup.addCloseable(lockManager);
-    closeableGroup.addCloseable(metricsReporter());
-    closeableGroup.addCloseable(fileIOTracker);
-    closeableGroup.setSuppressCloseFailure(true);
+    resources.addCloseable(fileIOTracker);
   }
 
   @Override

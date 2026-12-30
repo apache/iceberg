@@ -37,6 +37,7 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.retry.RetryMode;
+import software.amazon.awssdk.metrics.MetricPublisher;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.LegacyMd5Plugin;
 import software.amazon.awssdk.services.s3.S3CrtAsyncClientBuilder;
@@ -46,8 +47,9 @@ public class AwsClientProperties implements Serializable {
    * Configure the AWS credentials provider used to create AWS clients. A fully qualified concrete
    * class with package that implements the {@link AwsCredentialsProvider} interface is required.
    *
-   * <p>Additionally, the implementation class must also have a create() or create(Map) method
-   * implemented, which returns an instance of the class that provides aws credentials provider.
+   * <p>The implementation must expose a static {@code create(Map<String, String>)} or {@code
+   * create()} method that returns a metrics publisher. If both are present, the map overload is
+   * used.
    *
    * <p>Example:
    * client.credentials-provider=software.amazon.awssdk.auth.credentials.SystemPropertyCredentialsProvider
@@ -91,12 +93,33 @@ public class AwsClientProperties implements Serializable {
    */
   public static final String LEGACY_MD5_PLUGIN_ENABLED = "client.legacy-md5-plugin-enabled";
 
+  /**
+   * Configure the AWS metrics publisher for AWS clients. The value is the fully qualified name of a
+   * concrete class that implements {@link MetricPublisher}.
+   *
+   * <p>The implementation must expose a static {@code create(Map<String, String>)} or {@code
+   * create()} method that returns a metrics publisher. If both are present, the map overload is
+   * used.
+   */
+  public static final String CLIENT_METRICS_PUBLISHER = "client.metrics-publisher";
+
+  /**
+   * Prefix for publisher-specific properties passed to the metrics publisher factory method. The
+   * prefix is stripped, and these properties take precedence over other properties with the same
+   * key.
+   */
+  public static final String CLIENT_METRICS_PUBLISHER_PREFIX = "client.metrics-publisher.";
+
   private String clientRegion;
   private final String clientCredentialsProvider;
   private final Map<String, String> clientCredentialsProviderProperties;
   private final String refreshCredentialsEndpoint;
   private final boolean refreshCredentialsEnabled;
   private final boolean legacyMd5pluginEnabled;
+  private final String clientMetricsPublisher;
+  private final Map<String, String> clientMetricsPublisherProperties;
+  private transient MetricPublisher metricsPublisher;
+  private transient boolean metricsPublisherClosed;
 
   public AwsClientProperties() {
     this.clientRegion = null;
@@ -105,6 +128,8 @@ public class AwsClientProperties implements Serializable {
     this.refreshCredentialsEndpoint = null;
     this.refreshCredentialsEnabled = true;
     this.legacyMd5pluginEnabled = false;
+    this.clientMetricsPublisher = null;
+    this.clientMetricsPublisherProperties = Map.of();
   }
 
   public AwsClientProperties(Map<String, String> properties) {
@@ -124,6 +149,16 @@ public class AwsClientProperties implements Serializable {
         PropertyUtil.propertyAsBoolean(properties, REFRESH_CREDENTIALS_ENABLED, true);
     this.legacyMd5pluginEnabled =
         PropertyUtil.propertyAsBoolean(properties, LEGACY_MD5_PLUGIN_ENABLED, false);
+    this.clientMetricsPublisher = properties.get(CLIENT_METRICS_PUBLISHER);
+    this.clientMetricsPublisherProperties =
+        hasMetricsPublisher()
+            ? PropertyUtil.mergeProperties(
+                PropertyUtil.filterProperties(
+                    properties,
+                    Predicate.not(
+                        property -> property.startsWith(CLIENT_METRICS_PUBLISHER_PREFIX))),
+                PropertyUtil.propertiesWithPrefix(properties, CLIENT_METRICS_PUBLISHER_PREFIX))
+            : Map.of();
   }
 
   public String clientRegion() {
@@ -278,47 +313,101 @@ public class AwsClientProperties implements Serializable {
     }
   }
 
-  private AwsCredentialsProvider credentialsProvider(String credentialsProviderClass) {
-    Class<?> providerClass;
-    try {
-      providerClass = DynClasses.builder().impl(credentialsProviderClass).buildChecked();
-    } catch (ClassNotFoundException e) {
-      throw new IllegalArgumentException(
-          String.format(
-              "Cannot load class %s, it does not exist in the classpath", credentialsProviderClass),
-          e);
-    }
-
-    Preconditions.checkArgument(
-        AwsCredentialsProvider.class.isAssignableFrom(providerClass),
-        String.format(
-            "Cannot initialize %s, it does not implement %s.",
-            credentialsProviderClass, AwsCredentialsProvider.class.getName()));
-
-    try {
-      return createCredentialsProvider(providerClass);
-    } catch (NoSuchMethodException e) {
-      throw new IllegalArgumentException(
-          String.format(
-              "Cannot create an instance of %s, it does not contain a static 'create' or 'create(Map<String, String>)' method",
-              credentialsProviderClass),
-          e);
+  /** Adds the configured metrics publisher without replacing existing client overrides. */
+  public <BuilderT extends AwsClientBuilder<BuilderT, ClientT>, ClientT>
+      void applyMetricsPublisherConfiguration(BuilderT builder) {
+    if (hasMetricsPublisher()) {
+      ClientOverrideConfiguration config = builder.overrideConfiguration();
+      ClientOverrideConfiguration.Builder configBuilder =
+          config != null ? config.toBuilder() : ClientOverrideConfiguration.builder();
+      builder.overrideConfiguration(configBuilder.addMetricPublisher(metricsPublisher()).build());
     }
   }
 
-  private AwsCredentialsProvider createCredentialsProvider(Class<?> providerClass)
-      throws NoSuchMethodException {
-    AwsCredentialsProvider provider;
-    try {
-      provider =
-          DynMethods.builder("create")
-              .hiddenImpl(providerClass, Map.class)
-              .buildStaticChecked()
-              .invoke(clientCredentialsProviderProperties);
-    } catch (NoSuchMethodException e) {
-      provider =
-          DynMethods.builder("create").hiddenImpl(providerClass).buildStaticChecked().invoke();
+  /** Adds the configured metrics publisher to an S3 CRT async client builder. */
+  public void applyMetricsPublisherConfiguration(S3CrtAsyncClientBuilder builder) {
+    if (hasMetricsPublisher()) {
+      builder.addMetricPublisher(metricsPublisher());
     }
-    return provider;
+  }
+
+  private boolean hasMetricsPublisher() {
+    return clientMetricsPublisher != null && !clientMetricsPublisher.isBlank();
+  }
+
+  private synchronized MetricPublisher metricsPublisher() {
+    Preconditions.checkState(!metricsPublisherClosed, "Metrics publisher is closed");
+    if (metricsPublisher == null) {
+      MetricPublisher publisher =
+          loadClientExtension(
+              clientMetricsPublisher, MetricPublisher.class, clientMetricsPublisherProperties);
+      Preconditions.checkArgument(
+          publisher != null, "Metrics publisher %s.create returned null", clientMetricsPublisher);
+      this.metricsPublisher = publisher;
+    }
+
+    return metricsPublisher;
+  }
+
+  /**
+   * Closes the configured metrics publisher after the clients using these properties are closed.
+   */
+  public void closeMetricsPublisher() {
+    if (!hasMetricsPublisher()) {
+      return;
+    }
+
+    final MetricPublisher publisher;
+    synchronized (this) {
+      this.metricsPublisherClosed = true;
+      publisher = metricsPublisher;
+      this.metricsPublisher = null;
+    }
+
+    if (publisher != null) {
+      publisher.close();
+    }
+  }
+
+  private AwsCredentialsProvider credentialsProvider(String credentialsProviderClass) {
+    return loadClientExtension(
+        credentialsProviderClass,
+        AwsCredentialsProvider.class,
+        clientCredentialsProviderProperties);
+  }
+
+  private static <T> T loadClientExtension(
+      String className, Class<T> expectedInterface, Map<String, String> properties) {
+    Class<?> impl;
+    try {
+      impl = DynClasses.builder().impl(className).buildChecked();
+    } catch (ClassNotFoundException e) {
+      throw new IllegalArgumentException(
+          String.format("Cannot load class %s, it does not exist in the classpath", className), e);
+    }
+
+    Preconditions.checkArgument(
+        expectedInterface.isAssignableFrom(impl),
+        "Cannot initialize %s, it does not implement %s.",
+        className,
+        expectedInterface.getName());
+
+    DynMethods.StaticMethod create;
+    try {
+      create = DynMethods.builder("create").hiddenImpl(impl, Map.class).buildStaticChecked();
+    } catch (NoSuchMethodException e) {
+      try {
+        create = DynMethods.builder("create").hiddenImpl(impl).buildStaticChecked();
+      } catch (NoSuchMethodException ex) {
+        throw new IllegalArgumentException(
+            String.format(
+                "Cannot create an instance of %s, it does not contain a static 'create' or 'create(Map<String, String>)' method",
+                className),
+            ex);
+      }
+      return expectedInterface.cast(create.invoke());
+    }
+
+    return expectedInterface.cast(create.invoke(properties));
   }
 }

@@ -21,10 +21,11 @@ package org.apache.iceberg.aws.s3;
 import java.util.Map;
 import org.apache.iceberg.aws.AwsClientProperties;
 import org.apache.iceberg.aws.HttpClientProperties;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
-class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory {
+class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory, MetricsPublisherOwner {
   private S3FileIOProperties s3FileIOProperties;
   private HttpClientProperties httpClientProperties;
   private AwsClientProperties awsClientProperties;
@@ -33,6 +34,11 @@ class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory {
     this.s3FileIOProperties = new S3FileIOProperties();
     this.httpClientProperties = new HttpClientProperties();
     this.awsClientProperties = new AwsClientProperties();
+  }
+
+  @Override
+  public void closeMetricsPublisher() {
+    awsClientProperties.closeMetricsPublisher();
   }
 
   @Override
@@ -58,6 +64,7 @@ class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory {
         .applyMutation(s3FileIOProperties::applyS3AccessGrantsConfigurations)
         .applyMutation(s3FileIOProperties::applyUserAgentConfigurations)
         .applyMutation(s3FileIOProperties::applyRetryConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 
@@ -69,6 +76,7 @@ class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory {
           .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
           .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
           .applyMutation(s3FileIOProperties::applyS3CrtConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
     return S3AsyncClient.builder()
@@ -76,6 +84,7 @@ class DefaultS3FileIOAwsClientFactory implements S3FileIOAwsClientFactory {
         .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
         .applyMutation(awsClientProperties::applyLegacyMd5Plugin)
         .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 }

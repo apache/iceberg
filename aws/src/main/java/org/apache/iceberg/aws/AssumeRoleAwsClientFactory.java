@@ -32,7 +32,7 @@ import software.amazon.awssdk.services.s3.S3AsyncClientBuilder;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3CrtAsyncClientBuilder;
 
-public class AssumeRoleAwsClientFactory implements AwsClientFactory {
+public class AssumeRoleAwsClientFactory implements AwsClientFactory, MetricsPublisherOwner {
   private AwsProperties awsProperties;
   private HttpClientProperties httpClientProperties;
   private S3FileIOProperties s3FileIOProperties;
@@ -48,6 +48,7 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
         .applyMutation(s3FileIOProperties::applyServiceConfigurations)
         .applyMutation(s3FileIOProperties::applySignerConfiguration)
         .applyMutation(s3FileIOProperties::applyRetryConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 
@@ -60,6 +61,7 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
           .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
           .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
           .applyMutation(s3FileIOProperties::applyS3CrtConfigurations)
+          .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
           .build();
     }
     return S3AsyncClient.builder()
@@ -68,6 +70,7 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
         .applyMutation(awsClientProperties::applyClientCredentialConfigurations)
         .applyMutation(awsClientProperties::applyLegacyMd5Plugin)
         .applyMutation(s3FileIOProperties::applyEndpointConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 
@@ -78,6 +81,7 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
         .applyMutation(httpClientProperties::applyHttpClientConfigurations)
         .applyMutation(awsProperties::applyGlueEndpointConfigurations)
         .applyMutation(awsClientProperties::applyRetryConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 
@@ -88,6 +92,7 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
         .applyMutation(httpClientProperties::applyHttpClientConfigurations)
         .applyMutation(awsProperties::applyKmsEndpointConfigurations)
         .applyMutation(awsClientProperties::applyRetryConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
   }
 
@@ -98,7 +103,15 @@ public class AssumeRoleAwsClientFactory implements AwsClientFactory {
         .applyMutation(httpClientProperties::applyHttpClientConfigurations)
         .applyMutation(awsProperties::applyDynamoDbEndpointConfigurations)
         .applyMutation(awsClientProperties::applyRetryConfigurations)
+        .applyMutation(awsClientProperties::applyMetricsPublisherConfiguration)
         .build();
+  }
+
+  @Override
+  public void closeMetricsPublisher() {
+    if (awsClientProperties != null) {
+      awsClientProperties.closeMetricsPublisher();
+    }
   }
 
   @Override

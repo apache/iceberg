@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.aws.s3;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -37,8 +38,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.apache.iceberg.aws.AwsClientProperties;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
 import org.apache.iceberg.common.DynConstructors;
+import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.CredentialSupplier;
 import org.apache.iceberg.io.DelegateFileIO;
@@ -60,6 +63,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Multimaps;
 import org.apache.iceberg.relocated.com.google.common.collect.SetMultimap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
+import org.apache.iceberg.relocated.com.google.common.io.Closer;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableMap;
 import org.apache.iceberg.util.SerializableSupplier;
@@ -92,6 +96,7 @@ import software.amazon.awssdk.services.s3.paginators.ListObjectVersionsIterable;
  * schemes s3a, s3n, https are also treated as s3 file paths. Using this FileIO with other schemes
  * will result in {@link org.apache.iceberg.exceptions.ValidationException}.
  */
+@SuppressWarnings("deprecation") // Implements the legacy CredentialSupplier contract.
 public class S3FileIO
     implements CredentialSupplier,
         DelegateFileIO,
@@ -409,31 +414,39 @@ public class S3FileIO
     if (null == clientByPrefix) {
       synchronized (this) {
         if (null == clientByPrefix) {
+          Preconditions.checkState(!isResourceClosed.get(), "S3FileIO is closed");
           Map<String, PrefixedS3Client> localClientByPrefix = Maps.newHashMap();
 
-          localClientByPrefix.put(
-              ROOT_PREFIX, new PrefixedS3Client(ROOT_PREFIX, properties, s3, s3Async));
-          storageCredentials.stream()
-              .filter(c -> c.prefix().startsWith(ROOT_PREFIX))
-              .collect(Collectors.toList())
-              .forEach(
-                  storageCredential -> {
-                    Map<String, String> propertiesWithCredentials =
-                        ImmutableMap.<String, String>builder()
-                            .putAll(properties)
-                            .putAll(storageCredential.config())
-                            .buildKeepingLast();
-
+          try {
+            localClientByPrefix.put(
+                ROOT_PREFIX, new PrefixedS3Client(ROOT_PREFIX, properties, s3, s3Async));
+            for (StorageCredential credential : storageCredentials) {
+              String prefix = credential.prefix();
+              if (prefix.startsWith(ROOT_PREFIX)) {
+                Map<String, String> propertiesWithCredentials =
+                    ImmutableMap.<String, String>builder()
+                        .putAll(properties)
+                        .putAll(credential.config())
+                        .buildKeepingLast();
+                PrefixedS3Client replaced =
                     localClientByPrefix.put(
-                        storageCredential.prefix(),
-                        new PrefixedS3Client(
-                            storageCredential.prefix(), propertiesWithCredentials, s3, s3Async));
-                  });
+                        prefix,
+                        new PrefixedS3Client(prefix, propertiesWithCredentials, s3, s3Async));
+                if (replaced != null) {
+                  replaced.close();
+                }
+              }
+            }
 
-          this.clientByPrefix = localClientByPrefix;
-          // Note: the s3 clients separately refresh via the VendedCredentialsProvider but are
-          // not directly referenceable from the FileIO
-          scheduleCredentialRefresh();
+            this.clientByPrefix = localClientByPrefix;
+            // Clients refresh independently via their VendedCredentialsProvider.
+            scheduleCredentialRefresh();
+          } catch (RuntimeException | Error failure) {
+            this.clientByPrefix = null;
+            MetricsPublisherOwner.closeOnFailure(
+                failure, () -> closeClients(localClientByPrefix.values()));
+            throw failure;
+          }
         }
       }
     }
@@ -522,9 +535,16 @@ public class S3FileIO
 
     if (s3 == null) {
       Object clientFactory = S3FileIOAwsClientFactories.initialize(properties);
-      if (clientFactory instanceof CredentialSupplier) {
-        this.credential = ((CredentialSupplier) clientFactory).getCredential();
+      try {
+        if (clientFactory instanceof CredentialSupplier credentialSupplier) {
+          this.credential = credentialSupplier.getCredential();
+        }
+      } catch (RuntimeException | Error failure) {
+        MetricsPublisherOwner.closeOnFailure(
+            failure, () -> MetricsPublisherOwner.close(clientFactory));
+        throw failure;
       }
+      MetricsPublisherOwner.close(clientFactory);
     }
 
     initMetrics(properties);
@@ -548,17 +568,29 @@ public class S3FileIO
   }
 
   @Override
-  public void close() {
-    // handles concurrent calls to close()
+  public synchronized void close() {
     if (isResourceClosed.compareAndSet(false, true)) {
-      if (clientByPrefix != null) {
-        clientByPrefix.values().forEach(PrefixedS3Client::close);
-        this.clientByPrefix = null;
-      }
       if (refreshFuture != null) {
         refreshFuture.cancel(true);
         refreshFuture = null;
       }
+      closePrefixedClients();
+    }
+  }
+
+  private void closePrefixedClients() {
+    Map<String, PrefixedS3Client> clients = clientByPrefix;
+    this.clientByPrefix = null;
+    if (clients != null) {
+      closeClients(clients.values());
+    }
+  }
+
+  private static void closeClients(Collection<PrefixedS3Client> clients) {
+    try (Closer closer = Closer.create()) {
+      clients.forEach(client -> closer.register(client::close));
+    } catch (IOException e) {
+      throw new RuntimeIOException(e, "Failed to close S3 clients");
     }
   }
 
@@ -639,10 +671,7 @@ public class S3FileIO
 
     // if the clients are already initialized, we need to close and allow them to be recreated
     synchronized (this) {
-      if (clientByPrefix != null) {
-        clientByPrefix.values().forEach(PrefixedS3Client::close);
-        this.clientByPrefix = null;
-      }
+      closePrefixedClients();
     }
   }
 

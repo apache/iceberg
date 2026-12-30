@@ -26,6 +26,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.aws.AwsClientFactories;
+import org.apache.iceberg.aws.AwsClientFactory;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -97,6 +99,7 @@ public class DynamoDbLockManager extends LockManagers.BaseLockManager {
   private final Map<String, DynamoDbHeartbeat> heartbeats = Maps.newHashMap();
 
   private DynamoDbClient dynamo;
+  private AwsClientFactory clientFactory;
   private String lockTableName;
 
   /** constructor for dynamic initialization, {@link #initialize(Map)} must be called later. */
@@ -105,7 +108,7 @@ public class DynamoDbLockManager extends LockManagers.BaseLockManager {
   /**
    * constructor used for testing purpose
    *
-   * @param dynamo dynamo client
+   * @param dynamo caller-owned DynamoDB client
    * @param lockTableName lock table name
    */
   public DynamoDbLockManager(DynamoDbClient dynamo, String lockTableName) {
@@ -165,10 +168,25 @@ public class DynamoDbLockManager extends LockManagers.BaseLockManager {
   @Override
   public void initialize(Map<String, String> properties) {
     super.initialize(properties);
-    this.dynamo = AwsClientFactories.from(properties).dynamo();
-    this.lockTableName = properties.get(CatalogProperties.LOCK_TABLE);
-    Preconditions.checkNotNull(lockTableName, "DynamoDB lock table name must not be null");
-    ensureLockTableExistsOrCreate();
+    this.lockTableName =
+        Preconditions.checkNotNull(
+            properties.get(CatalogProperties.LOCK_TABLE),
+            "DynamoDB lock table name must not be null");
+    AwsClientFactory factory = AwsClientFactories.from(properties);
+    try {
+      DynamoDbClient client = factory.dynamo();
+      this.dynamo = client;
+      try {
+        ensureLockTableExistsOrCreate();
+      } catch (RuntimeException | Error failure) {
+        MetricsPublisherOwner.closeOnFailure(failure, client::close);
+        throw failure;
+      }
+      this.clientFactory = factory;
+    } catch (RuntimeException | Error failure) {
+      MetricsPublisherOwner.closeOnFailure(failure, () -> MetricsPublisherOwner.close(factory));
+      throw failure;
+    }
   }
 
   @Override
@@ -313,11 +331,18 @@ public class DynamoDbLockManager extends LockManagers.BaseLockManager {
 
   @Override
   public void close() throws Exception {
-    dynamo.close();
     heartbeats.values().forEach(DynamoDbHeartbeat::cancel);
     heartbeats.clear();
 
-    super.close();
+    AwsClientFactory factory = clientFactory;
+    this.clientFactory = null;
+    try (AutoCloseable publisher = () -> MetricsPublisherOwner.close(factory)) {
+      if (factory != null) {
+        dynamo.close();
+      }
+    } finally {
+      super.close();
+    }
   }
 
   /**
