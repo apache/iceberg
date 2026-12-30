@@ -1025,6 +1025,46 @@ class TestDynamicCommitter {
                 .build());
   }
 
+  @Test
+  void testReplacePartitionsWithDeleteFilesFails() throws Exception {
+    Table table = catalog.loadTable(TableIdentifier.of(TABLE1));
+    DynamicCommitter dynamicCommitter =
+        new DynamicCommitter(
+            CATALOG_EXTENSION.catalog(),
+            Maps.newHashMap(),
+            true,
+            1,
+            "sinkId",
+            new DynamicCommitterMetrics(new UnregisteredMetricsGroup()));
+    DynamicWriteResultAggregator aggregator =
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
+    OneInputStreamOperatorTestHarness aggregatorHarness =
+        new OneInputStreamOperatorTestHarness(aggregator);
+    aggregatorHarness.open();
+    Map<Integer, Collection<WriteResult>> writeResultBySpec =
+        Map.of(
+            DATA_FILE.specId(),
+            Lists.newArrayList(
+                WriteResult.builder().addDataFiles(DATA_FILE).addDeleteFiles(DELETE_FILE).build()));
+    byte[][] manifests = aggregator.writeToManifests(TABLE1, writeResultBySpec, 0);
+    CommitRequest<DynamicCommittable> request =
+        new MockCommitRequest<>(
+            new DynamicCommittable(
+                new TableKey(TABLE1, "branch"),
+                manifests,
+                JobID.generate().toHexString(),
+                "sinkId",
+                new OperatorID().toHexString(),
+                1));
+
+    assertThatThrownBy(() -> dynamicCommitter.commit(Sets.newHashSet(request)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot overwrite partitions with delete files.");
+    table.refresh();
+    assertThat(table.snapshots()).isEmpty();
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void testThrowsValidationExceptionOnDuplicateCommit(boolean overwriteMode) throws Exception {

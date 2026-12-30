@@ -34,6 +34,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.flink.CatalogLoader;
 import org.apache.iceberg.flink.FlinkWriteConf;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
 @Internal
 class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal>
@@ -54,6 +55,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
   private final int inputSchemasPerTableCacheMaximumSize;
   private final TableCreator tableCreator;
   private final boolean caseSensitive;
+  private final boolean overwriteMode;
 
   private transient Catalog catalog;
   private transient TableMetadataCache tableCache;
@@ -83,6 +85,7 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
     this.tableCreator = tableCreator;
     this.caseSensitive = sinkConfig.caseSensitive();
     this.dropUnusedColumns = sinkConfig.dropUnusedColumns();
+    this.overwriteMode = new FlinkWriteConf(writeProperties, flinkConfig).overwriteMode();
   }
 
   @Override
@@ -132,6 +135,10 @@ class DynamicRecordProcessor<T> extends ProcessFunction<T, DynamicRecordInternal
   @Override
   public void collect(DynamicRecord inputData) {
     DynamicRecordWithConfig data = dynamicRecordWithConfig.wrap(inputData);
+    Preconditions.checkArgument(
+        !(overwriteMode && data.upsertMode()),
+        "Cannot overwrite partitions with delete files: "
+            + "upsert mode is not supported with overwrite mode.");
 
     boolean isForward = isForwardEligible(data);
     boolean exists = tableCache.exists(data.tableIdentifier());

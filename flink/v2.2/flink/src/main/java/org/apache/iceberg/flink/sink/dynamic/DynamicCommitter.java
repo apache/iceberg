@@ -279,6 +279,11 @@ class DynamicCommitter implements Committer<DynamicCommittable> {
       String operatorId) {
     // Iceberg tables are unsorted. So the order of the append data does not matter.
     // Hence, we commit everything in one snapshot.
+    CommitSummary summary = new CommitSummary();
+    summary.addAll(pendingResults);
+    Preconditions.checkArgument(
+        summary.deleteFilesCount() == 0, "Cannot overwrite partitions with delete files.");
+
     ReplacePartitions dynamicOverwrite = table.newReplacePartitions().scanManifestsWith(workerPool);
 
     for (List<WriteResult> writeResults : pendingResults.values()) {
@@ -286,9 +291,6 @@ class DynamicCommitter implements Committer<DynamicCommittable> {
         Arrays.stream(result.dataFiles()).forEach(dynamicOverwrite::addFile);
       }
     }
-
-    CommitSummary summary = new CommitSummary();
-    summary.addAll(pendingResults);
 
     commitOperation(
         table,
