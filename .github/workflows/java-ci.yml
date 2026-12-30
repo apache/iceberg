@@ -85,6 +85,13 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: apache/iceberg-verification
+        # Bump the ref to adopt new iceberg-verification fixtures.
+        ref: 92e62c0a598741372a258c7b0c03f7960ea33c43
+        path: .iceberg-verification
+        persist-credentials: false
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: zulu
@@ -94,7 +101,7 @@ jobs:
         # Read-only: java-ci's build-checks (17) is the global canonical writer.
         cache-read-only: true
     - run: echo -e "$(ip addr show eth0 | grep "inet\b" | awk '{print $2}' | cut -d/ -f1)\t$(hostname -f) $(hostname -s)" | sudo tee -a /etc/hosts
-    - run: ./gradlew check -DsparkVersions= -DflinkVersions= -DkafkaVersions= -Pquick=true -x javadoc -x spotlessCheck -x checkRuntimeDeps
+    - run: ./gradlew check -DsparkVersions= -DflinkVersions= -DkafkaVersions= -DverificationDir=${{ github.workspace }}/.iceberg-verification -Pquick=true -x javadoc -x spotlessCheck -x checkRuntimeDeps
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: failure()
       with:

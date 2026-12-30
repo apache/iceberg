@@ -112,6 +112,7 @@ Iceberg is built using Gradle with Java 17 or 21.
 * To skip tests: `./gradlew build -x test -x integrationTest`
 * To fix code style: `./gradlew spotlessApply`
 * To build particular Spark/Flink Versions: `./gradlew build -DsparkVersions=3.5,4.0,4.1 -DflinkVersions=1.20,2.2,2.3`
+* To run the [iceberg-verification](https://github.com/apache/iceberg-verification) fixtures: clone it outside this repository at the `ref` pinned in `.github/workflows/java-ci.yml` and pass `-DverificationDir=<absolute path to the clone>` to the test task, e.g. `./gradlew :iceberg-core:test --tests 'org.apache.iceberg.TestVerification*' -DverificationDir=<absolute path to the clone>`
 
 Iceberg table support is organized in library modules:
 
