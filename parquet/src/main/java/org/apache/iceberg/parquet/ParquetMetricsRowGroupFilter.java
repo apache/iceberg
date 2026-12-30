@@ -41,8 +41,6 @@ import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.apache.iceberg.util.BinaryUtil;
-import org.apache.iceberg.util.DateTimeUtil;
-import org.apache.parquet.column.statistics.LongStatistics;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
@@ -52,8 +50,6 @@ import org.apache.parquet.schema.PrimitiveType;
 
 public class ParquetMetricsRowGroupFilter {
   private static final int IN_PREDICATE_LIMIT = 200;
-  private static final long MIN_TIMESTAMP_MILLIS = Long.MIN_VALUE / DateTimeUtil.MICROS_PER_MILLIS;
-  private static final long MAX_TIMESTAMP_MILLIS = Long.MAX_VALUE / DateTimeUtil.MICROS_PER_MILLIS;
 
   private final Schema schema;
   private final Expression expr;
@@ -623,17 +619,9 @@ public class ParquetMetricsRowGroupFilter {
    * then the min/max of the column are undefined.
    */
   static boolean minMaxUndefined(Statistics statistics) {
-    if ((statistics.isNumNullsSet() && !statistics.hasNonNullValue()) || nullMinMax(statistics)) {
-      return true;
-    }
-
-    // Overflow can change the ordering of the values, invalidating both bounds.
-    if (statistics instanceof LongStatistics bounds
-        && ParquetConversions.isTimestampMillis(bounds.type())) {
-      return bounds.getMin() < MIN_TIMESTAMP_MILLIS || bounds.getMax() > MAX_TIMESTAMP_MILLIS;
-    }
-
-    return false;
+    return (statistics.isNumNullsSet() && !statistics.hasNonNullValue())
+        || nullMinMax(statistics)
+        || ParquetConversions.timestampMillisOverflows(statistics);
   }
 
   static boolean allNulls(Statistics statistics, long valueCount) {

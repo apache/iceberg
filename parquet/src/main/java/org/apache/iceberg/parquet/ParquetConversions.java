@@ -27,6 +27,8 @@ import java.util.function.Function;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.UUIDUtil;
+import org.apache.parquet.column.statistics.LongStatistics;
+import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.io.api.Binary;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
 import org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
@@ -34,6 +36,9 @@ import org.apache.parquet.schema.LogicalTypeAnnotation.TimestampLogicalTypeAnnot
 import org.apache.parquet.schema.PrimitiveType;
 
 class ParquetConversions {
+  private static final long MIN_TIMESTAMP_MILLIS = Long.MIN_VALUE / DateTimeUtil.MICROS_PER_MILLIS;
+  private static final long MAX_TIMESTAMP_MILLIS = Long.MAX_VALUE / DateTimeUtil.MICROS_PER_MILLIS;
+
   private ParquetConversions() {}
 
   @SuppressWarnings("unchecked")
@@ -142,5 +147,16 @@ class ParquetConversions {
   static boolean isTimestampMillis(PrimitiveType type) {
     return type.getLogicalTypeAnnotation() instanceof TimestampLogicalTypeAnnotation timestamp
         && timestamp.getUnit() == TimeUnit.MILLIS;
+  }
+
+  static boolean timestampMillisOverflows(long millis) {
+    return millis < MIN_TIMESTAMP_MILLIS || millis > MAX_TIMESTAMP_MILLIS;
+  }
+
+  static boolean timestampMillisOverflows(Statistics<?> stats) {
+    // Overflow can change the ordering of the values, invalidating both bounds.
+    return stats instanceof LongStatistics bounds
+        && isTimestampMillis(bounds.type())
+        && (timestampMillisOverflows(bounds.getMin()) || timestampMillisOverflows(bounds.getMax()));
   }
 }

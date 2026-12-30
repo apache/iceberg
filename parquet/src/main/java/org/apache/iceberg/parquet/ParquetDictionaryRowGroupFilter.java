@@ -27,7 +27,6 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.expressions.Binder;
 import org.apache.iceberg.expressions.Bound;
-import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.ExpressionVisitors;
@@ -123,15 +122,6 @@ public class ParquetDictionaryRowGroupFilter {
     }
 
     @Override
-    public <T> Boolean predicate(BoundPredicate<T> pred) {
-      try {
-        return super.predicate(pred);
-      } catch (ArithmeticException ignored) {
-        return ROWS_MIGHT_MATCH;
-      }
-    }
-
-    @Override
     public Boolean alwaysTrue() {
       return ROWS_MIGHT_MATCH; // all rows match
     }
@@ -172,12 +162,11 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean isNaN(BoundReference<T> ref) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, comparatorForNaNPredicate(ref));
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
 
-      Set<T> dictionary = dict(id, comparatorForNaNPredicate(ref));
       return dictionary.stream().anyMatch(NaNUtil::isNaN) ? ROWS_MIGHT_MATCH : ROWS_CANNOT_MATCH;
     }
 
@@ -185,16 +174,15 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean notNaN(BoundReference<T> ref) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
-        return ROWS_MIGHT_MATCH;
-      }
-
-      if (mayContainNulls.get(id)) {
+      if (mayContainNulls.getOrDefault(id, true)) {
         return ROWS_MIGHT_MATCH;
       }
 
       Set<T> dictionary = dict(id, comparatorForNaNPredicate(ref));
+      if (dictionary == null) {
+        return ROWS_MIGHT_MATCH;
+      }
+
       return dictionary.stream().allMatch(NaNUtil::isNaN) ? ROWS_CANNOT_MATCH : ROWS_MIGHT_MATCH;
     }
 
@@ -210,12 +198,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean lt(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, lit.comparator());
 
       // if any item in the dictionary matches the predicate, then at least one row does
       for (T item : dictionary) {
@@ -232,12 +218,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean ltEq(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, lit.comparator());
 
       // if any item in the dictionary matches the predicate, then at least one row does
       for (T item : dictionary) {
@@ -254,12 +238,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean gt(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, lit.comparator());
 
       // if any item in the dictionary matches the predicate, then at least one row does
       for (T item : dictionary) {
@@ -276,12 +258,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean gtEq(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, lit.comparator());
 
       // if any item in the dictionary matches the predicate, then at least one row does
       for (T item : dictionary) {
@@ -298,12 +278,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean eq(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, lit.comparator());
 
       return dictionary.contains(lit.value()) ? ROWS_MIGHT_MATCH : ROWS_CANNOT_MATCH;
     }
@@ -312,12 +290,11 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean notEq(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
 
-      Set<T> dictionary = dict(id, lit.comparator());
       if (dictionary.size() > 1 || mayContainNulls.get(id)) {
         return ROWS_MIGHT_MATCH;
       }
@@ -329,12 +306,10 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean in(BoundReference<T> ref, Set<T> literalSet) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, ref.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
-
-      Set<T> dictionary = dict(id, ref.comparator());
 
       // we need to find out the smaller set to iterate through
       Set<T> smallerSet;
@@ -363,12 +338,11 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean notIn(BoundReference<T> ref, Set<T> literalSet) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, ref.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
 
-      Set<T> dictionary = dict(id, ref.comparator());
       if (dictionary.size() > literalSet.size() || mayContainNulls.get(id)) {
         return ROWS_MIGHT_MATCH;
       }
@@ -384,12 +358,11 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean startsWith(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
+      Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
         return ROWS_MIGHT_MATCH;
       }
 
-      Set<T> dictionary = dict(id, lit.comparator());
       for (T item : dictionary) {
         if (item.toString().startsWith(lit.value().toString())) {
           return ROWS_MIGHT_MATCH;
@@ -403,17 +376,16 @@ public class ParquetDictionaryRowGroupFilter {
     public <T> Boolean notStartsWith(BoundReference<T> ref, Literal<T> lit) {
       int id = ref.fieldId();
 
-      Boolean hasNonDictPage = isFallback.get(id);
-      if (hasNonDictPage == null || hasNonDictPage) {
-        return ROWS_MIGHT_MATCH;
-      }
-
       // the dictionary only contains non-null values, so a null value matches notStartsWith
-      if (mayContainNulls.get(id)) {
+      if (mayContainNulls.getOrDefault(id, true)) {
         return ROWS_MIGHT_MATCH;
       }
 
       Set<T> dictionary = dict(id, lit.comparator());
+      if (dictionary == null) {
+        return ROWS_MIGHT_MATCH;
+      }
+
       for (T item : dictionary) {
         if (!item.toString().startsWith(lit.value().toString())) {
           return ROWS_MIGHT_MATCH;
@@ -425,6 +397,10 @@ public class ParquetDictionaryRowGroupFilter {
 
     @SuppressWarnings("unchecked")
     private <T> Set<T> dict(int id, Comparator<T> comparator) {
+      if (isFallback.getOrDefault(id, true)) {
+        return null;
+      }
+
       Preconditions.checkNotNull(dictionaries, "Dictionary is required");
 
       Set<?> cached = dictCache.get(id);
@@ -449,6 +425,7 @@ public class ParquetDictionaryRowGroupFilter {
       }
 
       Set<T> dictSet = Sets.newTreeSet(comparator);
+      boolean timestampMillis = ParquetConversions.isTimestampMillis(col.getPrimitiveType());
 
       for (int i = 0; i <= dict.getMaxId(); i++) {
         switch (col.getPrimitiveType().getPrimitiveTypeName()) {
@@ -462,7 +439,13 @@ public class ParquetDictionaryRowGroupFilter {
             dictSet.add((T) conversion.apply(dict.decodeToInt(i)));
             break;
           case INT64:
-            dictSet.add((T) conversion.apply(dict.decodeToLong(i)));
+            long value = dict.decodeToLong(i);
+            if (timestampMillis && ParquetConversions.timestampMillisOverflows(value)) {
+              isFallback.put(id, true);
+              return null;
+            }
+
+            dictSet.add((T) conversion.apply(value));
             break;
           case FLOAT:
             dictSet.add((T) conversion.apply(dict.decodeToFloat(i)));

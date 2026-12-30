@@ -299,13 +299,10 @@ class ParquetMetrics {
           || (icebergType != null && isGeospatial(icebergType.typeId()))) {
         // Parquet lexicographic min/max is not meaningful for spatial WKB.
         return counts(fieldId);
+      } else if (icebergType == null) {
+        return null;
       } else {
-        try {
-          return bounds(fieldId, icebergType, primitive, truncateLength);
-        } catch (ArithmeticException ignored) {
-          // File bounds must account for every row group.
-          return counts(fieldId);
-        }
+        return bounds(fieldId, icebergType, primitive, truncateLength);
       }
     }
 
@@ -336,10 +333,6 @@ class ParquetMetrics {
         org.apache.iceberg.types.Type.PrimitiveType icebergType,
         PrimitiveType primitive,
         int truncateLength) {
-      if (icebergType == null) {
-        return null;
-      }
-
       ColumnPath path = ColumnPath.get(currentPath());
       Comparator<T> comparator = Comparators.forType(icebergType);
       long valueCount = 0;
@@ -357,6 +350,11 @@ class ParquetMetrics {
         valueCount += column.getValueCount();
 
         if (stats.hasNonNullValue()) {
+          if (ParquetConversions.timestampMillisOverflows(stats)) {
+            // File bounds must account for every row group.
+            return counts(fieldId);
+          }
+
           T chunkMin =
               ParquetConversions.convertValue(icebergType, primitive, stats.genericGetMin());
           if (lowerBound == null || comparator.compare(chunkMin, lowerBound) < 0) {
