@@ -44,7 +44,7 @@ import org.apache.iceberg.util.NaNUtil;
 public class FlinkFilters {
   private FlinkFilters() {}
 
-  private static final Pattern STARTS_WITH_PATTERN = Pattern.compile("([^%]+)%");
+  private static final Pattern STARTS_WITH_PATTERN = Pattern.compile("([^%_]+)([%_]*%)");
 
   private static final Map<FunctionDefinition, Operation> FILTERS =
       ImmutableMap.<FunctionDefinition, Operation>builder()
@@ -69,11 +69,19 @@ public class FlinkFilters {
    * BETWEEN will be converted to (GT_EQ AND LT_EQ), the NOT_BETWEEN will be converted to (LT_EQ OR
    * GT_EQ), the IN will be converted to OR, so we do not add the conversion here
    *
+   * <p>The result matches every row that the Flink expression matches and may match more, so
+   * callers must keep evaluating the original Flink expression.
+   *
    * @param flinkExpression the flink expression
    * @return the iceberg expression
    */
   public static Optional<Expression> convert(
       org.apache.flink.table.expressions.Expression flinkExpression) {
+    return convert(flinkExpression, false /* exact */);
+  }
+
+  private static Optional<Expression> convert(
+      org.apache.flink.table.expressions.Expression flinkExpression, boolean exact) {
     if (!(flinkExpression instanceof CallExpression)) {
       return Optional.empty();
     }
@@ -130,17 +138,17 @@ public class FlinkFilters {
 
         case NOT:
           return onlyChildAs(call, CallExpression.class)
-              .flatMap(FlinkFilters::convert)
+              .flatMap(child -> convert(child, true /* exact */))
               .map(Expressions::not);
 
         case AND:
-          return convertLogicExpression(Expressions::and, call);
+          return convertLogicExpression(Expressions::and, call, exact);
 
         case OR:
-          return convertLogicExpression(Expressions::or, call);
+          return convertLogicExpression(Expressions::or, call, exact);
 
         case STARTS_WITH:
-          return convertLike(call);
+          return convertLike(call, exact);
       }
     }
 
@@ -162,7 +170,7 @@ public class FlinkFilters {
     return Optional.of(expectedChildClass.cast(child));
   }
 
-  private static Optional<Expression> convertLike(CallExpression call) {
+  private static Optional<Expression> convertLike(CallExpression call, boolean exact) {
     List<ResolvedExpression> args = call.getResolvedChildren();
     if (args.size() != 2) {
       return Optional.empty();
@@ -179,9 +187,9 @@ public class FlinkFilters {
                 if (lit instanceof String) {
                   String pattern = (String) lit;
                   Matcher matcher = STARTS_WITH_PATTERN.matcher(pattern);
-                  // exclude special char of LIKE
-                  // '_' is the wildcard of the SQL LIKE
-                  if (!pattern.contains("_") && matcher.matches()) {
+                  // startsWith is only equivalent to LIKE for a single trailing '%'; a wider
+                  // tail is a superset, and its negation would drop matching rows
+                  if (matcher.matches() && (!exact || matcher.group(2).equals("%"))) {
                     return Optional.of(Expressions.startsWith(name, matcher.group(1)));
                   }
                 }
@@ -194,14 +202,14 @@ public class FlinkFilters {
   }
 
   private static Optional<Expression> convertLogicExpression(
-      BiFunction<Expression, Expression, Expression> function, CallExpression call) {
+      BiFunction<Expression, Expression, Expression> function, CallExpression call, boolean exact) {
     List<ResolvedExpression> args = call.getResolvedChildren();
     if (args == null || args.size() != 2) {
       return Optional.empty();
     }
 
-    Optional<Expression> left = convert(args.get(0));
-    Optional<Expression> right = convert(args.get(1));
+    Optional<Expression> left = convert(args.get(0), exact);
+    Optional<Expression> right = convert(args.get(1), exact);
     if (left.isPresent() && right.isPresent()) {
       return Optional.of(function.apply(left.get(), right.get()));
     }

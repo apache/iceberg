@@ -29,6 +29,8 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.apache.flink.table.api.ApiExpression;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.Expressions;
 import org.apache.flink.table.catalog.Column;
@@ -51,7 +53,12 @@ import org.apache.iceberg.expressions.UnboundPredicate;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.Pair;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestFlinkFilters {
 
@@ -382,6 +389,81 @@ public class TestFlinkFilters {
                 BuiltInFunctionDefinitions.LIKE, Expressions.$("field5"), Expressions.lit("a%b")));
     actual = FlinkFilters.convert(expr);
     assertThat(actual).isNotPresent();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"abc_%, abc", "abc__%, abc", "abc%_%, abc", "abc%%, abc", "☃_%, ☃"})
+  public void testLikePrefixWithWildcardTail(String pattern, String prefix) {
+    UnboundPredicate<?> expected =
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", prefix);
+    Expression expr = resolve(Expressions.$("field5").like(pattern));
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).isPresent();
+    assertPredicatesMatch(expected, actual.get());
+  }
+
+  @Test
+  public void testLikePrefixWithWildcardTailInAnd() {
+    Expression expr =
+        resolve(
+            Expressions.$("field5")
+                .like("abc_%")
+                .and(Expressions.$("field1").isEqual(Expressions.lit(1))));
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).containsInstanceOf(And.class);
+    And and = (And) actual.get();
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", "abc"), and.left());
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.equal("field1", 1), and.right());
+  }
+
+  @Test
+  public void testLikePrefixWithWildcardTailInOr() {
+    Expression expr =
+        resolve(
+            Expressions.$("field5")
+                .like("abc_%")
+                .or(Expressions.$("field1").isEqual(Expressions.lit(1))));
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).containsInstanceOf(Or.class);
+    Or or = (Or) actual.get();
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", "abc"), or.left());
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.equal("field1", 1), or.right());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"_abc%", "abc_d%"})
+  public void testLikeWithLiteralAfterWildcardNotConverted(String pattern) {
+    Expression expr = resolve(Expressions.$("field5").like(pattern));
+    assertThat(FlinkFilters.convert(expr)).isNotPresent();
+  }
+
+  @Test
+  public void testNotLikeWithPrefix() {
+    Expression expr = resolve(Expressions.$("field5").like("abc%").not());
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).containsInstanceOf(Not.class);
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", "abc"),
+        ((Not) actual.get()).child());
+  }
+
+  @ParameterizedTest
+  @MethodSource("negatedLikeWithUnderscore")
+  public void testNegatedLikeWithUnderscoreNotConverted(Expression negated) {
+    assertThat(FlinkFilters.convert(resolve(negated))).isNotPresent();
+  }
+
+  private static Stream<Named<Expression>> negatedLikeWithUnderscore() {
+    ApiExpression like = Expressions.$("field5").like("abc_%");
+    ApiExpression equal = Expressions.$("field1").isEqual(Expressions.lit(1));
+    return Stream.of(
+        Named.of("NOT(LIKE)", like.not()),
+        Named.of("NOT(LIKE OR EQ)", like.or(equal).not()),
+        Named.of("NOT(LIKE AND EQ)", like.and(equal).not()));
   }
 
   @SuppressWarnings("unchecked")
