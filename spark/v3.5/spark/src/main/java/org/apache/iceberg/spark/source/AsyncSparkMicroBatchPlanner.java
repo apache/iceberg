@@ -481,7 +481,8 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
 
     // Continue loading more snapshots within safety limits
     if (current != null) {
-      while ((queuedRowCount.get() < targetRows || queuedFileCount.get() < targetFiles)
+      while (!preloadLimitReached(
+              queuedRowCount.get(), queuedFileCount.get(), targetRows, targetFiles)
           && current.snapshotId() != preloadEndSnapshot.snapshotId()) {
         current = nextValidSnapshot(current);
         if (current != null) {
@@ -500,6 +501,12 @@ class AsyncSparkMicroBatchPlanner extends BaseSparkMicroBatchPlanner implements 
     }
 
     return table().currentSnapshot();
+  }
+
+  @VisibleForTesting
+  static boolean preloadLimitReached(
+      long queuedRows, long queuedFiles, long rowLimit, long fileLimit) {
+    return queuedRows >= rowLimit || queuedFiles >= fileLimit;
   }
 
   @VisibleForTesting
