@@ -29,6 +29,8 @@ import static org.mockito.ArgumentMatchers.argThat;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.PlainJWT;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -36,6 +38,8 @@ import org.apache.iceberg.rest.RESTClient;
 import org.apache.iceberg.rest.auth.OAuth2Util.AuthSession;
 import org.apache.iceberg.rest.responses.OAuthTokenResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 public class TestOAuth2Util {
@@ -104,6 +108,26 @@ public class TestOAuth2Util {
     // no expiration
     token =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    assertThat(OAuth2Util.expiresAtMillis(token)).isNull();
+  }
+
+  @Test
+  void expiresAtWithFractionalExp() {
+    String token =
+        new PlainJWT(new JWTClaimsSet.Builder().claim("exp", 19999999999.5).build()).serialize();
+    assertThat(OAuth2Util.expiresAtMillis(token)).isEqualTo(19999999999500L);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\"1767225600.5\"", "true", "{}", "[]"})
+  void expiresAtWithNonNumericExp(String exp) {
+    String payload = "{\"exp\":" + exp + "}";
+    String token =
+        "e30."
+            + Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(payload.getBytes(StandardCharsets.UTF_8))
+            + ".";
     assertThat(OAuth2Util.expiresAtMillis(token)).isNull();
   }
 
