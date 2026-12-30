@@ -46,6 +46,7 @@ public class TestLiteralSerialization {
         Literal.of(new byte[] {1, 2, 3}).to(Types.FixedType.ofLength(3)),
         Literal.of(new byte[] {3, 4, 5, 6}).to(Types.BinaryType.get()),
         Literal.of(new BigDecimal("122.50")),
+        SpecConversions.convertExactly(Literal.of("1.20"), Types.DecimalType.of(9, 2)),
       };
 
   @ParameterizedTest

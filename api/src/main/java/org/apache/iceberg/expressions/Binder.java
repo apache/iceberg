@@ -20,8 +20,10 @@ package org.apache.iceberg.expressions;
 
 import java.util.List;
 import java.util.Set;
+import org.apache.iceberg.Schema;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
+import org.apache.iceberg.relocated.com.google.common.annotations.VisibleForTesting;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
@@ -53,11 +55,65 @@ public class Binder {
    * @param caseSensitive A boolean flag to control whether the bind should enforce case
    *     sensitivity.
    * @return the expression rewritten with bound references
-   * @throws ValidationException if literals do not match bound references
+   * @throws ValidationException if literals do not match bound references, or if the expression
+   *     calls a function outside {@code iceberg_functions} that cannot be resolved; use {@link
+   *     #bind(Schema, Expression, boolean, FunctionBinder)} to resolve other functions
    * @throws IllegalStateException if any references are already bound
    */
   public static Expression bind(StructType struct, Expression expr, boolean caseSensitive) {
-    return ExpressionVisitors.visit(expr, new BindVisitor(struct, caseSensitive));
+    return bind(struct.asSchema(), expr, caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  /**
+   * Replaces all unbound references with bound references to fields in the given struct, using a
+   * function binder to resolve function calls.
+   *
+   * <p>Behaves like {@link #bind(StructType, Expression, boolean)} for everything other than
+   * function calls.
+   *
+   * @param struct The {@link StructType struct type} to resolve references by name.
+   * @param expr An {@link Expression expression} to rewrite with bound references.
+   * @param caseSensitive A boolean flag to control whether the bind should enforce case
+   *     sensitivity.
+   * @param functionBinder a {@link FunctionBinder} used to resolve functions
+   * @return the expression rewritten with bound references
+   * @throws ValidationException if literals do not match bound references
+   * @throws IllegalStateException if any references are already bound
+   */
+  public static Expression bind(
+      StructType struct, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    return bind(struct.asSchema(), expr, caseSensitive, functionBinder);
+  }
+
+  /**
+   * Replaces all unbound references with bound references to fields in the given struct, using a
+   * function binder to resolve function calls.
+   *
+   * <p>Behaves like {@link #bind(StructType, Expression, boolean)} for everything other than
+   * function calls.
+   *
+   * @param schema a {@link Schema} to bind references by name or ID
+   * @param expr An {@link Expression expression} to rewrite with bound references.
+   * @param caseSensitive A boolean flag to control whether the bind should enforce case
+   *     sensitivity.
+   * @param functionBinder a {@link FunctionBinder} used to resolve functions
+   * @return the expression rewritten with bound references
+   * @throws ValidationException if literals do not match bound references
+   * @throws IllegalStateException if any references are already bound
+   */
+  public static Expression bind(
+      Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    Preconditions.checkNotNull(functionBinder, "Function binder cannot be null");
+    return ExpressionVisitors.visit(
+        expr, new BindVisitor(schema, caseSensitive, functionBinder, false));
+  }
+
+  // binds without the simplifications that are unsafe under 2-valued logic, for function calls
+  // and spec evaluation
+  static Expression bindSpecSafe(
+      Schema schema, Expression expr, boolean caseSensitive, FunctionBinder functionBinder) {
+    return ExpressionVisitors.visit(
+        expr, new BindVisitor(schema, caseSensitive, functionBinder, true));
   }
 
   /**
@@ -81,8 +137,9 @@ public class Binder {
    * @return the expression rewritten with bound references
    * @throws IllegalStateException if any references are already bound
    */
+  @VisibleForTesting
   static Expression bind(StructType struct, Expression expr) {
-    return Binder.bind(struct, expr, true);
+    return bind(struct.asSchema(), expr, true, IcebergFunctions.INSTANCE);
   }
 
   public static Set<Integer> boundReferences(
@@ -95,15 +152,17 @@ public class Binder {
     if (exprs == null) {
       return ImmutableSet.of();
     }
-    ReferenceVisitor visitor = new ReferenceVisitor();
+
+    Set<Integer> references = Sets.newHashSet();
     for (Expression expr : exprs) {
       if (isBound(expr)) {
-        ExpressionVisitors.visit(expr, visitor);
+        references.addAll(ExpressionUtil.referencedFieldIds(expr));
       } else {
-        ExpressionVisitors.visit(bind(struct, expr, caseSensitive), visitor);
+        references.addAll(ExpressionUtil.referencedFieldIds(bind(struct, expr, caseSensitive)));
       }
     }
-    return visitor.references;
+
+    return references;
   }
 
   /**
@@ -121,12 +180,17 @@ public class Binder {
   }
 
   private static class BindVisitor extends ExpressionVisitor<Expression> {
-    private final StructType struct;
+    private final Schema schema;
     private final boolean caseSensitive;
+    private final FunctionBinder functionBinder;
+    private final boolean specSafe;
 
-    private BindVisitor(StructType struct, boolean caseSensitive) {
-      this.struct = struct;
+    private BindVisitor(
+        Schema schema, boolean caseSensitive, FunctionBinder functionBinder, boolean specSafe) {
+      this.schema = schema;
       this.caseSensitive = caseSensitive;
+      this.functionBinder = functionBinder;
+      this.specSafe = specSafe;
     }
 
     @Override
@@ -144,14 +208,19 @@ public class Binder {
       return Expressions.not(result);
     }
 
+    // spec-safe binding keeps operands that simplification would drop, so they are still evaluated
     @Override
     public Expression and(Expression leftResult, Expression rightResult) {
-      return Expressions.and(leftResult, rightResult);
+      return specSafe
+          ? new And((BooleanExpression) leftResult, (BooleanExpression) rightResult)
+          : Expressions.and(leftResult, rightResult);
     }
 
     @Override
     public Expression or(Expression leftResult, Expression rightResult) {
-      return Expressions.or(leftResult, rightResult);
+      return specSafe
+          ? new Or((BooleanExpression) leftResult, (BooleanExpression) rightResult)
+          : Expressions.or(leftResult, rightResult);
     }
 
     @Override
@@ -161,52 +230,29 @@ public class Binder {
 
     @Override
     public <T> Expression predicate(UnboundPredicate<T> pred) {
-      return pred.bind(struct, caseSensitive);
+      return specSafe
+          ? pred.bindSpecSafe(schema, caseSensitive, functionBinder)
+          : pred.bind(schema, caseSensitive, functionBinder);
+    }
+
+    @Override
+    Expression comparison(UnboundComparison cmp) {
+      return cmp.bind(schema, caseSensitive, functionBinder);
+    }
+
+    @Override
+    Expression comparison(BoundComparison cmp) {
+      throw new IllegalStateException("Found already bound comparison: " + cmp);
     }
 
     @Override
     public <T> Expression aggregate(UnboundAggregate<T> agg) {
-      return agg.bind(struct, caseSensitive);
+      return agg.bind(schema, caseSensitive, functionBinder);
     }
 
     @Override
     public <T, C> Expression aggregate(BoundAggregate<T, C> agg) {
       throw new IllegalStateException("Found already bound aggregate: " + agg);
-    }
-  }
-
-  private static class ReferenceVisitor extends ExpressionVisitor<Set<Integer>> {
-    private final Set<Integer> references = Sets.newHashSet();
-
-    @Override
-    public Set<Integer> alwaysTrue() {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> alwaysFalse() {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> not(Set<Integer> result) {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> and(Set<Integer> leftResult, Set<Integer> rightResult) {
-      return references;
-    }
-
-    @Override
-    public Set<Integer> or(Set<Integer> leftResult, Set<Integer> rightResult) {
-      return references;
-    }
-
-    @Override
-    public <T> Set<Integer> predicate(BoundPredicate<T> pred) {
-      references.add(pred.ref().fieldId());
-      return references;
     }
   }
 
@@ -234,6 +280,16 @@ public class Binder {
     @Override
     public <T> Boolean predicate(UnboundPredicate<T> pred) {
       return false;
+    }
+
+    @Override
+    Boolean comparison(UnboundComparison cmp) {
+      return false;
+    }
+
+    @Override
+    Boolean comparison(BoundComparison cmp) {
+      return true;
     }
 
     private Boolean combineResults(Boolean isLeftBound, Boolean isRightBound) {

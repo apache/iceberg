@@ -61,4 +61,14 @@ class RewriteNot extends ExpressionVisitors.ExpressionVisitor<Expression> {
   public <T> Expression predicate(UnboundPredicate<T> pred) {
     return pred;
   }
+
+  @Override
+  Expression comparison(UnboundComparison cmp) {
+    return cmp;
+  }
+
+  @Override
+  Expression comparison(BoundComparison cmp) {
+    return cmp;
+  }
 }

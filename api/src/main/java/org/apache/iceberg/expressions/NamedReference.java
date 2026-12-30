@@ -23,7 +23,7 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.types.Types;
 
-public class NamedReference<T> implements UnboundTerm<T>, Reference<T> {
+public class NamedReference<T> implements UnboundReference<T> {
   private final String name;
 
   NamedReference(String name) {
@@ -36,9 +36,15 @@ public class NamedReference<T> implements UnboundTerm<T>, Reference<T> {
     return name;
   }
 
+  /** Needed to avoid breaking binary compatibility. */
   @Override
   public BoundReference<T> bind(Types.StructType struct, boolean caseSensitive) {
-    Schema schema = struct.asSchema();
+    return bind(struct.asSchema(), caseSensitive, IcebergFunctions.INSTANCE);
+  }
+
+  @Override
+  public BoundReference<T> bind(
+      Schema schema, boolean caseSensitive, FunctionBinder functionBinder) {
     Types.NestedField field =
         caseSensitive ? schema.findField(name) : schema.caseInsensitiveFindField(name);
 

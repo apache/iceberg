@@ -36,6 +36,7 @@ import java.util.stream.IntStream;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.expressions.Expression.Operation;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
@@ -504,6 +505,198 @@ public class TestExpressionUtil {
                 STRUCT, Expressions.equal(Expressions.truncate("test", 2), 34), true))
         .as("Sanitized string should be identical except for descriptive literal")
         .isEqualTo("truncate[2](test) = (2-digit-int)");
+  }
+
+  @Test
+  void sanitizeIdReference() {
+    Expression expr = Expressions.predicate(Operation.EQ, Expressions.ref(2), Expressions.lit(5));
+
+    assertThat(ExpressionUtil.sanitize(expr)).hasToString("ref(id=2) == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("ref(name=\"val\") == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("ref(id=2) = (1-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("val = (1-digit-int)");
+  }
+
+  @Test
+  void sanitizeTransformOfIdReference() {
+    Expression expr =
+        Expressions.predicate(
+            Operation.EQ,
+            Expressions.apply(Expressions.function("iceberg_functions", "day"), Expressions.ref(6)),
+            Expressions.lit(5));
+
+    assertThat(ExpressionUtil.sanitize(expr)).hasToString("day(ref(id=6)) == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("day(ref(name=\"date\")) == \"(date)\"");
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("day(ref(id=6)) = (1-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("day(date) = (date)");
+  }
+
+  @Test
+  void sanitizeTransformOfIdReferenceThatCannotBind() {
+    Expression expr =
+        Expressions.predicate(
+            Operation.EQ,
+            Expressions.apply(Expressions.function("iceberg_functions", "day"), Expressions.ref(3)),
+            Expressions.lit(5));
+
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("day(ref(id=3)) = (1-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("day(ref(id=3)) = (1-digit-int)");
+  }
+
+  @Test
+  void sanitizeComparisonOfTransformAndIdReference() {
+    Expression expr =
+        Expressions.predicate(
+            Operation.LT,
+            Expressions.apply(
+                Expressions.function("iceberg_functions", "bucket"),
+                Expressions.lit(16),
+                Expressions.ref(1)),
+            Expressions.ref(2));
+
+    assertThat(ExpressionUtil.sanitize(expr)).hasToString("bucket[16](ref(id=1)) < ref(id=2)");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("bucket[16](ref(name=\"id\")) < ref(name=\"val\")");
+    assertThat(ExpressionUtil.toSanitizedString(expr))
+        .isEqualTo("bucket[16](ref(id=1)) < ref(id=2)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("bucket[16](id) < val");
+  }
+
+  @Test
+  void sanitizeComparisonOfReferences() {
+    Expression expr =
+        Expressions.predicate(Operation.LT, Expressions.ref("id"), Expressions.ref("val"));
+
+    assertThat(ExpressionUtil.sanitize(expr))
+        .isInstanceOf(UnboundComparison.class)
+        .hasToString("ref(name=\"id\") < ref(name=\"val\")");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .isInstanceOf(UnboundComparison.class)
+        .hasToString("ref(name=\"id\") < ref(name=\"val\")");
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("id < val");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true)).isEqualTo("id < val");
+  }
+
+  @Test
+  void sanitizeComparisonOfIdReferences() {
+    Expression expr = Expressions.predicate(Operation.LT, Expressions.ref(2), Expressions.ref(3));
+
+    assertThat(ExpressionUtil.sanitize(expr)).hasToString("ref(id=2) < ref(id=3)");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("ref(name=\"val\") < ref(name=\"val2\")");
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("ref(id=2) < ref(id=3)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true)).isEqualTo("val < val2");
+  }
+
+  @Test
+  void sanitizeComparisonOfLiterals() {
+    Expression expr = Expressions.predicate(Operation.LT, Expressions.lit(1), Expressions.lit(34));
+
+    assertThat(ExpressionUtil.sanitize(expr)).hasToString("\"(1-digit-int)\" < \"(2-digit-int)\"");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("\"(1-digit-int)\" < \"(2-digit-int)\"");
+    assertThat(ExpressionUtil.toSanitizedString(expr)).isEqualTo("(1-digit-int) < (2-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("(1-digit-int) < (2-digit-int)");
+  }
+
+  @Test
+  void sanitizeFunctionCallArguments() {
+    Expression expr =
+        Expressions.predicate(
+            Operation.EQ,
+            Expressions.apply(
+                Expressions.function("iceberg_functions", "if_else"),
+                Expressions.lessThan("val", 5),
+                Expressions.ref("val2"),
+                Expressions.lit(34)),
+            Expressions.lit(7));
+
+    assertThat(ExpressionUtil.sanitize(expr))
+        .hasToString(
+            "iceberg_functions.if_else(ref(name=\"val\") < \"(1-digit-int)\", "
+                + "ref(name=\"val2\"), \"(2-digit-int)\") == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString(
+            "iceberg_functions.if_else(ref(name=\"val\") < \"(1-digit-int)\", "
+                + "ref(name=\"val2\"), \"(2-digit-int)\") == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.toSanitizedString(expr))
+        .isEqualTo(
+            "iceberg_functions.if_else(val < (1-digit-int), val2, (2-digit-int)) = (1-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo(
+            "iceberg_functions.if_else(val < (1-digit-int), val2, (2-digit-int)) = (1-digit-int)");
+  }
+
+  @Test
+  void sanitizeUnresolvedFunctionCall() {
+    Expression expr =
+        Expressions.predicate(
+            Operation.EQ,
+            Expressions.apply(
+                Expressions.function("catalog", "ns", "f"),
+                Expressions.ref("val"),
+                Expressions.lit(5)),
+            Expressions.lit(7));
+
+    assertThat(ExpressionUtil.sanitize(expr))
+        .hasToString("catalog.ns.f(ref(name=\"val\"), \"(1-digit-int)\") == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.sanitize(STRUCT, expr, true))
+        .hasToString("catalog.ns.f(ref(name=\"val\"), \"(1-digit-int)\") == \"(1-digit-int)\"");
+    assertThat(ExpressionUtil.toSanitizedString(expr))
+        .isEqualTo("catalog.ns.f(val, (1-digit-int)) = (1-digit-int)");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, expr, true))
+        .isEqualTo("catalog.ns.f(val, (1-digit-int)) = (1-digit-int)");
+  }
+
+  @Test
+  void sanitizeInOverFunctionCall() {
+    Expression in =
+        Expressions.predicate(
+            Operation.IN,
+            Expressions.apply(
+                Expressions.function("iceberg_functions", "if_else"),
+                Expressions.isNull("data"),
+                Expressions.ref("val"),
+                Expressions.lit(34)),
+            List.of(1, 2));
+
+    assertThat(ExpressionUtil.toSanitizedString(in))
+        .isEqualTo(
+            "iceberg_functions.if_else(data IS NULL, val, (2-digit-int)) "
+                + "IN ((1-digit-int), (1-digit-int))");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, in, true))
+        .isEqualTo(
+            "iceberg_functions.if_else(data IS NULL, val, (2-digit-int)) "
+                + "IN ((1-digit-int), (1-digit-int))");
+  }
+
+  @Test
+  void sanitizeNotInOverFunctionCall() {
+    Expression notIn =
+        Expressions.predicate(
+            Operation.NOT_IN,
+            Expressions.apply(
+                Expressions.function("iceberg_functions", "if_else"),
+                Expressions.isNull("data"),
+                Expressions.ref("val"),
+                Expressions.lit(34)),
+            List.of(1, 2));
+
+    assertThat(ExpressionUtil.toSanitizedString(notIn))
+        .isEqualTo(
+            "iceberg_functions.if_else(data IS NULL, val, (2-digit-int)) "
+                + "NOT IN ((1-digit-int), (1-digit-int))");
+    assertThat(ExpressionUtil.toSanitizedString(STRUCT, notIn, true))
+        .isEqualTo(
+            "iceberg_functions.if_else(data IS NULL, val, (2-digit-int)) "
+                + "NOT IN ((1-digit-int), (1-digit-int))");
   }
 
   @Test

@@ -22,7 +22,18 @@ import java.io.Serializable;
 import java.util.Locale;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
-/** Represents a boolean expression tree. */
+/**
+ * Represents an Iceberg expression: a value expression, predicate, or aggregation.
+ *
+ * <p>Value expressions from the expressions spec implement this interface through {@link
+ * ValueExpression}.
+ *
+ * <p>Predicates from the expressions spec implement this interface through {@link
+ * BooleanExpression} because the {@link Predicate} interface predates the spec and is more
+ * specific.
+ *
+ * <p>Aggregates (not in the expressions spec) implement this interface through {@link Aggregate}.
+ */
 public interface Expression extends Serializable {
   enum Operation {
     TRUE,
@@ -48,7 +59,10 @@ public interface Expression extends Serializable {
     COUNT_NULL,
     COUNT_STAR,
     MAX,
-    MIN;
+    MIN,
+    REFERENCE,
+    APPLY,
+    LITERAL;
 
     public static Operation fromString(String operationType) {
       Preconditions.checkArgument(null != operationType, "Invalid operation type: null");

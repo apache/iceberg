@@ -535,6 +535,9 @@ public class TestEvaluator {
     Evaluator evaluator = new Evaluator(STRUCT, not(equal("x", 7)));
     assertThat(evaluator.eval(TestHelpers.Row.of(7))).as("not(7 == 7) => false").isFalse();
     assertThat(evaluator.eval(TestHelpers.Row.of(8))).as("not(8 == 7) => false").isTrue();
+    assertThat(new Evaluator(STRUCT, not(lessThan("x", 5))).eval(TestHelpers.Row.of((Object) null)))
+        .as("not(null < 5) => false")
+        .isFalse();
 
     Evaluator structEvaluator = new Evaluator(STRUCT, not(equal("s1.s2.s3.s4.i", 7)));
     assertThat(
