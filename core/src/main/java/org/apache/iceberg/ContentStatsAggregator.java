@@ -56,23 +56,24 @@ class ContentStatsAggregator {
   /**
    * Update the aggregate with the stats of one content file.
    *
-   * @param stats content stats to add to the aggregate
+   * <p>A file without stats leaves every stat in the aggregate unknown.
+   *
+   * @param stats content stats to add to the aggregate, or null if the file has none
    */
   void update(ContentStats stats) {
-    Preconditions.checkArgument(stats != null, "Invalid content stats: null");
     for (FieldStatsAggregator aggregator : fieldAggregators) {
-      aggregator.update(stats.statsFor(aggregator.fieldId()));
+      aggregator.update(stats != null ? stats.statsFor(aggregator.fieldId()) : null);
     }
 
     this.updateCount += 1;
   }
 
   /**
-   * Returns a new {@link ContentStats} with the aggregated stats, or null if {@link #update} was
-   * never called.
+   * Returns a new {@link ContentStats} with the aggregated stats, or null if the aggregate has no
+   * bounds or counts, such as when {@link #update} was never called or a file had no stats.
    */
   ContentStatsStruct result() {
-    if (updateCount < 1) {
+    if (updateCount < 1 || allUnknown()) {
       return null;
     }
 
@@ -82,6 +83,20 @@ class ContentStatsAggregator {
     }
 
     return result;
+  }
+
+  private boolean allUnknown() {
+    if (fieldAggregators.isEmpty()) {
+      return false;
+    }
+
+    for (FieldStatsAggregator aggregator : fieldAggregators) {
+      if (aggregator.hasStats()) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   private static class FieldStatsAggregator {
@@ -139,6 +154,13 @@ class ContentStatsAggregator {
       }
 
       return false;
+    }
+
+    private boolean hasStats() {
+      return valueCount != null
+          || nullValueCount != null
+          || nanValueCount != null
+          || (bounds != null && (bounds.lowerBound() != null || bounds.upperBound() != null));
     }
 
     private FieldStatsStruct<?> result() {
