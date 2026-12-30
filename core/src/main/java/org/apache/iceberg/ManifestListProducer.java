@@ -64,6 +64,7 @@ class ManifestListProducer implements ProducerActions {
   private final ManifestFilterManager<DataFile> filterManager;
   private final ManifestMergeManager<DeleteFile> deleteMergeManager;
   private final ManifestFilterManager<DeleteFile> deleteFilterManager;
+  private final SnapshotSummary.Builder appendedManifestsSummary;
   private final AtomicInteger dvMergeAttempt = new AtomicInteger(0);
   private Consumer<String> deleteFunc;
   private ExecutorService workerPool = ThreadPools.getWorkerPool();
@@ -92,7 +93,12 @@ class ManifestListProducer implements ProducerActions {
   private List<DeleteFile> missingDeleteFiles = null;
   private List<DeleteFile> deletedDeleteFiles = null;
 
-  ManifestListProducer(String tableName, TableOperations ops, long snapshotId, int formatVersion) {
+  ManifestListProducer(
+      String tableName,
+      TableOperations ops,
+      long snapshotId,
+      int formatVersion,
+      SnapshotSummary.Builder appendedManifestsSummary) {
     this.tableName = tableName;
     this.ops = ops;
     this.deleteFunc = ops.io()::deleteFile;
@@ -117,6 +123,7 @@ class ManifestListProducer implements ProducerActions {
     this.mergeManager =
         new DataFileMergeManager(targetManifestSizeBytes, minCountToMerge, mergeEnabled);
     this.filterManager = new DataFileFilterManager();
+    this.appendedManifestsSummary = appendedManifestsSummary;
     this.deleteMergeManager =
         new DeleteFileMergeManager(targetManifestSizeBytes, minCountToMerge, mergeEnabled);
     this.deleteFilterManager = new DeleteFileFilterManager();
@@ -333,6 +340,7 @@ class ManifestListProducer implements ProducerActions {
           "Cannot append manifest with assigned first_row_id: %s",
           manifest.firstRowId());
       appendManifests.add(manifest);
+      appendedManifestsSummary.addedManifest(manifest);
     } else {
       // the manifest must be rewritten with this update's snapshot ID and null first_row_ids
       ManifestFile copiedManifest = copyManifest(manifest);
@@ -350,7 +358,7 @@ class ManifestListProducer implements ProducerActions {
         ops.current().specsById(),
         newManifestFile,
         snapshotId,
-        SnapshotSummary.builder());
+        appendedManifestsSummary);
   }
 
   // guard buffered deletes against concurrent format upgrade

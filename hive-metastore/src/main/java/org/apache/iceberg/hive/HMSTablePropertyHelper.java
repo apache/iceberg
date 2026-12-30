@@ -121,6 +121,8 @@ public class HMSTablePropertyHelper {
     }
     if (summary.get(SnapshotSummary.TOTAL_FILE_SIZE_PROP) != null) {
       parameters.put(StatsSetupConst.TOTAL_SIZE, summary.get(SnapshotSummary.TOTAL_FILE_SIZE_PROP));
+    } else {
+      parameters.remove(StatsSetupConst.TOTAL_SIZE);
     }
 
     setSnapshotStats(metadata, parameters, maxHiveTablePropertySize);

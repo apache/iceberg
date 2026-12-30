@@ -146,6 +146,10 @@ public class SnapshotSummary {
       updatePartitions(spec, file, false);
     }
 
+    boolean fileSizeCountsTrusted() {
+      return metrics.trustFileSizeCounts;
+    }
+
     public void addedManifest(ManifestFile manifest) {
       this.trustPartitionMetrics = false;
       partitionMetrics.clear();
@@ -239,7 +243,8 @@ public class SnapshotSummary {
     private long removedPosDeletes = 0L;
     private long addedEqDeletes = 0L;
     private long removedEqDeletes = 0L;
-    private boolean trustSizeAndDeleteCounts = true;
+    private boolean trustFileSizeCounts = true;
+    private boolean trustDeleteCounts = true;
 
     void clear() {
       this.addedSize = 0L;
@@ -260,7 +265,8 @@ public class SnapshotSummary {
       this.removedPosDeletes = 0L;
       this.addedEqDeletes = 0L;
       this.removedEqDeletes = 0L;
-      this.trustSizeAndDeleteCounts = true;
+      this.trustFileSizeCounts = true;
+      this.trustDeleteCounts = true;
     }
 
     void addTo(ImmutableMap.Builder<String, String> builder) {
@@ -278,9 +284,12 @@ public class SnapshotSummary {
       setIf(addedRecords > 0, builder, ADDED_RECORDS_PROP, addedRecords);
       setIf(deletedRecords > 0, builder, DELETED_RECORDS_PROP, deletedRecords);
 
-      if (trustSizeAndDeleteCounts) {
+      if (trustFileSizeCounts) {
         setIf(addedSize > 0, builder, ADDED_FILE_SIZE_PROP, addedSize);
         setIf(removedSize > 0, builder, REMOVED_FILE_SIZE_PROP, removedSize);
+      }
+
+      if (trustDeleteCounts) {
         setIf(addedPosDeletes > 0, builder, ADDED_POS_DELETES_PROP, addedPosDeletes);
         setIf(removedPosDeletes > 0, builder, REMOVED_POS_DELETES_PROP, removedPosDeletes);
         setIf(addedEqDeletes > 0, builder, ADDED_EQ_DELETES_PROP, addedEqDeletes);
@@ -351,11 +360,18 @@ public class SnapshotSummary {
           this.addedRecords += manifest.addedRowsCount();
           this.removedFiles += manifest.deletedFilesCount();
           this.deletedRecords += manifest.deletedRowsCount();
+          if (manifest.hasAddedFiles() || manifest.hasDeletedFiles()) {
+            // a manifest does not carry the total size of its files
+            this.trustFileSizeCounts = false;
+          }
           break;
         case DELETES:
           this.addedDeleteFiles += manifest.addedFilesCount();
           this.removedDeleteFiles += manifest.deletedFilesCount();
-          this.trustSizeAndDeleteCounts = false;
+          this.trustDeleteCounts = false;
+          if (manifest.hasAddedFiles() || manifest.hasDeletedFiles()) {
+            this.trustFileSizeCounts = false;
+          }
           break;
       }
     }
@@ -379,7 +395,8 @@ public class SnapshotSummary {
       this.removedPosDeletes += other.removedPosDeletes;
       this.addedEqDeletes += other.addedEqDeletes;
       this.removedEqDeletes += other.removedEqDeletes;
-      this.trustSizeAndDeleteCounts = trustSizeAndDeleteCounts && other.trustSizeAndDeleteCounts;
+      this.trustFileSizeCounts = trustFileSizeCounts && other.trustFileSizeCounts;
+      this.trustDeleteCounts = trustDeleteCounts && other.trustDeleteCounts;
     }
   }
 
