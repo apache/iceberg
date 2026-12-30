@@ -427,6 +427,11 @@ public class HTTPClient extends BaseHTTPClient {
   }
 
   static HttpClientConnectionManager configureConnectionManager(Map<String, String> properties) {
+    return configureConnectionManager(properties, null);
+  }
+
+  static HttpClientConnectionManager configureConnectionManager(
+      Map<String, String> properties, TLSConfigurer explicitTlsConfigurer) {
     PoolingHttpClientConnectionManagerBuilder connectionManagerBuilder =
         PoolingHttpClientConnectionManagerBuilder.create();
     ConnectionConfig connectionConfig = configureConnectionConfig(properties);
@@ -447,7 +452,8 @@ public class HTTPClient extends BaseHTTPClient {
                 REST_MAX_CONNECTIONS_PER_ROUTE,
                 REST_MAX_CONNECTIONS_PER_ROUTE_DEFAULT));
 
-    TLSConfigurer tlsConfigurer = loadTlsConfigurer(properties);
+    TLSConfigurer tlsConfigurer =
+        explicitTlsConfigurer != null ? explicitTlsConfigurer : loadTlsConfigurer(properties);
     if (tlsConfigurer != null) {
       HostnameVerifier customVerifier = tlsConfigurer.hostnameVerifier();
       HostnameVerificationPolicy verificationPolicy =
@@ -538,6 +544,7 @@ public class HTTPClient extends BaseHTTPClient {
     private HttpHost proxy;
     private CredentialsProvider proxyCredentialsProvider;
     private AuthSession authSession;
+    private TLSConfigurer tlsConfigurer;
 
     private Builder(Map<String, String> properties) {
       this.properties = properties;
@@ -592,6 +599,17 @@ public class HTTPClient extends BaseHTTPClient {
       return this;
     }
 
+    /**
+     * Sets an explicit {@link TLSConfigurer} instance to customize TLS, bypassing the {@code
+     * rest.client.tls.configurer-impl} class-name lookup. When set, this instance takes precedence
+     * over that property. Used to inject a client identity (mutual TLS) built in code rather than
+     * loaded reflectively.
+     */
+    public Builder withTLSConfigurer(TLSConfigurer configurer) {
+      this.tlsConfigurer = configurer;
+      return this;
+    }
+
     public HTTPClient build() {
       withHeader(CLIENT_VERSION_HEADER, IcebergBuild.fullVersion());
       withHeader(CLIENT_GIT_COMMIT_SHORT_HEADER, IcebergBuild.gitCommitShortId());
@@ -634,7 +652,7 @@ public class HTTPClient extends BaseHTTPClient {
           baseHeaders,
           mapper,
           properties,
-          configureConnectionManager(properties),
+          configureConnectionManager(properties, tlsConfigurer),
           authSession);
     }
   }
