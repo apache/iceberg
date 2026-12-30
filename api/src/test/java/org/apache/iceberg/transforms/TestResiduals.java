@@ -26,12 +26,17 @@ import static org.apache.iceberg.expressions.Expressions.alwaysTrue;
 import static org.apache.iceberg.expressions.Expressions.and;
 import static org.apache.iceberg.expressions.Expressions.equal;
 import static org.apache.iceberg.expressions.Expressions.greaterThan;
+import static org.apache.iceberg.expressions.Expressions.greaterThanOrEqual;
 import static org.apache.iceberg.expressions.Expressions.in;
 import static org.apache.iceberg.expressions.Expressions.isNaN;
 import static org.apache.iceberg.expressions.Expressions.lessThan;
+import static org.apache.iceberg.expressions.Expressions.lessThanOrEqual;
+import static org.apache.iceberg.expressions.Expressions.not;
 import static org.apache.iceberg.expressions.Expressions.notIn;
 import static org.apache.iceberg.expressions.Expressions.notNaN;
+import static org.apache.iceberg.expressions.Expressions.notStartsWith;
 import static org.apache.iceberg.expressions.Expressions.or;
+import static org.apache.iceberg.expressions.Expressions.startsWith;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -288,6 +293,83 @@ public class TestResiduals {
 
     residual = resEval.residualFor(Row.of((Object) null));
     assertThat(residual).as("null not in [a, b, c] => true").isEqualTo(alwaysTrue());
+  }
+
+  @Test
+  public void lessThanWithNullPartition() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
+
+    ResidualEvaluator ltEval = ResidualEvaluator.of(spec, lessThan("dateint", 20170815), true);
+    assertThat(ltEval.residualFor(Row.of((Object) null)))
+        .as("null < 20170815 => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator ltEqEval =
+        ResidualEvaluator.of(spec, lessThanOrEqual("dateint", 20170815), true);
+    assertThat(ltEqEval.residualFor(Row.of((Object) null)))
+        .as("null <= 20170815 => false")
+        .isEqualTo(alwaysFalse());
+  }
+
+  @Test
+  public void notLessThanWithNullPartition() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
+
+    ResidualEvaluator notLtEval =
+        ResidualEvaluator.of(spec, not(lessThan("dateint", 20170815)), true);
+    assertThat(notLtEval.residualFor(Row.of((Object) null)))
+        .as("not (null < 20170815) => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator notLtEqEval =
+        ResidualEvaluator.of(spec, not(lessThanOrEqual("dateint", 20170815)), true);
+    assertThat(notLtEqEval.residualFor(Row.of((Object) null)))
+        .as("not (null <= 20170815) => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator notGtEqEval =
+        ResidualEvaluator.of(spec, not(greaterThanOrEqual("dateint", 20170815)), true);
+    assertThat(notGtEqEval.residualFor(Row.of((Object) null)))
+        .as("not (null >= 20170815) => false")
+        .isEqualTo(alwaysFalse());
+  }
+
+  @Test
+  public void startsWithWithNullPartition() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "category", Types.StringType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("category").build();
+
+    ResidualEvaluator startsWithEval =
+        ResidualEvaluator.of(spec, startsWith("category", "ab"), true);
+    assertThat(startsWithEval.residualFor(Row.of("abcd"))).isEqualTo(alwaysTrue());
+    assertThat(startsWithEval.residualFor(Row.of("wxyz"))).isEqualTo(alwaysFalse());
+    assertThat(startsWithEval.residualFor(Row.of((Object) null)))
+        .as("null startsWith ab => false")
+        .isEqualTo(alwaysFalse());
+
+    ResidualEvaluator notStartsWithEval =
+        ResidualEvaluator.of(spec, notStartsWith("category", "ab"), true);
+    assertThat(notStartsWithEval.residualFor(Row.of("abcd"))).isEqualTo(alwaysFalse());
+    assertThat(notStartsWithEval.residualFor(Row.of("wxyz"))).isEqualTo(alwaysTrue());
+    assertThat(notStartsWithEval.residualFor(Row.of((Object) null)))
+        .as("null notStartsWith ab => true")
+        .isEqualTo(alwaysTrue());
+  }
+
+  @Test
+  public void nullExpression() {
+    Schema schema = new Schema(Types.NestedField.optional(50, "dateint", Types.IntegerType.get()));
+
+    PartitionSpec spec = PartitionSpec.builderFor(schema).identity("dateint").build();
+
+    // RESTFileScanTaskParser passes a null filter when a task has no residual filter.
+    assertThat(ResidualEvaluator.of(spec, null, true)).isNotNull();
+    assertThat(ResidualEvaluator.unpartitioned(null).residualFor(Row.of(1))).isNull();
   }
 
   @Test
