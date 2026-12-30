@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.TrustManagerFactory;
 import org.apache.hc.client5.http.auth.AuthScope;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
@@ -60,6 +61,7 @@ import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.iceberg.IcebergBuild;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.exceptions.RESTException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.rest.auth.AuthSession;
@@ -71,9 +73,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junitpioneer.jupiter.RestoreSystemProperties;
 import org.mockserver.configuration.Configuration;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.logging.MockServerLogger;
@@ -691,6 +695,42 @@ public class TestHTTPClient {
                 assertThat(header.getValues())
                     .extracting(value -> value.getValue())
                     .containsExactly("application/json"));
+  }
+
+  @ParameterizedTest
+  @RestoreSystemProperties
+  @CsvSource({"https.protocols, TLSv1.1", "https.cipherSuites, TLS_RSA_WITH_NULL_SHA256"})
+  void tlsSystemPropertyIsApplied(String name, String disabledValue) throws IOException {
+    System.setProperty(name, disabledValue);
+    try (RESTClient client =
+        HTTPClient.builder(Map.of())
+            .uri(String.format("https://127.0.0.1:%d", PORT))
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      assertThatThrownBy(() -> client.head("v1/config", Map.of(), mock(ErrorHandler.class)))
+          .isInstanceOf(RESTException.class)
+          .hasMessage("Error occurred while processing HEAD request")
+          .hasRootCauseMessage(
+              "No appropriate protocol (protocol is disabled or cipher suites are inappropriate)");
+    }
+  }
+
+  @ParameterizedTest
+  @RestoreSystemProperties
+  @ValueSource(strings = {"https.protocols", "https.cipherSuites"})
+  void blankTlsSystemPropertyIsIgnored(String name) throws IOException {
+    System.setProperty(name, " ");
+    try (RESTClient client =
+        HTTPClient.builder(Map.of())
+            .uri(String.format("https://127.0.0.1:%d", PORT))
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      // the handshake gets as far as rejecting the self-signed certificate
+      assertThatThrownBy(() -> client.head("v1/config", Map.of(), mock(ErrorHandler.class)))
+          .isInstanceOf(RESTException.class)
+          .hasMessage("Error occurred while processing HEAD request")
+          .hasCauseInstanceOf(SSLHandshakeException.class);
+    }
   }
 
   @ParameterizedTest
