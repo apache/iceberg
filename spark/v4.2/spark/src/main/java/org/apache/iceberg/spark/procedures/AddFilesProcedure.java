@@ -18,17 +18,22 @@
  */
 package org.apache.iceberg.spark.procedures;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.apache.hadoop.conf.Configuration;
+import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.hadoop.Util;
 import org.apache.iceberg.mapping.MappingUtil;
 import org.apache.iceberg.mapping.NameMapping;
 import org.apache.iceberg.mapping.NameMappingParser;
@@ -163,14 +168,16 @@ class AddFilesProcedure extends BaseProcedure {
     return modifyIcebergTable(
         destIdent,
         table -> {
-          ensureNameMappingPresent(table);
-
           if (isFileIdentifier(sourceIdent)) {
             Path sourcePath = new Path(sourceIdent.name());
+            // Fail before committing the name mapping so that a bad path leaves the table unchanged
+            validateSourcePathExists(sourcePath);
+            ensureNameMappingPresent(table);
             String format = sourceIdent.namespace()[0];
             importFileTable(
                 table, sourcePath, format, partitionFilter, checkDuplicateFiles, parallelism);
           } else {
+            ensureNameMappingPresent(table);
             importCatalogTable(
                 table, sourceIdent, partitionFilter, checkDuplicateFiles, parallelism);
           }
@@ -178,6 +185,20 @@ class AddFilesProcedure extends BaseProcedure {
           Snapshot snapshot = table.currentSnapshot();
           return toOutputRows(snapshot);
         });
+  }
+
+  private void validateSourcePathExists(Path sourcePath) {
+    Configuration conf = spark().sessionState().newHadoopConf();
+    FileSystem fs = Util.getFs(sourcePath, conf);
+    boolean exists;
+    try {
+      exists = fs.exists(sourcePath);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to check source path: " + sourcePath, e);
+    }
+
+    Preconditions.checkArgument(
+        exists, "Cannot add files from a path that does not exist: %s", sourcePath);
   }
 
   private static void ensureNameMappingPresent(Table table) {
