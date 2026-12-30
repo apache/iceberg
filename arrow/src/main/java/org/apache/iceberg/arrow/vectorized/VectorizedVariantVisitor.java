@@ -92,7 +92,8 @@ class VectorizedVariantVisitor extends ParquetVariantVisitor<VectorizedReader<?>
     return null;
   }
 
-  // the typed_value throws below are not reached; shredded variants use RowBasedVariantReader
+  // the typed_value throws below are not reached; shredded variants are read by the reader built
+  // in VectorizedReaderBuilder.variant()
   @Override
   public VectorizedReader<?> primitive(PrimitiveType primitive) {
     throw new UnsupportedOperationException("Unsupported variant: shredded typed_value primitive");

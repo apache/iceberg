@@ -166,6 +166,15 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     return false;
   }
 
+  /**
+   * Returns whether shredded variants are read by a vectorized reader instead of row by row.
+   * Engines that return true must handle a dictionary-encoded metadata holder in {@link
+   * VectorHolder.VariantVectorHolder}, as for unshredded variants.
+   */
+  protected boolean supportsShreddedVariants() {
+    return false;
+  }
+
   @Override
   public VectorizedReader<?> struct(
       Types.StructType expected, GroupType groupType, List<VectorizedReader<?>> fieldReaders) {
@@ -260,7 +269,7 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     }
 
     if (isShredded(variant.asGroupType())) {
-      // shredded variants are read by the row-based reader built in variant()
+      // shredded variants are read by the reader built in variant()
       return null;
     }
 
@@ -280,6 +289,16 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     }
 
     String[] path = currentPath();
+    Types.NestedField variantField = icebergSchema.findField(variant.getId().intValue());
+    if (supportsShreddedVariants()) {
+      VectorizedArrowReader.VectorizedShreddedVariantReader shreddedReader =
+          VectorizedArrowReader.VectorizedShreddedVariantReader.create(
+              variantField, variant, parquetSchema, path, rootAllocator, setArrowValidityVector);
+      if (shreddedReader != null) {
+        return shreddedReader;
+      }
+    }
+
     ParquetValueReader<Variant> reader =
         (ParquetValueReader<Variant>)
             ParquetVariantVisitor.visit(
@@ -287,9 +306,7 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     int definitionLevel = parquetSchema.getMaxDefinitionLevel(path) - 1;
 
     return new VectorizedArrowReader.RowBasedVariantReader(
-        icebergSchema.findField(variant.getId().intValue()),
-        ParquetValueReaders.option(variant, definitionLevel, reader),
-        rootAllocator);
+        variantField, ParquetValueReaders.option(variant, definitionLevel, reader), rootAllocator);
   }
 
   private static boolean isShredded(GroupType variant) {
