@@ -48,6 +48,7 @@ class AvroFileAppender<D> implements FileAppender<D> {
       OutputFile file,
       Function<Schema, DatumWriter<?>> createWriterFunc,
       CodecFactory codec,
+      int syncInterval,
       Map<String, String> metadata,
       MetricsConfig metricsConfig,
       boolean overwrite)
@@ -55,7 +56,7 @@ class AvroFileAppender<D> implements FileAppender<D> {
     this.icebergSchema = icebergSchema;
     this.stream = overwrite ? file.createOrOverwrite() : file.create();
     this.datumWriter = createWriterFunc.apply(schema);
-    this.writer = newAvroWriter(schema, stream, datumWriter, codec, metadata);
+    this.writer = newAvroWriter(schema, stream, datumWriter, codec, syncInterval, metadata);
     this.metricsConfig = metricsConfig;
   }
 
@@ -103,6 +104,7 @@ class AvroFileAppender<D> implements FileAppender<D> {
       PositionOutputStream stream,
       DatumWriter<?> metricsAwareDatumWriter,
       CodecFactory codec,
+      int syncInterval,
       Map<String, String> metadata)
       throws IOException {
     DataFileWriter<D> writer = new DataFileWriter<>((DatumWriter<D>) metricsAwareDatumWriter);
@@ -113,6 +115,7 @@ class AvroFileAppender<D> implements FileAppender<D> {
       writer.setMeta(entry.getKey(), entry.getValue());
     }
 
-    return writer.create(schema, stream);
+    // set after create() so writers don't pre-allocate a block buffer sized for the interval
+    return writer.create(schema, stream).setSyncInterval(syncInterval);
   }
 }
