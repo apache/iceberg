@@ -93,6 +93,15 @@ public class ContinuousSplitPlannerImpl implements ContinuousSplitPlanner {
         Lists.newArrayList(
             SnapshotUtil.ancestorsBetween(
                 table, currentSnapshot.snapshotId(), lastConsumedSnapshotId));
+    if (lastConsumedSnapshotId == null) {
+      Snapshot oldestAncestor = snapshots.get(snapshots.size() - 1);
+      Preconditions.checkArgument(
+          oldestAncestor.parentId() == null,
+          "Cannot plan incremental scan from empty position because snapshot %s "
+              + "(parent of oldest available snapshot %s) has expired",
+          oldestAncestor.parentId(),
+          oldestAncestor.snapshotId());
+    }
     if (snapshots.size() <= maxPlanningSnapshotCount) {
       return currentSnapshot;
     } else {
