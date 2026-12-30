@@ -185,6 +185,69 @@ public class TestSchemaUtils {
   }
 
   @Test
+  public void testNeedsDataTypeUpdateDecimalWiderPrecision() {
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(14, 2)))
+        .isEqualTo(DecimalType.of(14, 2));
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(38, 2)))
+        .isEqualTo(DecimalType.of(38, 2));
+    // precision beyond the Iceberg maximum is capped
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(40, 2)))
+        .isEqualTo(DecimalType.of(38, 2));
+  }
+
+  @Test
+  public void testNeedsDataTypeUpdateDecimalNoPromotion() {
+    // same or smaller precision
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(10, 2)))
+        .isNull();
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(8, 2)))
+        .isNull();
+    // a scale change is not a valid promotion
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema(14, 3)))
+        .isNull();
+    // already at the Iceberg maximum
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(38, 2), decimalSchema(40, 2)))
+        .isNull();
+    // precision unknown from the schema
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), Decimal.schema(2))).isNull();
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema("", 2)))
+        .isNull();
+    assertThat(SchemaUtils.needsDataTypeUpdate(DecimalType.of(10, 2), decimalSchema("abc", 2)))
+        .isNull();
+    assertThat(SchemaUtils.needsDataTypeUpdate(IntegerType.get(), decimalSchema(14, 2))).isNull();
+  }
+
+  @Test
+  public void testApplySchemaUpdatesDecimalWiderPrecision() {
+    UpdateSchema updateSchema = mock(UpdateSchema.class);
+    Table table = mock(Table.class);
+    when(table.schema())
+        .thenReturn(
+            new org.apache.iceberg.Schema(
+                NestedField.required(1, "d1", DecimalType.of(10, 2)),
+                NestedField.required(2, "d2", DecimalType.of(18, 2))));
+    when(table.updateSchema()).thenReturn(updateSchema);
+
+    // the update to "d2" should be ignored as the column is already at least as wide
+    SchemaUpdate.Consumer consumer = new SchemaUpdate.Consumer();
+    consumer.updateType("d1", DecimalType.of(14, 2));
+    consumer.updateType("d2", DecimalType.of(14, 2));
+
+    SchemaUtils.applySchemaUpdates(table, consumer);
+    verify(updateSchema).updateColumn(eq("d1"), eq(DecimalType.of(14, 2)));
+    verify(updateSchema).updateColumn(any(), any());
+    verify(updateSchema).commit();
+  }
+
+  private static Schema decimalSchema(int precision, int scale) {
+    return decimalSchema(String.valueOf(precision), scale);
+  }
+
+  private static Schema decimalSchema(String precision, int scale) {
+    return Decimal.builder(scale).parameter("connect.decimal.precision", precision).build();
+  }
+
+  @Test
   public void testCreatePartitionSpecUnpartitioned() {
     PartitionSpec spec = SchemaUtils.createPartitionSpec(SCHEMA_FOR_SPEC, ImmutableList.of());
     assertThat(spec.isPartitioned()).isFalse();
