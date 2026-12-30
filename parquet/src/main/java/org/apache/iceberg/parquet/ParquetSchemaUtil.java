@@ -32,6 +32,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.column.ColumnDescriptor;
+import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.io.InvalidRecordException;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.MessageType;
@@ -144,55 +145,82 @@ public class ParquetSchemaUtil {
    */
   public static MessageType pruneColumns(MessageType fileSchema, Schema expectedSchema) {
     // column order must match the incoming type, so it doesn't matter that the ids are unordered
-    Set<Integer> selectedIds = Sets.newHashSet(TypeUtil.getProjectedIds(expectedSchema));
+    Set<Integer> selectedIds = TypeUtil.getProjectedIds(expectedSchema);
     // retain one real leaf under each struct that projects no file columns, only constants like
     // default values or no fields at all, so its definition level still shows whether the struct
     // is present
-    TypeWithSchemaVisitor.visit(
-        expectedSchema.asStruct(), fileSchema, new PresenceColumnSelector(fileSchema, selectedIds));
+    PresenceColumnSelector presenceColumns = new PresenceColumnSelector(fileSchema, selectedIds);
+    TypeWithSchemaVisitor.visit(expectedSchema.asStruct(), fileSchema, presenceColumns);
     return (MessageType)
         TypeWithSchemaVisitor.visit(
-            expectedSchema.asStruct(), fileSchema, new PruneColumns(selectedIds));
+            expectedSchema.asStruct(),
+            fileSchema,
+            new PruneColumns(selectedIds, presenceColumns.paths()));
   }
 
   /**
-   * Adds one leaf id under each projected struct that would otherwise retain no file leaf, because
+   * Selects one leaf under each projected struct that would otherwise retain no file leaf, because
    * its fields are all constants or it has no fields. That leaf's definition level is what still
    * shows whether the struct is present.
+   *
+   * <p>Each method returns whether a leaf under the type is read. The readers do not read a type
+   * without an expected type, even if its id is selected.
    */
-  private static class PresenceColumnSelector extends TypeWithSchemaVisitor<Void> {
+  private static class PresenceColumnSelector extends TypeWithSchemaVisitor<Boolean> {
     private final MessageType fileSchema;
     private final Set<Integer> selectedIds;
+    // paths, not ids, because a variant's leaves have no ids
+    private final Set<ColumnPath> paths = Sets.newHashSet();
 
     private PresenceColumnSelector(MessageType fileSchema, Set<Integer> selectedIds) {
       this.fileSchema = fileSchema;
       this.selectedIds = selectedIds;
     }
 
-    @Override
-    public Void struct(Types.StructType expected, GroupType struct, List<Void> fields) {
-      // the struct is not projected, so there is nothing to track
-      if (expected == null) {
-        return null;
-      }
-
-      String[] path = currentPath();
-      List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
-      // add a presence column only if no real leaf under the struct is already read
-      boolean readsRealLeaf = leaves.stream().anyMatch(leaf -> selectedIds.contains(leafId(leaf)));
-      if (!readsRealLeaf) {
-        ColumnDescriptor presence = selectPresenceColumn(fileSchema, path, leaves);
-        if (presence != null) {
-          selectedIds.add(leafId(presence));
-        }
-      }
-
-      return null;
+    private Set<ColumnPath> paths() {
+      return paths;
     }
 
     @Override
-    public Void variant(Types.VariantType expected, GroupType variantGroup, Void result) {
-      return null;
+    public Boolean struct(Types.StructType expected, GroupType struct, List<Boolean> fields) {
+      boolean readsLeaf = fields.contains(true);
+      if (expected == null || readsLeaf) {
+        return readsLeaf;
+      }
+
+      ColumnDescriptor presence = selectPresenceColumn(fileSchema, currentPath());
+      if (presence == null) {
+        return false;
+      }
+
+      paths.add(ColumnPath.get(presence.getPath()));
+      return true;
+    }
+
+    @Override
+    public Boolean list(Types.ListType expected, GroupType list, Boolean element) {
+      return element;
+    }
+
+    @Override
+    public Boolean map(Types.MapType expected, GroupType map, Boolean key, Boolean value) {
+      return Boolean.TRUE.equals(key) || Boolean.TRUE.equals(value);
+    }
+
+    @Override
+    public Boolean variant(Types.VariantType expected, GroupType variantGroup, Boolean result) {
+      // a variant's leaves have no ids, so its group's id shows whether they are read
+      return expected != null && isSelected(variantGroup);
+    }
+
+    @Override
+    public Boolean primitive(
+        org.apache.iceberg.types.Type.PrimitiveType expected, PrimitiveType primitive) {
+      return expected != null && isSelected(primitive);
+    }
+
+    private boolean isSelected(Type type) {
+      return type.getId() != null && selectedIds.contains(type.getId().intValue());
     }
   }
 
@@ -202,13 +230,13 @@ public class ParquetSchemaUtil {
    *
    * <p>The column can be under a nested struct, list, or map. Under a list or map it can hold
    * several values for one struct value, and the first value's definition level gives the struct's
-   * presence.
+   * presence. Under a variant it is the {@code metadata} column, which is always required.
    *
    * @param fileSchema a Parquet file schema
    * @param path the path of the struct in the file schema
    * @param expectedFields the struct's projected fields
    * @return the presence column, or null if the struct and every group above it are required, or if
-   *     no leaf column under it has a field ID
+   *     no leaf column under it has a field ID or is a variant's metadata
    * @throws IllegalStateException if the struct can be null, there is no presence column, and a
    *     field has an initial default
    */
@@ -218,8 +246,7 @@ public class ParquetSchemaUtil {
       return null;
     }
 
-    ColumnDescriptor presence =
-        selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+    ColumnDescriptor presence = selectPresenceColumn(fileSchema, path);
     Preconditions.checkState(
         presence != null
             || expectedFields.stream().noneMatch(field -> field.initialDefault() != null),
@@ -228,28 +255,30 @@ public class ParquetSchemaUtil {
     return presence;
   }
 
-  private static ColumnDescriptor selectPresenceColumn(
-      MessageType fileSchema, String[] path, List<ColumnDescriptor> leaves) {
+  private static ColumnDescriptor selectPresenceColumn(MessageType fileSchema, String[] path) {
     if (fileSchema.getMaxDefinitionLevel(path) <= 0) {
       return null;
     }
 
-    return leaves.stream()
-        .min(Comparator.comparingInt(ColumnDescriptor::getMaxRepetitionLevel))
+    return leafColumns(fileSchema, path).stream()
+        .min(
+            Comparator.comparing(
+                    (ColumnDescriptor column) -> column.getPrimitiveType().getId() == null)
+                .thenComparingInt(ColumnDescriptor::getMaxRepetitionLevel))
         .orElse(null);
   }
 
-  /** Returns the leaf columns with ids under the given path. */
+  /** Returns the leaf columns with ids, and the metadata of variants, under the given path. */
   private static List<ColumnDescriptor> leafColumns(MessageType fileSchema, String[] path) {
     List<ColumnDescriptor> columns = Lists.newArrayList();
     for (ColumnDescriptor column : fileSchema.getColumns()) {
-      // a presence column is kept in the read set by id, so a leaf without one cannot be used
-      if (column.getPrimitiveType().getId() == null) {
+      String[] columnPath = column.getPath();
+      if (columnPath.length <= path.length) {
         continue;
       }
 
-      String[] columnPath = column.getPath();
-      if (columnPath.length <= path.length) {
+      if (column.getPrimitiveType().getId() == null
+          && !isVariantMetadata(fileSchema, path, columnPath)) {
         continue;
       }
 
@@ -269,8 +298,24 @@ public class ParquetSchemaUtil {
     return columns;
   }
 
-  private static int leafId(ColumnDescriptor column) {
-    return column.getPrimitiveType().getId().intValue();
+  /**
+   * Returns whether a column without an id is the metadata of a variant under the struct at a path.
+   *
+   * <p>Iceberg 1.9 wrote variants without the VARIANT annotation, so this relies on the ids. The
+   * spec requires an id on a variant's group and forbids ids on its metadata and value.
+   */
+  private static boolean isVariantMetadata(
+      MessageType fileSchema, String[] structPath, String[] columnPath) {
+    int parentLength = columnPath.length - 1;
+    if (parentLength <= structPath.length
+        || !ParquetVariantVisitor.METADATA.equals(columnPath[parentLength])) {
+      return false;
+    }
+
+    GroupType parent = fileSchema.getType(Arrays.copyOf(columnPath, parentLength)).asGroupType();
+    return parent.getId() != null
+        && (parent.containsField(ParquetVariantVisitor.VALUE)
+            || parent.containsField(ParquetVariantVisitor.TYPED_VALUE));
   }
 
   /**

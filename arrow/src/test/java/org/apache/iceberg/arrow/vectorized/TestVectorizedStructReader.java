@@ -107,7 +107,15 @@ class TestVectorizedStructReader {
   }
 
   @Test
-  void structWithOnlyVariantLeavesRejectsInitialDefault() throws IOException {
+  void variantMetadataPresenceLeaf() throws IOException {
+    assertStructNullsFromUnprojectedLeaf(
+        VariantType.get(),
+        row -> Variant.of(Variants.metadata(), Variants.of(row)),
+        WriterVersion.PARQUET_1_0);
+  }
+
+  @Test
+  void structWithOnlyVariantLeavesAppliesInitialDefault() throws IOException {
     StructType writeStruct = StructType.of(NestedField.optional(2, "v", VariantType.get()));
     File dataFile =
         write(
@@ -124,15 +132,17 @@ class TestVectorizedStructReader {
                     .ofType(IntegerType.get())
                     .withInitialDefault(Literal.of(7))
                     .build()));
-    String message =
-        "Cannot apply initial default, no leaf column tracks whether struct at [s] is present";
+    assertStructNullsMatchRowReader(dataFile, readSchema, ImmutableMap.of());
 
-    assertThatThrownBy(() -> readRows(dataFile, readSchema, ImmutableMap.of()))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage(message);
-    assertThatThrownBy(() -> readStructNulls(dataFile, readSchema, ImmutableMap.of()))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage(message);
+    List<Record> rows = readRows(dataFile, readSchema, ImmutableMap.of());
+    for (int row = 0; row < NUM_ROWS; row++) {
+      Record struct = (Record) rows.get(row).get(0);
+      if (row % 3 == 0) {
+        assertThat(struct).isNull();
+      } else {
+        assertThat(struct.getField("added")).isEqualTo(7);
+      }
+    }
   }
 
   @ParameterizedTest
@@ -159,46 +169,30 @@ class TestVectorizedStructReader {
   }
 
   @Test
-  void structWithOnlyVariantLeavesReadsLikeRowReaderWithoutDefault() throws IOException {
-    StructType writeStruct = StructType.of(NestedField.optional(2, "v", VariantType.get()));
-    File dataFile =
-        write(
-            writeStruct,
-            (struct, row) ->
-                struct.setField("v", Variant.of(Variants.metadata(), Variants.of(row))),
-            WriterVersion.PARQUET_1_0);
-
-    Schema readSchema =
-        structSchema(StructType.of(NestedField.optional(3, "added", IntegerType.get())));
-    assertStructNullsMatchRowReader(dataFile, readSchema, ImmutableMap.of());
+  void fileWithoutFieldIdsReadsStructLikeRowReader() throws IOException {
+    assertStructNullsMatchRowReader(writeWithoutFieldIds(), STRUCT_SCHEMA, ImmutableMap.of());
   }
 
   @Test
-  void fileWithoutFieldIdsReadsStructLikeRowReader() throws IOException {
-    MessageType fileSchema =
-        Types.buildMessage()
-            .optionalGroup()
-            .optional(PrimitiveTypeName.INT64)
-            .named("id")
-            .named("s")
-            .named("table");
-    File dataFile = new File(tempDir, "no-ids.parquet");
-    try (ParquetWriter<Group> writer =
-        ExampleParquetWriter.builder(new LocalOutputFile(dataFile.toPath()))
-            .withType(fileSchema)
-            .build()) {
-      SimpleGroupFactory factory = new SimpleGroupFactory(fileSchema);
-      for (int row = 0; row < NUM_ROWS; row++) {
-        Group record = factory.newGroup();
-        if (row % 3 != 0) {
-          record.addGroup("s").append("id", (long) row);
-        }
+  void structInFileWithoutFieldIdsRejectsInitialDefault() throws IOException {
+    File dataFile = writeWithoutFieldIds();
+    Schema readSchema =
+        structSchema(
+            StructType.of(
+                NestedField.optional("added")
+                    .withId(3)
+                    .ofType(IntegerType.get())
+                    .withInitialDefault(Literal.of(7))
+                    .build()));
+    String message =
+        "Cannot apply initial default, no leaf column tracks whether struct at [s] is present";
 
-        writer.write(record);
-      }
-    }
-
-    assertStructNullsMatchRowReader(dataFile, STRUCT_SCHEMA, ImmutableMap.of());
+    assertThatThrownBy(() -> readRows(dataFile, readSchema, ImmutableMap.of()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(message);
+    assertThatThrownBy(() -> readStructNulls(dataFile, readSchema, ImmutableMap.of()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage(message);
   }
 
   @Test
@@ -275,6 +269,33 @@ class TestVectorizedStructReader {
           .as("struct null flag at row %s", row)
           .isEqualTo(row % 3 == 0);
     }
+  }
+
+  private File writeWithoutFieldIds() throws IOException {
+    MessageType fileSchema =
+        Types.buildMessage()
+            .optionalGroup()
+            .optional(PrimitiveTypeName.INT64)
+            .named("id")
+            .named("s")
+            .named("table");
+    File dataFile = new File(tempDir, "no-ids.parquet");
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(new LocalOutputFile(dataFile.toPath()))
+            .withType(fileSchema)
+            .build()) {
+      SimpleGroupFactory factory = new SimpleGroupFactory(fileSchema);
+      for (int row = 0; row < NUM_ROWS; row++) {
+        Group record = factory.newGroup();
+        if (row % 3 != 0) {
+          record.addGroup("s").append("id", (long) row);
+        }
+
+        writer.write(record);
+      }
+    }
+
+    return dataFile;
   }
 
   // writes NUM_ROWS rows where s is null on every third row
