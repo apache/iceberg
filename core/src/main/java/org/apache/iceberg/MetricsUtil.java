@@ -410,14 +410,13 @@ public class MetricsUtil {
       String qualifiedName = idToName.get(id);
       Types.NestedField field = schema.findField(id);
 
-      Object[] metrics =
-          READABLE_METRIC_COLS.stream()
-              .map(readableMetric -> readableMetric.value(file, field))
-              .toArray();
-
       if (field.type().isPrimitiveType() // Iceberg stores metrics only for primitive types
           && projectedSchema.field(qualifiedName)
               != null) { // User has requested this column metric
+        Object[] metrics =
+            READABLE_METRIC_COLS.stream()
+                .map(readableMetric -> readableMetric.value(file, field))
+                .toArray();
         colMetrics.add(
             new ReadableColMetricsStruct(
                 qualifiedName, projectedSchema.field(qualifiedName), metrics));
