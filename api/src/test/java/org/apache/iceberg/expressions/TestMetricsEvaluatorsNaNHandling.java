@@ -53,7 +53,7 @@ public class TestMetricsEvaluatorsNaNHandling {
       new TestHelpers.TestDataFile(
           "file.avro",
           TestHelpers.Row.of(),
-          50,
+          10,
           // any value counts, including nulls
           ImmutableMap.<Integer, Long>builder()
               .put(1, 10L)

@@ -48,7 +48,7 @@ abstract class StrictEvalVisitor extends ExpressionVisitors.BoundExpressionVisit
   /** Return true if NaN count is non-zero or is unknown, false if NaN count is 0. */
   protected abstract boolean mayContainNaN(int id);
 
-  /** Return true if NaN count is known and equal to value count, false otherwise. */
+  /** Return true if the NaN count is known and covers every row in the file, false otherwise. */
   protected abstract boolean containsNaNsOnly(int id);
 
   /** Return true if the NaN count is known and non-zero, false otherwise. */
