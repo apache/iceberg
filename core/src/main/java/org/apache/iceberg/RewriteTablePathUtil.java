@@ -257,7 +257,9 @@ public class RewriteTablePathUtil {
               rootManifest == null ? null : newPath(rootManifest, sourcePrefix, targetPrefix),
               snapshot.firstRowId(),
               snapshot.addedRows(),
-              snapshot.keyId());
+              snapshot.keyId(),
+              snapshot.encryptedKeyMetadata(),
+              snapshot.encryptedById());
       newSnapshots.add(newSnapshot);
     }
     return newSnapshots;

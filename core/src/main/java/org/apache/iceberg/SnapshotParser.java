@@ -21,6 +21,8 @@ package org.apache.iceberg;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.Map;
 import org.apache.iceberg.io.FileIO;
@@ -30,6 +32,7 @@ import org.apache.iceberg.io.SeekableInputStream;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.util.ByteBuffers;
 import org.apache.iceberg.util.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,7 +58,10 @@ public class SnapshotParser {
   private static final String FIRST_ROW_ID = "first-row-id";
   private static final String ADDED_ROWS = "added-rows";
   private static final String KEY_ID = "key-id";
+  private static final String ENCRYPTED_KEY_METADATA = "encrypted-key-metadata";
+  private static final String ENCRYPTED_BY_ID = "encrypted-by-id";
 
+  @SuppressWarnings("checkstyle:CyclomaticComplexity")
   static void toJson(Snapshot snapshot, JsonGenerator generator) throws IOException {
     generator.writeStartObject();
     if (snapshot.sequenceNumber() > TableMetadata.INITIAL_SEQUENCE_NUMBER) {
@@ -113,6 +119,15 @@ public class SnapshotParser {
 
     JsonUtil.writeStringFieldIfPresent(KEY_ID, snapshot.keyId(), generator);
 
+    if (snapshot.encryptedKeyMetadata() != null) {
+      generator.writeStringField(
+          ENCRYPTED_KEY_METADATA,
+          Base64.getEncoder()
+              .encodeToString(ByteBuffers.toByteArray(snapshot.encryptedKeyMetadata())));
+    }
+
+    JsonUtil.writeStringFieldIfPresent(ENCRYPTED_BY_ID, snapshot.encryptedById(), generator);
+
     generator.writeEndObject();
   }
 
@@ -125,6 +140,7 @@ public class SnapshotParser {
     return JsonUtil.generate(gen -> toJson(snapshot, gen), pretty);
   }
 
+  @SuppressWarnings("checkstyle:CyclomaticComplexity")
   static Snapshot fromJson(JsonNode node) {
     Preconditions.checkArgument(
         node.isObject(), "Cannot parse table version from a non-object: %s", node);
@@ -179,6 +195,12 @@ public class SnapshotParser {
     Long addedRows = JsonUtil.getLongOrNull(ADDED_ROWS, node);
 
     String keyId = JsonUtil.getStringOrNull(KEY_ID, node);
+    String encodedKeyMetadata = JsonUtil.getStringOrNull(ENCRYPTED_KEY_METADATA, node);
+    ByteBuffer encryptedKeyMetadata =
+        encodedKeyMetadata != null
+            ? ByteBuffer.wrap(Base64.getDecoder().decode(encodedKeyMetadata))
+            : null;
+    String encryptedById = JsonUtil.getStringOrNull(ENCRYPTED_BY_ID, node);
 
     String manifestList = JsonUtil.getStringOrNull(MANIFEST_LIST, node);
     String rootManifest = JsonUtil.getStringOrNull(ROOT_MANIFEST, node);
@@ -196,7 +218,9 @@ public class SnapshotParser {
           rootManifest,
           firstRowId,
           addedRows,
-          keyId);
+          keyId,
+          encryptedKeyMetadata,
+          encryptedById);
 
     } else {
       // fall back to an embedded manifest list. pass in the manifest's InputFile so length can be
