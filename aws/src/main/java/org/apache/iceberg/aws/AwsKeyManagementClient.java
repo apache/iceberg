@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.iceberg.encryption.KeyManagementClient;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.util.SerializableMap;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.services.kms.KmsClient;
@@ -48,6 +49,7 @@ public class AwsKeyManagementClient implements KeyManagementClient {
   private DataKeySpec dataKeySpec;
 
   private transient volatile KmsClient kmsClient;
+  private transient AwsClientFactory clientFactory;
 
   @Override
   public void initialize(Map<String, String> properties) {
@@ -100,11 +102,18 @@ public class AwsKeyManagementClient implements KeyManagementClient {
   }
 
   @Override
-  public void close() {
+  public synchronized void close() {
     if (isResourceClosed.compareAndSet(false, true)) {
-      if (kmsClient != null) {
-        kmsClient.close();
+      try {
+        if (kmsClient != null) {
+          kmsClient.close();
+        }
+      } catch (RuntimeException | Error failure) {
+        MetricsPublisherOwner.closeOnFailure(
+            failure, () -> MetricsPublisherOwner.close(clientFactory));
+        throw failure;
       }
+      MetricsPublisherOwner.close(clientFactory);
     }
   }
 
@@ -120,8 +129,17 @@ public class AwsKeyManagementClient implements KeyManagementClient {
     if (kmsClient == null) {
       synchronized (this) {
         if (kmsClient == null) {
-          AwsClientFactory clientFactory = AwsClientFactories.from(allProperties);
-          kmsClient = clientFactory.kms();
+          Preconditions.checkState(!isResourceClosed.get(), "KMS client is closed");
+          AwsClientFactory factory = AwsClientFactories.from(allProperties);
+          try {
+            KmsClient client = factory.kms();
+            this.clientFactory = factory;
+            this.kmsClient = client;
+          } catch (RuntimeException | Error failure) {
+            MetricsPublisherOwner.closeOnFailure(
+                failure, () -> MetricsPublisherOwner.close(factory));
+            throw failure;
+          }
         }
       }
     }

@@ -87,6 +87,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
           .applyMutation(s3FileIOProperties()::applyEndpointConfigurations)
           .applyMutation(s3FileIOProperties()::applyServiceConfigurations)
           .applyMutation(s3FileIOProperties()::applyRetryConfigurations)
+          .applyMutation(awsClientProperties()::applyMetricsPublisherConfiguration)
           .credentialsProvider(lakeFormationCredentialsProvider())
           .region(Region.of(region()))
           .build();
@@ -102,6 +103,7 @@ public class LakeFormationAwsClientFactory extends AssumeRoleAwsClientFactory {
           .applyMutation(httpClientProperties()::applyHttpClientConfigurations)
           .applyMutation(awsProperties()::applyKmsEndpointConfigurations)
           .applyMutation(awsClientProperties()::applyRetryConfigurations)
+          .applyMutation(awsClientProperties()::applyMetricsPublisherConfiguration)
           .credentialsProvider(lakeFormationCredentialsProvider())
           .region(Region.of(region()))
           .build();

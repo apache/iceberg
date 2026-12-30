@@ -18,11 +18,18 @@
  */
 package org.apache.iceberg.aws.s3;
 
+import java.io.IOException;
 import java.util.Map;
+import org.apache.iceberg.aws.AssumeRoleAwsClientFactory;
+import org.apache.iceberg.aws.AwsClientFactories;
 import org.apache.iceberg.aws.AwsClientFactory;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import org.apache.iceberg.aws.S3FileIOAwsClientFactories;
+import org.apache.iceberg.aws.lakeformation.LakeFormationAwsClientFactory;
+import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.base.Strings;
+import org.apache.iceberg.relocated.com.google.common.io.Closer;
 import org.apache.iceberg.util.SerializableSupplier;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -31,6 +38,9 @@ class PrefixedS3Client implements AutoCloseable {
 
   private final String storagePrefix;
   private final S3FileIOProperties s3FileIOProperties;
+  private Object syncFactory;
+  private Object asyncFactory;
+  private boolean closed;
   private SerializableSupplier<S3Client> s3;
   private SerializableSupplier<S3AsyncClient> s3Async;
   private transient volatile S3Client s3Client;
@@ -48,30 +58,45 @@ class PrefixedS3Client implements AutoCloseable {
     this.s3 = s3;
     this.s3Async = s3Async;
     this.s3FileIOProperties = new S3FileIOProperties(properties);
-    // Do not override s3 client if it was provided
-    if (s3 == null) {
-      Object clientFactory = S3FileIOAwsClientFactories.initialize(properties);
-      if (clientFactory instanceof S3FileIOAwsClientFactory) {
-        this.s3 = ((S3FileIOAwsClientFactory) clientFactory)::s3;
+    try {
+      if (s3 == null) {
+        this.syncFactory = S3FileIOAwsClientFactories.initialize(properties);
+        this.s3 =
+            syncFactory instanceof AwsClientFactory
+                ? ((AwsClientFactory) syncFactory)::s3
+                : ((S3FileIOAwsClientFactory) syncFactory)::s3;
+        if (s3FileIOProperties.isPreloadClientEnabled()) {
+          s3();
+        }
       }
-      if (clientFactory instanceof AwsClientFactory) {
-        this.s3 = ((AwsClientFactory) clientFactory)::s3;
+
+      if (s3Async == null) {
+        // Custom factories historically had separate instances for sync and async clients.
+        this.asyncFactory =
+            isBuiltInFactory(syncFactory)
+                ? syncFactory
+                : S3FileIOAwsClientFactories.initialize(properties);
+        this.s3Async =
+            asyncFactory instanceof AwsClientFactory
+                ? ((AwsClientFactory) asyncFactory)::s3Async
+                : ((S3FileIOAwsClientFactory) asyncFactory)::s3Async;
       }
-      if (s3FileIOProperties.isPreloadClientEnabled()) {
-        s3();
-      }
+    } catch (RuntimeException | Error failure) {
+      MetricsPublisherOwner.closeOnFailure(failure, this::close);
+      throw failure;
+    }
+  }
+
+  private static boolean isBuiltInFactory(Object factory) {
+    if (factory == null) {
+      return false;
     }
 
-    // Do not override s3Async client if it was provided
-    if (s3Async == null) {
-      Object clientFactory = S3FileIOAwsClientFactories.initialize(properties);
-      if (clientFactory instanceof S3FileIOAwsClientFactory) {
-        this.s3Async = ((S3FileIOAwsClientFactory) clientFactory)::s3Async;
-      }
-      if (clientFactory instanceof AwsClientFactory) {
-        this.s3Async = ((AwsClientFactory) clientFactory)::s3Async;
-      }
-    }
+    Class<?> factoryClass = factory.getClass();
+    return factoryClass == AwsClientFactories.defaultFactory().getClass()
+        || factoryClass == DefaultS3FileIOAwsClientFactory.class
+        || factoryClass == AssumeRoleAwsClientFactory.class
+        || factoryClass == LakeFormationAwsClientFactory.class;
   }
 
   public String storagePrefix() {
@@ -82,6 +107,7 @@ class PrefixedS3Client implements AutoCloseable {
     if (s3Client == null) {
       synchronized (this) {
         if (s3Client == null) {
+          Preconditions.checkState(!closed, "S3 client is closed");
           s3Client = s3.get();
         }
       }
@@ -94,6 +120,7 @@ class PrefixedS3Client implements AutoCloseable {
     if (s3AsyncClient == null) {
       synchronized (this) {
         if (s3AsyncClient == null) {
+          Preconditions.checkState(!closed, "S3 async client is closed");
           s3AsyncClient = s3Async.get();
         }
       }
@@ -107,17 +134,30 @@ class PrefixedS3Client implements AutoCloseable {
   }
 
   @Override
-  public void close() {
-    if (null != s3Client) {
-      s3Client.close();
+  public synchronized void close() {
+    if (closed) {
+      return;
     }
+    this.closed = true;
 
-    if (null != s3AsyncClient) {
-      // cleanup usage in analytics accelerator if any
-      if (s3FileIOProperties().isS3AnalyticsAcceleratorEnabled()) {
-        AnalyticsAcceleratorUtil.cleanupCache(s3AsyncClient, s3FileIOProperties);
+    // Closer runs in reverse order and attempts each close even if an earlier one fails.
+    try (Closer closer = Closer.create()) {
+      closer.register(() -> MetricsPublisherOwner.close(syncFactory));
+      if (asyncFactory != syncFactory) {
+        closer.register(() -> MetricsPublisherOwner.close(asyncFactory));
       }
-      s3AsyncClient.close();
+      if (s3AsyncClient != null) {
+        closer.register(s3AsyncClient::close);
+        if (s3FileIOProperties.isS3AnalyticsAcceleratorEnabled()) {
+          closer.register(
+              () -> AnalyticsAcceleratorUtil.cleanupCache(s3AsyncClient, s3FileIOProperties));
+        }
+      }
+      if (s3Client != null) {
+        closer.register(s3Client::close);
+      }
+    } catch (IOException e) {
+      throw new RuntimeIOException(e, "Failed to close S3 clients");
     }
   }
 }

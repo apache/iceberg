@@ -32,7 +32,9 @@ import org.apache.iceberg.CatalogUtil;
 import org.apache.iceberg.TableMetadata;
 import org.apache.iceberg.TableOperations;
 import org.apache.iceberg.aws.AwsClientFactories;
+import org.apache.iceberg.aws.AwsClientFactory;
 import org.apache.iceberg.aws.AwsProperties;
+import org.apache.iceberg.aws.MetricsPublisherOwner;
 import org.apache.iceberg.aws.s3.S3FileIO;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.SupportsNamespaces;
@@ -52,6 +54,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Strings;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.Exceptions;
 import org.apache.iceberg.util.LocationUtil;
 import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.Tasks;
@@ -120,16 +123,33 @@ public class DynamoDbCatalog extends BaseMetastoreCatalog
   @Override
   public void initialize(String name, Map<String, String> properties) {
     this.catalogProperties = ImmutableMap.copyOf(properties);
-    initialize(
-        name,
-        properties.get(CatalogProperties.WAREHOUSE_LOCATION),
-        new AwsProperties(properties),
-        AwsClientFactories.from(properties).dynamo(),
-        initializeFileIO(properties),
-        PropertyUtil.propertyAsBoolean(
-            properties,
-            CatalogProperties.UNIQUE_TABLE_LOCATION,
-            CatalogProperties.UNIQUE_TABLE_LOCATION_DEFAULT));
+    AwsClientFactory factory = AwsClientFactories.from(properties);
+    CloseableGroup resources = new CloseableGroup();
+    resources.setSuppressCloseFailure(true);
+    try {
+      DynamoDbClient client = factory.dynamo();
+      resources.addCloseable(client);
+      FileIO io = initializeFileIO(properties);
+      resources.addCloseable(io);
+      initialize(
+          name,
+          properties.get(CatalogProperties.WAREHOUSE_LOCATION),
+          new AwsProperties(properties),
+          client,
+          io,
+          PropertyUtil.propertyAsBoolean(
+              properties,
+              CatalogProperties.UNIQUE_TABLE_LOCATION,
+              CatalogProperties.UNIQUE_TABLE_LOCATION_DEFAULT),
+          resources);
+    } catch (RuntimeException | Error failure) {
+      resources.addCloseable(() -> MetricsPublisherOwner.close(factory));
+      Exceptions.close(resources, true);
+      throw failure;
+    }
+
+    resources.addCloseable(() -> MetricsPublisherOwner.close(factory));
+    this.closeableGroup = resources;
   }
 
   @VisibleForTesting
@@ -140,6 +160,22 @@ public class DynamoDbCatalog extends BaseMetastoreCatalog
       DynamoDbClient client,
       FileIO io,
       boolean uniqTableLocation) {
+    CloseableGroup resources = new CloseableGroup();
+    resources.setSuppressCloseFailure(true);
+    resources.addCloseable(client);
+    resources.addCloseable(io);
+    initialize(name, path, properties, client, io, uniqTableLocation, resources);
+    this.closeableGroup = resources;
+  }
+
+  private void initialize(
+      String name,
+      String path,
+      AwsProperties properties,
+      DynamoDbClient client,
+      FileIO io,
+      boolean uniqTableLocation,
+      CloseableGroup resources) {
     Preconditions.checkArgument(
         !Strings.isNullOrEmpty(path),
         "Cannot initialize DynamoDbCatalog because warehousePath must not be null or empty");
@@ -151,11 +187,7 @@ public class DynamoDbCatalog extends BaseMetastoreCatalog
     this.fileIO = io;
     this.uniqueTableLocation = uniqTableLocation;
 
-    this.closeableGroup = new CloseableGroup();
-    closeableGroup.addCloseable(dynamo);
-    closeableGroup.addCloseable(fileIO);
-    closeableGroup.addCloseable(metricsReporter());
-    closeableGroup.setSuppressCloseFailure(true);
+    resources.addCloseable(metricsReporter());
 
     ensureCatalogTableExistsOrCreate();
   }

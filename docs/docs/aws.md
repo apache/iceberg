@@ -664,6 +664,16 @@ For more details on using S3 Dual-stack, please refer to [Using dual-stack endpo
 Many organizations have customized their way of configuring AWS clients with their own credential provider, access proxy, retry strategy, etc.
 Iceberg allows users to plug in their own implementation of `org.apache.iceberg.aws.AwsClientFactory` by setting the `client.factory` catalog property.
 
+### AWS SDK Metrics
+
+Set `client.metrics-publisher` to the fully qualified class name of an AWS SDK `software.amazon.awssdk.metrics.MetricPublisher` implementation available on the classpath.
+The built-in factories use it for S3 (including CRT), Glue, KMS, and DynamoDB clients.
+The implementation must expose a static `create(Map<String, String>)` or `create()` method that returns a metric publisher.
+Iceberg prefers the map overload and passes it the client properties, with `client.metrics-publisher.` properties overriding matching keys after that prefix is removed.
+For example, `client.metrics-publisher.namespace=iceberg` is passed as `namespace=iceberg`.
+Each built-in factory creates its publisher lazily and shares it across the clients it creates, so the publisher must support concurrent use.
+Iceberg closes the publisher after closing the clients owned by the catalog, file IO, or other component using the factory.
+
 ### Cross-Account and Cross-Region Access
 
 It is a common use case for organizations to have a centralized AWS account for Glue metastore and S3 buckets, and use different AWS accounts and regions for different teams to access those resources.
