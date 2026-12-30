@@ -31,6 +31,7 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
@@ -434,6 +435,31 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .conflictDetectionFilter(conflictDetectionFilter)
         .setParent(base, parent)
         .assertDataFilesExist(requiredDataFiles, skipDeletes);
+  }
+
+  // validates that added DVs do not duplicate DVs that are already in the table
+  protected void validateExistingDVs(
+      TableMetadata base, Snapshot parent, Set<DeleteFile> deletedDeleteFiles) {
+    Map<String, List<DeleteFile>> dvsByReferencedFile = Maps.newHashMap();
+    for (DeleteFile delete : addedDeleteFiles) {
+      if (ContentFileUtil.isDV(delete)) {
+        List<DeleteFile> dvs =
+            dvsByReferencedFile.computeIfAbsent(
+                delete.referencedDataFile(), ignored -> Lists.newArrayList());
+        dvs.add(delete);
+      }
+    }
+
+    if (parent == null || dvsByReferencedFile.isEmpty()) {
+      return;
+    }
+
+    CommitValidator.newValidator()
+        .io(ops().io())
+        .caseSensitive(caseSensitive)
+        .scanWith(workerPool())
+        .setParent(base, parent)
+        .assertNoDuplicateDVsFor(dvsByReferencedFile, deletedDeleteFiles);
   }
 
   // validates there are no concurrently added DVs for referenced data files
