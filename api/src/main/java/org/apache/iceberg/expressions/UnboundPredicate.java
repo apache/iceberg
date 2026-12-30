@@ -184,6 +184,11 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
           boundTerm.type(), literal().value(), literal().value().getClass().getName());
 
     } else if (lit == Literals.aboveMax()) {
+      Expression aboveMaxComparison = bindOutOfRangeFloat(op(), boundTerm, true);
+      if (aboveMaxComparison != null) {
+        return aboveMaxComparison;
+      }
+
       switch (op()) {
         case LT:
         case LT_EQ:
@@ -195,6 +200,11 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
           return Expressions.alwaysFalse();
       }
     } else if (lit == Literals.belowMin()) {
+      Expression belowMinComparison = bindOutOfRangeFloat(op(), boundTerm, false);
+      if (belowMinComparison != null) {
+        return belowMinComparison;
+      }
+
       switch (op()) {
         case GT:
         case GT_EQ:
@@ -209,6 +219,31 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
 
     // TODO: translate truncate(col) == value to startsWith(value)
     return new BoundLiteralPredicate<>(op(), boundTerm, lit);
+  }
+
+  private Expression bindOutOfRangeFloat(Operation op, BoundTerm<T> boundTerm, boolean aboveMax) {
+    if (boundTerm.type().typeId() != Type.TypeID.FLOAT) {
+      return null;
+    }
+
+    Literal<T> limit = floatLiteral(aboveMax ? Float.MAX_VALUE : -Float.MAX_VALUE);
+    switch (op) {
+      case LT:
+      case LT_EQ:
+        return new BoundLiteralPredicate<>(
+            aboveMax ? Operation.LT_EQ : Operation.LT, boundTerm, limit);
+      case GT:
+      case GT_EQ:
+        return new BoundLiteralPredicate<>(
+            aboveMax ? Operation.GT : Operation.GT_EQ, boundTerm, limit);
+      default:
+        return null;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> Literal<T> floatLiteral(float value) {
+    return (Literal<T>) Literal.of(value);
   }
 
   private Expression bindInOperation(BoundTerm<T> boundTerm) {

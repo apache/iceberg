@@ -134,6 +134,12 @@ public class TestNumericLiteralConversions {
     assertThat(Literal.of(-2 * ((double) Float.MAX_VALUE)).to(Types.FloatType.get()))
         .as("Values below Float.MIN_VALUE should be Literals.belowMin()")
         .isEqualTo(Literals.belowMin());
+    assertThat(Literal.of(Double.POSITIVE_INFINITY).to(Types.FloatType.get()).value())
+        .as("Infinite doubles should convert to the float infinity")
+        .isEqualTo(Float.POSITIVE_INFINITY);
+    assertThat(Literal.of(Double.NEGATIVE_INFINITY).to(Types.FloatType.get()).value())
+        .as("Infinite doubles should convert to the float infinity")
+        .isEqualTo(Float.NEGATIVE_INFINITY);
   }
 
   @Test

@@ -238,53 +238,45 @@ public class TestPredicateBinding {
   public void testDoubleToFloatConversion() {
     StructType struct = StructType.of(required(18, "f", Types.FloatType.get()));
 
-    UnboundPredicate<Double> lt =
-        new UnboundPredicate<>(LT, ref("f"), (double) Float.MAX_VALUE * 2);
-    assertThat(lt.bind(struct))
-        .as("Less than above max should be alwaysTrue")
-        .isEqualTo(Expressions.alwaysTrue());
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT, ref("f"), (double) Float.MAX_VALUE * 2).bind(struct),
+        LT_EQ,
+        Float.MAX_VALUE);
 
-    UnboundPredicate<Double> lteq =
-        new UnboundPredicate<>(LT_EQ, ref("f"), (double) Float.MAX_VALUE * 2);
-    assertThat(lteq.bind(struct))
-        .as("Less than or equal above max should be alwaysTrue")
-        .isEqualTo(Expressions.alwaysTrue());
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT_EQ, ref("f"), (double) Float.MAX_VALUE * 2).bind(struct),
+        LT_EQ,
+        Float.MAX_VALUE);
 
-    UnboundPredicate<Double> gt =
-        new UnboundPredicate<>(GT, ref("f"), (double) Float.MAX_VALUE * -2);
-    assertThat(gt.bind(struct))
-        .as("Greater than below min should be alwaysTrue")
-        .isEqualTo(Expressions.alwaysTrue());
+    assertBindsToFloat(
+        new UnboundPredicate<>(GT, ref("f"), (double) Float.MAX_VALUE * -2).bind(struct),
+        GT_EQ,
+        -Float.MAX_VALUE);
 
-    UnboundPredicate<Double> gteq =
-        new UnboundPredicate<>(GT_EQ, ref("f"), (double) Float.MAX_VALUE * -2);
-    assertThat(gteq.bind(struct))
-        .as("Greater than or equal below min should be alwaysTrue")
-        .isEqualTo(Expressions.alwaysTrue());
+    assertBindsToFloat(
+        new UnboundPredicate<>(GT_EQ, ref("f"), (double) Float.MAX_VALUE * -2).bind(struct),
+        GT_EQ,
+        -Float.MAX_VALUE);
 
-    UnboundPredicate<Double> gtMax =
-        new UnboundPredicate<>(GT, ref("f"), (double) Float.MAX_VALUE * 2);
-    assertThat(gtMax.bind(struct))
-        .as("Greater than above max should be alwaysFalse")
-        .isEqualTo(Expressions.alwaysFalse());
+    assertBindsToFloat(
+        new UnboundPredicate<>(GT, ref("f"), (double) Float.MAX_VALUE * 2).bind(struct),
+        GT,
+        Float.MAX_VALUE);
 
-    UnboundPredicate<Double> gteqMax =
-        new UnboundPredicate<>(GT_EQ, ref("f"), (double) Float.MAX_VALUE * 2);
-    assertThat(gteqMax.bind(struct))
-        .as("Greater than or equal above max should be alwaysFalse")
-        .isEqualTo(Expressions.alwaysFalse());
+    assertBindsToFloat(
+        new UnboundPredicate<>(GT_EQ, ref("f"), (double) Float.MAX_VALUE * 2).bind(struct),
+        GT,
+        Float.MAX_VALUE);
 
-    UnboundPredicate<Double> ltMin =
-        new UnboundPredicate<>(LT, ref("f"), (double) Float.MAX_VALUE * -2);
-    assertThat(ltMin.bind(struct))
-        .as("Less than below min should be alwaysFalse")
-        .isEqualTo(Expressions.alwaysFalse());
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT, ref("f"), (double) Float.MAX_VALUE * -2).bind(struct),
+        LT,
+        -Float.MAX_VALUE);
 
-    UnboundPredicate<Double> lteqMin =
-        new UnboundPredicate<>(LT_EQ, ref("f"), (double) Float.MAX_VALUE * -2);
-    assertThat(lteqMin.bind(struct))
-        .as("Less than or equal below min should be alwaysFalse")
-        .isEqualTo(Expressions.alwaysFalse());
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT_EQ, ref("f"), (double) Float.MAX_VALUE * -2).bind(struct),
+        LT,
+        -Float.MAX_VALUE);
 
     Expression ltExpr = new UnboundPredicate<>(LT, ref("f"), (double) Float.MAX_VALUE).bind(struct);
     BoundPredicate<Float> ltMax = assertAndUnwrap(ltExpr);
@@ -316,6 +308,39 @@ public class TestPredicateBinding {
     assertThat(gteqMin.asLiteralPredicate().literal().value())
         .as("Should translate bound to Float")
         .isEqualTo(-Float.MAX_VALUE);
+  }
+
+  @Test
+  public void testInfiniteDoubleToFloatConversion() {
+    StructType struct = StructType.of(required(18, "f", Types.FloatType.get()));
+
+    assertBindsToFloat(
+        new UnboundPredicate<>(EQ, ref("f"), Double.POSITIVE_INFINITY).bind(struct),
+        EQ,
+        Float.POSITIVE_INFINITY);
+
+    assertBindsToFloat(
+        new UnboundPredicate<>(GT_EQ, ref("f"), Double.POSITIVE_INFINITY).bind(struct),
+        GT_EQ,
+        Float.POSITIVE_INFINITY);
+
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT, ref("f"), Double.POSITIVE_INFINITY).bind(struct),
+        LT,
+        Float.POSITIVE_INFINITY);
+
+    assertBindsToFloat(
+        new UnboundPredicate<>(LT_EQ, ref("f"), Double.NEGATIVE_INFINITY).bind(struct),
+        LT_EQ,
+        Float.NEGATIVE_INFINITY);
+  }
+
+  private static void assertBindsToFloat(
+      Expression expr, Expression.Operation expectedOp, float expectedValue) {
+    BoundPredicate<Float> pred = assertAndUnwrap(expr);
+    assertThat(pred.isLiteralPredicate()).isTrue();
+    assertThat(pred.asLiteralPredicate().literal().value()).isEqualTo(expectedValue);
+    assertThat(pred.op()).isEqualTo(expectedOp);
   }
 
   @Test

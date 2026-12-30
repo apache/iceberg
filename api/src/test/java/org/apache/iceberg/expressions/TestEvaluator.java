@@ -419,6 +419,55 @@ public class TestEvaluator {
   }
 
   @Test
+  public void testOutOfRangeFloatComparisons() {
+    StructType struct = StructType.of(optional(1, "f", Types.FloatType.get()));
+
+    // x < 1e100 is true for every finite value and -Inf, but false for +Inf
+    Evaluator lessThanMax = new Evaluator(struct, lessThan("f", 1e100));
+    assertThat(lessThanMax.eval(TestHelpers.Row.of(0F))).isTrue();
+    assertThat(lessThanMax.eval(TestHelpers.Row.of(-Float.MAX_VALUE))).isTrue();
+    assertThat(lessThanMax.eval(TestHelpers.Row.of(Float.NEGATIVE_INFINITY))).isTrue();
+    assertThat(lessThanMax.eval(TestHelpers.Row.of(Float.POSITIVE_INFINITY))).isFalse();
+    assertThat(lessThanMax.eval(TestHelpers.Row.of(Float.NaN))).isFalse();
+
+    // x <= 1e100 is true for every finite value and -Inf, but false for +Inf
+    Evaluator lessThanOrEqualMax = new Evaluator(struct, lessThanOrEqual("f", 1e100));
+    assertThat(lessThanOrEqualMax.eval(TestHelpers.Row.of(Float.MAX_VALUE))).isTrue();
+    assertThat(lessThanOrEqualMax.eval(TestHelpers.Row.of(Float.POSITIVE_INFINITY))).isFalse();
+
+    // x > 1e100 is true only for +Inf
+    Evaluator greaterThanMax = new Evaluator(struct, greaterThan("f", 1e100));
+    assertThat(greaterThanMax.eval(TestHelpers.Row.of(Float.MAX_VALUE))).isFalse();
+    assertThat(greaterThanMax.eval(TestHelpers.Row.of(Float.POSITIVE_INFINITY))).isTrue();
+
+    // x >= 1e100 is true only for +Inf
+    Evaluator greaterThanOrEqualMax = new Evaluator(struct, greaterThanOrEqual("f", 1e100));
+    assertThat(greaterThanOrEqualMax.eval(TestHelpers.Row.of(Float.MAX_VALUE))).isFalse();
+    assertThat(greaterThanOrEqualMax.eval(TestHelpers.Row.of(Float.POSITIVE_INFINITY))).isTrue();
+
+    // x < -1e100 is true only for -Inf
+    Evaluator lessThanMin = new Evaluator(struct, lessThan("f", -1e100));
+    assertThat(lessThanMin.eval(TestHelpers.Row.of(-Float.MAX_VALUE))).isFalse();
+    assertThat(lessThanMin.eval(TestHelpers.Row.of(Float.NEGATIVE_INFINITY))).isTrue();
+    assertThat(lessThanMin.eval(TestHelpers.Row.of(Float.NaN))).isFalse();
+
+    // x <= -1e100 is true only for -Inf
+    Evaluator lessThanOrEqualMin = new Evaluator(struct, lessThanOrEqual("f", -1e100));
+    assertThat(lessThanOrEqualMin.eval(TestHelpers.Row.of(-Float.MAX_VALUE))).isFalse();
+    assertThat(lessThanOrEqualMin.eval(TestHelpers.Row.of(Float.NEGATIVE_INFINITY))).isTrue();
+
+    // infinite literals bind to the float infinities
+    Evaluator equalPosInf = new Evaluator(struct, equal("f", Double.POSITIVE_INFINITY));
+    assertThat(equalPosInf.eval(TestHelpers.Row.of(Float.POSITIVE_INFINITY))).isTrue();
+    assertThat(equalPosInf.eval(TestHelpers.Row.of(Float.MAX_VALUE))).isFalse();
+    assertThat(equalPosInf.eval(TestHelpers.Row.of((Object) null))).isFalse();
+
+    Evaluator equalNegInf = new Evaluator(struct, equal("f", Double.NEGATIVE_INFINITY));
+    assertThat(equalNegInf.eval(TestHelpers.Row.of(Float.NEGATIVE_INFINITY))).isTrue();
+    assertThat(equalNegInf.eval(TestHelpers.Row.of(-Float.MAX_VALUE))).isFalse();
+  }
+
+  @Test
   public void testNotNaN() {
     Evaluator evaluator = new Evaluator(STRUCT, notNaN("y"));
     assertThat(evaluator.eval(TestHelpers.Row.of(1, Double.NaN, 3))).as("NaN is NaN").isFalse();
