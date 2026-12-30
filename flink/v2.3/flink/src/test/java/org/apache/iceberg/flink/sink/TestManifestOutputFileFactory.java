@@ -27,6 +27,7 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -108,5 +109,43 @@ public class TestManifestOutputFileFactory {
     assertThat(file2).isEqualTo("test-job-test-operator-00000-1-1-00001-suffix2.avro");
 
     assertThat(file1).isNotEqualTo(file2);
+  }
+
+  @Test
+  void metadataLocationWithFileIO() {
+    String metadataLocation = table.location() + "/custom-metadata";
+    ManifestOutputFileFactory factory =
+        FlinkManifestUtil.createOutputFileFactory(
+            table.io(),
+            metadataLocation + "///",
+            ImmutableMap.of(),
+            "job123",
+            "operator456",
+            7,
+            2,
+            "suffix");
+
+    assertThat(factory.create(100).location())
+        .isEqualTo(metadataLocation + "/job123-operator456-00007-2-100-00001-suffix.avro");
+  }
+
+  @Test
+  void flinkManifestLocationTakesPrecedenceOverMetadataLocation() {
+    String metadataLocation = table.location() + "/metadata";
+    String customManifestLocation = table.location() + "/flink-manifests";
+    ManifestOutputFileFactory factory =
+        FlinkManifestUtil.createOutputFileFactory(
+            table.io(),
+            metadataLocation,
+            ImmutableMap.of(
+                ManifestOutputFileFactory.FLINK_MANIFEST_LOCATION, customManifestLocation + "///"),
+            "job123",
+            "operator456",
+            7,
+            2,
+            "suffix");
+
+    assertThat(factory.create(100).location())
+        .isEqualTo(customManifestLocation + "/job123-operator456-00007-2-100-00001-suffix.avro");
   }
 }
