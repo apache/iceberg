@@ -23,11 +23,13 @@ import java.util.Map;
 import java.util.stream.IntStream;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.orc.ORCSchemaUtil;
 import org.apache.iceberg.orc.OrcBatchReader;
 import org.apache.iceberg.orc.OrcSchemaWithTypeVisitor;
 import org.apache.iceberg.orc.OrcValueReader;
 import org.apache.iceberg.orc.OrcValueReaders;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.iceberg.spark.SparkSchemaUtil;
 import org.apache.iceberg.spark.data.SparkOrcValueReaders;
 import org.apache.iceberg.types.Type;
@@ -104,7 +106,7 @@ public class VectorizedSparkOrcReaders {
         TypeDescription record,
         List<String> names,
         List<Converter> fields) {
-      return new StructConverter(iStruct, fields, idToConstant);
+      return new StructConverter(iStruct, record, fields, idToConstant);
     }
 
     @Override
@@ -433,15 +435,29 @@ public class VectorizedSparkOrcReaders {
   private static class StructConverter implements Converter {
     private final Types.StructType structType;
     private final List<Converter> fieldConverters;
+    private final int[] orcFieldIndex;
     private final Map<Integer, ?> idToConstant;
 
     private StructConverter(
         Types.StructType structType,
+        TypeDescription record,
         List<Converter> fieldConverters,
         Map<Integer, ?> idToConstant) {
       this.structType = structType;
       this.fieldConverters = fieldConverters;
       this.idToConstant = idToConstant;
+
+      Map<Integer, Integer> indexById = Maps.newHashMap();
+      List<TypeDescription> children = record.getChildren();
+      for (int i = 0; i < children.size(); i++) {
+        indexById.put(ORCSchemaUtil.fieldId(children.get(i)), i);
+      }
+
+      List<Types.NestedField> fields = structType.fields();
+      this.orcFieldIndex = new int[fields.size()];
+      for (int pos = 0; pos < fields.size(); pos++) {
+        orcFieldIndex[pos] = indexById.getOrDefault(fields.get(pos).fieldId(), -1);
+      }
     }
 
     @Override
@@ -454,9 +470,19 @@ public class VectorizedSparkOrcReaders {
       StructColumnVector structVector = (StructColumnVector) vector;
       List<Types.NestedField> fields = structType.fields();
       List<ColumnVector> fieldVectors = Lists.newArrayListWithExpectedSize(fields.size());
-      for (int pos = 0, vectorIndex = 0; pos < fields.size(); pos += 1) {
+      for (int pos = 0; pos < fields.size(); pos += 1) {
         Types.NestedField field = fields.get(pos);
-        if (idToConstant.containsKey(field.fieldId())) {
+        int vectorIndex = orcFieldIndex[pos];
+        if (field.fieldId() == MetadataColumns.ROW_ID.fieldId()
+            || field.fieldId() == MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.fieldId()) {
+          fieldVectors.add(
+              lineageVector(
+                  field,
+                  vectorIndex < 0 ? null : structVector.fields[vectorIndex],
+                  batchSize,
+                  batchOffsetInFile,
+                  isSelectedInUse ? selected : null));
+        } else if (idToConstant.containsKey(field.fieldId())) {
           fieldVectors.add(
               new ConstantColumnVector(field.type(), batchSize, idToConstant.get(field.fieldId())));
         } else if (field.equals(MetadataColumns.ROW_POSITION)) {
@@ -477,7 +503,6 @@ public class VectorizedSparkOrcReaders {
                       batchOffsetInFile,
                       isSelectedInUse,
                       selected));
-          vectorIndex++;
         }
       }
 
@@ -485,6 +510,52 @@ public class VectorizedSparkOrcReaders {
         @Override
         public ColumnVector getChild(int ordinal) {
           return fieldVectors.get(ordinal);
+        }
+      };
+    }
+
+    private ColumnVector lineageVector(
+        Types.NestedField field,
+        org.apache.orc.storage.ql.exec.vector.ColumnVector values,
+        int batchSize,
+        long batchOffsetInFile,
+        int[] selected) {
+      Long inherited = (Long) idToConstant.get(field.fieldId());
+      if (idToConstant.get(MetadataColumns.ROW_ID.fieldId()) == null) {
+        return new ConstantColumnVector(field.type(), batchSize, null);
+      } else if (inherited == null && values != null) {
+        return new PrimitiveOrcColumnVector(
+            field.type(), batchSize, values, OrcValueReaders.longs(), selected != null, selected);
+      } else if (inherited == null) {
+        return new ConstantColumnVector(field.type(), batchSize, null);
+      }
+
+      boolean isRowId = field.fieldId() == MetadataColumns.ROW_ID.fieldId();
+      return new BaseOrcColumnVector(field.type(), batchSize, values, selected != null, selected) {
+        @Override
+        public boolean hasNull() {
+          return false;
+        }
+
+        @Override
+        public int numNulls() {
+          return 0;
+        }
+
+        @Override
+        public boolean isNullAt(int rowId) {
+          return false;
+        }
+
+        @Override
+        public long getLong(int rowId) {
+          int row = selected != null ? selected[rowId] : rowId;
+          Long stored = values != null ? OrcValueReaders.longs().read(values, row) : null;
+          if (stored != null) {
+            return stored;
+          }
+
+          return isRowId ? inherited + batchOffsetInFile + row : inherited;
         }
       };
     }

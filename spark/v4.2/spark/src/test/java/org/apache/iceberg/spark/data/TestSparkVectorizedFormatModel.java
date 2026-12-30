@@ -113,30 +113,6 @@ class TestSparkVectorizedFormatModel extends ReadFormatModelTests<ColumnarBatch>
     super.testReadMetadataColumnIsDeleted(fileFormat);
   }
 
-  @Override
-  @ParameterizedTest
-  @FieldSource("FILE_FORMATS")
-  protected void testReadMetadataColumnRowLineage(FileFormat fileFormat) throws IOException {
-    assumeRowLineageSupported(fileFormat);
-    super.testReadMetadataColumnRowLineage(fileFormat);
-  }
-
-  @Override
-  @ParameterizedTest
-  @FieldSource("FILE_FORMATS")
-  protected void testReadMetadataColumnRowLineageExistingValues(FileFormat fileFormat)
-      throws IOException {
-    assumeRowLineageSupported(fileFormat);
-    super.testReadMetadataColumnRowLineageExistingValues(fileFormat);
-  }
-
-  // TODO: remove when https://github.com/apache/iceberg/issues/18543 is fixed
-  private static void assumeRowLineageSupported(FileFormat fileFormat) {
-    assumeThat(fileFormat)
-        .as("Vectorized ORC reader does not apply row lineage")
-        .isNotEqualTo(FileFormat.ORC);
-  }
-
   private ValueVector arrowVector(ColumnarBatch batch, int col) {
     assertThat(batch.column(col)).isInstanceOf(IcebergArrowColumnVector.class);
 
