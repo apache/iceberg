@@ -143,6 +143,41 @@ class TestBinPackRewritePositionDeletePlanner {
   }
 
   @Test
+  void specsWithSameCoercedPartitionNotMixed() {
+    PartitionData nullBucket = new PartitionData(TestBase.SPEC.partitionType());
+    table
+        .newRowDelta()
+        .addDeletes(newDeleteFile(nullBucket, 10))
+        .addDeletes(newDeleteFile(nullBucket, 10))
+        .commit();
+
+    table.updateSpec().removeField("data_bucket").commit();
+    PartitionSpec unpartitioned = table.spec();
+    PartitionData emptyPartition = new PartitionData(unpartitioned.partitionType());
+    table
+        .newRowDelta()
+        .addDeletes(newDeleteFile(unpartitioned, emptyPartition, 10))
+        .addDeletes(newDeleteFile(unpartitioned, emptyPartition, 10))
+        .commit();
+
+    BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
+    planner.init(REWRITE_ALL);
+
+    FileRewritePlan<FileGroupInfo, PositionDeletesScanTask, DeleteFile, RewritePositionDeletesGroup>
+        plan = planner.plan();
+
+    List<RewritePositionDeletesGroup> groups = Lists.newArrayList(plan.groups().iterator());
+    assertThat(groups)
+        .extracting(
+            group ->
+                group.fileScanTasks().stream()
+                    .map(task -> task.spec().specId())
+                    .collect(Collectors.toSet()))
+        .containsExactlyInAnyOrder(
+            ImmutableSet.of(TestBase.SPEC.specId()), ImmutableSet.of(unpartitioned.specId()));
+  }
+
+  @Test
   void testEmptyTable() {
     BinPackRewritePositionDeletePlanner planner = new BinPackRewritePositionDeletePlanner(table);
     planner.init(REWRITE_ALL);
@@ -302,7 +337,11 @@ class TestBinPackRewritePositionDeletePlanner {
   }
 
   private static DeleteFile newDeleteFile(StructLike partition, long fileSize) {
-    return FileMetadata.deleteFileBuilder(TestBase.SPEC)
+    return newDeleteFile(TestBase.SPEC, partition, fileSize);
+  }
+
+  private static DeleteFile newDeleteFile(PartitionSpec spec, StructLike partition, long fileSize) {
+    return FileMetadata.deleteFileBuilder(spec)
         .ofPositionDeletes()
         .withPath("/path/to/delete-" + UUID.randomUUID() + ".parquet")
         .withFileSizeInBytes(fileSize)
