@@ -104,6 +104,6 @@ public class SortField implements Serializable {
 
   @Override
   public int hashCode() {
-    return Objects.hash(transform, sourceId, direction, nullOrder);
+    return Objects.hash(transform.toString(), sourceId, direction, nullOrder);
   }
 }
