@@ -19,6 +19,7 @@
 package org.apache.iceberg.parquet;
 
 import java.nio.ByteBuffer;
+import java.util.Map;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.expressions.BoundPredicate;
 import org.apache.iceberg.expressions.BoundReference;
@@ -29,19 +30,27 @@ import org.apache.iceberg.expressions.ExpressionVisitors.ExpressionVisitor;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.expressions.UnboundPredicate;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.DateTimeUtil;
+import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.filter2.compat.FilterCompat;
 import org.apache.parquet.filter2.predicate.FilterApi;
 import org.apache.parquet.filter2.predicate.FilterPredicate;
 import org.apache.parquet.filter2.predicate.Operators;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimestampLogicalTypeAnnotation;
+import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType;
 
 class ParquetFilters {
 
   private ParquetFilters() {}
 
-  static FilterCompat.Filter convert(Schema schema, Expression expr, boolean caseSensitive) {
+  static FilterCompat.Filter convert(
+      MessageType parquetSchema, Expression expr, boolean caseSensitive) {
     FilterPredicate pred =
-        ExpressionVisitors.visit(expr, new ConvertFilterToParquet(schema, caseSensitive));
+        ExpressionVisitors.visit(expr, new ConvertFilterToParquet(parquetSchema, caseSensitive));
     // TODO: handle AlwaysFalse.INSTANCE
     if (pred != null && pred != AlwaysTrue.INSTANCE) {
       // FilterCompat will apply LogicalInverseRewriter
@@ -54,10 +63,15 @@ class ParquetFilters {
   private static class ConvertFilterToParquet extends ExpressionVisitor<FilterPredicate> {
     private final Schema schema;
     private final boolean caseSensitive;
+    private final Map<String, PrimitiveType> physicalTypes;
 
-    private ConvertFilterToParquet(Schema schema, boolean caseSensitive) {
-      this.schema = schema;
+    private ConvertFilterToParquet(MessageType parquetSchema, boolean caseSensitive) {
+      this.schema = ParquetSchemaUtil.convert(parquetSchema);
       this.caseSensitive = caseSensitive;
+      this.physicalTypes = Maps.newHashMapWithExpectedSize(parquetSchema.getColumns().size());
+      for (ColumnDescriptor column : parquetSchema.getColumns()) {
+        physicalTypes.put(String.join(".", column.getPath()), column.getPrimitiveType());
+      }
     }
 
     @Override
@@ -144,9 +158,10 @@ class ParquetFilters {
         case INTEGER:
         case DATE:
           return pred(op, FilterApi.intColumn(path), getParquetPrimitive(lit));
+        case TIMESTAMP:
+          return timestampPred(op, path, lit, physicalTypes.get(path));
         case LONG:
         case TIME:
-        case TIMESTAMP:
         case TIMESTAMP_NANO:
           return pred(op, FilterApi.longColumn(path), getParquetPrimitive(lit));
         case FLOAT:
@@ -176,6 +191,43 @@ class ParquetFilters {
       }
       throw new UnsupportedOperationException("Cannot convert to Parquet filter: " + pred);
     }
+  }
+
+  private static FilterPredicate timestampPred(
+      Operation op, String path, Literal<?> lit, PrimitiveType type) {
+    Operators.LongColumn col = FilterApi.longColumn(path);
+    if (lit == null || type == null || !isTimestampMillis(type)) {
+      return pred(op, col, getParquetPrimitive(lit));
+    }
+
+    long micros = (Long) lit.value();
+    long millis = DateTimeUtil.microsToMillis(micros);
+    boolean exact = micros % DateTimeUtil.MICROS_PER_MILLIS == 0;
+    switch (op) {
+      case EQ:
+        // parquet-mr cannot evaluate AlwaysFalse, so use a predicate that matches nothing
+        return exact
+            ? FilterApi.eq(col, millis)
+            : FilterApi.and(FilterApi.eq(col, millis), FilterApi.notEq(col, millis));
+      case NOT_EQ:
+        return exact ? FilterApi.notEq(col, millis) : AlwaysTrue.INSTANCE;
+      case LT:
+        return exact ? FilterApi.lt(col, millis) : FilterApi.ltEq(col, millis);
+      case LT_EQ:
+        return FilterApi.ltEq(col, millis);
+      case GT:
+        return FilterApi.gt(col, millis);
+      case GT_EQ:
+        return exact ? FilterApi.gtEq(col, millis) : FilterApi.gt(col, millis);
+      default:
+        return pred(op, col, micros);
+    }
+  }
+
+  private static boolean isTimestampMillis(PrimitiveType type) {
+    LogicalTypeAnnotation logicalType = type.getLogicalTypeAnnotation();
+    return logicalType instanceof TimestampLogicalTypeAnnotation timestamp
+        && timestamp.getUnit() == LogicalTypeAnnotation.TimeUnit.MILLIS;
   }
 
   @SuppressWarnings("checkstyle:MethodTypeParameterName")
