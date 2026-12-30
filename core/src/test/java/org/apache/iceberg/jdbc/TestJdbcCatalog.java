@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
@@ -1337,5 +1338,200 @@ public class TestJdbcCatalog extends CatalogTests<JdbcCatalog> {
     }
 
     return false;
+  }
+
+  @Test
+  public void testMultiSchemaIsolationAndMigration() throws Exception {
+    String dbName = "memory:multi_schema_" + UUID.randomUUID().toString().replace("-", "");
+    String jdbcUrl = "jdbc:derby:" + dbName + ";create=true";
+    String warehouse = this.tableDir.toAbsolutePath().toString();
+
+    try (Connection setupConn = java.sql.DriverManager.getConnection(jdbcUrl)) {
+      setupConn.createStatement().execute("CREATE SCHEMA SCHEMA_A");
+      setupConn.createStatement().execute("CREATE SCHEMA SCHEMA_B");
+      setupConn.createStatement().execute("CREATE SCHEMA SCHEMA_C");
+      setupConn.setSchema("SCHEMA_C");
+      setupConn.createStatement().execute(JdbcUtil.V0_CREATE_CATALOG_SQL);
+    }
+
+    Map<String, String> props = Maps.newHashMap();
+    props.put(CatalogProperties.URI, jdbcUrl);
+    props.put(CatalogProperties.WAREHOUSE_LOCATION, warehouse);
+    props.put(JdbcUtil.SCHEMA_VERSION_PROPERTY, JdbcUtil.SchemaVersion.V1.name());
+
+    try (JdbcCatalog catalogA = newSchemaScopedCatalog("catalogA", jdbcUrl, "SCHEMA_A", props);
+        JdbcCatalog catalogB = newSchemaScopedCatalog("catalogB", jdbcUrl, "SCHEMA_B", props);
+        JdbcCatalog catalogC = newSchemaScopedCatalog("catalogC", jdbcUrl, "SCHEMA_C", props)) {
+      // Schema B must create its own tables even though Schema A already has V1 tables
+      TableIdentifier tableB = TableIdentifier.of("ns_b", "tbl_b");
+      catalogB.buildTable(tableB, SCHEMA).create();
+      assertThat(catalogB.tableExists(tableB)).isTrue();
+      assertThat(catalogA.tableExists(tableB)).isFalse();
+
+      // Schema C started at V0 and must migrate its own iceberg_tables to V1
+      TableIdentifier viewC = TableIdentifier.of("ns_c", "view_c");
+      catalogC
+          .buildView(viewC)
+          .withSchema(SCHEMA)
+          .withDefaultNamespace(Namespace.of("ns_c"))
+          .withQuery("spark", "SELECT 1")
+          .create();
+      assertThat(catalogC.viewExists(viewC)).isTrue();
+    }
+  }
+
+  @Test
+  public void schemaWildcardIsolation() throws Exception {
+    String dbName = "memory:wildcard_schema_" + UUID.randomUUID().toString().replace("-", "");
+    String jdbcUrl = "jdbc:derby:" + dbName + ";create=true";
+    String warehouse = this.tableDir.toAbsolutePath().toString();
+
+    try (Connection setupConn = java.sql.DriverManager.getConnection(jdbcUrl)) {
+      setupConn.createStatement().execute("CREATE SCHEMA SCHEMAXA");
+      setupConn.createStatement().execute("CREATE SCHEMA SCHEMA_A");
+      setupConn.setSchema("SCHEMA_A");
+      setupConn.createStatement().execute(JdbcUtil.V0_CREATE_CATALOG_SQL);
+    }
+
+    Map<String, String> props = Maps.newHashMap();
+    props.put(CatalogProperties.URI, jdbcUrl);
+    props.put(CatalogProperties.WAREHOUSE_LOCATION, warehouse);
+    props.put(JdbcUtil.SCHEMA_VERSION_PROPERTY, JdbcUtil.SchemaVersion.V1.name());
+
+    // SCHEMAXA matches SQL LIKE pattern "SCHEMA_A" when getSearchStringEscape() is empty (Derby).
+    try (JdbcCatalog catalogXA = newSchemaScopedCatalog("catalogXA", jdbcUrl, "SCHEMAXA", props);
+        JdbcCatalog catalogA = newSchemaScopedCatalog("catalogA", jdbcUrl, "SCHEMA_A", props)) {
+      TableIdentifier tableA = TableIdentifier.of("ns_a", "tbl_a");
+      catalogA.buildTable(tableA, SCHEMA).create();
+      assertThat(catalogA.tableExists(tableA)).isTrue();
+      assertThat(catalogXA.tableExists(tableA)).isFalse();
+
+      TableIdentifier viewA = TableIdentifier.of("ns_a", "view_a");
+      catalogA
+          .buildView(viewA)
+          .withSchema(SCHEMA)
+          .withDefaultNamespace(Namespace.of("ns_a"))
+          .withQuery("spark", "SELECT 1")
+          .create();
+      assertThat(catalogA.viewExists(viewA)).isTrue();
+    }
+  }
+
+  @Test
+  public void postgresSearchPathFindsFallbackSchema() throws Exception {
+    Connection conn = Mockito.mock(Connection.class);
+    DatabaseMetaData dbMeta = Mockito.mock(DatabaseMetaData.class);
+    Mockito.when(conn.getMetaData()).thenReturn(dbMeta);
+    Mockito.when(conn.getCatalog()).thenReturn("db");
+    Mockito.when(conn.getSchema()).thenReturn("myschema");
+    Mockito.when(dbMeta.getDatabaseProductName()).thenReturn("PostgreSQL");
+    Mockito.when(dbMeta.getSearchStringEscape()).thenReturn("\\");
+
+    PreparedStatement searchPathStmt = Mockito.mock(PreparedStatement.class);
+    Mockito.when(
+            conn.prepareStatement(
+                "SELECT schema_name FROM unnest(current_schemas(false)) AS s(schema_name)"))
+        .thenReturn(searchPathStmt);
+    Mockito.when(searchPathStmt.executeQuery())
+        .thenAnswer(
+            inv -> {
+              ResultSet rs = Mockito.mock(ResultSet.class);
+              Mockito.when(rs.next()).thenReturn(true, true, false);
+              Mockito.when(rs.getString(1)).thenReturn("myschema", "public");
+              return rs;
+            });
+
+    ResultSet emptyTables = Mockito.mock(ResultSet.class);
+    Mockito.when(emptyTables.next()).thenReturn(false);
+
+    Mockito.when(dbMeta.getTables(Mockito.eq("db"), Mockito.eq("myschema"), anyString(), any()))
+        .thenReturn(emptyTables);
+    Mockito.when(
+            dbMeta.getTables(
+                Mockito.eq("db"), Mockito.eq("public"), Mockito.eq("iceberg\\_tables"), any()))
+        .thenAnswer(
+            inv -> {
+              ResultSet rs = Mockito.mock(ResultSet.class);
+              Mockito.when(rs.next()).thenReturn(true, false);
+              Mockito.when(rs.getString("TABLE_SCHEM")).thenReturn("public");
+              return rs;
+            });
+    Mockito.when(
+            dbMeta.getTables(
+                Mockito.eq("db"),
+                Mockito.eq("public"),
+                Mockito.eq("iceberg\\_namespace\\_properties"),
+                any()))
+        .thenAnswer(
+            inv -> {
+              ResultSet rs = Mockito.mock(ResultSet.class);
+              Mockito.when(rs.next()).thenReturn(true, false);
+              Mockito.when(rs.getString("TABLE_SCHEM")).thenReturn("public");
+              return rs;
+            });
+
+    // Existing V0 catalog tables live in "public" on search_path (none in "myschema").
+    ResultSet noColumns = Mockito.mock(ResultSet.class);
+    Mockito.when(noColumns.next()).thenReturn(false);
+    Mockito.when(
+            dbMeta.getColumns(
+                Mockito.eq("db"),
+                Mockito.eq("public"),
+                Mockito.eq("iceberg\\_tables"),
+                Mockito.eq(JdbcUtil.RECORD_TYPE)))
+        .thenReturn(noColumns);
+
+    PreparedStatement alterStmt = Mockito.mock(PreparedStatement.class);
+    Mockito.when(conn.prepareStatement(JdbcUtil.V1_UPDATE_CATALOG_SQL)).thenReturn(alterStmt);
+
+    Map<String, String> props = Maps.newHashMap();
+    props.put(CatalogProperties.URI, "jdbc:postgresql://localhost:5432/db");
+    props.put(CatalogProperties.WAREHOUSE_LOCATION, this.tableDir.toAbsolutePath().toString());
+    props.put(JdbcUtil.SCHEMA_VERSION_PROPERTY, JdbcUtil.SchemaVersion.V1.name());
+
+    try (JdbcCatalog pgCatalog =
+        new JdbcCatalog(
+            ioProps ->
+                CatalogUtil.loadFileIO("org.apache.iceberg.hadoop.HadoopFileIO", ioProps, conf),
+            poolProps ->
+                new JdbcClientPool("jdbc:postgresql://localhost:5432/db", poolProps) {
+                  @Override
+                  protected Connection newClient() {
+                    return conn;
+                  }
+                },
+            true)) {
+      pgCatalog.initialize("pgCatalog", props);
+    }
+
+    // Must not shadow "public" by running CREATE TABLE in "myschema", and must migrate "public".
+    Mockito.verify(conn, Mockito.never()).prepareStatement(JdbcUtil.V0_CREATE_CATALOG_SQL);
+    Mockito.verify(conn, Mockito.never())
+        .prepareStatement(JdbcUtil.CREATE_NAMESPACE_PROPERTIES_TABLE_SQL);
+    Mockito.verify(conn).prepareStatement(JdbcUtil.V1_UPDATE_CATALOG_SQL);
+  }
+
+  private JdbcCatalog newSchemaScopedCatalog(
+      String name, String jdbcUrl, String schemaName, Map<String, String> props) {
+    JdbcCatalog scopedCatalog =
+        new JdbcCatalog(
+            ioProps ->
+                CatalogUtil.loadFileIO("org.apache.iceberg.hadoop.HadoopFileIO", ioProps, conf),
+            poolProps ->
+                new JdbcClientPool(jdbcUrl, poolProps) {
+                  @Override
+                  protected Connection newClient() {
+                    Connection conn = super.newClient();
+                    try {
+                      conn.setSchema(schemaName);
+                    } catch (SQLException e) {
+                      throw new UncheckedSQLException(e, "Failed to set schema");
+                    }
+                    return conn;
+                  }
+                },
+            true);
+    scopedCatalog.initialize(name, props);
+    return scopedCatalog;
   }
 }
