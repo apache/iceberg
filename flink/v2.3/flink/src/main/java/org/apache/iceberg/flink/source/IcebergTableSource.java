@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.apache.flink.annotation.Internal;
-import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
@@ -57,9 +56,9 @@ import org.apache.iceberg.flink.FlinkFilters;
 import org.apache.iceberg.flink.FlinkReadOptions;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.flink.source.assigner.SplitAssignerType;
+import org.apache.iceberg.flink.source.lookup.FlinkLookupConf;
 import org.apache.iceberg.flink.source.lookup.FullCacheReloadTriggerFactory;
 import org.apache.iceberg.flink.source.lookup.IcebergFullCachingLookupFunction;
-import org.apache.iceberg.flink.source.lookup.IcebergLookupOptions;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
@@ -274,11 +273,9 @@ public class IcebergTableSource
     ResolvedSchema projected = getProjectedSchema();
     RowType projectedRowType = (RowType) projected.toPhysicalRowDataType().getLogicalType();
 
-    LookupOptions.LookupCacheType requestedCacheType =
-        flinkConfParser
-            .enumConfParser(LookupOptions.LookupCacheType.class)
-            .option(LookupOptions.CACHE_TYPE.key())
-            .parseOptional();
+    FlinkLookupConf lookupConf = new FlinkLookupConf(properties, readableConfig);
+
+    LookupOptions.LookupCacheType requestedCacheType = lookupConf.cacheType();
     Preconditions.checkArgument(
         requestedCacheType == null || requestedCacheType == LookupOptions.LookupCacheType.FULL,
         "Iceberg lookup join only supports %s=FULL, but it is set to '%s'. NONE and PARTIAL are "
@@ -286,23 +283,10 @@ public class IcebergTableSource
         LookupOptions.CACHE_TYPE.key(),
         requestedCacheType);
 
-    boolean eagerLoad =
-        flinkConfParser
-            .booleanConf()
-            .option(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD.key())
-            .defaultValue(IcebergLookupOptions.FULL_CACHE_EAGER_LOAD.defaultValue())
-            .parse();
+    boolean eagerLoad = lookupConf.eagerLoad();
+    boolean caseSensitive = lookupConf.caseSensitive();
 
-    boolean caseSensitive =
-        flinkConfParser
-            .booleanConf()
-            .option(FlinkReadOptions.CASE_SENSITIVE)
-            .flinkConfig(FlinkReadOptions.CASE_SENSITIVE_OPTION)
-            .defaultValue(FlinkReadOptions.CASE_SENSITIVE_OPTION.defaultValue())
-            .parse();
-
-    CacheReloadTrigger reloadTrigger =
-        FullCacheReloadTriggerFactory.create(Configuration.fromMap(properties));
+    CacheReloadTrigger reloadTrigger = FullCacheReloadTriggerFactory.create(lookupConf);
 
     LookupFunction lookupFn =
         new IcebergFullCachingLookupFunction(
