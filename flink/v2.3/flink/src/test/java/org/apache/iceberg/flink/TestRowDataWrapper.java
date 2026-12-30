@@ -21,6 +21,7 @@ package org.apache.iceberg.flink;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Iterator;
 import java.util.List;
@@ -33,6 +34,7 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.runtime.typeutils.RowDataSerializer;
+import org.apache.flink.table.types.logical.CharType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.RecordWrapperTestBase;
 import org.apache.iceberg.Schema;
@@ -52,6 +54,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestRowDataWrapper extends RecordWrapperTestBase {
+
+  // U+1F600 sorts after U+FF5E by code point but before it in UTF-16 order
+  private static final String EMOJI = "😀";
+  private static final String FULLWIDTH_TILDE = "～";
 
   /**
    * Flink's time type has been truncated to millis seconds, so we need a customized assert method
@@ -275,6 +281,58 @@ public class TestRowDataWrapper extends RecordWrapperTestBase {
     RowData row = GenericRowData.of(new GenericMapData(data));
 
     assertThat(wrap(schema, row, binary).get(0, Map.class)).hasSize(1).containsEntry("k", null);
+  }
+
+  @ParameterizedTest(name = "binary={0}")
+  @ValueSource(booleans = {false, true})
+  void charValueKeepsTrailingSpaces(boolean binary) {
+    Schema schema = new Schema(Types.NestedField.optional(1, "code", Types.StringType.get()));
+    RowType rowType = RowType.of(new CharType(4));
+    String padded = "☃b  ";
+    RowData row = GenericRowData.of(StringData.fromString(padded));
+    RowData data = binary ? new RowDataSerializer(rowType).toBinaryRow(row) : row;
+
+    assertThat(new RowDataWrapper(rowType, schema.asStruct()).wrap(data).get(0, String.class))
+        .isEqualTo(padded);
+  }
+
+  @Test
+  void stringsInStructKeepByteOrder() {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(
+                1,
+                "pair",
+                Types.StructType.of(
+                    Types.NestedField.optional(2, "first", Types.StringType.get()),
+                    Types.NestedField.optional(3, "second", Types.StringType.get()))));
+    StringData emoji = StringData.fromBytes(EMOJI.getBytes(StandardCharsets.UTF_8));
+    StringData tilde = StringData.fromBytes(FULLWIDTH_TILDE.getBytes(StandardCharsets.UTF_8));
+    assertThat(emoji).as("UTF-8 byte order before reading").isGreaterThan(tilde);
+
+    StructLike pair =
+        wrap(schema, GenericRowData.of(GenericRowData.of(emoji, tilde)), false)
+            .get(0, StructLike.class);
+    assertThat(pair.get(0, String.class)).isEqualTo(EMOJI);
+    assertThat(pair.get(1, String.class)).isEqualTo(FULLWIDTH_TILDE);
+
+    assertThat(emoji).isGreaterThan(tilde);
+  }
+
+  @Test
+  void stringsInListKeepByteOrder() {
+    Schema schema =
+        new Schema(
+            Types.NestedField.optional(
+                1, "tags", Types.ListType.ofOptional(2, Types.StringType.get())));
+    StringData emoji = StringData.fromBytes(EMOJI.getBytes(StandardCharsets.UTF_8));
+    StringData tilde = StringData.fromBytes(FULLWIDTH_TILDE.getBytes(StandardCharsets.UTF_8));
+    assertThat(emoji).as("UTF-8 byte order before reading").isGreaterThan(tilde);
+
+    RowData row = GenericRowData.of(new GenericArrayData(new Object[] {emoji, tilde}));
+    assertThat(wrap(schema, row, false).get(0, List.class)).containsExactly(EMOJI, FULLWIDTH_TILDE);
+
+    assertThat(emoji).isGreaterThan(tilde);
   }
 
   private static StructLike wrap(Schema schema, RowData row, boolean binary) {
