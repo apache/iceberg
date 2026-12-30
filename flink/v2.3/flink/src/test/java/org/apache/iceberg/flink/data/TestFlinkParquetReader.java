@@ -27,9 +27,11 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.avro.generic.GenericRecordBuilder;
+import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.iceberg.Files;
@@ -47,6 +49,7 @@ import org.apache.iceberg.io.FileAppender;
 import org.apache.iceberg.io.OutputFile;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.parquet.ParquetValueReader;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.apache.parquet.avro.AvroParquetWriter;
@@ -225,6 +228,73 @@ public class TestFlinkParquetReader extends DataTestBase {
       assertThat(rowData.getArray(0).getBinary(0)).isEqualTo(expectedByte);
       assertThat(rowData.getBinary(1)).isEqualTo(expectedByte);
       assertThat(rows).isExhausted();
+    }
+  }
+
+  /**
+   * Verifies that a StructLike constant injected via idToConstant is correctly converted to
+   * GenericRowData by {@link RowDataUtil#convertConstant}. This simulates reading an older Parquet
+   * file that predates a struct column whose value must be supplied as a constant default.
+   */
+  @Test
+  public void testStructConstantConvertedToRowData() throws IOException {
+    // Write a file with only the id column (the "older" file schema).
+    Types.NestedField idField = Types.NestedField.required(1, "id", Types.LongType.get());
+    Schema writeSchema = new Schema(idField);
+
+    // The read schema adds a struct column "point" that is missing from the file.
+    Types.StructType pointType =
+        Types.StructType.of(
+            Types.NestedField.required(10, "x", Types.IntegerType.get()),
+            Types.NestedField.optional(11, "y", Types.IntegerType.get()));
+    Types.NestedField pointField = Types.NestedField.optional(2, "point", pointType);
+    Schema readSchema = new Schema(idField, pointField);
+
+    // Build a StructLike default: {x: 0, y: null}.
+    org.apache.iceberg.data.GenericRecord pointDefault =
+        org.apache.iceberg.data.GenericRecord.create(pointType);
+    pointDefault.set(0, 0);
+    pointDefault.set(1, null);
+
+    // Convert the StructLike default to RowData using RowDataUtil.convertConstant and inject it
+    // as a constant for field id=2.
+    Object pointConstant = RowDataUtil.convertConstant(pointType, pointDefault);
+    assertThat(pointConstant).isInstanceOf(GenericRowData.class);
+    GenericRowData pointRow = (GenericRowData) pointConstant;
+    assertThat(pointRow.getField(0)).isEqualTo(0);
+    assertThat(pointRow.isNullAt(1)).isTrue();
+
+    // Write a simple record using the write schema (no "point" column).
+    OutputFile output = new InMemoryOutputFile();
+    org.apache.iceberg.data.GenericRecord row =
+        org.apache.iceberg.data.GenericRecord.create(writeSchema);
+    row.set(0, 42L);
+    try (FileAppender<Record> writer =
+        Parquet.write(output)
+            .schema(writeSchema)
+            .createWriterFunc(GenericParquetWriter::create)
+            .build()) {
+      writer.add(row);
+    }
+
+    // Inject the converted constant for the "point" field (field id=2).
+    Map<Integer, Object> constants = ImmutableMap.of(2, pointConstant);
+
+    try (CloseableIterable<RowData> reader =
+        Parquet.read(output.toInputFile())
+            .project(readSchema)
+            .createReaderFunc(type -> FlinkParquetReaders.buildReader(readSchema, type, constants))
+            .build()) {
+      List<RowData> rows = Lists.newArrayList(reader);
+      assertThat(rows).hasSize(1);
+      RowData result = rows.get(0);
+      // id column
+      assertThat(result.getLong(0)).isEqualTo(42L);
+      // point column — must be a RowData, not a raw StructLike
+      assertThat(result.isNullAt(1)).isFalse();
+      RowData resultPoint = result.getRow(1, 2);
+      assertThat(resultPoint.getInt(0)).isEqualTo(0);
+      assertThat(resultPoint.isNullAt(1)).isTrue();
     }
   }
 

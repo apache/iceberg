@@ -20,6 +20,7 @@ package org.apache.iceberg.flink.data;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.UUID;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.util.Utf8;
@@ -31,6 +32,7 @@ import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.runtime.typeutils.RowDataSerializer;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.iceberg.StructLike;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.ByteBuffers;
@@ -73,6 +75,24 @@ public class RowDataUtil {
         return TimestampData.fromLocalDateTime(DateTimeUtil.timestampFromNanos((Long) value));
       case UUID:
         return UUIDUtil.convert((UUID) value);
+      case STRUCT: // GenericRowData
+        // LIST and MAP fields within a struct default are not converted here; they are out of scope
+        // because struct defaults only carry primitive and nested-struct children in practice.
+        if (value instanceof StructLike) {
+          StructLike struct = (StructLike) value;
+          Types.StructType structType = type.asStructType();
+          List<Types.NestedField> fields = structType.fields();
+          int sourceSize = struct.size();
+          GenericRowData rowData = new GenericRowData(fields.size());
+          for (int i = 0; i < fields.size(); i++) {
+            // A StructLike from an older schema may have fewer fields than the current type.
+            // Trailing fields that the source does not carry are padded with null.
+            Object child = i < sourceSize ? struct.get(i, Object.class) : null;
+            rowData.setField(i, convertConstant(fields.get(i).type(), child));
+          }
+          return rowData;
+        }
+        return value;
       default:
     }
     return value;
