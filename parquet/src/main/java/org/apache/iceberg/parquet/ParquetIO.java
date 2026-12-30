@@ -24,12 +24,14 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.hadoop.fs.FSDataInputStream;
 import org.apache.hadoop.fs.FSDataOutputStream;
 import org.apache.iceberg.exceptions.RuntimeIOException;
 import org.apache.iceberg.hadoop.HadoopInputFile;
 import org.apache.iceberg.hadoop.HadoopOutputFile;
+import org.apache.iceberg.io.AbortableOutputStream;
 import org.apache.iceberg.io.DelegatingInputStream;
 import org.apache.iceberg.io.DelegatingOutputStream;
 import org.apache.iceberg.io.FileRange;
@@ -78,10 +80,13 @@ class ParquetIO {
             e, "Failed to create Parquet output file for %s", file.location());
       }
     }
-    return new ParquetOutputFile(file);
+    return new ParquetOutputFile(file, null);
   }
 
-  static OutputFile file(org.apache.iceberg.io.OutputFile file, ParquetConfiguration conf) {
+  static OutputFile file(
+      org.apache.iceberg.io.OutputFile file,
+      ParquetConfiguration conf,
+      Consumer<AbortableOutputStream> onOpen) {
     if (file instanceof HadoopOutputFile) {
       HadoopOutputFile hfile = (HadoopOutputFile) file;
       try {
@@ -92,7 +97,7 @@ class ParquetIO {
             e, "Failed to create Parquet output file for %s", file.location());
       }
     }
-    return new ParquetOutputFile(file);
+    return new ParquetOutputFile(file, onOpen);
   }
 
   static SeekableInputStream stream(org.apache.iceberg.io.SeekableInputStream stream) {
@@ -213,19 +218,36 @@ class ParquetIO {
 
   private static class ParquetOutputFile implements OutputFile {
     private final org.apache.iceberg.io.OutputFile file;
+    private final Consumer<AbortableOutputStream> onOpen;
 
-    private ParquetOutputFile(org.apache.iceberg.io.OutputFile file) {
+    private ParquetOutputFile(
+        org.apache.iceberg.io.OutputFile file, Consumer<AbortableOutputStream> onOpen) {
+      this.onOpen = onOpen;
       this.file = file;
     }
 
     @Override
     public PositionOutputStream create(long ignored) throws IOException {
-      return stream(file.create());
+      return adapt(file.create());
     }
 
     @Override
     public PositionOutputStream createOrOverwrite(long ignored) throws IOException {
-      return stream(file.createOrOverwrite());
+      return adapt(file.createOrOverwrite());
+    }
+
+    private PositionOutputStream adapt(org.apache.iceberg.io.PositionOutputStream output) {
+      if (onOpen != null && output instanceof AbortableOutputStream abortable) {
+        onOpen.accept(abortable);
+        return new ParquetOutputStreamAdapter(output) {
+          @Override
+          public void close() {
+            // Parquet may close the stream even when end() fails. The writer owns the upload.
+          }
+        };
+      }
+
+      return stream(output);
     }
 
     @Override

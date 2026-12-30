@@ -19,16 +19,21 @@
 package org.apache.iceberg.aliyun.oss;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.aliyun.oss.OSS;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -111,6 +116,59 @@ public class TestOSSOutputStream extends AliyunOSSTestBase {
     assertThat(Files.list(Paths.get(props.ossStagingDirectory())).count())
         .as("Staging files should clean up")
         .isEqualTo(0);
+  }
+
+  /** Aborting healthy staged data must prevent a later close from uploading it. */
+  @Test
+  void abortDiscardsStagedData() throws IOException {
+    OSSOutputStream stream =
+        new OSSOutputStream(ossMock, randomURI(), props, MetricsContext.nullMetrics());
+    stream.write(data256());
+    stream.abort();
+    stream.abort();
+    stream.close();
+    verify(ossMock, never()).putObject(any());
+    assertThat(tmpDir.toFile()).isEmptyDirectory();
+  }
+
+  /** A failed flush must prevent upload even if a later close flushes successfully. */
+  @Test
+  void flushFailureDiscardsStagedData() throws IOException {
+    File file = File.createTempFile("oss-file-io-", ".tmp", tmpDir.toFile());
+    OutputStream staging =
+        mock(OutputStream.class, delegatesTo(Files.newOutputStream(file.toPath())));
+    doThrow(new IOException("Flush failed")).doNothing().when(staging).flush();
+    OSSOutputStream stream =
+        new OSSOutputStream(ossMock, randomURI(), file, staging, MetricsContext.nullMetrics());
+    stream.write(1);
+    assertThatThrownBy(stream::flush).isInstanceOf(IOException.class).hasMessage("Flush failed");
+    stream.close();
+    stream.close();
+    verify(ossMock, never()).putObject(any());
+    assertThat(tmpDir.toFile()).isEmptyDirectory();
+  }
+
+  /** A failed write must delete the nonempty staging file without publishing an OSS object. */
+  @Test
+  void writeFailureDiscardsStagedData() throws IOException {
+    OSSURI uri = randomURI();
+    File file = File.createTempFile("oss-file-io-", ".tmp", tmpDir.toFile());
+    OutputStream staging =
+        mock(OutputStream.class, delegatesTo(Files.newOutputStream(file.toPath())));
+    OSSOutputStream stream =
+        new OSSOutputStream(ossMock, uri, file, staging, MetricsContext.nullMetrics());
+    byte[] data = data256();
+    stream.write(data);
+    assertThat(file.length()).isPositive();
+    doThrow(new IOException("No space left on device")).when(staging).write(data, 0, data.length);
+    assertThatThrownBy(() -> stream.write(data))
+        .isInstanceOf(IOException.class)
+        .hasMessage("No space left on device");
+    stream.close();
+
+    verify(ossMock, never()).putObject(any());
+    assertThat(ossClient.doesObjectExist(uri.bucket(), uri.key())).isFalse();
+    assertThat(tmpDir.toFile()).isEmptyDirectory();
   }
 
   private OSSURI randomURI() {

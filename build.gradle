@@ -594,6 +594,8 @@ project(':iceberg-aws') {
 
     testImplementation("software.amazon.awssdk:iam")
     testImplementation("software.amazon.awssdk:s3control")
+    testImplementation project(':iceberg-parquet')
+    testImplementation libs.parquet.column
     testImplementation project(path: ':iceberg-api', configuration: 'testArtifacts')
     testImplementation libs.esotericsoftware.kryo
     testImplementation libs.sqlite.jdbc
