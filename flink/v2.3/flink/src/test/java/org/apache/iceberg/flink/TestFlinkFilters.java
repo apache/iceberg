@@ -29,6 +29,7 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.Expressions;
 import org.apache.flink.table.catalog.Column;
@@ -52,6 +53,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.util.DateTimeUtil;
 import org.apache.iceberg.util.Pair;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 public class TestFlinkFilters {
 
@@ -382,6 +386,165 @@ public class TestFlinkFilters {
                 BuiltInFunctionDefinitions.LIKE, Expressions.$("field5"), Expressions.lit("a%b")));
     actual = FlinkFilters.convert(expr);
     assertThat(actual).isNotPresent();
+  }
+
+  @ParameterizedTest
+  @MethodSource("likeWithEscapeStartsWithCases")
+  public void testLikeWithEscape(String pattern, String escape, String expectedPrefix) {
+    UnboundPredicate<?> expected =
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", expectedPrefix);
+    Expression expr =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.lit(pattern),
+                Expressions.lit(escape)));
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).isPresent();
+    assertPredicatesMatch(expected, actual.get());
+  }
+
+  private static Stream<Arguments> likeWithEscapeStartsWithCases() {
+    return Stream.of(
+        Arguments.of("alpha%", "!", "alpha"),
+        Arguments.of("alpha!_01%", "!", "alpha_01"),
+        Arguments.of("alpha!%01%", "!", "alpha%01"),
+        Arguments.of("alpha!!01%", "!", "alpha!01"),
+        Arguments.of("!_%", "!", "_"),
+        Arguments.of("!%%", "!", "%"),
+        Arguments.of("!!%", "!", "!"),
+        Arguments.of("alpha!_01%%", "!", "alpha_01"),
+        Arguments.of("alpha\\_01\\%\\\\x%", "\\", "alpha_01%\\x"),
+        Arguments.of("a__%", "_", "a_"),
+        Arguments.of("a_%%", "_", "a%"),
+        Arguments.of("a.b[0]$_c%", "$", "a.b[0]_c"),
+        Arguments.of("中文!_测试%", "!", "中文_测试"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("likeWithEscapeNotConvertedCases")
+  public void testLikeWithEscapeNotConverted(String pattern, String escape) {
+    Expression expr =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.lit(pattern),
+                Expressions.lit(escape)));
+    assertThat(FlinkFilters.convert(expr)).isNotPresent();
+  }
+
+  private static Stream<Arguments> likeWithEscapeNotConvertedCases() {
+    return Stream.of(
+        // Leading wildcards / empty prefix
+        Arguments.of("%abc", "!"),
+        Arguments.of("%abc%", "!"),
+        Arguments.of("%", "!"),
+        Arguments.of("%%", "!"),
+        Arguments.of("_abc%", "!"),
+        // Unescaped wildcard or trailing characters after '%'
+        Arguments.of("alpha!_01_%", "!"),
+        Arguments.of("alpha!_01%x", "!"),
+        Arguments.of("alpha!_01_", "!"),
+        Arguments.of("alpha!_01%!%", "!"),
+        // No unescaped trailing '%'
+        Arguments.of("alpha!_01", "!"),
+        Arguments.of("", "!"),
+        Arguments.of("a_%", "_"),
+        Arguments.of("a%%", "%"),
+        // Invalid escape sequences in SQL LIKE
+        Arguments.of("alpha!_01!", "!"),
+        Arguments.of("alpha!b%", "!"),
+        Arguments.of("alpha!_01%!", "!"),
+        Arguments.of("a%%%", "%"),
+        Arguments.of("a_b%", "_"),
+        // Invalid escape character strings
+        Arguments.of("alpha%", ""),
+        Arguments.of("alpha%", "!!"),
+        Arguments.of("alpha%", "\u0000"));
+  }
+
+  @Test
+  public void testLikeWithNonLiteralOrNullEscapeOrPattern() {
+    // NULL escape literal
+    Expression nullEscape =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.lit("alpha%"),
+                Expressions.nullOf(DataTypes.STRING())));
+    assertThat(FlinkFilters.convert(nullEscape)).isNotPresent();
+
+    // Non-String escape literal
+    Expression intEscape =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.lit("alpha%"),
+                Expressions.lit(1)));
+    assertThat(FlinkFilters.convert(intEscape)).isNotPresent();
+
+    // Column reference as escape
+    Expression colEscape =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.lit("alpha%"),
+                Expressions.$("field5")));
+    assertThat(FlinkFilters.convert(colEscape)).isNotPresent();
+
+    // NULL pattern literal with escape
+    Expression nullPattern =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.nullOf(DataTypes.STRING()),
+                Expressions.lit("!")));
+    assertThat(FlinkFilters.convert(nullPattern)).isNotPresent();
+
+    // Non-literal pattern with escape
+    Expression colPattern =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.LIKE,
+                Expressions.$("field5"),
+                Expressions.$("field5"),
+                Expressions.lit("!")));
+    assertThat(FlinkFilters.convert(colPattern)).isNotPresent();
+  }
+
+  @Test
+  public void testNotLikeWithEscape() {
+    Expression expr =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.NOT,
+                ApiExpressionUtils.unresolvedCall(
+                    BuiltInFunctionDefinitions.LIKE,
+                    Expressions.$("field5"),
+                    Expressions.lit("alpha!_01%"),
+                    Expressions.lit("!"))));
+    Optional<org.apache.iceberg.expressions.Expression> actual = FlinkFilters.convert(expr);
+    assertThat(actual).containsInstanceOf(Not.class);
+    assertPredicatesMatch(
+        org.apache.iceberg.expressions.Expressions.startsWith("field5", "alpha_01"),
+        ((Not) actual.get()).child());
+
+    Expression unescapedWildcard =
+        resolve(
+            ApiExpressionUtils.unresolvedCall(
+                BuiltInFunctionDefinitions.NOT,
+                ApiExpressionUtils.unresolvedCall(
+                    BuiltInFunctionDefinitions.LIKE,
+                    Expressions.$("field5"),
+                    Expressions.lit("alpha!_01_%"),
+                    Expressions.lit("!"))));
+    assertThat(FlinkFilters.convert(unescapedWildcard)).isNotPresent();
   }
 
   @SuppressWarnings("unchecked")

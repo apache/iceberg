@@ -543,6 +543,113 @@ public class TestFlinkTableSource extends TableSourceTestBase {
   }
 
   @Test
+  public void testFilterPushDownLikeWithEscape() {
+    sql(
+        "INSERT INTO %s VALUES "
+            + "(4, 'alpha_01_x', 40),"
+            + "(5, 'alphaX01_x', 50),"
+            + "(6, 'alpha%%01_y', 60),"
+            + "(7, 'alpha!01_z', 70)",
+        TABLE_NAME);
+
+    // 3-arg LIKE with ESCAPE and no escaped characters in prefix
+    List<Row> resultPlain =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultPlain)
+        .containsExactlyInAnyOrder(
+            Row.of(4, "alpha_01_x", 40.0),
+            Row.of(5, "alphaX01_x", 50.0),
+            Row.of(6, "alpha%01_y", 60.0),
+            Row.of(7, "alpha!01_z", 70.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down startsWith for 3-arg LIKE without escaped chars")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"alpha\"\"");
+
+    // 3-arg LIKE escaping literal '_'
+    List<Row> resultEscapedUnderscore =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha!_01%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultEscapedUnderscore).containsExactly(Row.of(4, "alpha_01_x", 40.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down unescaped prefix with literal '_'")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"alpha_01\"\"");
+
+    // 3-arg LIKE escaping literal '%'
+    List<Row> resultEscapedPercent =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha!%%01%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultEscapedPercent).containsExactly(Row.of(6, "alpha%01_y", 60.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down unescaped prefix with literal '%'")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"alpha%01\"\"");
+
+    // 3-arg LIKE escaping literal escape char '!'
+    List<Row> resultEscapedEscape =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha!!01%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultEscapedEscape).containsExactly(Row.of(7, "alpha!01_z", 70.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down unescaped prefix with literal escape char")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"alpha!01\"\"");
+
+    // 3-arg LIKE where '_' itself is the escape char
+    List<Row> resultUnderscoreEscape =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha__01%%' ESCAPE '_'", TABLE_NAME);
+    assertThat(resultUnderscoreEscape).containsExactly(Row.of(4, "alpha_01_x", 40.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down unescaped prefix when escape char is '_'")
+        .asString()
+        .isEqualTo("ref(name=\"data\") startsWith \"\"alpha_01\"\"");
+
+    // NOT LIKE ... ESCAPE should push down negated exact startsWith
+    List<Row> resultNotLike =
+        sql("SELECT * FROM %s WHERE data NOT LIKE 'alpha!_01%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultNotLike)
+        .containsExactlyInAnyOrder(
+            Row.of(1, "iceberg", 10.0),
+            Row.of(2, "b", 20.0),
+            Row.of(5, "alphaX01_x", 50.0),
+            Row.of(6, "alpha%01_y", 60.0),
+            Row.of(7, "alpha!01_z", 70.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should push down negated startsWith for exact NOT LIKE ... ESCAPE")
+        .asString()
+        .isEqualTo("not(ref(name=\"data\") startsWith \"\"alpha_01\"\")");
+  }
+
+  @Test
+  public void testFilterNotPushDownLikeWithEscape() {
+    sql(
+        "INSERT INTO %s VALUES (4, 'alpha_01_x', 40),(5, 'alpha_01', 50),(6, 'alpha%%', 60)",
+        TABLE_NAME);
+
+    // Unescaped '_' wildcard after escaped prefix
+    List<Row> resultUnderscoreWildcard =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha!_01_%%' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultUnderscoreWildcard).containsExactly(Row.of(4, "alpha_01_x", 40.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should not push down LIKE ... ESCAPE containing unescaped '_'")
+        .isEqualTo(Expressions.alwaysTrue());
+
+    // Trailing literal after unescaped '%'
+    List<Row> resultTrailingLiteral =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha!_01%%x' ESCAPE '!'", TABLE_NAME);
+    assertThat(resultTrailingLiteral).containsExactly(Row.of(4, "alpha_01_x", 40.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should not push down LIKE ... ESCAPE with trailing literal after '%'")
+        .isEqualTo(Expressions.alwaysTrue());
+
+    // Escaped '%' with escape '_' leaves no trailing wildcard
+    List<Row> resultNoWildcard =
+        sql("SELECT * FROM %s WHERE data LIKE 'alpha_%%' ESCAPE '_'", TABLE_NAME);
+    assertThat(resultNoWildcard).containsExactly(Row.of(6, "alpha%", 60.0));
+    assertThat(lastScanEvent.filter())
+        .as("Should not push down LIKE ... ESCAPE without unescaped trailing '%'")
+        .isEqualTo(Expressions.alwaysTrue());
+  }
+
+  @Test
   public void testFilterPushDown2Literal() {
     String sql2Literal = String.format("SELECT * FROM %s WHERE 1 > 0 ", TABLE_NAME);
     List<Row> result = sql(sql2Literal);
