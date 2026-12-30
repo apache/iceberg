@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.streaming.util.ProcessFunctionTestHarnesses;
+import org.apache.iceberg.HasTableOperations;
+import org.apache.iceberg.ReachableFileUtil;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.flink.maintenance.api.Trigger;
@@ -46,7 +48,7 @@ class TestListMetadataFiles extends OperatorTestBase {
 
       List<String> tableMetadataFiles = testHarness.extractOutputValues();
       tableMetadataFiles.forEach(System.out::println);
-      assertThat(tableMetadataFiles).hasSize(24);
+      assertThat(tableMetadataFiles).hasSize(14);
 
       assertThat(testHarness.getSideOutput(TaskResultAggregator.ERROR_STREAM)).isNull();
     }
@@ -67,7 +69,7 @@ class TestListMetadataFiles extends OperatorTestBase {
       OperatorTestBase.trigger(testHarness);
 
       List<String> tableMetadataFiles = testHarness.extractOutputValues();
-      assertThat(tableMetadataFiles).hasSize(38);
+      assertThat(tableMetadataFiles).hasSize(20);
 
       assertThat(testHarness.getSideOutput(TaskResultAggregator.ERROR_STREAM)).isNull();
     }
@@ -75,7 +77,7 @@ class TestListMetadataFiles extends OperatorTestBase {
 
   @Test
   void testMetadataFilesWithEmptyTable() throws Exception {
-    createTable();
+    Table table = createTable();
     try (OneInputStreamOperatorTestHarness<Trigger, String> testHarness =
         ProcessFunctionTestHarnesses.forProcessFunction(
             new ListMetadataFiles(OperatorTestBase.DUMMY_TABLE_NAME, 0, tableLoader()))) {
@@ -84,7 +86,10 @@ class TestListMetadataFiles extends OperatorTestBase {
       OperatorTestBase.trigger(testHarness);
 
       List<String> tableMetadataFiles = testHarness.extractOutputValues();
-      assertThat(tableMetadataFiles).hasSize(0);
+      assertThat(tableMetadataFiles)
+          .containsExactlyInAnyOrder(
+              ((HasTableOperations) table).operations().current().metadataFileLocation(),
+              ReachableFileUtil.versionHintLocation(table));
 
       assertThat(testHarness.getSideOutput(TaskResultAggregator.ERROR_STREAM)).isNull();
     }
@@ -117,7 +122,7 @@ class TestListMetadataFiles extends OperatorTestBase {
         assertThat(tableMetadataFiles).contains(snapshot.manifestListLocation());
       }
       // Verify total count matches what 3 snapshots should produce
-      assertThat(tableMetadataFiles).hasSize(24);
+      assertThat(tableMetadataFiles).hasSize(14);
 
       assertThat(testHarness.getSideOutput(TaskResultAggregator.ERROR_STREAM)).isNull();
     }
