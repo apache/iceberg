@@ -330,7 +330,12 @@ public abstract class DataTableScanTestBase<
 
     table.newRowDelta().addDeletes(posDeleteWrongPartition).commit();
 
-    assertThatThrownBy(() -> Lists.newArrayList(newScan().planFiles()))
+    assertThatThrownBy(
+            () -> {
+              try (CloseableIterable<T> tasks = newScan().planFiles()) {
+                Lists.newArrayList(tasks);
+              }
+            })
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining(
             "Mismatched partition tuples (PartitionData{data_bucket=1},"
@@ -361,7 +366,12 @@ public abstract class DataTableScanTestBase<
 
     table.newRowDelta().addDeletes(dvWrongPartition).commit();
 
-    assertThatThrownBy(() -> Lists.newArrayList(newScan().planFiles()))
+    assertThatThrownBy(
+            () -> {
+              try (CloseableIterable<T> tasks = newScan().planFiles()) {
+                Lists.newArrayList(tasks);
+              }
+            })
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining(
             "Mismatched partition tuples (PartitionData{data_bucket=1},"
@@ -391,7 +401,12 @@ public abstract class DataTableScanTestBase<
 
     table.newRowDelta().addDeletes(positionDeleteWrongSpec).commit();
 
-    assertThatThrownBy(() -> Lists.newArrayList(newScan().planFiles()))
+    assertThatThrownBy(
+            () -> {
+              try (CloseableIterable<T> tasks = newScan().planFiles()) {
+                Lists.newArrayList(tasks);
+              }
+            })
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining("Mismatched partition specs (1, 0)")
         .hasMessageContaining(FILE_A.location())
@@ -421,7 +436,12 @@ public abstract class DataTableScanTestBase<
 
     table.newRowDelta().addDeletes(dvWrongSpec).commit();
 
-    assertThatThrownBy(() -> Lists.newArrayList(newScan().planFiles()))
+    assertThatThrownBy(
+            () -> {
+              try (CloseableIterable<T> tasks = newScan().planFiles()) {
+                Lists.newArrayList(tasks);
+              }
+            })
         .isInstanceOf(ValidationException.class)
         .hasMessageContaining("Mismatched partition specs (1, 0)")
         .hasMessageContaining(FILE_A.location())
