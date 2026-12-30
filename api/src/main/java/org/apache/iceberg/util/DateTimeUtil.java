@@ -55,7 +55,7 @@ public class DateTimeUtil {
   }
 
   public static int daysFromInstant(Instant instant) {
-    return (int) ChronoUnit.DAYS.between(EPOCH, instant.atOffset(ZoneOffset.UTC));
+    return daysFromDate(instant.atOffset(ZoneOffset.UTC).toLocalDate());
   }
 
   public static LocalTime timeFromMicros(long microFromMidnight) {

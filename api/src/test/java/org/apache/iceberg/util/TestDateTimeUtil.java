@@ -20,12 +20,21 @@ package org.apache.iceberg.util;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import org.apache.iceberg.transforms.Transforms;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestDateTimeUtil {
+  @Test
+  public void daysFromInstantBeforeEpoch() {
+    assertThat(DateTimeUtil.daysFromInstant(Instant.ofEpochMilli(-86_400_001L))).isEqualTo(-2);
+    assertThat(DateTimeUtil.daysFromInstant(Instant.ofEpochMilli(-86_400_000L))).isEqualTo(-1);
+    assertThat(DateTimeUtil.daysFromInstant(Instant.ofEpochMilli(-1L))).isEqualTo(-1);
+    assertThat(DateTimeUtil.daysFromInstant(Instant.EPOCH)).isZero();
+  }
+
   @Test
   public void microsToMillis() {
     assertThat(DateTimeUtil.microsToMillis(1510871468000001L)).isEqualTo(1510871468000L);
