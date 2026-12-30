@@ -1102,6 +1102,11 @@ This can be the starting point to fully or incrementally copy an Iceberg table t
 
 * Incremental Rewrite: Optionally, `start_version` and `end_version` can be provided to limit the scope to an incremental rewrite. An incremental rewrite will only rewrite metadata files added between `start_version` and `end_version`, and will only return files added in this range in the `file_list_location`.
 
+!!! warning
+    An incremental rewrite does not rewrite manifests that were already copied by an earlier run, so the manifest lists it writes record their `manifest_length` as it is in the source table.
+    When the source and target prefixes differ in length, the recorded length no longer matches the size of the copied manifest, and engines that validate it can fail to read the manifest.
+    A full rewrite records the correct length for every manifest.
+
 #### Output
 
 | Output Name          | Type   | Description                                                       |
