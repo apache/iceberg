@@ -1001,10 +1001,25 @@ public class Types {
         Literal<?> typedDefault = defaultValue.to(type);
         Preconditions.checkArgument(
             typedDefault != null, "Cannot cast default value to %s: %s", type, defaultValue);
+        Preconditions.checkArgument(
+            hasValue(typedDefault),
+            "Invalid default value for %s: %s (out of range)",
+            type,
+            defaultValue);
         return typedDefault;
       }
 
       return null;
+    }
+
+    private static boolean hasValue(Literal<?> literal) {
+      try {
+        // values outside the range of the target type convert to a literal that has no value
+        literal.value();
+        return true;
+      } catch (RuntimeException e) {
+        return false;
+      }
     }
 
     public boolean isOptional() {
