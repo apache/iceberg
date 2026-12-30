@@ -167,7 +167,7 @@ Only append and dynamic overwrite snapshots can be cherry-picked.
 
 | Output Name | Type | Description |
 | ------------|------|-------------|
-| `source_snapshot_id` | long | The table's current snapshot before the cherry-pick |
+| `source_snapshot_id` | long | ID of the snapshot being cherry-picked |
 | `current_snapshot_id` | long | The snapshot ID created by applying the cherry-pick |
 
 #### Examples
@@ -205,7 +205,7 @@ The `publish_changes` procedure will fail if there are multiple snapshots in the
 
 | Output Name | Type | Description |
 | ------------|------|-------------|
-| `source_snapshot_id` | long | The table's current snapshot before publishing the change |
+| `source_snapshot_id` | long | ID of the staged snapshot being published |
 | `current_snapshot_id` | long | The snapshot ID created by applying the change |
 
 #### Examples
