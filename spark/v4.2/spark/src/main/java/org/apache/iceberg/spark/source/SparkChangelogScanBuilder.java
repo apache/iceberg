@@ -49,9 +49,17 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
           MetadataColumns.CHANGE_ORDINAL.name(),
           MetadataColumns.COMMIT_SNAPSHOT_ID.name());
 
+  private final Set<Integer> groupingSourceIds;
+
   SparkChangelogScanBuilder(
-      SparkSession spark, Table table, Schema schema, CaseInsensitiveStringMap options) {
+      SparkSession spark,
+      Table table,
+      Schema schema,
+      CaseInsensitiveStringMap options,
+      Set<Integer> groupingSourceIds) {
+
     super(spark, table, schema, options);
+    this.groupingSourceIds = groupingSourceIds;
   }
 
   @Override
@@ -127,7 +135,8 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
 
     Schema projection = projectionWithMetadataColumns();
     IncrementalChangelogScan scan = buildIcebergScan(projection, startSnapshotId, endSnapshotId);
-    return new SparkChangelogScan(spark(), table(), scan, readConf(), projection, filters());
+    return new SparkChangelogScan(
+        spark(), table(), scan, readConf(), projection, filters(), groupingSourceIds);
   }
 
   private IncrementalChangelogScan buildIcebergScan(
@@ -160,7 +169,8 @@ public class SparkChangelogScanBuilder extends BaseSparkScanBuilder
         null /* no scan */,
         readConf(),
         projectionWithMetadataColumns(),
-        filters());
+        filters(),
+        groupingSourceIds);
   }
 
   private boolean noSnapshotsAfter(long timestamp) {
