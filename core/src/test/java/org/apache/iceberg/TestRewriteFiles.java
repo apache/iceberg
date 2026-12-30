@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.junit.jupiter.api.Test;
@@ -855,6 +856,222 @@ public class TestRewriteFiles extends TestBase {
                     branch))
         .isInstanceOf(ValidationException.class)
         .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
+  }
+
+  @Test
+  public void testRewriteFilesDetectsConcurrentlyAddedDV() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A).appendFile(FILE_B), branch);
+
+    DeleteFile oldDeleteB = newDeletes(FILE_B);
+    commit(table, table.newRowDelta().addDeletes(oldDeleteB), branch);
+    Snapshot s1 = latestSnapshot(table, branch);
+
+    DeleteFile compactionDV = newDV(FILE_A);
+    RewriteFiles compaction =
+        table
+            .newRewrite()
+            .validateFromSnapshot(s1.snapshotId())
+            .deleteFile(oldDeleteB)
+            .addFile(compactionDV);
+
+    DeleteFile mergeDV = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(mergeDV), branch);
+
+    assertThatThrownBy(() -> commit(table, compaction, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting DV for %s", FILE_A.location());
+  }
+
+  @Test
+  public void rejectExistingDVWithStartingSnapshot() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    DeleteFile dv = newDV(FILE_A);
+    DeleteFile deletes = newDeletes(FILE_B);
+    commit(
+        table,
+        table.newRowDelta().addRows(FILE_A).addRows(FILE_B).addDeletes(dv).addDeletes(deletes),
+        branch);
+    Snapshot snapshot = latestSnapshot(table, branch);
+    RewriteFiles rewrite =
+        table
+            .newRewrite()
+            .validateFromSnapshot(snapshot.snapshotId())
+            .deleteFile(deletes)
+            .addFile(newDV(FILE_A));
+
+    assertThatThrownBy(() -> commit(table, rewrite, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting DV for %s", FILE_A.location());
+    assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(snapshot.snapshotId());
+  }
+
+  @Test
+  public void rejectExistingDVWithoutStartingSnapshot() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    DeleteFile dv = newDV(FILE_A);
+    DeleteFile deletes = newDeletes(FILE_B);
+    commit(
+        table,
+        table.newRowDelta().addRows(FILE_A).addRows(FILE_B).addDeletes(dv).addDeletes(deletes),
+        branch);
+    Snapshot snapshot = latestSnapshot(table, branch);
+    RewriteFiles rewrite = table.newRewrite().deleteFile(deletes).addFile(newDV(FILE_A));
+
+    assertThatThrownBy(() -> commit(table, rewrite, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting DV for %s", FILE_A.location());
+    assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(snapshot.snapshotId());
+  }
+
+  @Test
+  public void rejectExistingDVInSharedFile() throws Exception {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    DeleteFile dvA = newDV(FILE_A);
+    DeleteFile dvB =
+        FileMetadata.deleteFileBuilder(table.specs().get(FILE_B.specId()))
+            .ofPositionDeletes()
+            .withPath(dvA.location())
+            .withFileSizeInBytes(dvA.fileSizeInBytes())
+            .withPartition(FILE_B.partition())
+            .withRecordCount(dvA.recordCount())
+            .withReferencedDataFile(FILE_B.location())
+            .withContentOffset(dvA.contentOffset() + dvA.contentSizeInBytes())
+            .withContentSizeInBytes(dvA.contentSizeInBytes())
+            .build();
+    commit(
+        table,
+        table.newRowDelta().addRows(FILE_A).addRows(FILE_B).addDeletes(dvA).addDeletes(dvB),
+        branch);
+    Snapshot snapshot = latestSnapshot(table, branch);
+    DeleteFile replacement = newDV(FILE_A);
+
+    assertThatThrownBy(
+            () -> commit(table, table.newRewrite().deleteFile(dvB).addFile(replacement), branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting DV for %s", FILE_A.location());
+    assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(snapshot.snapshotId());
+
+    commit(table, table.newRewrite().deleteFile(dvA).addFile(replacement), branch);
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(latestSnapshot(table, branch).snapshotId()).planFiles()) {
+      assertThat(tasks).hasSize(2);
+      for (FileScanTask task : tasks) {
+        DeleteFile expected = task.file().location().equals(FILE_A.location()) ? replacement : dvB;
+        assertThat(task.deletes()).hasSize(1);
+        assertThat(task.deletes().get(0).location()).isEqualTo(expected.location());
+        assertThat(task.deletes().get(0).contentOffset()).isEqualTo(expected.contentOffset());
+        assertThat(task.deletes().get(0).contentSizeInBytes())
+            .isEqualTo(expected.contentSizeInBytes());
+      }
+    }
+  }
+
+  @Test
+  public void replaceDVWithoutStartingSnapshot() throws Exception {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    DeleteFile dv = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv), branch);
+
+    DeleteFile replacement = newDV(FILE_A);
+    commit(table, table.newRewrite().deleteFile(dv).addFile(replacement), branch);
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(latestSnapshot(table, branch).snapshotId()).planFiles()) {
+      assertThat(tasks).hasSize(1);
+      assertThat(tasks.iterator().next().deletes())
+          .extracting(DeleteFile::location)
+          .containsExactly(replacement.location());
+    }
+  }
+
+  @Test
+  public void rejectDVAddedAfterApply() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    DeleteFile deletes = newDeletes(FILE_B);
+    commit(table, table.newRowDelta().addRows(FILE_A).addRows(FILE_B).addDeletes(deletes), branch);
+    RewriteFiles rewrite = table.newRewrite().deleteFile(deletes).addFile(newDV(FILE_A));
+    apply(rewrite, branch);
+
+    commit(table, table.newRowDelta().addDeletes(newDV(FILE_A)), branch);
+    Snapshot snapshot = latestSnapshot(table, branch);
+
+    assertThatThrownBy(() -> commit(table, rewrite, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageContaining("Found conflicting DV for %s", FILE_A.location());
+    assertThat(latestSnapshot(table, branch).snapshotId()).isEqualTo(snapshot.snapshotId());
+  }
+
+  @Test
+  public void replaceDVWithoutStartingSnapshotAfterExpiration() throws Exception {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+    DeleteFile dv = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv), branch);
+
+    table
+        .expireSnapshots()
+        .expireSnapshotId(firstSnapshot.snapshotId())
+        .cleanExpiredFiles(false)
+        .commit();
+    assertThat(table.snapshot(firstSnapshot.snapshotId())).isNull();
+
+    DeleteFile replacement = newDV(FILE_A);
+    commit(table, table.newRewrite().deleteFile(dv).addFile(replacement), branch);
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(latestSnapshot(table, branch).snapshotId()).planFiles()) {
+      assertThat(tasks).hasSize(1);
+      assertThat(tasks.iterator().next().deletes())
+          .extracting(DeleteFile::location)
+          .containsExactly(replacement.location());
+    }
+  }
+
+  @Test
+  public void replaceDVFromStartingSnapshotAfterExpiration() throws Exception {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
+
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+    DeleteFile dv = newDV(FILE_A);
+    commit(table, table.newRowDelta().addDeletes(dv), branch);
+    Snapshot snapshot = latestSnapshot(table, branch);
+
+    table
+        .expireSnapshots()
+        .expireSnapshotId(firstSnapshot.snapshotId())
+        .cleanExpiredFiles(false)
+        .commit();
+    assertThat(table.snapshot(firstSnapshot.snapshotId())).isNull();
+
+    DeleteFile replacement = newDV(FILE_A);
+    commit(
+        table,
+        table
+            .newRewrite()
+            .validateFromSnapshot(snapshot.snapshotId())
+            .deleteFile(dv)
+            .addFile(replacement),
+        branch);
+
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(latestSnapshot(table, branch).snapshotId()).planFiles()) {
+      assertThat(tasks).hasSize(1);
+      assertThat(tasks.iterator().next().deletes())
+          .extracting(DeleteFile::location)
+          .containsExactly(replacement.location());
+    }
   }
 
   @Test

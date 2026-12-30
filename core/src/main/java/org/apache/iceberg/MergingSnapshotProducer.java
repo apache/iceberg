@@ -34,6 +34,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
+import org.apache.iceberg.util.DeleteFileSet;
 import org.apache.iceberg.util.PartitionSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -434,6 +435,25 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .conflictDetectionFilter(conflictDetectionFilter)
         .setParent(base, parent)
         .assertDataFilesExist(requiredDataFiles, skipDeletes);
+  }
+
+  void validateNoConflictingDVs(
+      TableMetadata base, Snapshot parent, DeleteFileSet replacedDeleteFiles) {
+    Set<String> referencedDataFiles = Sets.newHashSet();
+    PartitionSet partitions = PartitionSet.create(base.specsById());
+    for (DeleteFile file : addedDeleteFiles) {
+      if (ContentFileUtil.isDV(file)) {
+        referencedDataFiles.add(file.referencedDataFile());
+        partitions.add(file.specId(), file.partition());
+      }
+    }
+
+    CommitValidator.newValidator()
+        .io(ops().io())
+        .scanWith(workerPool())
+        .conflictDetectionPartitions(partitions)
+        .setParent(base, parent)
+        .assertNoConflictingDVs(referencedDataFiles, replacedDeleteFiles);
   }
 
   // validates there are no concurrently added DVs for referenced data files
