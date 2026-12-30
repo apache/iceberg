@@ -47,6 +47,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.ExtendedParser;
 import org.apache.iceberg.spark.SparkCatalogConfig;
+import org.apache.iceberg.spark.SparkSQLProperties;
 import org.apache.iceberg.spark.SparkTableCache;
 import org.apache.iceberg.spark.SystemFunctionPushDownHelper;
 import org.apache.iceberg.spark.actions.SparkActions;
@@ -1156,6 +1157,63 @@ public class TestRewriteDataFilesProcedure extends ExtensionsTestBase {
     assertThat(table.currentSnapshot().snapshotId())
         .as("Main snapshot should remain unchanged")
         .isEqualTo(mainSnapshotId);
+  }
+
+  @Test
+  public void testRewriteDataFilesUsesSessionWapBranch() {
+    sql(
+        "CREATE TABLE %s (c1 int, c2 string, c3 string) USING iceberg TBLPROPERTIES ('%s' = 'true')",
+        tableName, TableProperties.WRITE_AUDIT_PUBLISH_ENABLED);
+    insertData(10);
+
+    String branchName = "audit";
+    sql("ALTER TABLE %s CREATE BRANCH %s", tableName, branchName);
+
+    spark.conf().set(SparkSQLProperties.WAP_BRANCH, branchName);
+    try {
+      // Additional files land only on the WAP branch (main stays at 10 files)
+      insertData(10);
+
+      Table table = validationCatalog.loadTable(tableIdent);
+      long mainSnapshotId = table.currentSnapshot().snapshotId();
+      long branchSnapshotId = table.refs().get(branchName).snapshotId();
+
+      List<Object[]> output =
+          sql("CALL %s.system.rewrite_data_files(table => '%s')", catalogName, tableName);
+
+      assertEquals(
+          "Action should rewrite WAP branch files and leave main untouched",
+          row(20, 1),
+          Arrays.copyOf(output.get(0), 2));
+
+      table.refresh();
+      assertThat(table.refs().get(branchName).snapshotId())
+          .as("WAP branch snapshot should be updated when files are rewritten")
+          .isNotEqualTo(branchSnapshotId);
+      assertThat(table.currentSnapshot().snapshotId())
+          .as("Main snapshot should remain unchanged")
+          .isEqualTo(mainSnapshotId);
+    } finally {
+      spark.conf().unset(SparkSQLProperties.WAP_BRANCH);
+    }
+  }
+
+  @Test
+  public void testRewriteDataFilesMissingSessionWapBranchFails() {
+    sql(
+        "CREATE TABLE %s (c1 int, c2 string, c3 string) USING iceberg TBLPROPERTIES ('%s' = 'true')",
+        tableName, TableProperties.WRITE_AUDIT_PUBLISH_ENABLED);
+    insertData(2);
+
+    spark.conf().set(SparkSQLProperties.WAP_BRANCH, "missing");
+    try {
+      assertThatThrownBy(
+              () -> sql("CALL %s.system.rewrite_data_files(table => '%s')", catalogName, tableName))
+          .isInstanceOf(ValidationException.class)
+          .hasMessageContaining("missing WAP branch: missing");
+    } finally {
+      spark.conf().unset(SparkSQLProperties.WAP_BRANCH);
+    }
   }
 
   @Test
