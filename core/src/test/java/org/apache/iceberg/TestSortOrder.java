@@ -197,8 +197,12 @@ public class TestSortOrder {
     assertThat(id.satisfies(truncate2)).isTrue();
     assertThat(truncate2.satisfies(id)).isFalse();
     assertThat(truncate4.satisfies(id)).isFalse();
-    assertThat(truncate4.satisfies(truncate2)).isTrue();
+    // sort fields keep the unbound transform, which cannot tell how a width groups values for the
+    // column type (strings are cut to a prefix, numbers are grouped into ranges), so only equal
+    // widths are known to satisfy each other
+    assertThat(truncate4.satisfies(truncate2)).isFalse();
     assertThat(truncate2.satisfies(truncate4)).isFalse();
+    assertThat(truncate4.satisfies(truncate4)).isTrue();
   }
 
   @Test
