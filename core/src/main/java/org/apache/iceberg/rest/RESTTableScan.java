@@ -77,12 +77,11 @@ class RESTTableScan extends DataTableScan {
   private final ResourcePaths resourcePaths;
   private final TableIdentifier tableIdentifier;
   private final Set<Endpoint> supportedEndpoints;
-  private final ParserContext parserContext;
+  private ParserContext parserContext;
   private final Map<String, String> catalogProperties;
   private final BiFunction<List<Credential>, String, FileIO> scanFileIOBuilder;
   private String planId = null;
   private FileIO scanFileIO = null;
-  private boolean useSnapshotSchema = false;
 
   RESTTableScan(
       Table table,
@@ -103,11 +102,6 @@ class RESTTableScan extends DataTableScan {
     this.tableIdentifier = tableIdentifier;
     this.resourcePaths = resourcePaths;
     this.supportedEndpoints = supportedEndpoints;
-    this.parserContext =
-        ParserContext.builder()
-            .add("specsById", table.specs())
-            .add("caseSensitive", context().caseSensitive())
-            .build();
     this.catalogProperties = catalogProperties;
     this.scanFileIOBuilder = scanFileIOBuilder;
   }
@@ -115,34 +109,35 @@ class RESTTableScan extends DataTableScan {
   @Override
   protected TableScan newRefinedScan(
       Table refinedTable, Schema refinedSchema, TableScanContext refinedContext) {
-    RESTTableScan scan =
-        new RESTTableScan(
-            refinedTable,
-            refinedSchema,
-            refinedContext,
-            client,
-            headers,
-            operations,
-            tableIdentifier,
-            resourcePaths,
-            supportedEndpoints,
-            catalogProperties,
-            scanFileIOBuilder);
-    scan.useSnapshotSchema = useSnapshotSchema;
-    return scan;
+    return new RESTTableScan(
+        refinedTable,
+        refinedSchema,
+        refinedContext,
+        client,
+        headers,
+        operations,
+        tableIdentifier,
+        resourcePaths,
+        supportedEndpoints,
+        catalogProperties,
+        scanFileIOBuilder);
   }
 
   @Override
   public TableScan useRef(String name) {
+    if (SnapshotRef.MAIN_BRANCH.equals(name)) {
+      return super.useRef(name);
+    }
+
     SnapshotRef ref = table().refs().get(name);
-    this.useSnapshotSchema = ref != null && ref.isTag();
-    return super.useRef(name);
+    boolean useHistoricalSchema = useSnapshotSchema() && ref != null && ref.isTag();
+    RESTTableScan scan =
+        (RESTTableScan) option("use-snapshot-schema", Boolean.toString(useHistoricalSchema));
+    return scan.useRefInternal(name);
   }
 
-  @Override
-  public TableScan useSnapshot(long snapshotId) {
-    this.useSnapshotSchema = true;
-    return super.useSnapshot(snapshotId);
+  private TableScan useRefInternal(String name) {
+    return super.useRef(name);
   }
 
   @Override
@@ -156,6 +151,12 @@ class RESTTableScan extends DataTableScan {
 
   @Override
   public CloseableIterable<FileScanTask> planFiles() {
+    this.parserContext =
+        ParserContext.builder()
+            .add("specsById", specs())
+            .add("caseSensitive", context().caseSensitive())
+            .build();
+
     Long startSnapshotId = context().fromSnapshotId();
     Long endSnapshotId = context().toSnapshotId();
     Long snapshotId = snapshotId();
@@ -185,7 +186,7 @@ class RESTTableScan extends DataTableScan {
           .withEndSnapshotId(endSnapshotId)
           .withUseSnapshotSchema(true);
     } else if (snapshotId != null) {
-      builder.withSnapshotId(snapshotId).withUseSnapshotSchema(useSnapshotSchema);
+      builder.withSnapshotId(snapshotId).withUseSnapshotSchema(useSnapshotSchema());
     }
 
     return planTableScan(builder.build());
