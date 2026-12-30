@@ -148,8 +148,9 @@ Stats-only fields of an index follow the table specification, with the following
 * `expr` may reference only identity columns that are not nested in a list or map, by extract schema field ID, and must
   be [pure](#pure-expressions).
 
-If an expression has no result for a row, a writer must omit the field's stats for that region file. If the field is in
-`ordering-key`, the snapshot cannot be indexed.
+If an expression has no result for a row, or the result cannot be converted to `data-type`, a writer must omit the
+field's stats for that region file. If the expression of an `ordering-key` field has no result for a row, the snapshot
+cannot be indexed.
 
 ##### Pure Expressions
 
