@@ -37,10 +37,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
+import org.apache.iceberg.ScanPlanningAndReportingTestBase.TestMetricsReporter;
 import org.apache.iceberg.exceptions.CommitFailedException;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.metrics.CommitReport;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.relocated.com.google.common.collect.Streams;
 import org.junit.jupiter.api.Test;
@@ -575,5 +578,200 @@ public class TestSnapshotProducer extends TestBase {
             Streams.stream(retryTable.snapshots())
                 .map(snapshot -> new File(snapshot.manifestListLocation()).getName())
                 .toArray(String[]::new));
+  }
+
+  @Test
+  public void committedSnapshotFilesSurviveFailedCommitCleanup() {
+    // Simulates a catalog that applies a commit but reports it as failed, followed by a retry
+    // that fails validation because the snapshot is already on the table.
+    String tableName = "apply-but-report-failure";
+    AtomicLong appliedSnapshotId = new AtomicLong(-1L);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          private boolean firstCommit = true;
+
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (base != null && firstCommit) {
+              firstCommit = false;
+              appliedSnapshotId.set(current().currentSnapshot().snapshotId());
+              throw new CommitFailedException("Injected apply-but-report-failure");
+            }
+          }
+        };
+    TestTables.TestTable commitTable =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+
+    SnapshotUpdate<?> append =
+        commitTable
+            .newAppend()
+            .appendFile(FILE_A)
+            .validateWith(
+                baseSnapshots ->
+                    Streams.stream(baseSnapshots)
+                        .mapToLong(Snapshot::snapshotId)
+                        .noneMatch(id -> id == appliedSnapshotId.get()));
+
+    // the snapshot is on the table, so the validation failure is not reported
+    append.commit();
+
+    Snapshot committed = commitTable.currentSnapshot();
+    assertThat(committed).isNotNull();
+    assertThat(committed.snapshotId()).isEqualTo(appliedSnapshotId.get());
+
+    assertThat(commitTable.io().newInputFile(committed.manifestListLocation()).exists())
+        .as("Manifest list of the committed snapshot must not be deleted")
+        .isTrue();
+    assertThat(committed.allManifests(commitTable.io()))
+        .isNotEmpty()
+        .allSatisfy(
+            manifest ->
+                assertThat(commitTable.io().newInputFile(manifest.path()).exists())
+                    .as("Manifest of the committed snapshot must not be deleted")
+                    .isTrue());
+  }
+
+  @Test
+  public void committedSnapshotAfterFailedCommitIsReported() {
+    String tableName = "report-after-failed-commit";
+    AtomicBoolean throwAfterCommit = new AtomicBoolean(false);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (throwAfterCommit.getAndSet(false)) {
+              throw new CommitFailedException("Injected failure after commit");
+            }
+          }
+        };
+    TestTables.create(tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    TestMetricsReporter reporter = new TestMetricsReporter();
+    Table reportTable = new BaseTable(ops, tableName, reporter);
+    reportTable.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
+
+    throwAfterCommit.set(true);
+    reportTable.newAppend().appendFile(FILE_A).commit();
+
+    CommitReport report = reporter.lastCommitReport();
+    assertThat(report).isNotNull();
+    assertThat(report.snapshotId()).isEqualTo(reportTable.currentSnapshot().snapshotId());
+  }
+
+  @Test
+  public void failedRefreshAfterFailedCommitSkipsCleanup() {
+    String tableName = "refresh-failure-after-failed-commit";
+    AtomicBoolean throwAfterCommit = new AtomicBoolean(false);
+    AtomicBoolean failRefresh = new AtomicBoolean(false);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          @Override
+          public TableMetadata refresh() {
+            if (failRefresh.get()) {
+              throw new RuntimeException("Injected refresh failure");
+            }
+
+            return super.refresh();
+          }
+
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            super.commit(base, updatedMetadata);
+            if (throwAfterCommit.getAndSet(false)) {
+              failRefresh.set(true);
+              throw new CommitFailedException("Injected failure after commit");
+            }
+          }
+        };
+    TestTables.TestTable refreshTable =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    refreshTable.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "0").commit();
+
+    throwAfterCommit.set(true);
+    assertThatThrownBy(() -> refreshTable.newAppend().appendFile(FILE_A).commit())
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessage("Injected failure after commit")
+        .satisfies(
+            e ->
+                assertThat(e.getSuppressed())
+                    .extracting(Throwable::getMessage)
+                    .containsExactly("Injected refresh failure"));
+
+    Snapshot committed = ops.current().currentSnapshot();
+    assertThat(new File(committed.manifestListLocation())).exists();
+    assertThat(committed.allManifests(refreshTable.io()))
+        .isNotEmpty()
+        .allSatisfy(manifest -> assertThat(new File(manifest.path())).exists());
+  }
+
+  @Test
+  public void failedCherryPickFastForwardRetryIsReported() {
+    // A cherry-pick whose first attempt stages a new snapshot that is not applied, and whose retry
+    // fast-forwards to the existing picked snapshot and also fails. The picked snapshot is on the
+    // table after the refresh, but it was not staged as new by this commit() call, so the failure
+    // must still be reported instead of being treated as an applied commit.
+    String tableName = "cherry-pick-fast-forward-retry";
+    AtomicLong resetTo = new AtomicLong(-1L);
+    TestTables.TestTableOperations ops =
+        new TestTables.TestTableOperations(tableName, tableDir) {
+          private int failures = 0;
+
+          @Override
+          public void commit(TableMetadata base, TableMetadata updatedMetadata) {
+            if (resetTo.get() == -1L) {
+              super.commit(base, updatedMetadata);
+              return;
+            }
+
+            failures += 1;
+            if (failures == 1) {
+              // not applied, but a concurrent writer moves main back to the picked snapshot's
+              // parent so the retry fast-forwards
+              TableMetadata current = current();
+              super.commit(
+                  current,
+                  TableMetadata.buildFrom(current)
+                      .setBranchSnapshot(resetTo.get(), SnapshotRef.MAIN_BRANCH)
+                      .build());
+            }
+
+            throw new CommitFailedException("Injected failure %s", failures);
+          }
+        };
+    TestTables.TestTable commitTable =
+        TestTables.create(
+            tableDir, tableName, SCHEMA, SPEC, SortOrder.unsorted(), formatVersion, ops);
+    commitTable.updateProperties().set(TableProperties.COMMIT_NUM_RETRIES, "1").commit();
+
+    commitTable.newAppend().appendFile(FILE_A).commit();
+    long parentId = commitTable.currentSnapshot().snapshotId();
+
+    commitTable.newAppend().appendFile(FILE_B).set("wap.id", "wap-1").stageOnly().commit();
+    long pickedId =
+        Streams.stream(commitTable.snapshots())
+            .filter(snap -> "wap-1".equals(snap.summary().get("wap.id")))
+            .findFirst()
+            .orElseThrow()
+            .snapshotId();
+    assertThat(commitTable.snapshot(pickedId).parentId()).isEqualTo(parentId);
+
+    commitTable.newAppend().appendFile(FILE_C).commit();
+    long movedId = commitTable.currentSnapshot().snapshotId();
+
+    CherryPickOperation cherryPick = new CherryPickOperation(tableName, ops).cherrypick(pickedId);
+    resetTo.set(parentId);
+
+    assertThatThrownBy(cherryPick::commit)
+        .isInstanceOf(CommitFailedException.class)
+        .hasMessage("Injected failure 2");
+
+    commitTable.refresh();
+    assertThat(commitTable.currentSnapshot().snapshotId())
+        .as("main must not point at the picked snapshot")
+        .isEqualTo(parentId)
+        .isNotEqualTo(movedId);
   }
 }
