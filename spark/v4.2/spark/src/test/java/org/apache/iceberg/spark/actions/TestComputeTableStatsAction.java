@@ -24,21 +24,40 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.apache.iceberg.BlobMetadata;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.Files;
+import org.apache.iceberg.GenericBlobMetadata;
+import org.apache.iceberg.GenericStatisticsFile;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.StatisticsFile;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.ComputeTableStats;
 import org.apache.iceberg.data.FileHelpers;
 import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.data.Record;
+import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.puffin.Blob;
+import org.apache.iceberg.puffin.Puffin;
+import org.apache.iceberg.puffin.PuffinCompressionCodec;
+import org.apache.iceberg.puffin.PuffinReader;
+import org.apache.iceberg.puffin.PuffinWriter;
+import org.apache.iceberg.puffin.StandardBlobTypes;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.Spark3Util;
@@ -47,6 +66,7 @@ import org.apache.iceberg.spark.SparkWriteOptions;
 import org.apache.iceberg.spark.data.RandomData;
 import org.apache.iceberg.spark.source.SimpleRecord;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ByteBuffers;
 import org.apache.spark.api.java.JavaRDD;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
@@ -134,6 +154,75 @@ public class TestComputeTableStatsAction extends CatalogTestBase {
                             .containsEntry(APACHE_DATASKETCHES_THETA_V1_NDV_PROPERTY, "4");
                       });
             });
+  }
+
+  @Test
+  public void testComputeTableStatsPreservesExistingBlobs() throws IOException {
+    sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    Snapshot snapshot = table.currentSnapshot();
+    byte[] payload = "custom".getBytes(StandardCharsets.UTF_8);
+    Blob customBlob =
+        new Blob(
+            "custom-blob-v1",
+            ImmutableList.of(),
+            snapshot.snapshotId(),
+            snapshot.sequenceNumber(),
+            ByteBuffer.wrap(payload),
+            PuffinCompressionCodec.ZSTD,
+            ImmutableMap.of("key", "value"));
+    table.updateStatistics().setStatistics(writeStatsFile(table, customBlob)).commit();
+
+    SparkActions actions = SparkActions.get();
+    actions.computeTableStats(table).columns("id").execute();
+    actions.computeTableStats(table).columns("data").execute();
+    // recomputing a column must replace its sketch rather than add another one
+    actions.computeTableStats(table).columns("id").execute();
+
+    table.refresh();
+    StatisticsFile statisticsFile = Iterables.getOnlyElement(table.statisticsFiles());
+    assertThat(statisticsFile.blobMetadata())
+        .extracting(BlobMetadata::type, BlobMetadata::fields)
+        .containsExactlyInAnyOrder(
+            tuple(StandardBlobTypes.APACHE_DATASKETCHES_THETA_V1, ImmutableList.of(1)),
+            tuple(StandardBlobTypes.APACHE_DATASKETCHES_THETA_V1, ImmutableList.of(2)),
+            tuple("custom-blob-v1", ImmutableList.of()));
+
+    try (PuffinReader reader =
+        Puffin.read(table.io().newInputFile(statisticsFile.path())).build()) {
+      List<org.apache.iceberg.puffin.BlobMetadata> customBlobs =
+          reader.fileMetadata().blobs().stream()
+              .filter(blob -> blob.type().equals("custom-blob-v1"))
+              .collect(Collectors.toList());
+      assertThat(customBlobs)
+          .singleElement()
+          .satisfies(
+              blob -> {
+                assertThat(blob.compressionCodec())
+                    .isEqualTo(PuffinCompressionCodec.ZSTD.codecName());
+                assertThat(blob.properties()).containsExactly(entry("key", "value"));
+              });
+      assertThat(reader.readAll(customBlobs))
+          .singleElement()
+          .satisfies(blob -> assertThat(ByteBuffers.toByteArray(blob.second())).isEqualTo(payload));
+    }
+  }
+
+  private static StatisticsFile writeStatsFile(Table table, Blob blob) throws IOException {
+    OutputFile outputFile =
+        table.io().newOutputFile(table.location() + "/metadata/" + UUID.randomUUID() + ".stats");
+    try (PuffinWriter writer = Puffin.write(outputFile).createdBy("test").build()) {
+      writer.add(blob);
+      writer.finish();
+      return new GenericStatisticsFile(
+          blob.snapshotId(),
+          outputFile.location(),
+          writer.fileSize(),
+          writer.footerSize(),
+          GenericBlobMetadata.from(writer.writtenBlobsMetadata()));
+    }
   }
 
   @Test
