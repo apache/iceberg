@@ -21,7 +21,6 @@ package org.apache.iceberg.transforms;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -59,7 +58,7 @@ class TransformUtil {
   }
 
   static String humanTime(Long microsFromMidnight) {
-    return LocalTime.ofNanoOfDay(microsFromMidnight * 1000).toString();
+    return DateTimeUtil.timeFromMicros(microsFromMidnight).toString();
   }
 
   static String humanTimestampWithZone(Long timestampMicros) {

@@ -59,7 +59,7 @@ public class DateTimeUtil {
   }
 
   public static LocalTime timeFromMicros(long microFromMidnight) {
-    return LocalTime.ofNanoOfDay(microFromMidnight * 1000);
+    return LocalTime.ofNanoOfDay(microsToNanos(microFromMidnight));
   }
 
   public static long microsFromTime(LocalTime time) {
