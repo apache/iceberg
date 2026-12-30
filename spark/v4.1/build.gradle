@@ -33,6 +33,14 @@ configure(sparkProjects) {
         force "com.fasterxml.jackson.module:jackson-module-scala_${scalaVersion}:${libs.versions.jackson221.get()}"
         force "com.fasterxml.jackson.core:jackson-databind:${libs.versions.jackson221.get()}"
         force "com.fasterxml.jackson.core:jackson-core:${libs.versions.jackson221.get()}"
+        // nohive orc-core requires the shaded protobuf variant
+        eachDependency {
+          if (requested.group == 'org.apache.orc' && requested.name == 'orc-format') {
+            artifactSelection {
+              selectArtifact(DependencyArtifact.DEFAULT_TYPE, null, 'shaded-protobuf')
+            }
+          }
+        }
       }
     }
   }

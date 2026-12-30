@@ -54,6 +54,7 @@ project(':iceberg-mr') {
       exclude group: 'com.tdunning', module: 'json'
       exclude group: 'javax.transaction', module: 'transaction-api'
       exclude group: 'com.zaxxer', module: 'HikariCP'
+      exclude group: 'org.apache.orc', module: 'orc-core'
     }
   }
 

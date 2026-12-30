@@ -116,6 +116,7 @@ project(":iceberg-flink:iceberg-flink-${flinkMajorVersion}") {
       exclude group: 'javax.transaction', module: 'transaction-api'
       exclude group: 'com.zaxxer', module: 'HikariCP'
       exclude group: 'org.slf4j'
+      exclude group: 'org.apache.orc', module: 'orc-core'
     }
 
     testImplementation libs.awaitility
@@ -173,14 +174,17 @@ project(":iceberg-flink:iceberg-flink-runtime-${flinkMajorVersion}") {
     // all of those dependencies are required because the integration test extends FlinkTestBase
     integrationCompileOnly project(':iceberg-api')
     integrationImplementation libs.assertj.core
+    integrationImplementation libs.junit.jupiter
+    integrationImplementation libs.junit.platform.launcher
     integrationImplementation project(path: ":iceberg-flink:iceberg-flink-${flinkMajorVersion}", configuration: "testArtifacts")
     integrationImplementation project(path: ':iceberg-api', configuration: 'testArtifacts')
     integrationImplementation project(path: ':iceberg-hive-metastore', configuration: 'testArtifacts')
     integrationImplementation(libs.flink22.test.utils) {
       exclude group: "org.apache.curator", module: 'curator-test'
-      exclude group: 'junit'
     }
 
+    integrationImplementation libs.flink22.connector.base
+    integrationImplementation libs.flink22.connector.files
     integrationImplementation libs.flink22.table.api.java.bridge
     integrationImplementation "org.apache.flink:flink-table-planner_${scalaVersion}:${libs.versions.flink22.get()}"
 
@@ -243,11 +247,14 @@ project(":iceberg-flink:iceberg-flink-runtime-${flinkMajorVersion}") {
   }
 
   task integrationTest(type: Test) {
+    useJUnitPlatform {
+      excludeEngines 'junit-vintage'
+    }
     description = "Test Flink Runtime Jar against Flink ${flinkMajorVersion}"
     group = "verification"
     jvmArgs += project.property('extraJvmArgs')
     testClassesDirs = sourceSets.integration.output.classesDirs
-    classpath = sourceSets.integration.runtimeClasspath + files(shadowJar.archiveFile.get().asFile.path)
+    classpath = files(shadowJar.archiveFile.get().asFile.path) + sourceSets.integration.runtimeClasspath
     inputs.file(shadowJar.archiveFile.get().asFile.path)
   }
   integrationTest.dependsOn shadowJar
