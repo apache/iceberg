@@ -943,6 +943,121 @@ public class TestOverwriteWithValidation extends TestBase {
   }
 
   @Test
+  void testConcurrentNonConflictingAppendByFilter() {
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+
+    OverwriteFiles overwrite =
+        table
+            .newOverwrite()
+            .overwriteByRowFilter(EXPRESSION_DAY_2)
+            .addFile(FILE_DAY_2_MODIFIED)
+            .validateFromSnapshot(firstSnapshot.snapshotId())
+            .validateNoConflictingData();
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch);
+
+    commit(table, overwrite, branch);
+
+    validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
+  }
+
+  @Test
+  void testConcurrentConflictingAppendByFilterAndFile() {
+    commit(table, table.newAppend().appendFile(FILE_DAY_2), branch);
+
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+
+    OverwriteFiles overwrite =
+        table
+            .newOverwrite()
+            .overwriteByRowFilter(EXPRESSION_DAY_2)
+            .deleteFile(FILE_DAY_2)
+            .addFile(FILE_DAY_2_MODIFIED)
+            .validateFromSnapshot(firstSnapshot.snapshotId())
+            .validateNoConflictingData();
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1), branch);
+
+    assertThatThrownBy(() -> commit(table, overwrite, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage(
+            "Found conflicting files that can contain records matching true: [%s]",
+            FILE_DAY_1.location());
+  }
+
+  @Test
+  void testConcurrentConflictingPositionDeletesByFilterAndFile() {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
+
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+
+    OverwriteFiles overwrite =
+        table
+            .newOverwrite()
+            .overwriteByRowFilter(EXPRESSION_DAY_2)
+            .deleteFile(FILE_DAY_1)
+            .validateFromSnapshot(firstSnapshot.snapshotId())
+            .validateNoConflictingDeletes();
+
+    commit(table, table.newRowDelta().addDeletes(FILE_DAY_1_POS_DELETES), branch);
+
+    assertThatThrownBy(() -> commit(table, overwrite, branch))
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot commit, found new delete for replaced data file");
+  }
+
+  @Test
+  void testConcurrentNonConflictingPositionDeletesByFilterAndFile() {
+    assumeThat(formatVersion).isEqualTo(2);
+
+    commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
+
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+
+    OverwriteFiles overwrite =
+        table
+            .newOverwrite()
+            .overwriteByRowFilter(EXPRESSION_DAY_2)
+            .deleteFile(FILE_DAY_2)
+            .addFile(FILE_DAY_2_MODIFIED)
+            .validateFromSnapshot(firstSnapshot.snapshotId())
+            .validateNoConflictingDeletes();
+
+    commit(table, table.newRowDelta().addDeletes(FILE_DAY_1_POS_DELETES), branch);
+
+    commit(table, overwrite, branch);
+
+    validateBranchFiles(table, branch, FILE_DAY_1, FILE_DAY_2_MODIFIED);
+    validateBranchDeleteFiles(table, branch, FILE_DAY_1_POS_DELETES);
+  }
+
+  @Test
+  void testConcurrentNonConflictingDataFileDeleteByFilterAndFile() {
+    commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
+
+    Snapshot firstSnapshot = latestSnapshot(table, branch);
+
+    OverwriteFiles overwrite =
+        table
+            .newOverwrite()
+            .overwriteByRowFilter(EXPRESSION_DAY_2)
+            .deleteFile(FILE_DAY_2)
+            .addFile(FILE_DAY_2_MODIFIED)
+            .validateFromSnapshot(firstSnapshot.snapshotId())
+            .validateNoConflictingDeletes();
+
+    commit(table, table.newOverwrite().deleteFile(FILE_DAY_1), branch);
+
+    commit(table, overwrite, branch);
+
+    validateBranchFiles(table, branch, FILE_DAY_2_MODIFIED);
+  }
+
+  @Test
   public void testOverwriteCaseSensitivity() {
     commit(table, table.newAppend().appendFile(FILE_DAY_1).appendFile(FILE_DAY_2), branch);
 

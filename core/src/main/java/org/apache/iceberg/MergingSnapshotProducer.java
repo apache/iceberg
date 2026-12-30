@@ -244,6 +244,33 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
     appendedManifestsSummary.addedManifest(manifest);
   }
 
+  CommitValidator newValidator(TableMetadata base, Snapshot parent) {
+    return CommitValidator.newValidator()
+        .io(ops().io())
+        .caseSensitive(caseSensitive)
+        .setParent(base, parent);
+  }
+
+  // data files that this operation's DVs reference, or none if this operation also adds all of
+  // them, because DVs for data files added in this operation can't conflict with concurrent commits
+  Set<String> dvReferencedDataFilesToValidate() {
+    Set<String> referencedDataFiles =
+        addedDeleteFiles.stream()
+            .filter(ContentFileUtil::isDV)
+            .map(DeleteFile::referencedDataFile)
+            .collect(Collectors.toSet());
+
+    Set<String> unmatchedReferencedDataFiles = Sets.newHashSet(referencedDataFiles);
+    for (DataFile dataFile : appendedDataFiles) {
+      if (unmatchedReferencedDataFiles.remove(dataFile.location())
+          && unmatchedReferencedDataFiles.isEmpty()) {
+        return Set.of();
+      }
+    }
+
+    return referencedDataFiles;
+  }
+
   /**
    * Validates that no files matching given partitions have been added to the table since a starting
    * snapshot.
@@ -252,7 +279,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param partitionSet a set of partitions to filter new conflicting data files
    * @param parent ending snapshot on the lineage being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateAddedDataFiles(
       TableMetadata base, Long startingSnapshotId, PartitionSet partitionSet, Snapshot parent) {
     CommitValidator.newValidator()
@@ -271,7 +301,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param base table metadata to validate
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param conflictDetectionFilter an expression used to find new conflicting data files
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateAddedDataFiles(
       TableMetadata base,
       Long startingSnapshotId,
@@ -295,7 +328,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param dataFiles data files to validate have no new row deletes
    * @param newDataFilesDataSequenceNumber sequence number used for new data files or null
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateNoNewDeletesForDataFiles(
       TableMetadata base,
       Long startingSnapshotId,
@@ -324,7 +360,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param dataFilter a data filter
    * @param dataFiles data files to validate have no new row deletes
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateNoNewDeletesForDataFiles(
       TableMetadata base,
       Long startingSnapshotId,
@@ -348,7 +387,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param dataFilter an expression used to find new conflicting delete files
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateNoNewDeleteFiles(
       TableMetadata base, Long startingSnapshotId, Expression dataFilter, Snapshot parent) {
     CommitValidator.newValidator()
@@ -368,7 +410,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param partitionSet a partition set used to find new conflicting delete files
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateNoNewDeleteFiles(
       TableMetadata base, Long startingSnapshotId, PartitionSet partitionSet, Snapshot parent) {
     CommitValidator.newValidator()
@@ -388,7 +433,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param dataFilter an expression used to find deleted data files
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateDeletedDataFiles(
       TableMetadata base, Long startingSnapshotId, Expression dataFilter, Snapshot parent) {
     CommitValidator.newValidator()
@@ -408,7 +456,10 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
    * @param startingSnapshotId id of the snapshot current at the start of the operation
    * @param partitionSet a partition set used to find deleted data files
    * @param parent ending snapshot on the branch being validated
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
    */
+  @Deprecated
   protected void validateDeletedDataFiles(
       TableMetadata base, Long startingSnapshotId, PartitionSet partitionSet, Snapshot parent) {
     CommitValidator.newValidator()
@@ -420,6 +471,11 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .assertNoDeletedDataFiles();
   }
 
+  /**
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
+   */
+  @Deprecated
   protected void validateDataFilesExist(
       TableMetadata base,
       Long startingSnapshotId,
@@ -436,35 +492,21 @@ abstract class MergingSnapshotProducer<ThisT> extends SnapshotProducer<ThisT> {
         .assertDataFilesExist(requiredDataFiles, skipDeletes);
   }
 
-  // validates there are no concurrently added DVs for referenced data files
+  /**
+   * @deprecated will be removed in 1.14.0; to add a check, override {@link #validate(TableMetadata,
+   *     Snapshot)} and call {@code super.validate} instead.
+   */
+  @Deprecated
   protected void validateAddedDVs(
       TableMetadata base,
       Long startingSnapshotId,
       Expression conflictDetectionFilter,
       Snapshot parent) {
-    Set<String> referencedDataFiles =
-        addedDeleteFiles.stream()
-            .filter(ContentFileUtil::isDV)
-            .map(DeleteFile::referencedDataFile)
-            .collect(Collectors.toSet());
-
-    // DVs for data files added in this operation can't conflict with concurrent commits
-    Set<String> unmatchedReferencedDataFiles = Sets.newHashSet(referencedDataFiles);
-    for (DataFile dataFile : appendedDataFiles) {
-      if (unmatchedReferencedDataFiles.remove(dataFile.location())
-          && unmatchedReferencedDataFiles.isEmpty()) {
-        return;
-      }
-    }
-
-    CommitValidator.newValidator()
-        .io(ops().io())
+    newValidator(base, parent)
         .startingSnapshotId(startingSnapshotId)
-        .caseSensitive(caseSensitive)
-        .scanWith(workerPool())
         .conflictDetectionFilter(conflictDetectionFilter)
-        .setParent(base, parent)
-        .assertNoNewDVsFor(referencedDataFiles);
+        .scanWith(workerPool())
+        .assertNoNewDVsFor(dvReferencedDataFilesToValidate());
   }
 
   @Override

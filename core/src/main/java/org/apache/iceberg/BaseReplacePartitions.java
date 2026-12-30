@@ -86,24 +86,22 @@ public class BaseReplacePartitions extends MergingSnapshotProducer<ReplacePartit
 
   @Override
   public void validate(TableMetadata currentMetadata, Snapshot parent) {
-    if (validateConflictingData) {
+    if (validateConflictingData || validateConflictingDeletes) {
+      CommitValidator validator =
+          newValidator(currentMetadata, parent).startingSnapshotId(startingSnapshotId);
       if (dataSpec().isUnpartitioned()) {
-        validateAddedDataFiles(
-            currentMetadata, startingSnapshotId, Expressions.alwaysTrue(), parent);
+        validator.conflictDetectionFilter(Expressions.alwaysTrue());
       } else {
-        validateAddedDataFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
+        validator.conflictDetectionPartitions(replacedPartitions);
       }
-    }
 
-    if (validateConflictingDeletes) {
-      if (dataSpec().isUnpartitioned()) {
-        validateDeletedDataFiles(
-            currentMetadata, startingSnapshotId, Expressions.alwaysTrue(), parent);
-        validateNoNewDeleteFiles(
-            currentMetadata, startingSnapshotId, Expressions.alwaysTrue(), parent);
-      } else {
-        validateDeletedDataFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
-        validateNoNewDeleteFiles(currentMetadata, startingSnapshotId, replacedPartitions, parent);
+      if (validateConflictingData) {
+        validator.assertNoAddedDataFiles();
+      }
+
+      if (validateConflictingDeletes) {
+        validator.assertNoDeletedDataFiles();
+        validator.assertNoNewRowDeletes();
       }
     }
   }

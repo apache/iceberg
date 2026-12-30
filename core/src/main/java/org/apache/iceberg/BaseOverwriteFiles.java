@@ -160,31 +160,42 @@ public class BaseOverwriteFiles extends MergingSnapshotProducer<OverwriteFiles>
       }
     }
 
+    if (validateNewDataFiles || validateNewDeletes) {
+      assertNoConflicts(base, parent);
+    }
+  }
+
+  private void assertNoConflicts(TableMetadata base, Snapshot parent) {
+    CommitValidator validator =
+        newValidator(base, parent)
+            .startingSnapshotId(startingSnapshotId)
+            .conflictDetectionFilter(dataConflictDetectionFilter());
+
     if (validateNewDataFiles) {
-      validateAddedDataFiles(base, startingSnapshotId, dataConflictDetectionFilter(), parent);
+      validator.assertNoAddedDataFiles();
     }
 
     if (validateNewDeletes) {
       if (isRowFilterSet()) {
-        Expression filter = conflictDetectionFilter != null ? conflictDetectionFilter : rowFilter();
-        validateNoNewDeleteFiles(
-            base, startingSnapshotId, filter, parent); // no rows were deleted from deleted files
-        validateDeletedDataFiles(
-            base,
-            startingSnapshotId,
-            filter,
-            parent); // no data files that would be deleted here are deleted
+        CommitValidator rowFilterValidator = validator;
+        if (conflictDetectionFilter == null && hasDirectDeletes()) {
+          // explicitly deleted files can fall outside the row filter, but these checks only
+          // need the row filter
+          rowFilterValidator =
+              newValidator(base, parent)
+                  .startingSnapshotId(startingSnapshotId)
+                  .conflictDetectionFilter(rowFilter());
+        }
+
+        // no rows were deleted from deleted files
+        rowFilterValidator.assertNoNewRowDeletes();
+        // no data files that would be deleted here are deleted
+        rowFilterValidator.assertNoDeletedDataFiles();
       }
 
-      if (!deletedDataFiles.isEmpty()) {
-        if (conflictDetectionFilter != null) {
-          validateNoNewDeletesForDataFiles(
-              base, startingSnapshotId, conflictDetectionFilter, deletedDataFiles, parent);
-        } else {
-          // direct deletes: validate no rows were deleted from deleted files
-          validateNoNewDeletesForDataFiles(
-              base, startingSnapshotId, deletedDataFiles, null, parent);
-        }
+      if (hasDirectDeletes()) {
+        // direct deletes: validate no rows were deleted from deleted files
+        validator.assertNoNewDeletesFor(deletedDataFiles);
       }
     }
   }

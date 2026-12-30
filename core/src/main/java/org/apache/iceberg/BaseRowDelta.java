@@ -138,14 +138,14 @@ public class BaseRowDelta extends MergingSnapshotProducer<RowDelta> implements R
             startingSnapshotId,
             parent.snapshotId());
       }
+
+      CommitValidator validator =
+          newValidator(base, parent)
+              .startingSnapshotId(startingSnapshotId)
+              .conflictDetectionFilter(conflictDetectionFilter);
+
       if (!referencedDataFiles.isEmpty()) {
-        validateDataFilesExist(
-            base,
-            startingSnapshotId,
-            referencedDataFiles,
-            !validateDeletes,
-            conflictDetectionFilter,
-            parent);
+        validator.assertDataFilesExist(referencedDataFiles, !validateDeletes);
       }
 
       if (validateDeletes) {
@@ -153,23 +153,22 @@ public class BaseRowDelta extends MergingSnapshotProducer<RowDelta> implements R
       }
 
       if (validateNewDataFiles) {
-        validateAddedDataFiles(base, startingSnapshotId, conflictDetectionFilter, parent);
+        validator.assertNoAddedDataFiles();
       }
 
       if (validateNewDeleteFiles) {
         // validate that explicitly deleted files have not had added deletes
         if (!removedDataFiles.isEmpty()) {
-          validateNoNewDeletesForDataFiles(
-              base, startingSnapshotId, conflictDetectionFilter, removedDataFiles, parent);
+          validator.assertNoNewDeletesFor(removedDataFiles);
         }
 
         // validate that previous deletes do not conflict with added deletes
-        validateNoNewDeleteFiles(base, startingSnapshotId, conflictDetectionFilter, parent);
+        validator.assertNoNewRowDeletes();
       }
 
       validateNoConflictingFileAndPositionDeletes();
 
-      validateAddedDVs(base, startingSnapshotId, conflictDetectionFilter, parent);
+      validator.scanWith(workerPool()).assertNoNewDVsFor(dvReferencedDataFilesToValidate());
     }
   }
 
