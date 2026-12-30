@@ -67,6 +67,12 @@ public class RewriteDataFilesConfig {
                   + "When enabled, the rewrite operation will commit by file group, "
                   + "allowing progress even if some file groups fail to commit.");
 
+  public static final ConfigOption<Boolean> REMOVE_DANGLING_DELETES_OPTION =
+      ConfigOptions.key(PREFIX + RewriteDataFiles.REMOVE_DANGLING_DELETES)
+          .booleanType()
+          .defaultValue(RewriteDataFiles.REMOVE_DANGLING_DELETES_DEFAULT)
+          .withDescription("Enable dangling-delete cleanup after the rewrite phase completes.");
+
   public static final String SCHEDULE_ON_COMMIT_COUNT = PREFIX + "schedule.commit-count";
   public static final ConfigOption<Integer> SCHEDULE_ON_COMMIT_COUNT_OPTION =
       ConfigOptions.key(SCHEDULE_ON_COMMIT_COUNT)
@@ -156,6 +162,16 @@ public class RewriteDataFilesConfig {
         .option(PARTIAL_PROGRESS_ENABLED_OPTION.key())
         .flinkConfig(PARTIAL_PROGRESS_ENABLED_OPTION)
         .defaultValue(PARTIAL_PROGRESS_ENABLED_OPTION.defaultValue())
+        .parse();
+  }
+
+  /** Returns whether cleanup after the rewrite phase is enabled. */
+  public boolean removeDanglingDeletes() {
+    return confParser
+        .booleanConf()
+        .option(REMOVE_DANGLING_DELETES_OPTION.key())
+        .flinkConfig(REMOVE_DANGLING_DELETES_OPTION)
+        .defaultValue(REMOVE_DANGLING_DELETES_OPTION.defaultValue())
         .parse();
   }
 

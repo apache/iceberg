@@ -22,33 +22,58 @@ import static org.apache.iceberg.flink.SimpleDataUtil.createRecord;
 import static org.apache.iceberg.flink.maintenance.api.RewriteDataFiles.COMMIT_TASK_NAME;
 import static org.apache.iceberg.flink.maintenance.api.RewriteDataFiles.PLANNER_TASK_NAME;
 import static org.apache.iceberg.flink.maintenance.api.RewriteDataFiles.REWRITE_TASK_NAME;
+import static org.apache.iceberg.flink.maintenance.api.TableMaintenance.LOCK_REMOVER_OPERATOR_NAME;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.ADDED_DATA_FILE_NUM_METRIC;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.ADDED_DATA_FILE_SIZE_METRIC;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.ERROR_COUNTER;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.PLANNED_GROUPS_COUNTER;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.REMOVED_DATA_FILE_NUM_METRIC;
 import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.REMOVED_DATA_FILE_SIZE_METRIC;
+import static org.apache.iceberg.flink.maintenance.operator.TableMaintenanceMetrics.SUCCEEDED_TASK_COUNTER;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.streaming.api.graph.StreamGraphGenerator;
+import org.apache.iceberg.DataFile;
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.FileScanTask;
+import org.apache.iceberg.ManifestFile;
 import org.apache.iceberg.ManifestFiles;
+import org.apache.iceberg.ManifestReader;
 import org.apache.iceberg.MetadataColumns;
+import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.data.FileHelpers;
+import org.apache.iceberg.data.Record;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.flink.SimpleDataUtil;
+import org.apache.iceberg.flink.maintenance.operator.ManualSource;
 import org.apache.iceberg.flink.maintenance.operator.MetricsReporterFactoryForTests;
+import org.apache.iceberg.flink.maintenance.operator.TableChange;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestRewriteDataFiles extends MaintenanceTaskTestBase {
   private static final String TEST_BRANCH = "test-branch";
@@ -234,6 +259,359 @@ class TestRewriteDataFiles extends MaintenanceTaskTestBase {
             createRecord(4, "p2")));
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "2,default,false",
+    "2,false,false",
+    "2,true,false",
+    "2,true,true",
+    "3,default,false",
+    "3,false,false",
+    "3,true,false",
+    "3,true,true"
+  })
+  void removeDanglingDeletesWithUntouchedPartition(
+      int formatVersion, String cleanup, boolean partialProgress) throws Exception {
+    Table table = createPartitionedTable(formatVersion, FileFormat.PARQUET);
+    List<Record> untouchedRows =
+        IntStream.range(0, 10).mapToObj(id -> createRecord(id, "a")).toList();
+    insertPartitioned(table, untouchedRows, "a");
+    DataFile untouchedFile =
+        SimpleDataUtil.partitionDataFiles(table, Map.of("data", "a")).get(0).copy();
+
+    insertPartitioned(table, 10, "b");
+    insertPartitioned(table, 11, "b");
+    List<DataFile> originalFiles = SimpleDataUtil.partitionDataFiles(table, Map.of("data", "b"));
+    assertThat(originalFiles)
+        .hasSize(2)
+        .allSatisfy(
+            file -> assertThat(file.fileSizeInBytes()).isLessThan(untouchedFile.fileSizeInBytes()));
+
+    PartitionData partition = new PartitionData(table.spec().partitionType());
+    partition.set(0, "b");
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(
+            table,
+            table.io().newOutputFile(table.location() + "/delete-b.parquet"),
+            partition,
+            List.of(createRecord(10, "b")),
+            table.schema());
+    table.newRowDelta().addDeletes(deleteFile).commit();
+    long deleteSequenceNumber = table.currentSnapshot().sequenceNumber();
+    assertThat(untouchedFile.dataSequenceNumber()).isLessThan(deleteSequenceNumber);
+    assertFileNum(table, 3, 1);
+
+    List<Record> expectedRows = Lists.newArrayList(untouchedRows);
+    expectedRows.add(createRecord(11, "b"));
+    SimpleDataUtil.assertRecordsEqual(
+        expectedRows, SimpleDataUtil.tableRecords(table), table.schema());
+
+    RewriteDataFiles.Builder builder =
+        RewriteDataFiles.builder()
+            .minFileSizeBytes(untouchedFile.fileSizeInBytes())
+            .targetFileSizeBytes(untouchedFile.fileSizeInBytes() * 2)
+            .maxFileSizeBytes(untouchedFile.fileSizeInBytes() * 4)
+            .minInputFiles(2)
+            .partialProgressEnabled(partialProgress)
+            .parallelism(3)
+            .rewriteAll(false);
+    if (!cleanup.equals("default")) {
+      builder.removeDanglingDeletes(Boolean.parseBoolean(cleanup));
+    }
+
+    appendRewriteDataFiles(builder);
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+
+    SimpleDataUtil.assertRecordsEqual(
+        expectedRows, SimpleDataUtil.tableRecords(table), table.schema());
+    assertThat(SimpleDataUtil.partitionDataFiles(table, Map.of("data", "a")))
+        .singleElement()
+        .satisfies(
+            file -> {
+              assertThat(file.location()).isEqualTo(untouchedFile.location());
+              assertThat(file.dataSequenceNumber()).isEqualTo(untouchedFile.dataSequenceNumber());
+            });
+    assertThat(SimpleDataUtil.partitionDataFiles(table, Map.of("data", "b")))
+        .singleElement()
+        .satisfies(
+            file -> {
+              assertThat(file.location())
+                  .isNotIn(originalFiles.stream().map(DataFile::location).toList());
+              assertThat(file.dataSequenceNumber()).isGreaterThanOrEqualTo(deleteSequenceNumber);
+            });
+
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      assertThat(tasks).allSatisfy(task -> assertThat(task.deletes()).isEmpty());
+    }
+
+    if (Boolean.parseBoolean(cleanup)) {
+      assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH))
+          .doesNotContain(deleteFile.location());
+    } else {
+      assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH))
+          .containsExactly(deleteFile.location());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void cleanupAfterPartialRewriteFailure(boolean cleanup) throws Exception {
+    Table table = createPartitionedTable();
+    insertPartitioned(
+        table, IntStream.range(0, 10).mapToObj(id -> createRecord(id, "a")).toList(), "a");
+    DataFile anchor = SimpleDataUtil.partitionDataFiles(table, Map.of("data", "a")).get(0).copy();
+    insertPartitioned(table, 10, "b");
+    insertPartitioned(table, 11, "b");
+    insertPartitioned(table, 20, "c");
+    insertPartitioned(table, 21, "c");
+    List<DataFile> bFiles = SimpleDataUtil.partitionDataFiles(table, Map.of("data", "b"));
+    List<DataFile> cFiles = SimpleDataUtil.partitionDataFiles(table, Map.of("data", "c"));
+    DeleteFile bDelete = writePartitionedEqualityDelete(table, 10, "b");
+    DeleteFile cDelete = writePartitionedEqualityDelete(table, 20, "c");
+    table.newRowDelta().addDeletes(bDelete).addDeletes(cDelete).commit();
+    List<Record> expectedRows = SimpleDataUtil.tableRecords(table);
+    String unreadableFile = cFiles.get(0).location();
+    Path unreadablePath = Path.of(URI.create(unreadableFile).getPath());
+    byte[] originalBytes = Files.readAllBytes(unreadablePath);
+
+    appendRewriteDataFiles(
+        RewriteDataFiles.builder()
+            .minFileSizeBytes(anchor.fileSizeInBytes())
+            .targetFileSizeBytes(anchor.fileSizeInBytes() * 2)
+            .maxFileSizeBytes(anchor.fileSizeInBytes() * 4)
+            .minInputFiles(2)
+            .partialProgressEnabled(true)
+            .partialProgressMaxCommits(2)
+            .parallelism(2)
+            .removeDanglingDeletes(cleanup));
+
+    JobClient jobClient = null;
+    try {
+      Files.write(unreadablePath, new byte[] {0});
+      jobClient = infra.env().executeAsync();
+      long epoch = System.currentTimeMillis();
+      infra.source().sendRecord(Trigger.create(epoch, 0), epoch);
+      TaskResult result = infra.sink().poll(Duration.ofSeconds(30));
+      assertThat(result.success()).isFalse();
+      assertThat(result.exceptions()).isNotEmpty();
+      assertThat(result.startEpoch()).isEqualTo(epoch);
+    } finally {
+      try {
+        closeJobClient(jobClient);
+      } finally {
+        Files.write(unreadablePath, originalBytes);
+      }
+    }
+
+    table.refresh();
+    assertThat(SimpleDataUtil.partitionDataFiles(table, Map.of("data", "b")))
+        .singleElement()
+        .satisfies(
+            file ->
+                assertThat(file.location())
+                    .isNotIn(bFiles.stream().map(DataFile::location).toList()));
+    assertThat(SimpleDataUtil.partitionDataFiles(table, Map.of("data", "c")))
+        .extracting(DataFile::location)
+        .containsExactlyInAnyOrderElementsOf(cFiles.stream().map(DataFile::location).toList());
+    assertThat(SimpleDataUtil.partitionDataFiles(table, Map.of("data", "a")))
+        .singleElement()
+        .satisfies(
+            file -> {
+              assertThat(file.location()).isEqualTo(anchor.location());
+              assertThat(file.dataSequenceNumber()).isEqualTo(anchor.dataSequenceNumber());
+            });
+    assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH))
+        .containsExactlyInAnyOrderElementsOf(
+            cleanup
+                ? List.of(cDelete.location())
+                : List.of(bDelete.location(), cDelete.location()));
+    SimpleDataUtil.assertRecordsEqual(
+        expectedRows, SimpleDataUtil.tableRecords(table), table.schema());
+    assertThat(table.io().newInputFile(bDelete.location()).exists()).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {SnapshotRef.MAIN_BRANCH, "cleanup-branch"})
+  void removeOnlyDanglingDeletesWithoutRewriting(String branch) throws Exception {
+    Table table = createPartitionedTable();
+    insertPartitioned(table, List.of(createRecord(1, "a"), createRecord(2, "a")), "a");
+    String originalFile =
+        SimpleDataUtil.partitionDataFiles(table, Map.of("data", "a")).get(0).location();
+    DeleteFile liveDelete = writePartitionedEqualityDelete(table, 1, "a");
+    DeleteFile danglingDelete = writePartitionedEqualityDelete(table, 3, "b");
+    table.newRowDelta().addDeletes(liveDelete).addDeletes(danglingDelete).commit();
+    long originalSnapshot = table.currentSnapshot().snapshotId();
+    if (!branch.equals(SnapshotRef.MAIN_BRANCH)) {
+      table.manageSnapshots().createBranch(branch).commit();
+    }
+
+    assertThat(liveDeletePaths(table, branch))
+        .containsExactlyInAnyOrder(liveDelete.location(), danglingDelete.location());
+    appendRewriteDataFiles(
+        RewriteDataFiles.builder()
+            .config(
+                new RewriteDataFilesConfig(
+                    table,
+                    Map.of(RewriteDataFilesConfig.REMOVE_DANGLING_DELETES_OPTION.key(), "true"),
+                    new Configuration()))
+            .maxRewriteBytes(0)
+            .parallelism(3)
+            .branch(branch));
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+
+    assertThat(liveDeletePaths(table, branch)).containsExactly(liveDelete.location());
+    SimpleDataUtil.assertTableRecords(table, List.of(createRecord(2, "a")), branch);
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().useRef(branch).planFiles()) {
+      assertThat(tasks)
+          .singleElement()
+          .satisfies(task -> assertThat(task.file().location()).isEqualTo(originalFile));
+    }
+    if (!branch.equals(SnapshotRef.MAIN_BRANCH)) {
+      assertThat(table.currentSnapshot().snapshotId()).isEqualTo(originalSnapshot);
+      assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH))
+          .containsExactlyInAnyOrder(liveDelete.location(), danglingDelete.location());
+    }
+  }
+
+  @Test
+  void cleanupCanRunAgainAfterReleasingLock() throws Exception {
+    Table table = createPartitionedTable();
+    insertPartitioned(table, 1, "a");
+    DeleteFile danglingDelete = writePartitionedEqualityDelete(table, 2, "b");
+    table.newRowDelta().addDeletes(danglingDelete).commit();
+    ManualSource<TableChange> source =
+        new ManualSource<>(infra.env(), TypeInformation.of(TableChange.class));
+    TableMaintenance.forChangeStream(source.dataStream(), tableLoader(), LOCK_FACTORY)
+        .rateLimit(Duration.ofMillis(10))
+        .add(
+            RewriteDataFiles.builder()
+                .scheduleOnCommitCount(1)
+                .parallelism(1)
+                .maxRewriteBytes(0)
+                .removeDanglingDeletes(true))
+        .append();
+
+    List<String> successCounter =
+        List.of(
+            LOCK_REMOVER_OPERATOR_NAME,
+            table.name(),
+            "RewriteDataFiles [0]",
+            "0",
+            SUCCEEDED_TASK_COUNTER);
+    JobClient job = null;
+    try {
+      job = infra.env().executeAsync();
+      source.sendRecord(TableChange.builder().commitCount(1).build());
+      Awaitility.await()
+          .untilAsserted(
+              () ->
+                  assertThat(MetricsReporterFactoryForTests.counter(successCounter)).isEqualTo(1L));
+      assertThat(LOCK_FACTORY.createLock().isHeld()).isFalse();
+      assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH)).isEmpty();
+      long cleanedSnapshot = table.currentSnapshot().snapshotId();
+
+      source.sendRecord(TableChange.builder().commitCount(1).build());
+      Awaitility.await()
+          .untilAsserted(
+              () ->
+                  assertThat(MetricsReporterFactoryForTests.counter(successCounter)).isEqualTo(2L));
+      assertThat(LOCK_FACTORY.createLock().isHeld()).isFalse();
+      table.refresh();
+      assertThat(table.currentSnapshot().snapshotId()).isEqualTo(cleanedSnapshot);
+      SimpleDataUtil.assertTableRecords(table, List.of(createRecord(1, "a")));
+    } finally {
+      closeJobClient(job);
+    }
+  }
+
+  @Test
+  void cleanupOnEmptyTableDoesNotCommit() throws Exception {
+    Table table = createTable();
+    appendRewriteDataFiles(RewriteDataFiles.builder().removeDanglingDeletes(true));
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+    table.refresh();
+    assertThat(table.currentSnapshot()).isNull();
+  }
+
+  @Test
+  void cleanupReadsManifestsOnMultipleSubtasks() throws Exception {
+    Table table = createPartitionedTable();
+    insertPartitioned(table, 1, "a");
+    for (int i = 0; i < 12; i++) {
+      DeleteFile delete = writePartitionedEqualityDelete(table, i, "empty-" + i);
+      table.newRowDelta().addDeletes(delete).commit();
+    }
+    appendRewriteDataFiles(
+        RewriteDataFiles.builder().parallelism(3).maxRewriteBytes(0).removeDanglingDeletes(true));
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+    assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH)).isEmpty();
+    SimpleDataUtil.assertTableRecords(table, List.of(createRecord(1, "a")));
+    assertThat(MetricsReporterFactoryForTests.activeCleanupReaders()).isGreaterThan(1L);
+  }
+
+  @Test
+  void cleanupPreservesGlobalDeletesAcrossPartitionEvolution() throws Exception {
+    Table table = createTable();
+    insert(table, 1, "a");
+    insert(table, 2, "b");
+    DeleteFile needed =
+        FileHelpers.writeDeleteFile(
+            table,
+            table.io().newOutputFile(table.location() + "/needed.parquet"),
+            List.of(createRecord(1, "a")),
+            table.schema());
+    DeleteFile dangling =
+        FileHelpers.writeDeleteFile(
+            table,
+            table.io().newOutputFile(table.location() + "/dangling.parquet"),
+            List.of(createRecord(99, "z")),
+            table.schema());
+    table.newRowDelta().addDeletes(needed).addDeletes(dangling).commit();
+    table.updateSpec().addField("data").commit();
+    insertPartitioned(table, 3, "c");
+    appendRewriteDataFiles(
+        RewriteDataFiles.builder().parallelism(3).maxRewriteBytes(0).removeDanglingDeletes(true));
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+    assertThat(liveDeletePaths(table, SnapshotRef.MAIN_BRANCH)).containsExactly(needed.location());
+    SimpleDataUtil.assertTableRecords(table, List.of(createRecord(2, "b"), createRecord(3, "c")));
+  }
+
+  @Test
+  void cleanupWithNoDeletesDoesNotCommit() throws Exception {
+    Table table = createTable();
+    insert(table, 1, "a");
+    long snapshot = table.currentSnapshot().snapshotId();
+    appendRewriteDataFiles(
+        RewriteDataFiles.builder().removeDanglingDeletes(true).maxRewriteBytes(0));
+    runAndWaitForSuccess(infra.env(), infra.source(), infra.sink());
+    table.refresh();
+    assertThat(table.currentSnapshot().snapshotId()).isEqualTo(snapshot);
+  }
+
+  private DeleteFile writePartitionedEqualityDelete(Table table, int id, String data)
+      throws Exception {
+    PartitionData partition = new PartitionData(table.spec().partitionType());
+    partition.set(0, data);
+    return FileHelpers.writeDeleteFile(
+        table,
+        table.io().newOutputFile(table.location() + "/delete-" + data + ".parquet"),
+        partition,
+        List.of(createRecord(id, data)),
+        table.schema());
+  }
+
+  private static List<String> liveDeletePaths(Table table, String branch) throws Exception {
+    table.refresh();
+    List<String> paths = Lists.newArrayList();
+    for (ManifestFile manifest : table.snapshot(branch).deleteManifests(table.io())) {
+      try (ManifestReader<DeleteFile> reader =
+          ManifestFiles.readDeleteManifest(manifest, table.io(), table.specs())) {
+        reader.forEach(file -> paths.add(file.location()));
+      }
+    }
+    return paths;
+  }
+
   @Test
   void testPlannerFailure() throws Exception {
     Table table = createTable();
@@ -317,11 +695,13 @@ class TestRewriteDataFiles extends MaintenanceTaskTestBase {
             .build());
   }
 
-  @Test
-  void testUidAndSlotSharingGroup() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testUidAndSlotSharingGroup(boolean cleanup) {
     createTable();
 
     RewriteDataFiles.builder()
+        .removeDanglingDeletes(cleanup)
         .slotSharingGroup(SLOT_SHARING_GROUP)
         .uidSuffix(UID_SUFFIX)
         .append(
@@ -339,11 +719,13 @@ class TestRewriteDataFiles extends MaintenanceTaskTestBase {
     checkSlotSharingGroupsAreSet(infra.env(), SLOT_SHARING_GROUP);
   }
 
-  @Test
-  void testUidAndSlotSharingGroupUnset() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testUidAndSlotSharingGroupUnset(boolean cleanup) {
     createTable();
 
     RewriteDataFiles.builder()
+        .removeDanglingDeletes(cleanup)
         .append(
             infra.triggerStream(),
             DUMMY_TABLE_NAME,

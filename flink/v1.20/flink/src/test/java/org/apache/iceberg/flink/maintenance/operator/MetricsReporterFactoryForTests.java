@@ -60,6 +60,7 @@ public class MetricsReporterFactoryForTests implements MetricReporterFactory {
               + "\\.([^.]+)\\.([^.]+)");
 
   private static Map<String, Counter> counters = Maps.newConcurrentMap();
+  private static Map<String, Counter> cleanupReaders = Maps.newConcurrentMap();
   private static Map<String, Gauge> gauges = Maps.newConcurrentMap();
   private static Set<String> monitoredMetricNames;
 
@@ -84,11 +85,16 @@ public class MetricsReporterFactoryForTests implements MetricReporterFactory {
 
   public static void reset() {
     counters = Maps.newConcurrentMap();
+    cleanupReaders = Maps.newConcurrentMap();
     gauges = Maps.newConcurrentMap();
   }
 
   public static Long counter(List<String> parts) {
     return counterValues().get(longName(parts));
+  }
+
+  public static long activeCleanupReaders() {
+    return cleanupReaders.values().stream().filter(counter -> counter.getCount() > 0).count();
   }
 
   public static Long gauge(List<String> parts) {
@@ -173,6 +179,9 @@ public class MetricsReporterFactoryForTests implements MetricReporterFactory {
 
     @Override
     public void notifyOfAddedMetric(Metric metric, String metricName, MetricGroup group) {
+      if (metricName.equals("danglingDeleteManifestsRead")) {
+        cleanupReaders.put(group.getMetricIdentifier(metricName), (Counter) metric);
+      }
       if (monitoredMetricNames.contains(metricName)) {
         if (metric instanceof Counter) {
           counters.put(group.getMetricIdentifier(metricName), (Counter) metric);

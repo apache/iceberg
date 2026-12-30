@@ -19,14 +19,13 @@
 package org.apache.iceberg.flink.maintenance.api;
 
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ConfigOptions;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.actions.RewriteDataFiles;
 import org.apache.iceberg.flink.FlinkConfParser;
-import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.util.PropertyUtil;
 
 public class RewriteDataFilesConfig {
   public static final String PREFIX = FlinkMaintenanceConfig.PREFIX + "rewrite.";
@@ -67,6 +66,12 @@ public class RewriteDataFilesConfig {
               "Whether to enable partial progress commits. "
                   + "When enabled, the rewrite operation will commit by file group, "
                   + "allowing progress even if some file groups fail to commit.");
+
+  public static final ConfigOption<Boolean> REMOVE_DANGLING_DELETES_OPTION =
+      ConfigOptions.key(PREFIX + RewriteDataFiles.REMOVE_DANGLING_DELETES)
+          .booleanType()
+          .defaultValue(RewriteDataFiles.REMOVE_DANGLING_DELETES_DEFAULT)
+          .withDescription("Enable dangling-delete cleanup after the rewrite phase completes.");
 
   public static final String SCHEDULE_ON_COMMIT_COUNT = PREFIX + "schedule.commit-count";
   public static final ConfigOption<Integer> SCHEDULE_ON_COMMIT_COUNT_OPTION =
@@ -160,6 +165,16 @@ public class RewriteDataFilesConfig {
         .parse();
   }
 
+  /** Returns whether cleanup after the rewrite phase is enabled. */
+  public boolean removeDanglingDeletes() {
+    return confParser
+        .booleanConf()
+        .option(REMOVE_DANGLING_DELETES_OPTION.key())
+        .flinkConfig(REMOVE_DANGLING_DELETES_OPTION)
+        .defaultValue(REMOVE_DANGLING_DELETES_OPTION.defaultValue())
+        .parse();
+  }
+
   /** Gets the maximum number of commits allowed for partial progress. */
   public int partialProgressMaxCommits() {
     return confParser
@@ -189,13 +204,6 @@ public class RewriteDataFilesConfig {
   }
 
   public Map<String, String> properties() {
-    return writeProperties.entrySet().stream()
-        .filter(entry -> entry.getKey().startsWith(PREFIX))
-        .collect(
-            Collectors.toMap(
-                entry -> entry.getKey().substring(PREFIX.length()),
-                Map.Entry::getValue,
-                (existing, replacement) -> existing,
-                Maps::newHashMap));
+    return PropertyUtil.propertiesWithPrefix(writeProperties, PREFIX);
   }
 }
