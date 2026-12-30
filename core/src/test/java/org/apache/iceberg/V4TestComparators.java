@@ -102,7 +102,6 @@ class V4TestComparators {
       Comparator.nullsFirst(
           Comparator.comparing(ColumnFile::location, natural())
               .thenComparing(ColumnFile::fieldIds, FIELD_IDS)
-              .thenComparing(ColumnFile::fileFormat, natural())
               .thenComparingLong(ColumnFile::fileSizeInBytes)
               .thenComparing(ColumnFile::keyMetadata, BYTES));
   private static final Comparator<List<ColumnFile>> COLUMN_FILES =

@@ -37,13 +37,11 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
       Types.StructType.of(
           ColumnFile.LOCATION,
           ColumnFile.FIELD_IDS,
-          ColumnFile.FILE_FORMAT,
           ColumnFile.FILE_SIZE_IN_BYTES,
           ColumnFile.KEY_METADATA);
 
   private String location = null;
   private int[] fieldIds = null;
-  private FileFormat fileFormat = null;
   private long fileSizeInBytes = -1L;
   private byte[] keyMetadata = null;
 
@@ -53,15 +51,10 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
   }
 
   ColumnFileStruct(
-      String location,
-      Set<Integer> fieldIds,
-      FileFormat fileFormat,
-      long fileSizeInBytes,
-      ByteBuffer keyMetadata) {
+      String location, Set<Integer> fieldIds, long fileSizeInBytes, ByteBuffer keyMetadata) {
     super(BASE_TYPE.fields().size());
     this.location = location;
     this.fieldIds = fieldIds != null ? Ints.toArray(fieldIds) : null;
-    this.fileFormat = fileFormat;
     this.fileSizeInBytes = fileSizeInBytes;
     this.keyMetadata = ByteBuffers.toByteArray(keyMetadata);
   }
@@ -72,7 +65,6 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
     this.location = toCopy.location;
     this.fieldIds =
         toCopy.fieldIds != null ? Arrays.copyOf(toCopy.fieldIds, toCopy.fieldIds.length) : null;
-    this.fileFormat = toCopy.fileFormat;
     this.fileSizeInBytes = toCopy.fileSizeInBytes;
     this.keyMetadata =
         toCopy.keyMetadata != null
@@ -102,11 +94,6 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
   }
 
   @Override
-  public FileFormat fileFormat() {
-    return fileFormat;
-  }
-
-  @Override
   public long fileSizeInBytes() {
     return fileSizeInBytes;
   }
@@ -130,9 +117,8 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
     return switch (pos) {
       case 0 -> location;
       case 1 -> ArrayUtil.toUnmodifiableIntList(fieldIds);
-      case 2 -> fileFormat != null ? fileFormat.metadataValue() : null;
-      case 3 -> fileSizeInBytes;
-      case 4 -> keyMetadata();
+      case 2 -> fileSizeInBytes;
+      case 3 -> keyMetadata();
       default -> throw new UnsupportedOperationException("Unknown field ordinal: " + pos);
     };
   }
@@ -144,9 +130,8 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
         // always coerce to String for Serializable
       case 0 -> this.location = value.toString();
       case 1 -> this.fieldIds = ArrayUtil.toIntArray((List<Integer>) value);
-      case 2 -> this.fileFormat = FileFormat.fromString(value.toString());
-      case 3 -> this.fileSizeInBytes = (long) value;
-      case 4 -> this.keyMetadata = ByteBuffers.toByteArray((ByteBuffer) value);
+      case 2 -> this.fileSizeInBytes = (long) value;
+      case 3 -> this.keyMetadata = ByteBuffers.toByteArray((ByteBuffer) value);
       default -> {
         // ignore the object, it must be from a newer version of the format
       }
@@ -158,7 +143,6 @@ class ColumnFileStruct extends SupportsIndexProjection implements ColumnFile, Se
     return MoreObjects.toStringHelper(this)
         .add("location", location)
         .add("field_ids", fieldIds)
-        .add("file_format", fileFormat)
         .add("file_size_in_bytes", fileSizeInBytes)
         .add("key_metadata", keyMetadata == null ? "null" : "(redacted)")
         .toString();
