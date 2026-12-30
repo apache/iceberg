@@ -237,12 +237,13 @@ public class VectorizedReaderBuilder extends TypeWithSchemaVisitor<VectorizedRea
     }
   }
 
-  private static boolean readsFileField(
+  private boolean readsFileField(
       Types.StructType expected, GroupType struct, List<VectorizedReader<?>> fieldReaders) {
     for (int pos = 0; pos < struct.getFieldCount(); pos += 1) {
       Type field = struct.getType(pos);
       if (field.getId() != null
           && fieldReaders.get(pos) != null
+          && !idToConstant.containsKey(field.getId().intValue())
           && expected.field(field.getId().intValue()) != null) {
         return true;
       }

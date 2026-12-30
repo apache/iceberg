@@ -283,7 +283,13 @@ public class ParquetValueReaders {
     }
 
     ParquetValueReader<T> reader = newStructReader.apply(readers);
-    if (expectedFields.stream().anyMatch(field -> readersById.containsKey(field.fieldId()))) {
+    boolean hasRealFieldReader =
+        expectedFields.stream()
+            .anyMatch(
+                field ->
+                    readersById.containsKey(field.fieldId())
+                        && !idToConstant.containsKey(field.fieldId()));
+    if (hasRealFieldReader) {
       return reader;
     }
 

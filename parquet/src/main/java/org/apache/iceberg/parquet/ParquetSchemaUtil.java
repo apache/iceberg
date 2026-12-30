@@ -219,13 +219,29 @@ public class ParquetSchemaUtil {
     }
 
     ColumnDescriptor presence =
-        selectPresenceColumn(fileSchema, path, leafColumns(fileSchema, path));
+        selectPresenceColumn(
+            fileSchema, path, TypeUtil.getProjectedIds(new Schema(expectedFields)));
     Preconditions.checkState(
         presence != null
             || expectedFields.stream().noneMatch(field -> field.initialDefault() != null),
         "Cannot apply initial default, no leaf column tracks whether struct at %s is present",
         Arrays.toString(path));
     return presence;
+  }
+
+  static ColumnDescriptor selectPresenceColumn(
+      MessageType fileSchema, String[] path, Set<Integer> projectedIds) {
+    List<ColumnDescriptor> leaves = leafColumns(fileSchema, path);
+    List<ColumnDescriptor> projectedLeaves = Lists.newArrayList();
+
+    for (ColumnDescriptor leaf : leaves) {
+      if (projectedIds.contains(leafId(leaf))) {
+        projectedLeaves.add(leaf);
+      }
+    }
+
+    return selectPresenceColumn(
+        fileSchema, path, projectedLeaves.isEmpty() ? leaves : projectedLeaves);
   }
 
   private static ColumnDescriptor selectPresenceColumn(
