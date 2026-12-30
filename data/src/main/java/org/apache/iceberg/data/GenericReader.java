@@ -35,18 +35,23 @@ import org.apache.iceberg.io.CloseableGroup;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.relocated.com.google.common.collect.Iterables;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PartitionUtil;
 
 class GenericReader implements Serializable {
   private final EncryptingFileIO io;
   private final Schema tableSchema;
+  private final Map<Integer, Schema> schemas;
   private final Schema projection;
   private final boolean caseSensitive;
   private final boolean reuseContainers;
+  // built on the first lookup miss; a race only builds the same index twice
+  private transient volatile Map<Integer, Types.NestedField> historicFields;
 
   GenericReader(TableScan scan, boolean reuseContainers) {
     this.io = EncryptingFileIO.combine(scan.table().io(), scan.table().encryption());
     this.tableSchema = scan.table().schema();
+    this.schemas = scan.table().schemas();
     this.projection = scan.schema();
     this.caseSensitive = scan.isCaseSensitive();
     this.reuseContainers = reuseContainers;
@@ -62,7 +67,7 @@ class GenericReader implements Serializable {
 
   private CloseableIterable<Record> open(FileScanTask task, InputFilesDecryptor decryptor) {
     DeleteFilter<Record> deletes =
-        new GenericDeleteFilter(decryptor, task, tableSchema, projection);
+        new GenericDeleteFilter(decryptor, task, this::findField, projection);
     Schema readSchema = deletes.requiredSchema();
 
     CloseableIterable<Record> records = openFile(task, readSchema, decryptor);
@@ -70,6 +75,20 @@ class GenericReader implements Serializable {
     records = applyResidual(records, readSchema, task.residual());
 
     return records;
+  }
+
+  // equality deletes may use fields that were dropped, so fall back to older schemas
+  private Types.NestedField findField(int id) {
+    Types.NestedField field = tableSchema.findField(id);
+    if (field != null) {
+      return field;
+    }
+
+    if (historicFields == null) {
+      this.historicFields = Schema.indexFields(schemas.values());
+    }
+
+    return historicFields.get(id);
   }
 
   private CloseableIterable<Record> applyResidual(
