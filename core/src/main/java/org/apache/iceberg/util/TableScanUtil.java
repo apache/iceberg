@@ -26,9 +26,9 @@ import org.apache.iceberg.AddedRowsScanTask;
 import org.apache.iceberg.BaseCombinedScanTask;
 import org.apache.iceberg.BaseScanTaskGroup;
 import org.apache.iceberg.CombinedScanTask;
-import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DeletedDataFileScanTask;
 import org.apache.iceberg.DeletedRowsScanTask;
+import org.apache.iceberg.EncryptedFile;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MergeableScanTask;
 import org.apache.iceberg.PartitionData;
@@ -59,24 +59,24 @@ public class TableScanUtil {
     return !task.deletes().isEmpty();
   }
 
-  public static List<ContentFile<?>> referencedFiles(ScanTask task) {
+  public static List<EncryptedFile> referencedFiles(ScanTask task) {
     if (task instanceof FileScanTask fileTask) {
-      return ImmutableList.<ContentFile<?>>builder()
+      return ImmutableList.<EncryptedFile>builder()
           .add(fileTask.file())
           .addAll(fileTask.deletes())
           .build();
     } else if (task instanceof AddedRowsScanTask addedRowsTask) {
-      return ImmutableList.<ContentFile<?>>builder()
+      return ImmutableList.<EncryptedFile>builder()
           .add(addedRowsTask.file())
           .addAll(addedRowsTask.deletes())
           .build();
     } else if (task instanceof DeletedDataFileScanTask deletedDataFileTask) {
-      return ImmutableList.<ContentFile<?>>builder()
+      return ImmutableList.<EncryptedFile>builder()
           .add(deletedDataFileTask.file())
           .addAll(deletedDataFileTask.existingDeletes())
           .build();
     } else if (task instanceof DeletedRowsScanTask deletedRowsTask) {
-      return ImmutableList.<ContentFile<?>>builder()
+      return ImmutableList.<EncryptedFile>builder()
           .add(deletedRowsTask.file())
           .addAll(deletedRowsTask.addedDeletes())
           .addAll(deletedRowsTask.existingDeletes())
