@@ -371,6 +371,32 @@ public class TestAlterTablePartitionFields extends ExtensionsTestBase {
   }
 
   @Test
+  public void testDropPartitionFieldNamedLikeColumn() {
+    createTable("id bigint NOT NULL, category string, ts timestamp, data string");
+    Table table = validationCatalog.loadTable(tableIdent);
+
+    sql("ALTER TABLE %s ADD PARTITION FIELD bucket(2, id) AS id", tableName);
+
+    table.refresh();
+
+    assertThat(table.spec().fields())
+        .as("Should add a bucket partition field named like the source column")
+        .hasSize(1);
+
+    sql("ALTER TABLE %s DROP PARTITION FIELD id", tableName);
+
+    table.refresh();
+
+    if (formatVersion == 1) {
+      PartitionSpec expected =
+          PartitionSpec.builderFor(table.schema()).withSpecId(2).alwaysNull("id", "id").build();
+      assertThat(table.spec()).as("Should have new spec field").isEqualTo(expected);
+    } else {
+      assertThat(table.spec().isUnpartitioned()).as("New spec must be unpartitioned").isTrue();
+    }
+  }
+
+  @Test
   public void testReplacePartition() {
     createTable("id bigint NOT NULL, category string, ts timestamp, data string");
     Table table = validationCatalog.loadTable(tableIdent);

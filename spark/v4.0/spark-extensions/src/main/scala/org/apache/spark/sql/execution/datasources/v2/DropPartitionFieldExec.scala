@@ -40,8 +40,10 @@ case class DropPartitionFieldExec(catalog: TableCatalog, ident: Identifier, tran
         val schema = iceberg.table.schema
         transform match {
           case IdentityTransform(FieldReference(parts))
-              if parts.size == 1 && schema.findField(parts.head) == null =>
-            // the name is not present in the Iceberg schema, so it must be a partition field name, not a column name
+              if parts.size == 1 &&
+                (isPartitionFieldName(iceberg, parts.head) || schema.findField(
+                  parts.head) == null) =>
+            // a bare name matching a spec field wins even when a column has the same name
             iceberg.table
               .updateSpec()
               .removeField(parts.head)
@@ -60,6 +62,16 @@ case class DropPartitionFieldExec(catalog: TableCatalog, ident: Identifier, tran
     }
 
     Nil
+  }
+
+  private def isPartitionFieldName(table: SparkTable, name: String): Boolean = {
+    val iterator = table.table.spec().fields().iterator()
+    while (iterator.hasNext) {
+      if (iterator.next().name() == name) {
+        return true
+      }
+    }
+    false
   }
 
   override def simpleString(maxFields: Int): String = {
