@@ -260,6 +260,25 @@ public class TestLocationProvider extends TestBase {
   }
 
   @Test
+  public void testObjectStorageDataLocationSharingTableLocationPrefix() {
+    String dataLocation = table.location() + "-other";
+    table
+        .updateProperties()
+        .set(TableProperties.OBJECT_STORE_ENABLED, "true")
+        .set(TableProperties.WRITE_DATA_LOCATION, dataLocation)
+        .commit();
+
+    String fileLocation = table.locationProvider().newDataLocation("test.parquet");
+
+    // the data location is outside the table location, so the table context must be included
+    List<String> tableParts = Splitter.on("/").splitToList(table.location());
+    String context = String.join("/", tableParts.subList(tableParts.size() - 2, tableParts.size()));
+    assertThat(fileLocation)
+        .startsWith(dataLocation + "/")
+        .endsWith("/" + context + "/test.parquet");
+  }
+
+  @Test
   public void testEncodedFieldNameInPartitionPath() {
     // Update the table to use a string field for partitioning with special characters in the name
     table.updateProperties().set(TableProperties.OBJECT_STORE_ENABLED, "true").commit();
