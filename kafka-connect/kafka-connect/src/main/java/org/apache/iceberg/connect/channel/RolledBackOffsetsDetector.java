@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.iceberg.ContentFile;
+import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.connect.IcebergSinkConfig;
 import org.apache.iceberg.connect.events.AvroUtil;
@@ -82,10 +83,20 @@ class RolledBackOffsetsDetector {
       return movedBack;
     }
 
+    // a table restored to a state before the first commit has no offsets at all, so check every
+    // partition that the group has committed
     Set<Integer> behind =
-        tableOffsets.keySet().stream()
-            .filter(p -> groupOffsets.getOrDefault(p, 0L) > tableOffsets.get(p))
+        groupOffsets.keySet().stream()
+            .filter(p -> groupOffsets.get(p) > tableOffsets.getOrDefault(p, 0L))
             .collect(Collectors.toSet());
+    if (!tableOffsets.keySet().containsAll(behind) && historyExpired(tableReference, table)) {
+      // the offsets may have been removed with the expired snapshots, so they can't be compared
+      LOG.warn(
+          "Unable to check table {} for partitions without offsets, snapshot history is incomplete",
+          tableReference.identifier());
+      behind.retainAll(tableOffsets.keySet());
+    }
+
     if (behind.isEmpty()) {
       return false;
     }
@@ -106,6 +117,19 @@ class RolledBackOffsetsDetector {
     return tableReference.identifier() + "/" + table.uuid();
   }
 
+  private boolean historyExpired(TableReference tableReference, Table table) {
+    String branch = config.tableConfig(tableReference.identifier().toString()).commitBranch();
+    Snapshot snapshot = branch == null ? table.currentSnapshot() : table.snapshot(branch);
+    while (snapshot != null && snapshot.parentId() != null) {
+      snapshot = table.snapshot(snapshot.parentId());
+      if (snapshot == null) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private boolean replay(
       TableReference tableReference,
       Table table,
@@ -123,7 +147,7 @@ class RolledBackOffsetsDetector {
       Map<TopicPartition, Long> beginning = consumer.beginningOffsets(pending);
       pending.forEach(
           tp -> {
-            long start = tableOffsets.get(tp.partition());
+            long start = tableOffsets.getOrDefault(tp.partition(), 0L);
             if (beginning.get(tp) > start) {
               LOG.warn(
                   "Control topic {} no longer has offset {}, check of table {} is incomplete",

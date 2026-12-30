@@ -75,6 +75,32 @@ class TestRolledBackOffsetsDetector extends ChannelTestBase {
     assertThat(check(Map.of(0, 2L), Map.of(0, 4L))).isTrue();
   }
 
+  @Test
+  void tableWithoutOffsetsIsReported() {
+    scheduleDataWritten(TABLE_IDENTIFIER.name());
+
+    assertThat(check(Map.of(), Map.of(0, 4L))).isTrue();
+  }
+
+  @Test
+  void tableWithoutOffsetsOrEventsIsNotReported() {
+    scheduleDataWritten("other");
+
+    assertThat(check(Map.of(), Map.of(0, 4L))).isFalse();
+  }
+
+  @Test
+  void tableWithExpiredHistoryIsNotReported() {
+    table.newAppend().appendFile(EventTestUtil.createDataFile()).commit();
+    long firstSnapshotId = table.currentSnapshot().snapshotId();
+    table.newAppend().appendFile(EventTestUtil.createDataFile()).commit();
+    table.expireSnapshots().expireSnapshotId(firstSnapshotId).cleanExpiredFiles(false).commit();
+    table.refresh();
+
+    assertThat(check(Map.of(), Map.of(0, 4L))).isFalse();
+    verify(clientFactory, never()).createConsumer(ArgumentMatchers.any());
+  }
+
   private boolean check(Map<Integer, Long> tableOffsets, Map<Integer, Long> groupOffsets) {
     return detector.check(reference(TABLE_IDENTIFIER.name()), table, tableOffsets, groupOffsets);
   }
