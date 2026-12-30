@@ -21,14 +21,68 @@ package org.apache.iceberg.flink.source;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.util.List;
 import org.apache.flink.table.api.SqlParserException;
 import org.apache.flink.types.Row;
+import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.data.GenericAppenderHelper;
+import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.expressions.Expressions;
+import org.apache.iceberg.expressions.Literal;
+import org.apache.iceberg.flink.FlinkCatalog;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 public class TestFlinkTableSource extends TableSourceTestBase {
+  private static final int INITIAL_DEFAULT = 7;
+
+  @Test
+  void readsInitialDefaultAfterSchemaEvolution() throws IOException {
+    writeRowsWithInitialDefault();
+
+    assertThat(sql("SELECT added, id FROM %s", TABLE_NAME))
+        .containsExactlyInAnyOrder(Row.of(INITIAL_DEFAULT, 1), Row.of(null, 2));
+  }
+
+  @Test
+  void filtersOnInitialDefaultAfterSchemaEvolution() throws IOException {
+    writeRowsWithInitialDefault();
+
+    assertThat(sql("SELECT id FROM %s WHERE added = %s", TABLE_NAME, INITIAL_DEFAULT))
+        .containsExactly(Row.of(1));
+    assertThat(lastScanEvent.filter())
+        .asString()
+        .isEqualTo(Expressions.equal("added", INITIAL_DEFAULT).toString());
+  }
+
+  private void writeRowsWithInitialDefault() throws IOException {
+    sql("DROP TABLE %s", TABLE_NAME);
+    sql(
+        "CREATE TABLE %s (id INT) WITH ('format-version'='3', 'write.format.default'='parquet')",
+        TABLE_NAME);
+    FlinkCatalog flinkCatalog = (FlinkCatalog) getTableEnv().getCatalog(CATALOG_NAME).orElseThrow();
+    Table table = flinkCatalog.catalog().loadTable(TableIdentifier.of(DATABASE_NAME, TABLE_NAME));
+    GenericAppenderHelper appender =
+        new GenericAppenderHelper(table, FileFormat.PARQUET, temporaryDirectory);
+
+    GenericRecord oldRow = GenericRecord.create(table.schema());
+    oldRow.setField("id", 1);
+    appender.appendToTable(List.of(oldRow));
+
+    table
+        .updateSchema()
+        .addColumn("added", Types.IntegerType.get(), Literal.of(INITIAL_DEFAULT))
+        .commit();
+
+    GenericRecord newRow = GenericRecord.create(table.schema());
+    newRow.setField("id", 2);
+    newRow.setField("added", null);
+    appender.appendToTable(List.of(newRow));
+  }
 
   @Test
   public void testLimitPushDown() {

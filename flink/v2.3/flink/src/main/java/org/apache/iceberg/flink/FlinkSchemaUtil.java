@@ -134,7 +134,8 @@ public class FlinkSchemaUtil {
   /**
    * Convert a Flink {@link TableSchema} to a {@link Schema} based on the given schema.
    *
-   * <p>This conversion does not assign new ids; it uses ids from the base schema.
+   * <p>The base schema supplies field IDs and documentation. Initial and write defaults are
+   * preserved when the primitive type matches or can be promoted to the requested type.
    *
    * <p>Data types, field order, and nullability will match the Flink type. This conversion may
    * return a schema that is not compatible with base schema.
@@ -164,7 +165,8 @@ public class FlinkSchemaUtil {
   /**
    * Convert a Flink {@link ResolvedSchema} to a {@link Schema} based on the given schema.
    *
-   * <p>This conversion does not assign new ids; it uses ids from the base schema.
+   * <p>The base schema supplies field IDs and documentation. Initial and write defaults are
+   * preserved when the primitive type matches or can be promoted to the requested type.
    *
    * <p>Data types, field order, and nullability will match the Flink type. This conversion may
    * return a schema that is not compatible with base schema.

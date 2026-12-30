@@ -40,7 +40,6 @@ class FlinkFixupTypes extends FixupTypes {
 
   @Override
   public Type struct(Types.StructType struct, Iterable<Type> fieldTypes) {
-    // The parent returns either the original struct or a rebuilt struct.
     Types.StructType fixedStruct = super.struct(struct, fieldTypes).asStructType();
     return Types.StructType.of(
         fixedStruct.fields().stream().map(this::restoreFieldMetadata).toList());

@@ -448,13 +448,7 @@ public class TestFlinkSchemaUtil {
             ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
             : FlinkSchemaUtil.convert(baseSchema, projected);
 
-    assertThat(converted.findField("record.uuid"))
-        .extracting(
-            Types.NestedField::type,
-            Types.NestedField::doc,
-            Types.NestedField::initialDefault,
-            Types.NestedField::writeDefault)
-        .containsExactly(uuid.type(), uuid.doc(), uuid.initialDefault(), uuid.writeDefault());
+    assertThat(converted.asStruct()).isEqualTo(baseSchema.asStruct());
   }
 
   @Test
@@ -469,19 +463,43 @@ public class TestFlinkSchemaUtil {
             .withWriteDefault(Literal.of(writeDefault))
             .build();
     Schema baseSchema = new Schema(field);
-    ResolvedSchema projected = ResolvedSchema.of(Column.physical("value", DataTypes.BIGINT()));
+    ResolvedSchema projected =
+        ResolvedSchema.of(Column.physical("value", DataTypes.BIGINT().notNull()));
     Schema converted =
         isTableSchema
             ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
             : FlinkSchemaUtil.convert(baseSchema, projected);
 
-    assertThat(converted.findField("value"))
-        .extracting(
-            Types.NestedField::isOptional,
-            Types.NestedField::type,
-            Types.NestedField::initialDefault,
-            Types.NestedField::writeDefault)
-        .containsExactly(true, Types.LongType.get(), (long) initialDefault, (long) writeDefault);
+    Types.NestedField expected =
+        Types.NestedField.required("value")
+            .withId(101)
+            .ofType(Types.LongType.get())
+            .withInitialDefault(Literal.of((long) initialDefault))
+            .withWriteDefault(Literal.of((long) writeDefault))
+            .build();
+    assertThat(converted.asStruct()).isEqualTo(Types.StructType.of(expected));
+  }
+
+  @Test
+  void omitsDefaultsWithIncompatibleProjectedType() {
+    Types.NestedField field =
+        Types.NestedField.required("value")
+            .withId(101)
+            .ofType(Types.IntegerType.get())
+            .withInitialDefault(Literal.of(7))
+            .withWriteDefault(Literal.of(11))
+            .build();
+    Schema baseSchema = new Schema(field);
+    ResolvedSchema projected =
+        ResolvedSchema.of(Column.physical("value", DataTypes.STRING().notNull()));
+    Schema converted =
+        isTableSchema
+            ? FlinkSchemaUtil.convert(baseSchema, TableSchema.fromResolvedSchema(projected))
+            : FlinkSchemaUtil.convert(baseSchema, projected);
+
+    assertThat(converted.asStruct())
+        .isEqualTo(
+            Types.StructType.of(Types.NestedField.required(101, "value", Types.StringType.get())));
   }
 
   @Test
