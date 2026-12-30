@@ -124,8 +124,24 @@ public abstract class BaseMetastoreTableOperations extends BaseMetastoreOperatio
     }
 
     long start = System.currentTimeMillis();
-    doCommit(base, metadata);
-    CatalogUtil.deleteRemovedMetadataFiles(io(), base, metadata);
+
+    if (base != null) {
+      String baseKeyId = base.property(TableProperties.ENCRYPTION_TABLE_KEY, null);
+      String keyId = metadata.property(TableProperties.ENCRYPTION_TABLE_KEY, null);
+      Preconditions.checkArgument(
+          baseKeyId == null || keyId != null, "Cannot remove key ID from an encrypted table");
+      Preconditions.checkArgument(
+          Objects.equal(baseKeyId, keyId), "Cannot modify key ID of an encrypted table");
+    }
+
+    // Drop keys that are no longer referenced by any live snapshot.
+    TableMetadata metadataForCommit = KeyMetadataUtil.pruneUnreferencedEncryptionKeys(metadata);
+    // Validate that every snapshot references only keys (and its parent) registered in the table
+    // metadata encryption keys.
+    KeyMetadataUtil.validateSnapshotEncryptionKeys(metadataForCommit);
+
+    doCommit(base, metadataForCommit);
+    CatalogUtil.deleteRemovedMetadataFiles(io(), base, metadataForCommit);
     requestRefresh();
 
     LOG.info(
