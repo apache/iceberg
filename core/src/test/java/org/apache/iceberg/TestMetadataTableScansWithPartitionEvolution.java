@@ -228,6 +228,68 @@ public class TestMetadataTableScansWithPartitionEvolution extends MetadataTableS
   }
 
   @Test
+  public void partitionSpecEvolutionLastSourceFieldMissing() throws IOException {
+    // Drop the partition field with the highest ID so that readable_metrics takes its ID
+    table.updateSpec().removeField("nested.id").commit();
+    table.updateSchema().deleteColumn("nested").commit();
+
+    for (Table metadataTable :
+        List.of(
+            new FilesTable(table),
+            new DataFilesTable(table),
+            new AllFilesTable(table),
+            new AllDataFilesTable(table),
+            new ManifestEntriesTable(table),
+            new AllEntriesTable(table))) {
+      try (CloseableIterable<FileScanTask> tasks = metadataTable.newScan().planFiles()) {
+        assertThat(tasks).as("Tasks of %s", metadataTable.name()).hasSize(2);
+        assertThat(allRows(tasks)).as("Rows of %s", metadataTable.name()).hasSize(4);
+      }
+
+      try (CloseableIterable<FileScanTask> tasks =
+          metadataTable
+              .newScan()
+              .filter(Expressions.equal(partitionColumn(metadataTable) + ".id", 2))
+              .planFiles()) {
+        assertThat(tasks).as("Filtered tasks of %s", metadataTable.name()).hasSize(1);
+      }
+    }
+  }
+
+  @Test
+  public void positionDeletesLastSourceFieldMissing() {
+    assumeThat(formatVersion).as("Position deletes are not supported by V1 Tables").isEqualTo(2);
+    DeleteFile deleteFile =
+        newDeleteFile(table.ops().current().spec().specId(), "id=2/nested.id=2");
+    table.newRowDelta().addDeletes(deleteFile).commit();
+
+    table.updateSpec().removeField("nested.id").commit();
+    table.updateSchema().deleteColumn("nested").commit();
+
+    PositionDeletesTable positionDeletesTable = new PositionDeletesTable(table);
+
+    assertThat(Lists.newArrayList(positionDeletesTable.newBatchScan().planFiles())).hasSize(1);
+    assertThat(
+            Lists.newArrayList(
+                positionDeletesTable
+                    .newBatchScan()
+                    .filter(Expressions.equal("partition.id", 2))
+                    .planFiles()))
+        .hasSize(1);
+    assertThat(
+            Lists.newArrayList(
+                positionDeletesTable
+                    .newBatchScan()
+                    .filter(Expressions.equal("partition.id", 3))
+                    .planFiles()))
+        .isEmpty();
+  }
+
+  private static String partitionColumn(Table metadataTable) {
+    return metadataTable instanceof BaseEntriesTable ? "data_file.partition" : "partition";
+  }
+
+  @Test
   public void partitionSpecEvolutionToUnpartitioned() throws IOException {
     // Remove all the partition fields
     table.updateSpec().removeField("id").removeField("nested.id").commit();

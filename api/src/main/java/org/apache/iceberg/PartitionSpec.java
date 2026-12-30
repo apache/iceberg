@@ -166,7 +166,10 @@ public class PartitionSpec implements Serializable {
           this.lazyRawPartitionType =
               StructType.of(
                   partitionType().fields().stream()
-                      .map(f -> f.withFieldId(schema.idsToOriginal().get(f.fieldId())))
+                      .map(
+                          f ->
+                              f.withFieldId(
+                                  schema.idsToOriginal().getOrDefault(f.fieldId(), f.fieldId())))
                       .collect(Collectors.toList()));
         }
       }

@@ -32,6 +32,7 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.transforms.Transforms;
+import org.apache.iceberg.types.TypeUtil;
 
 /**
  * Base class for metadata tables.
@@ -114,6 +115,25 @@ public abstract class BaseMetadataTable extends BaseReadOnlyTable implements Ser
     return specs.values().stream()
         .map(spec -> transformSpec(metadataTableSchema, spec))
         .collect(Collectors.toMap(PartitionSpec::specId, spec -> spec));
+  }
+
+  /**
+   * Joins readable_metrics to the given metadata table schema.
+   *
+   * <p>The metadata table partition type leaves out partition fields whose source column was
+   * dropped, but specs still reference their IDs. {@link #transformSpec(Schema, PartitionSpec)}
+   * looks those IDs up in the metadata table schema, so readable_metrics must not reuse them.
+   */
+  static Schema withReadableMetrics(Table table, Schema metadataTableSchema) {
+    int lastPartitionFieldId =
+        table.specs().values().stream()
+            .flatMap(partitionSpec -> partitionSpec.fields().stream())
+            .mapToInt(PartitionField::fieldId)
+            .max()
+            .orElse(0);
+    int lastAssignedId = Math.max(metadataTableSchema.highestFieldId(), lastPartitionFieldId);
+    return TypeUtil.join(
+        metadataTableSchema, MetricsUtil.readableMetricsSchema(table.schema(), lastAssignedId));
   }
 
   abstract MetadataTableType metadataTableType();
