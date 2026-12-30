@@ -32,6 +32,7 @@ import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableScan;
 import org.apache.iceberg.encryption.EncryptingFileIO;
 import org.apache.iceberg.encryption.InputFilesDecryptor;
@@ -114,6 +115,7 @@ public class ArrowReader extends CloseableGroup {
 
   private final Schema schema;
   private final EncryptingFileIO io;
+  private final String nameMapping;
   private final int batchSize;
   private final boolean reuseContainers;
 
@@ -133,6 +135,7 @@ public class ArrowReader extends CloseableGroup {
   public ArrowReader(TableScan scan, int batchSize, boolean reuseContainers) {
     this.schema = scan.schema();
     this.io = EncryptingFileIO.combine(scan.table().io(), scan.table().encryption());
+    this.nameMapping = scan.table().properties().get(TableProperties.DEFAULT_NAME_MAPPING);
     this.batchSize = batchSize;
     // start planning tasks in the background
     this.reuseContainers = reuseContainers;
@@ -167,7 +170,7 @@ public class ArrowReader extends CloseableGroup {
   public CloseableIterator<ColumnarBatch> open(CloseableIterable<CombinedScanTask> tasks) {
     CloseableIterator<ColumnarBatch> itr =
         new VectorizedCombinedScanIterator(
-            tasks, schema, null, io, true, batchSize, reuseContainers);
+            tasks, schema, nameMapping, io, true, batchSize, reuseContainers);
     addCloseable(itr);
     return itr;
   }

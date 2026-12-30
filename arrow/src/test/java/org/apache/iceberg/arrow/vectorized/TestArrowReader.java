@@ -86,6 +86,8 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopTables;
 import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.mapping.MappingUtil;
+import org.apache.iceberg.mapping.NameMappingParser;
 import org.apache.iceberg.parquet.Parquet;
 import org.apache.iceberg.parquet.ParquetUtil;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -719,6 +721,57 @@ public class TestArrowReader {
         }
       }
     }
+  }
+
+  @Test
+  public void testNameMappingIsAppliedToFilesWithoutFieldIds() throws Exception {
+    tables = new HadoopTables();
+    Schema schema =
+        new Schema(
+            Types.NestedField.required(1, "a", Types.IntegerType.get()),
+            Types.NestedField.required(2, "b", Types.IntegerType.get()));
+    Table table = tables.create(schema, tempDir.toURI() + "/name-mapping");
+    table
+        .updateProperties()
+        .set(
+            TableProperties.DEFAULT_NAME_MAPPING,
+            NameMappingParser.toJson(MappingUtil.create(table.schema())))
+        .commit();
+
+    // Like files added by migrate or add_files: no field IDs, and columns in a different order.
+    MessageType parquetSchema =
+        new MessageType(
+            "test",
+            primitive(PrimitiveType.PrimitiveTypeName.INT32, Type.Repetition.REQUIRED).named("b"),
+            primitive(PrimitiveType.PrimitiveTypeName.INT32, Type.Repetition.REQUIRED).named("a"));
+    File testFile = new File(tempDir, "no-field-ids.parquet");
+    try (ParquetWriter<Group> writer =
+        ExampleParquetWriter.builder(new Path(testFile.toURI())).withType(parquetSchema).build()) {
+      Group group = new SimpleGroupFactory(parquetSchema).newGroup();
+      group.add("b", 2);
+      group.add("a", 1);
+      writer.write(group);
+    }
+
+    DataFile dataFile =
+        DataFiles.builder(PartitionSpec.unpartitioned())
+            .withPath(testFile.getAbsolutePath())
+            .withFileSizeInBytes(testFile.length())
+            .withFormat(FileFormat.PARQUET)
+            .withRecordCount(1)
+            .build();
+    table.newAppend().appendFile(dataFile).commit();
+
+    int numRows = 0;
+    try (VectorizedTableScanIterable vectorizedReader =
+        new VectorizedTableScanIterable(table.newScan(), 1024, false)) {
+      for (ColumnarBatch batch : vectorizedReader) {
+        numRows += batch.numRows();
+        assertThat(batch.column(0).getInt(0)).as("Column a").isEqualTo(1);
+        assertThat(batch.column(1).getInt(0)).as("Column b").isEqualTo(2);
+      }
+    }
+    assertThat(numRows).isEqualTo(1);
   }
 
   /**
