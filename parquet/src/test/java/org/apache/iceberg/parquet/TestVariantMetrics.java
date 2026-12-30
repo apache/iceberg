@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.iceberg.Metrics;
@@ -70,6 +71,7 @@ import org.apache.parquet.schema.MessageType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestVariantMetrics {
   private static final VariantMetadata METADATA =
@@ -469,6 +471,39 @@ public class TestVariantMetrics {
         .isEqualTo(Variants.of(supplementary));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shreddedBoundsWithMissingMinMax(boolean allNulls) throws IOException {
+    VariantShreddingFunction shredding =
+        (id, name) -> ParquetVariantUtil.toParquetSchema(Variants.of(1));
+    ParquetMetadata first = footer(shredding, Variant.of(EMPTY, Variants.of(1)), null);
+    ParquetMetadata second =
+        footer(shredding, allNulls ? null : Variant.of(EMPTY, Variants.of(100)));
+    BlockMetaData countsOnly =
+        withVariantStats(
+            second.getBlocks().get(0),
+            (builder, stats) -> builder.withNumNulls(stats.getNumNulls()));
+    ParquetMetadata combined =
+        new ParquetMetadata(first.getFileMetaData(), List.of(first.getBlocks().get(0), countsOnly));
+
+    Metrics metrics =
+        ParquetUtil.footerMetrics(combined, Stream.empty(), MetricsConfig.getDefault());
+
+    assertThat(metrics.valueCounts()).containsEntry(2, 3L);
+    assertThat(metrics.nullValueCounts()).containsEntry(2, allNulls ? 2L : 1L);
+    if (allNulls) {
+      assertThat(metrics.lowerBounds().get(2))
+          .extracting(b -> Variant.from(b).value().asObject().get(ROOT_FIELD))
+          .isEqualTo(Variants.of(1));
+      assertThat(metrics.upperBounds().get(2))
+          .extracting(b -> Variant.from(b).value().asObject().get(ROOT_FIELD))
+          .isEqualTo(Variants.of(1));
+    } else {
+      assertThat(metrics.lowerBounds()).containsOnlyKeys(1);
+      assertThat(metrics.upperBounds()).containsOnlyKeys(1);
+    }
+  }
+
   @Test
   public void testMissingNullCountAcrossRowGroups() throws IOException {
     // A variant column chunk may omit null_count in its footer statistics, which Parquet reports
@@ -522,6 +557,17 @@ public class TestVariantMetrics {
 
   /** Rebuilds a row group with null_count removed from the variant column's statistics. */
   private static BlockMetaData dropVariantNullCounts(BlockMetaData block) {
+    return withVariantStats(
+        block,
+        (builder, stats) -> {
+          if (stats.hasNonNullValue()) {
+            builder.withMin(stats.getMinBytes()).withMax(stats.getMaxBytes());
+          }
+        });
+  }
+
+  private static BlockMetaData withVariantStats(
+      BlockMetaData block, BiConsumer<Statistics.Builder, Statistics<?>> copyStats) {
     BlockMetaData result = new BlockMetaData();
     result.setRowCount(block.getRowCount());
     result.setTotalByteSize(block.getTotalByteSize());
@@ -530,11 +576,8 @@ public class TestVariantMetrics {
       Statistics<?> stats = column.getStatistics();
       if (column.getPath().toDotString().startsWith("var")) {
         Statistics.Builder builder = Statistics.getBuilderForReading(column.getPrimitiveType());
-        if (stats.hasNonNullValue()) {
-          builder.withMin(stats.getMinBytes()).withMax(stats.getMaxBytes());
-        }
-
-        stats = builder.build(); // built without withNumNulls, so getNumNulls returns -1
+        copyStats.accept(builder, stats);
+        stats = builder.build();
       }
 
       result.addColumn(
