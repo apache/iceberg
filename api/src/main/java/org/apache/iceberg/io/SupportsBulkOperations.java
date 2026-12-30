@@ -18,6 +18,8 @@
  */
 package org.apache.iceberg.io;
 
+import javax.annotation.Nullable;
+
 public interface SupportsBulkOperations extends FileIO {
   /**
    * Delete the files at the given paths.
@@ -26,4 +28,20 @@ public interface SupportsBulkOperations extends FileIO {
    * @throws BulkDeletionFailureException in case of failure to delete at least 1 file
    */
   void deleteFiles(Iterable<String> pathsToDelete) throws BulkDeletionFailureException;
+
+  /**
+   * Delete the files at the given paths, reporting each per-file failure to a handler.
+   *
+   * <p>Paths that do not exist are treated as deleted and are not reported. The handler may be
+   * called concurrently and must be thread-safe.
+   *
+   * @param pathsToDelete The paths to delete
+   * @param failureHandler Callback invoked once per failed path; null is treated as {@link
+   *     FailureHandler#NOOP}
+   * @throws BulkDeletionFailureException in case of failure to delete at least 1 file
+   */
+  default void deleteFiles(Iterable<String> pathsToDelete, @Nullable FailureHandler failureHandler)
+      throws BulkDeletionFailureException {
+    deleteFiles(pathsToDelete);
+  }
 }
