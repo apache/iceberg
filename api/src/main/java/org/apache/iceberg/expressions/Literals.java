@@ -581,6 +581,23 @@ class Literals {
         case STRING:
           return (Literal<T>) this;
 
+        case FLOAT:
+          // JSON has no infinity, so it is written as a string
+          if ("Infinity".contentEquals(value())) {
+            return (Literal<T>) new FloatLiteral(Float.POSITIVE_INFINITY);
+          } else if ("-Infinity".contentEquals(value())) {
+            return (Literal<T>) new FloatLiteral(Float.NEGATIVE_INFINITY);
+          }
+          return null;
+
+        case DOUBLE:
+          if ("Infinity".contentEquals(value())) {
+            return (Literal<T>) new DoubleLiteral(Double.POSITIVE_INFINITY);
+          } else if ("-Infinity".contentEquals(value())) {
+            return (Literal<T>) new DoubleLiteral(Double.NEGATIVE_INFINITY);
+          }
+          return null;
+
         case UUID:
           return (Literal<T>) new UUIDLiteral(UUID.fromString(value().toString()));
 
