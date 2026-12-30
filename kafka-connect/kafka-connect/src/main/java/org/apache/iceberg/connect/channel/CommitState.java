@@ -87,6 +87,22 @@ class CommitState {
         && System.currentTimeMillis() - startTime >= config.commitIntervalMs());
   }
 
+  /**
+   * Continues the commit interval from the last commit instead of starting a new interval.
+   *
+   * <p>The next commit is due one commit interval after the last commit, but no sooner than the
+   * startup grace period from now. The delay gives workers that are still starting time to receive
+   * the commit request.
+   *
+   * @param lastCommitTimeMs time of the last commit, in millis since epoch
+   */
+  void resumeCommitInterval(long lastCommitTimeMs) {
+    long now = System.currentTimeMillis();
+    long startupGraceMs = Math.min(config.commitStartupGraceMs(), config.commitIntervalMs());
+    long earliestStartTime = now - config.commitIntervalMs() + startupGraceMs;
+    startTime = Math.min(now, Math.max(lastCommitTimeMs, earliestStartTime));
+  }
+
   void startNewCommit() {
     currentCommitId = UUID.randomUUID();
     startTime = System.currentTimeMillis();
