@@ -274,17 +274,21 @@ The above list is in order of priority. For example: a matching catalog will tak
 
 ### Time travel Queries with DataFrame
 
-To select a specific table snapshot or the snapshot at some time in the DataFrame API, Iceberg supports four Spark read options:
+To select a specific table snapshot or the snapshot at some time in the DataFrame API, Iceberg supports three Spark read options:
 
-* `snapshot-id` selects a specific table snapshot
-* `as-of-timestamp` selects the current snapshot at a timestamp, in milliseconds
-* `branch` selects the head snapshot of the specified branch. Note that currently branch cannot be combined with as-of-timestamp.
-* `tag` selects the snapshot associated with the specified tag. Tags cannot be combined with `as-of-timestamp`.
+* `versionAsOf` selects a specific table snapshot by ID or tag name.
+* `timestampAsOf` selects the current snapshot at a formatted timestamp. In Spark 4.1 and later, it cannot be combined with `versionAsOf`.
+* `branch` selects the head snapshot of the specified branch. In Spark 4.1 and later, `branch` cannot be combined with `versionAsOf` or `timestampAsOf`.
+
+!!! note
+    The legacy options `snapshot-id`, `as-of-timestamp` (in milliseconds), and `tag` are supported in Spark 3.5 and 4.0,
+    but are no longer supported starting with Spark 4.1. Use `versionAsOf` and `timestampAsOf` instead.
+    In Spark 3.5 and 4.0, `branch` and `tag` cannot be combined with `as-of-timestamp`.
 
 ```scala
 // time travel to October 26, 1986 at 01:21:00
 spark.read
-    .option("as-of-timestamp", "499162860000")
+    .option("timestampAsOf", "1986-10-26 01:21:00")
     .format("iceberg")
     .load("path/to/table")
 ```
@@ -292,7 +296,7 @@ spark.read
 ```scala
 // time travel to snapshot with ID 10963874102873L
 spark.read
-    .option("snapshot-id", 10963874102873L)
+    .option("versionAsOf", 10963874102873L)
     .format("iceberg")
     .load("path/to/table")
 ```
@@ -300,7 +304,7 @@ spark.read
 ```scala
 // time travel to tag historical-snapshot
 spark.read
-    .option(SparkReadOptions.TAG, "historical-snapshot")
+    .option(SparkReadOptions.VERSION_AS_OF, "historical-snapshot")
     .format("iceberg")
     .load("path/to/table")
 ```
@@ -625,6 +629,6 @@ SELECT * FROM prod.db.table.partitions VERSION AS OF 10963874102873;
 Metadata tables can also be inspected with time travel using the DataFrameReader API:
 
 ```scala
-// load the table's file metadata at snapshot-id 10963874102873 as DataFrame
-spark.read.format("iceberg").option("snapshot-id", 10963874102873L).load("db.table.files")
+// load the table's file metadata at snapshot ID 10963874102873 as DataFrame
+spark.read.format("iceberg").option("versionAsOf", 10963874102873L).load("db.table.files")
 ```

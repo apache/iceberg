@@ -222,14 +222,17 @@ Spark read options are passed when configuring the DataFrameReader, like this:
 ```scala
 // time travel
 spark.read
-    .option("snapshot-id", 10963874102873L)
-    .table("catalog.db.table")
+    .option("versionAsOf", 10963874102873L)
+    .format("iceberg")
+    .load("catalog.db.table")
 ```
 
 | Spark option    | Default               | Description                                                                                                                                                                   |
 | --------------- | --------------------- |-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| snapshot-id     | (latest)              | Snapshot ID of the table snapshot to read                                                                                                                                     |
-| as-of-timestamp | (latest)              | A timestamp in milliseconds; the snapshot used will be the snapshot current at this time.                                                                                     |
+| versionAsOf     | (latest)              | Snapshot ID or tag name of the table snapshot to read                                                                                                           |
+| timestampAsOf   | (latest)              | Formatted timestamp string (for example, `'1986-10-26 01:21:00'`); the snapshot used will be the snapshot current at this time |
+| snapshot-id     | (latest)              | Legacy option supported only in Spark 3.5 and 4.0 (removed in Spark 4.1+); use `versionAsOf` instead. Snapshot ID of the table snapshot to read                               |
+| as-of-timestamp | (latest)              | Legacy option supported only in Spark 3.5 and 4.0 (removed in Spark 4.1+); use `timestampAsOf` instead. Timestamp in milliseconds; the snapshot used will be the snapshot current at this time |
 | split-size      | As per table property | Overrides this table's read.split.target-size and read.split.metadata-target-size                                                                                             |
 | lookback        | As per table property | Overrides this table's read.split.planning-lookback                                                                                                                           |
 | file-open-cost  | As per table property | Overrides this table's read.split.open-file-cost                                                                                                                              |
