@@ -19,6 +19,7 @@
 package org.apache.iceberg.nessie;
 
 import java.io.UncheckedIOException;
+import java.util.Objects;
 import org.apache.iceberg.exceptions.NoSuchViewException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.view.BaseViewOperations;
@@ -113,7 +114,7 @@ public class NessieViewOperations extends BaseViewOperations {
       failure = true;
       throw NessieUtil.handleBadRequestForCommit(client, key, Content.Type.ICEBERG_VIEW).orElse(ex);
     } finally {
-      if (failure) {
+      if (failure && !Objects.equals(newMetadataLocation, metadata.metadataFileLocation())) {
         io().deleteFile(newMetadataLocation);
       }
     }

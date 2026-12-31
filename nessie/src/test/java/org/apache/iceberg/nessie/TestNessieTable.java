@@ -42,6 +42,7 @@ import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.ManifestFile;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
@@ -52,6 +53,7 @@ import org.apache.iceberg.avro.AvroSchemaUtil;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.exceptions.AlreadyExistsException;
 import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.NoSuchNamespaceException;
 import org.apache.iceberg.exceptions.NotFoundException;
 import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
@@ -671,6 +673,54 @@ public class TestNessieTable extends BaseTestIceberg {
                 .map(TableMetadata.MetadataLogEntry::file)
                 .collect(Collectors.toSet());
     assertThat(tableMetadataFiles).hasSize(1).doesNotContain(metadataFileLocation);
+  }
+
+  @Test
+  public void testRegisterTableFailurePreservesMetadataFile() {
+    List<String> metadataVersionFiles = metadataVersionFiles(tableLocation);
+    assertThat(metadataVersionFiles).hasSize(1);
+    Path metadataFile = Paths.get(metadataVersionFiles.get(0));
+    assertThat(metadataFile).exists();
+
+    TableIdentifier missingNamespaceId = TableIdentifier.of("nonexistent_ns", "tbl");
+    assertThatThrownBy(
+            () -> catalog.registerTable(missingNamespaceId, "file:" + metadataVersionFiles.get(0)))
+        .isInstanceOf(NoSuchNamespaceException.class)
+        .hasMessage("Namespace does not exist: nonexistent_ns");
+
+    assertThat(metadataFile).exists();
+  }
+
+  @Test
+  public void testCreateTableFailureDeletesMetadataFile() throws Exception {
+    TableIdentifier identifier = TableIdentifier.of(DB_NAME, "create_table_failure");
+    String location = catalog.defaultWarehouseLocation(identifier);
+    TableMetadata metadata =
+        TableMetadata.newTableMetadata(
+            SCHEMA, PartitionSpec.unpartitioned(), location, ImmutableMap.of());
+
+    TableOperations ops = catalog.newTableOps(identifier);
+    ops.refresh();
+    commitConcurrentTable(identifier);
+
+    assertThatThrownBy(() -> ops.commit(null, metadata))
+        .isInstanceOf(AlreadyExistsException.class)
+        .hasMessage("Table already exists: %s", ContentKey.of(DB_NAME, identifier.name()));
+
+    assertThat(metadataVersionFiles(location.replaceFirst("file:", ""))).isEmpty();
+  }
+
+  private void commitConcurrentTable(TableIdentifier identifier)
+      throws NessieNotFoundException, NessieConflictException {
+    Branch branch = (Branch) api.getReference().refName(BRANCH).get();
+    api.commitMultipleOperations()
+        .branch(branch)
+        .operation(
+            Operation.Put.of(
+                ContentKey.of(DB_NAME, identifier.name()),
+                IcebergTable.of("dummy.metadata.json", 1, 1, 1, 1)))
+        .commitMeta(CommitMeta.fromMessage("concurrent commit"))
+        .commit();
   }
 
   private String getTableBasePath(String tableName) {

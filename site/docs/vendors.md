@@ -160,6 +160,10 @@ Developers can leverage the benefits of Iceberg tables and take advantage of hig
 
 IOMETE is a fully-managed ready to use, batteries included Data Platform. IOMETE optimizes clustering, compaction, and access control to Apache Iceberg tables. Customer data remains on customer's account to prevent vendor lock-in. The core of IOMETE platform is a serverless Lakehouse that leverages Apache Iceberg as its core table format. IOMETE platform also includes Serverless Spark, an SQL Editor, A Data Catalog, and granular data access control. IOMETE supports Hybrid-multi-cloud setups.
 
+### [LakeOps](https://lakeops.dev)
+
+[LakeOps](https://lakeops.dev) is a managed service that monitors and maintains existing Apache Iceberg tables. It connects to AWS Glue and Iceberg REST catalogs, including Apache Polaris, for tables stored on Amazon S3 and S3-compatible storage. LakeOps reads table metadata to find small files, accumulated snapshots, delete files, and excess manifests, then runs compaction, snapshot expiration, delete file cleanup, manifest rewrites, and orphan file removal based on policies set by the user. Compaction runs on a Rust engine built on Apache DataFusion. Tables stay in their existing catalog and storage. See the [LakeOps documentation](https://lakeops.dev/docs) to get started.
+
 ### [LynxDB](https://lynxdb.org/)
 
 LynxDB is an open-source search and columnar analytics database. It supports read-only queries over existing Apache Iceberg tables on S3, accessed by table location or through an Iceberg REST catalog. See the [query guide](https://docs.lynxdb.org/docs/sql/getting-started/) for examples.
