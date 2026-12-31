@@ -207,8 +207,21 @@ public class UnboundPredicate<T> extends Predicate<T, UnboundTerm<T>>
       }
     }
 
+    if ((op() == Operation.LT && isMinValue(lit.value()))
+        || (op() == Operation.GT && isMaxValue(lit.value()))) {
+      return Expressions.alwaysFalse();
+    }
+
     // TODO: translate truncate(col) == value to startsWith(value)
     return new BoundLiteralPredicate<>(op(), boundTerm, lit);
+  }
+
+  private static boolean isMinValue(Object value) {
+    return value.equals(Integer.MIN_VALUE) || value.equals(Long.MIN_VALUE);
+  }
+
+  private static boolean isMaxValue(Object value) {
+    return value.equals(Integer.MAX_VALUE) || value.equals(Long.MAX_VALUE);
   }
 
   private Expression bindInOperation(BoundTerm<T> boundTerm) {

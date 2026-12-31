@@ -215,6 +215,17 @@ public class TestTruncatesProjection {
   }
 
   @Test
+  public void testIntegerInclusiveBeyondTypeRange() {
+    Schema schema = new Schema(optional(1, "value", Types.IntegerType.get()));
+    PartitionSpec spec = PartitionSpec.builderFor(schema).truncate("value", 10).build();
+
+    assertProjectionInclusiveValue(
+        spec, lessThan("value", Integer.MIN_VALUE), Expression.Operation.FALSE);
+    assertProjectionInclusiveValue(
+        spec, greaterThan("value", Integer.MAX_VALUE), Expression.Operation.FALSE);
+  }
+
+  @Test
   public void testLongStrictLowerBound() {
     Long value = 100L;
     Schema schema = new Schema(optional(1, "value", Types.LongType.get()));
