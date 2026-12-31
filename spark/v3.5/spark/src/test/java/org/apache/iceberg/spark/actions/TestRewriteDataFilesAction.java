@@ -220,6 +220,67 @@ public class TestRewriteDataFilesAction extends TestBase {
   }
 
   @Test
+  public void testRewriteNonDefaultFormat() {
+    Table table =
+        TABLES.create(
+            SCHEMA,
+            PartitionSpec.unpartitioned(),
+            ImmutableMap.of(TableProperties.FORMAT_VERSION, String.valueOf(formatVersion)),
+            tableLocation);
+
+    spark
+        .createDataFrame(
+            Lists.newArrayList(new ThreeColumnRecord(1, "foo1", "bar1")), ThreeColumnRecord.class)
+        .select("c1", "c2", "c3")
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .option(SparkWriteOptions.WRITE_FORMAT, FileFormat.PARQUET.name())
+        .save(tableLocation);
+
+    spark
+        .createDataFrame(
+            Lists.newArrayList(new ThreeColumnRecord(2, "foo2", "bar2")), ThreeColumnRecord.class)
+        .select("c1", "c2", "c3")
+        .write()
+        .format("iceberg")
+        .mode("append")
+        .option(SparkWriteOptions.WRITE_FORMAT, FileFormat.AVRO.name())
+        .save(tableLocation);
+
+    table.refresh();
+    List<Object[]> expectedRecords = currentData();
+    List<DataFile> initialFiles = currentDataFiles(table);
+    assertThat(initialFiles).hasSize(2);
+    String parquetFileLocation =
+        initialFiles.stream()
+            .filter(file -> file.format() == FileFormat.PARQUET)
+            .map(DataFile::location)
+            .findFirst()
+            .orElseThrow();
+
+    Result result =
+        actions()
+            .rewriteDataFiles(table)
+            .option(BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES, "0")
+            .option(BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT, "true")
+            .execute();
+
+    assertThat(result.rewrittenDataFilesCount())
+        .as("Action should rewrite only the Avro file")
+        .isOne();
+    assertThat(result.addedDataFilesCount()).as("Action should add 1 Parquet file").isOne();
+
+    table.refresh();
+    List<DataFile> rewrittenFiles = currentDataFiles(table);
+    assertThat(rewrittenFiles)
+        .extracting(DataFile::format)
+        .containsExactly(FileFormat.PARQUET, FileFormat.PARQUET);
+    assertThat(rewrittenFiles).extracting(DataFile::location).contains(parquetFileLocation);
+    assertEquals("Rows must match", expectedRecords, currentData());
+  }
+
+  @Test
   public void testBinPackPartitionedTable() {
     Table table = createTablePartitioned(4, 2);
     shouldHaveFiles(table, 8);

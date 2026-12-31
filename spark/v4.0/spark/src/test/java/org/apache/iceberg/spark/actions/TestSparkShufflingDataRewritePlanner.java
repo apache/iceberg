@@ -76,7 +76,8 @@ public class TestSparkShufflingDataRewritePlanner extends TestBase {
                 SparkShufflingDataRewritePlanner.DELETE_FILE_THRESHOLD,
                 SparkShufflingDataRewritePlanner.DELETE_RATIO_THRESHOLD,
                 RewriteDataFiles.REWRITE_JOB_ORDER,
-                SparkShufflingDataRewritePlanner.MAX_FILES_TO_REWRITE));
+                SparkShufflingDataRewritePlanner.MAX_FILES_TO_REWRITE,
+                SparkShufflingDataRewritePlanner.REWRITE_NON_DEFAULT_FORMAT));
   }
 
   @Test

@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.apache.iceberg.ContentFile;
 import org.apache.iceberg.DataFile;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.RewriteJobOrder;
 import org.apache.iceberg.StructLike;
@@ -91,6 +92,17 @@ public class BinPackRewriteFilePlanner
    */
   public static final String MAX_FILES_TO_REWRITE = "max-files-to-rewrite";
 
+  /**
+   * Selects data files whose format does not match {@link TableProperties#DEFAULT_FILE_FORMAT}
+   * (falling back to {@link TableProperties#DEFAULT_FILE_FORMAT_DEFAULT}) regardless of size
+   * thresholds or {@link #MIN_INPUT_FILES}.
+   *
+   * <p>Defaults to false.
+   */
+  public static final String REWRITE_NON_DEFAULT_FORMAT = "rewrite-non-default-format";
+
+  public static final boolean REWRITE_NON_DEFAULT_FORMAT_DEFAULT = false;
+
   private static final Logger LOG = LoggerFactory.getLogger(BinPackRewriteFilePlanner.class);
 
   private final Expression filter;
@@ -101,6 +113,8 @@ public class BinPackRewriteFilePlanner
   private double deleteRatioThreshold;
   private RewriteJobOrder rewriteJobOrder;
   private Integer maxFilesToRewrite;
+  private boolean rewriteNonDefaultFormat;
+  private FileFormat defaultFileFormat;
 
   public BinPackRewriteFilePlanner(Table table) {
     this(table, Expressions.alwaysTrue());
@@ -139,6 +153,7 @@ public class BinPackRewriteFilePlanner
         .add(DELETE_RATIO_THRESHOLD)
         .add(RewriteDataFiles.REWRITE_JOB_ORDER)
         .add(MAX_FILES_TO_REWRITE)
+        .add(REWRITE_NON_DEFAULT_FORMAT)
         .build();
   }
 
@@ -154,6 +169,18 @@ public class BinPackRewriteFilePlanner
                 RewriteDataFiles.REWRITE_JOB_ORDER,
                 RewriteDataFiles.REWRITE_JOB_ORDER_DEFAULT));
     this.maxFilesToRewrite = maxFilesToRewrite(options);
+    this.rewriteNonDefaultFormat =
+        PropertyUtil.propertyAsBoolean(
+            options, REWRITE_NON_DEFAULT_FORMAT, REWRITE_NON_DEFAULT_FORMAT_DEFAULT);
+    this.defaultFileFormat =
+        rewriteNonDefaultFormat
+            ? FileFormat.fromString(
+                table()
+                    .properties()
+                    .getOrDefault(
+                        TableProperties.DEFAULT_FILE_FORMAT,
+                        TableProperties.DEFAULT_FILE_FORMAT_DEFAULT))
+            : null;
   }
 
   private int deleteFileThreshold(Map<String, String> options) {
@@ -190,7 +217,10 @@ public class BinPackRewriteFilePlanner
     return Iterables.filter(
         tasks,
         task ->
-            outsideDesiredFileSizeRange(task) || tooManyDeletes(task) || tooHighDeleteRatio(task));
+            outsideDesiredFileSizeRange(task)
+                || tooManyDeletes(task)
+                || tooHighDeleteRatio(task)
+                || nonDefaultFormat(task));
   }
 
   @Override
@@ -202,7 +232,8 @@ public class BinPackRewriteFilePlanner
                 || enoughContent(group)
                 || tooMuchContent(group)
                 || group.stream().anyMatch(this::tooManyDeletes)
-                || group.stream().anyMatch(this::tooHighDeleteRatio));
+                || group.stream().anyMatch(this::tooHighDeleteRatio)
+                || group.stream().anyMatch(this::nonDefaultFormat));
   }
 
   @Override
@@ -284,6 +315,10 @@ public class BinPackRewriteFilePlanner
     double deletedRecords = (double) Math.min(knownDeletedRecordCount, task.file().recordCount());
     double deleteRatio = deletedRecords / task.file().recordCount();
     return deleteRatio >= deleteRatioThreshold;
+  }
+
+  private boolean nonDefaultFormat(FileScanTask task) {
+    return rewriteNonDefaultFormat && task.file().format() != defaultFileFormat;
   }
 
   private StructLikeMap<List<List<FileScanTask>>> planFileGroups() {
