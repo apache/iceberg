@@ -162,7 +162,8 @@ class TestBinPackRewritePositionDeletePlanner {
 
     List<RewritePositionDeletesGroup> groups = Lists.newArrayList(plan.groups().iterator());
     assertThat(groups).hasSize(3);
-    assertThat(groups.stream().mapToInt(RewriteGroupBase::inputFileNum).sum()).isEqualTo(6);
+    assertThat(groups.stream().map(RewriteGroupBase::inputFileNum))
+        .containsExactlyInAnyOrder(3, 2, 1);
   }
 
   @Test

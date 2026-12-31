@@ -53,6 +53,7 @@ import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.TableUtil;
 import org.apache.iceberg.actions.BinPackRewriteFilePlanner;
 import org.apache.iceberg.actions.RewriteDataFiles;
 import org.apache.iceberg.actions.RewritePositionDeleteFiles.FileGroupRewriteResult;
@@ -886,6 +887,82 @@ public class TestRewritePositionDeleteFilesAction extends CatalogTestBase {
     // rewriting DVs via rewritePositionDeletes shouldn't be possible anymore
     assertThat(SparkActions.get(spark).rewritePositionDeletes(table).execute().rewriteResults())
         .isEmpty();
+  }
+
+  // Regression test for #19190: when rewriting v2 position deletes to DVs, a DV must hold every
+  // delete of its data file, even when those deletes are read and written by several tasks.
+  @Test
+  public void testRewriteToDVsKeepsAllDeletesAcrossTasksForSameDataFile() throws IOException {
+    Table table = createTableUnpartitioned(1, SCALE);
+    assertThat(TableUtil.formatVersion(table)).isEqualTo(2);
+
+    List<DataFile> dataFiles = TestHelpers.dataFiles(table);
+    assertThat(dataFiles).hasSize(1);
+    DataFile dataFile = dataFiles.get(0);
+
+    // All four v2 delete files reference the same data file.
+    DeleteFile small1 = writePosDeletes(table, dataFile, 0, 100);
+    DeleteFile small2 = writePosDeletes(table, dataFile, 100, 200);
+    DeleteFile small3 = writePosDeletes(table, dataFile, 200, 300);
+    DeleteFile large = writePosDeletes(table, dataFile, 300, 1000);
+
+    assertThat(deleteFiles(table)).hasSize(4).allMatch(file -> file.format() == FileFormat.PARQUET);
+
+    long smallSize =
+        Math.max(
+            small1.fileSizeInBytes(), Math.max(small2.fileSizeInBytes(), small3.fileSizeInBytes()));
+    assertThat(large.fileSizeInBytes()).isGreaterThan(smallSize);
+
+    List<Object[]> expectedRecords = records(table);
+    List<Object[]> expectedDeletes = deleteRecords(table);
+    assertThat(expectedRecords).hasSize(SCALE - 1000);
+    assertThat(expectedDeletes).hasSize(1000);
+    assertThat(dvRecords(table)).isEmpty();
+
+    table.updateProperties().set(TableProperties.FORMAT_VERSION, "3").commit();
+
+    // A size-based plan would select the three small files and exclude the larger one.
+    // Tight size thresholds also exercise multiple task outputs; the assertions below
+    // require that path rather than assuming the input was split as intended.
+    long min = large.fileSizeInBytes();
+    Result result =
+        SparkActions.get(spark)
+            .rewritePositionDeletes(table)
+            .option(SizeBasedFileRewritePlanner.MIN_FILE_SIZE_BYTES, Long.toString(min))
+            .option(SizeBasedFileRewritePlanner.TARGET_FILE_SIZE_BYTES, Long.toString(min + 1))
+            .option(SizeBasedFileRewritePlanner.MAX_FILE_SIZE_BYTES, Long.toString(min + 3))
+            .option(SizeBasedFileRewritePlanner.MIN_INPUT_FILES, "2")
+            .execute();
+
+    assertThat(result.rewriteResults()).as("All deletes belong to one rewrite group").hasSize(1);
+    assertThat(result.rewrittenDeleteFilesCount())
+        .as("All four input files must be rewritten, including the larger file")
+        .isEqualTo(4);
+
+    // This count reflects runner output before commit-time DV merging.
+    assertThat(result.addedDeleteFilesCount())
+        .as("Multiple tasks must produce DVs for the same data file")
+        .isGreaterThan(1);
+
+    // Commit-time merging must leave one complete DV for the data file.
+    assertThat(deleteFiles(table)).hasSize(1).allMatch(file -> file.format() == FileFormat.PUFFIN);
+    assertThat(dvRecords(table)).hasSize(1);
+    assertEquals("Rows must match", expectedRecords, records(table));
+    assertEquals("Position deletes must match", expectedDeletes, deleteRecords(table));
+  }
+
+  private DeleteFile writePosDeletes(Table table, DataFile dataFile, int fromPos, int toPos)
+      throws IOException {
+    List<Pair<CharSequence, Long>> deletes = Lists.newArrayList();
+    for (long pos = fromPos; pos < toPos; pos++) {
+      deletes.add(Pair.of(dataFile.location(), pos));
+    }
+
+    OutputFile output = Files.localOutput(File.createTempFile("junit", ".parquet", temp.toFile()));
+    DeleteFile deleteFile =
+        FileHelpers.writeDeleteFile(table, output, dataFile.partition(), deletes).first();
+    table.newRowDelta().addDeletes(deleteFile).commit();
+    return deleteFile;
   }
 
   private List<Row> dvRecords(Table table) {

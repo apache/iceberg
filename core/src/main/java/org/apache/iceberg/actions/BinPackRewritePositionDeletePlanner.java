@@ -171,7 +171,8 @@ public class BinPackRewritePositionDeletePlanner
             if (TableUtil.formatVersion(table()) >= 3) {
               // A deletion vector must contain all applicable position deletes.
               // Size-based filtering can leave deletes behind that are ignored
-              // once a deletion vector exists for the same data file.
+              // once a deletion vector exists for the same data file. The sizing and grouping
+              // options therefore do not apply, and each partition is rewritten as one group.
               return ImmutableList.of(ImmutableList.copyOf(tasks));
             }
 

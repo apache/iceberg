@@ -609,6 +609,12 @@ Dangling records are filtered from position delete files selected for rewriting.
 | `max-file-group-input-files` | 9223372036854775807 | Largest number of input files that should be rewritten in a single file group. When `rewrite-all` is false, if set below `min-input-files`, no group can reach `min-input-files`, so the file-count rewrite trigger never fires and groups are rewritten only when they meet the size thresholds. |
 | `max-files-to-rewrite` | null | This option sets an upper limit on the number of eligible files that will be rewritten. If this option is not specified, all eligible files will be rewritten. |
 
+On tables with format version 3 or higher, all position delete files of a partition are rewritten as one group,
+because a deletion vector must contain every delete of its data file. The `min-file-size-bytes`,
+`max-file-size-bytes`, `min-input-files`, `rewrite-all`, `max-file-group-size-bytes` and
+`max-file-group-input-files` options do not limit which files are rewritten or how they are grouped.
+Use `where` to limit the scope of a run.
+
 #### Output
 
 | Output Name                    | Type | Description                                                                |
