@@ -75,7 +75,8 @@ class IcebergWriterFactory {
                   + "Set iceberg.tables.auto-create-enabled=true or pre-create the table "
                   + "in the catalog.",
               tableName,
-              catalog.name());
+              catalog.name(),
+              nst);
         }
         return new NoOpWriter(droppedRecordCount);
       } else {
