@@ -263,6 +263,10 @@ public class NessieIcebergClient implements AutoCloseable {
     }
   }
 
+  private static String escapeCelString(String value) {
+    return value.replace("\\", "\\\\").replace("'", "\\'");
+  }
+
   public List<Namespace> listNamespaces(Namespace namespace) throws NoSuchNamespaceException {
     try {
       String filter = "entry.contentType == 'NAMESPACE' && ";
@@ -282,7 +286,7 @@ public class NessieIcebergClient implements AutoCloseable {
                 Locale.ROOT,
                 "size(entry.keyElements) == %d && entry.encodedKey.startsWith('%s.')",
                 root.getElementCount() + 1,
-                root.name());
+                escapeCelString(root.name()));
       }
       List<ContentKey> entries =
           withReference(api.getEntries()).filter(filter).stream()
