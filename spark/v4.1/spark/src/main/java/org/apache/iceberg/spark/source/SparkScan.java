@@ -222,16 +222,19 @@ abstract class SparkScan implements Scan, SupportsReportStatistics {
     return new Stats(sizeInBytes, rowsCount, Collections.emptyMap());
   }
 
+  private boolean sparkUsesColumnStats() {
+    return Boolean.parseBoolean(spark.conf().get(SQLConf.CBO_ENABLED().key(), "false"))
+        || Boolean.parseBoolean(spark.conf().get(SQLConf.PLAN_STATS_ENABLED().key(), "false"));
+  }
+
   protected Statistics estimateStatistics(Snapshot snapshot) {
     // its a fresh table, no data
     if (snapshot == null) {
       return new Stats(0L, 0L, Collections.emptyMap());
     }
 
-    boolean cboEnabled =
-        Boolean.parseBoolean(spark.conf().get(SQLConf.CBO_ENABLED().key(), "false"));
     Map<NamedReference, ColumnStatistics> colStatsMap = Collections.emptyMap();
-    if (readConf.reportColumnStats() && cboEnabled) {
+    if (readConf.reportColumnStats() && sparkUsesColumnStats()) {
       colStatsMap = Maps.newHashMap();
       List<StatisticsFile> files = table.statisticsFiles();
       Optional<StatisticsFile> file =
