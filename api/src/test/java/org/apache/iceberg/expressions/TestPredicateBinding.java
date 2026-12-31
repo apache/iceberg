@@ -43,16 +43,22 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.iceberg.exceptions.ValidationException;
+import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.types.Types.StructType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
 
 public class TestPredicateBinding {
   private static final List<Expression.Operation> COMPARISONS =
       Arrays.asList(LT, LT_EQ, GT, GT_EQ, EQ, NOT_EQ);
+  private static final List<Arguments> INTEGRAL_RANGES =
+      Arrays.asList(
+          Arguments.of(Types.IntegerType.get(), Integer.MIN_VALUE, Integer.MAX_VALUE),
+          Arguments.of(Types.LongType.get(), Long.MIN_VALUE, Long.MAX_VALUE));
 
   @Test
   public void testMultipleFields() {
@@ -101,6 +107,17 @@ public class TestPredicateBinding {
         .isEqualTo(5);
     assertThat(bound.ref().fieldId()).as("Should reference correct field ID").isEqualTo(14);
     assertThat(bound.op()).as("Should not change the comparison operation").isEqualTo(op);
+  }
+
+  @ParameterizedTest
+  @FieldSource("INTEGRAL_RANGES")
+  public <T> void comparisonBeyondTypeRange(Type type, T min, T max) {
+    StructType struct = StructType.of(optional(14, "x", type));
+
+    assertThat(new UnboundPredicate<>(LT, ref("x"), min).bind(struct))
+        .isEqualTo(Expressions.alwaysFalse());
+    assertThat(new UnboundPredicate<>(GT, ref("x"), max).bind(struct))
+        .isEqualTo(Expressions.alwaysFalse());
   }
 
   @ParameterizedTest
