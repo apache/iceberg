@@ -264,6 +264,40 @@ public class TestSparkScan extends TestBaseWithCatalog {
   }
 
   @Test
+  public void testColStatsWithPlanStatsEnabled() throws NoSuchTableException {
+    sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
+    sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    long snapshotId = table.currentSnapshot().snapshotId();
+    GenericStatisticsFile statisticsFile =
+        new GenericStatisticsFile(
+            snapshotId,
+            "/test/statistics/file.puffin",
+            100,
+            42,
+            ImmutableList.of(
+                new GenericBlobMetadata(
+                    APACHE_DATASKETCHES_THETA_V1,
+                    snapshotId,
+                    1,
+                    ImmutableList.of(1),
+                    ImmutableMap.of("ndv", "2"))));
+    table.updateStatistics().setStatistics(statisticsFile).commit();
+
+    SparkScanBuilder scanBuilder =
+        new SparkScanBuilder(spark, table, CaseInsensitiveStringMap.empty());
+    SparkScan scan = (SparkScan) scanBuilder.build();
+
+    Map<String, String> planStatsEnabled =
+        ImmutableMap.of(
+            SQLConf.CBO_ENABLED().key(), "false", SQLConf.PLAN_STATS_ENABLED().key(), "true");
+
+    withSQLConf(
+        planStatsEnabled, () -> checkColStatisticsReported(scan, 2L, ImmutableMap.of("id", 2L)));
+  }
+
+  @Test
   public void testTableWithOneColStats() throws NoSuchTableException {
     sql("CREATE TABLE %s (id int, data string) USING iceberg", tableName);
 
