@@ -80,9 +80,9 @@ class RESTTableScan extends DataTableScan {
   private final ParserContext parserContext;
   private final Map<String, String> catalogProperties;
   private final BiFunction<List<Credential>, String, FileIO> scanFileIOBuilder;
+  private final boolean useSnapshotSchema;
   private String planId = null;
   private FileIO scanFileIO = null;
-  private boolean useSnapshotSchema = false;
 
   RESTTableScan(
       Table table,
@@ -96,6 +96,34 @@ class RESTTableScan extends DataTableScan {
       Set<Endpoint> supportedEndpoints,
       Map<String, String> catalogProperties,
       BiFunction<List<Credential>, String, FileIO> scanFileIOBuilder) {
+    this(
+        table,
+        schema,
+        context,
+        client,
+        headers,
+        operations,
+        tableIdentifier,
+        resourcePaths,
+        supportedEndpoints,
+        catalogProperties,
+        scanFileIOBuilder,
+        false);
+  }
+
+  private RESTTableScan(
+      Table table,
+      Schema schema,
+      TableScanContext context,
+      RESTClient client,
+      Map<String, String> headers,
+      TableOperations operations,
+      TableIdentifier tableIdentifier,
+      ResourcePaths resourcePaths,
+      Set<Endpoint> supportedEndpoints,
+      Map<String, String> catalogProperties,
+      BiFunction<List<Credential>, String, FileIO> scanFileIOBuilder,
+      boolean useSnapshotSchema) {
     super(table, schema, context);
     this.client = client;
     this.headers = headers;
@@ -110,39 +138,54 @@ class RESTTableScan extends DataTableScan {
             .build();
     this.catalogProperties = catalogProperties;
     this.scanFileIOBuilder = scanFileIOBuilder;
+    this.useSnapshotSchema = useSnapshotSchema;
   }
 
   @Override
   protected TableScan newRefinedScan(
       Table refinedTable, Schema refinedSchema, TableScanContext refinedContext) {
-    RESTTableScan scan =
-        new RESTTableScan(
-            refinedTable,
-            refinedSchema,
-            refinedContext,
-            client,
-            headers,
-            operations,
-            tableIdentifier,
-            resourcePaths,
-            supportedEndpoints,
-            catalogProperties,
-            scanFileIOBuilder);
-    scan.useSnapshotSchema = useSnapshotSchema;
-    return scan;
+    return new RESTTableScan(
+        refinedTable,
+        refinedSchema,
+        refinedContext,
+        client,
+        headers,
+        operations,
+        tableIdentifier,
+        resourcePaths,
+        supportedEndpoints,
+        catalogProperties,
+        scanFileIOBuilder,
+        useSnapshotSchema);
+  }
+
+  private RESTTableScan withUseSnapshotSchema(boolean newUseSnapshotSchema) {
+    return new RESTTableScan(
+        table(),
+        tableSchema(),
+        context(),
+        client,
+        headers,
+        operations,
+        tableIdentifier,
+        resourcePaths,
+        supportedEndpoints,
+        catalogProperties,
+        scanFileIOBuilder,
+        newUseSnapshotSchema);
   }
 
   @Override
   public TableScan useRef(String name) {
+    RESTTableScan refined = (RESTTableScan) super.useRef(name);
     SnapshotRef ref = table().refs().get(name);
-    this.useSnapshotSchema = ref != null && ref.isTag();
-    return super.useRef(name);
+    return refined.withUseSnapshotSchema(ref != null && ref.isTag());
   }
 
   @Override
   public TableScan useSnapshot(long snapshotId) {
-    this.useSnapshotSchema = true;
-    return super.useSnapshot(snapshotId);
+    RESTTableScan refined = (RESTTableScan) super.useSnapshot(snapshotId);
+    return refined.withUseSnapshotSchema(true);
   }
 
   @Override

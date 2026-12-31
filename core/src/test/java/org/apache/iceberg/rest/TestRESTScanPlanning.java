@@ -924,6 +924,58 @@ public class TestRESTScanPlanning extends TestBaseWithRESTServer {
   }
 
   @Test
+  void useSnapshotSchemaDoesNotLeakAcrossRefinements() throws IOException {
+    configurePlanningBehavior(TestPlanningBehavior.Builder::synchronous);
+    Table table = restTableFor(restCatalog, "use_snapshot_schema_isolation_test");
+    setParserContext(table);
+
+    table.newAppend().appendFile(FILE_B).commit();
+    table.refresh();
+    long snapshotId = table.currentSnapshot().snapshotId();
+
+    table.manageSnapshots().createTag("test-tag", snapshotId).commit();
+    table.manageSnapshots().createBranch("test-branch", snapshotId).commit();
+
+    TableScan branchScan = table.newScan().useRef("test-branch");
+    assertThatThrownBy(() -> branchScan.useSnapshot(snapshotId))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot override snapshot");
+    try (CloseableIterable<FileScanTask> ignored = branchScan.planFiles()) {
+      PlanTableScanRequest request = captureLastPlanRequest();
+      assertThat(request.useSnapshotSchema())
+          .as("Failed useSnapshot() must not mutate parent branch scan")
+          .isFalse();
+    }
+
+    TableScan tagScan = table.newScan().useRef("test-tag");
+    assertThatThrownBy(() -> tagScan.useRef("test-branch"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot override ref");
+    try (CloseableIterable<FileScanTask> ignored = tagScan.planFiles()) {
+      PlanTableScanRequest request = captureLastPlanRequest();
+      assertThat(request.useSnapshotSchema())
+          .as("Failed useRef() must not mutate parent tag scan")
+          .isTrue();
+    }
+
+    TableScan snapshotScan = table.newScan().useSnapshot(snapshotId);
+    TableScan mainRefScan = snapshotScan.useRef("main");
+    try (CloseableIterable<FileScanTask> ignored = snapshotScan.planFiles()) {
+      PlanTableScanRequest request = captureLastPlanRequest();
+      assertThat(request.useSnapshotSchema())
+          .as("useRef(\"main\") must not mutate parent snapshot scan")
+          .isTrue();
+    }
+
+    try (CloseableIterable<FileScanTask> ignored = mainRefScan.planFiles()) {
+      PlanTableScanRequest request = captureLastPlanRequest();
+      assertThat(request.useSnapshotSchema())
+          .as("Refined main branch scan should not use snapshot schema")
+          .isFalse();
+    }
+  }
+
+  @Test
   void selectWithNestedFieldsSendsFullyQualifiedNames() throws IOException {
     configurePlanningBehavior(TestPlanningBehavior.Builder::synchronous);
 
