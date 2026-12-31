@@ -73,10 +73,6 @@ class EcsSeekableInputStream extends SeekableInputStream {
   public void seek(long inputNewPos) {
     Preconditions.checkState(!closed, "already closed");
     Preconditions.checkArgument(inputNewPos >= 0, "position is negative: %s", inputNewPos);
-    if (pos == inputNewPos) {
-      return;
-    }
-
     newPos = inputNewPos;
   }
 
