@@ -153,6 +153,7 @@ class AddFilesProcedure extends BaseProcedure {
       Map<String, String> partitionFilter,
       boolean checkDuplicateFiles,
       int parallelism) {
+    String branch = loadSparkTable(destIdent).branch();
     return modifyIcebergTable(
         destIdent,
         table -> {
@@ -162,13 +163,19 @@ class AddFilesProcedure extends BaseProcedure {
             Path sourcePath = new Path(sourceIdent.name());
             String format = sourceIdent.namespace()[0];
             importFileTable(
-                table, sourcePath, format, partitionFilter, checkDuplicateFiles, parallelism);
+                table,
+                sourcePath,
+                format,
+                partitionFilter,
+                checkDuplicateFiles,
+                parallelism,
+                branch);
           } else {
             importCatalogTable(
-                table, sourceIdent, partitionFilter, checkDuplicateFiles, parallelism);
+                table, sourceIdent, partitionFilter, checkDuplicateFiles, parallelism, branch);
           }
 
-          Snapshot snapshot = table.currentSnapshot();
+          Snapshot snapshot = branch == null ? table.currentSnapshot() : table.snapshot(branch);
           return toOutputRows(snapshot);
         });
   }
@@ -188,7 +195,8 @@ class AddFilesProcedure extends BaseProcedure {
       String format,
       Map<String, String> partitionFilter,
       boolean checkDuplicateFiles,
-      int parallelism) {
+      int parallelism,
+      String branch) {
 
     org.apache.spark.sql.execution.datasources.PartitionSpec inferredSpec =
         Spark3Util.getInferredSpec(spark(), tableLocation);
@@ -216,11 +224,16 @@ class AddFilesProcedure extends BaseProcedure {
       SparkPartition partition =
           new SparkPartition(Collections.emptyMap(), tableLocation.toString(), format);
       importPartitions(
-          table, ImmutableList.of(partition), checkDuplicateFiles, compatibleSpec, parallelism);
+          table,
+          ImmutableList.of(partition),
+          checkDuplicateFiles,
+          compatibleSpec,
+          parallelism,
+          branch);
     } else {
       Preconditions.checkArgument(
           !partitions.isEmpty(), "Cannot find any matching partitions in table %s", table.name());
-      importPartitions(table, partitions, checkDuplicateFiles, compatibleSpec, parallelism);
+      importPartitions(table, partitions, checkDuplicateFiles, compatibleSpec, parallelism, branch);
     }
   }
 
@@ -229,7 +242,8 @@ class AddFilesProcedure extends BaseProcedure {
       Identifier sourceIdent,
       Map<String, String> partitionFilter,
       boolean checkDuplicateFiles,
-      int parallelism) {
+      int parallelism,
+      String branch) {
     String stagingLocation = getMetadataLocation(table);
     TableIdentifier sourceTableIdentifier = Spark3Util.toV1TableIdentifier(sourceIdent);
     SparkTableUtil.importSparkTable(
@@ -239,7 +253,8 @@ class AddFilesProcedure extends BaseProcedure {
         stagingLocation,
         partitionFilter,
         checkDuplicateFiles,
-        parallelism);
+        parallelism,
+        branch);
   }
 
   private void importPartitions(
@@ -247,10 +262,18 @@ class AddFilesProcedure extends BaseProcedure {
       List<SparkTableUtil.SparkPartition> partitions,
       boolean checkDuplicateFiles,
       PartitionSpec spec,
-      int parallelism) {
+      int parallelism,
+      String branch) {
     String stagingLocation = getMetadataLocation(table);
     SparkTableUtil.importSparkPartitions(
-        spark(), partitions, table, spec, stagingLocation, checkDuplicateFiles, parallelism);
+        spark(),
+        partitions,
+        table,
+        spec,
+        stagingLocation,
+        checkDuplicateFiles,
+        parallelism,
+        branch);
   }
 
   private String getMetadataLocation(Table table) {

@@ -568,6 +568,49 @@ public class SparkTableUtil {
       boolean checkDuplicateFiles,
       boolean ignoreMissingFiles,
       ExecutorService service) {
+    importSparkTable(
+        spark,
+        sourceTableIdent,
+        targetTable,
+        stagingDir,
+        partitionFilter,
+        checkDuplicateFiles,
+        ignoreMissingFiles,
+        service,
+        null);
+  }
+
+  public static void importSparkTable(
+      SparkSession spark,
+      TableIdentifier sourceTableIdent,
+      Table targetTable,
+      String stagingDir,
+      Map<String, String> partitionFilter,
+      boolean checkDuplicateFiles,
+      int parallelism,
+      String branch) {
+    importSparkTable(
+        spark,
+        sourceTableIdent,
+        targetTable,
+        stagingDir,
+        partitionFilter,
+        checkDuplicateFiles,
+        false,
+        migrationService(parallelism),
+        branch);
+  }
+
+  private static void importSparkTable(
+      SparkSession spark,
+      TableIdentifier sourceTableIdent,
+      Table targetTable,
+      String stagingDir,
+      Map<String, String> partitionFilter,
+      boolean checkDuplicateFiles,
+      boolean ignoreMissingFiles,
+      ExecutorService service,
+      String branch) {
     SessionCatalog catalog = spark.sessionState().catalog();
 
     String db =
@@ -590,12 +633,12 @@ public class SparkTableUtil {
 
       if (Objects.equal(spec, PartitionSpec.unpartitioned())) {
         importUnpartitionedSparkTable(
-            spark, sourceTableIdentWithDB, targetTable, checkDuplicateFiles, service);
+            spark, sourceTableIdentWithDB, targetTable, checkDuplicateFiles, service, branch);
       } else {
         List<SparkPartition> sourceTablePartitions =
             getPartitions(spark, sourceTableIdent, partitionFilter);
         if (sourceTablePartitions.isEmpty()) {
-          targetTable.newAppend().commit();
+          branchAppend(targetTable, branch).commit();
         } else {
           importSparkPartitions(
               spark,
@@ -605,7 +648,8 @@ public class SparkTableUtil {
               stagingDir,
               checkDuplicateFiles,
               ignoreMissingFiles,
-              service);
+              service,
+              branch);
         }
       }
     } catch (AnalysisException e) {
@@ -659,12 +703,38 @@ public class SparkTableUtil {
         spark, sourceTableIdent, targetTable, stagingDir, Collections.emptyMap(), false, 1);
   }
 
+  private static Dataset<Row> loadImportEntries(SparkSession spark, Table table, String branch) {
+    if (branch == null) {
+      return loadMetadataTable(spark, table, MetadataTableType.ENTRIES);
+    }
+
+    org.apache.iceberg.Snapshot snapshot = table.snapshot(branch);
+    if (snapshot == null) {
+      return loadMetadataTable(spark, table, MetadataTableType.ENTRIES).filter("1 = 0");
+    }
+
+    return loadMetadataTable(
+        spark,
+        table,
+        MetadataTableType.ENTRIES,
+        ImmutableMap.of("snapshot-id", Long.toString(snapshot.snapshotId())));
+  }
+
+  private static AppendFiles branchAppend(Table table, String branch) {
+    AppendFiles append = table.newAppend();
+    if (branch != null) {
+      append.toBranch(branch);
+    }
+    return append;
+  }
+
   private static void importUnpartitionedSparkTable(
       SparkSession spark,
       TableIdentifier sourceTableIdent,
       Table targetTable,
       boolean checkDuplicateFiles,
-      ExecutorService service) {
+      ExecutorService service,
+      String branch) {
     try {
       CatalogTable sourceTable = spark.sessionState().catalog().getTableMetadata(sourceTableIdent);
       Option<String> format =
@@ -698,7 +768,7 @@ public class SparkTableUtil {
                 .createDataset(Lists.transform(files, ContentFile::location), Encoders.STRING())
                 .toDF("file_path");
         Dataset<Row> existingFiles =
-            loadMetadataTable(spark, targetTable, MetadataTableType.ENTRIES).filter("status != 2");
+            loadImportEntries(spark, targetTable, branch).filter("status != 2");
         Column joinCond =
             existingFiles.col("data_file.file_path").equalTo(importedFiles.col("file_path"));
         Dataset<String> duplicates =
@@ -709,7 +779,7 @@ public class SparkTableUtil {
                 DUPLICATE_FILE_MESSAGE, Joiner.on(",").join((String[]) duplicates.take(10))));
       }
 
-      AppendFiles append = targetTable.newAppend();
+      AppendFiles append = branchAppend(targetTable, branch);
       files.forEach(append::appendFile);
       append.commit();
     } catch (NoSuchDatabaseException e) {
@@ -819,6 +889,49 @@ public class SparkTableUtil {
       boolean checkDuplicateFiles,
       boolean ignoreMissingFiles,
       ExecutorService service) {
+    importSparkPartitions(
+        spark,
+        partitions,
+        targetTable,
+        spec,
+        stagingDir,
+        checkDuplicateFiles,
+        ignoreMissingFiles,
+        service,
+        null);
+  }
+
+  public static void importSparkPartitions(
+      SparkSession spark,
+      List<SparkPartition> partitions,
+      Table targetTable,
+      PartitionSpec spec,
+      String stagingDir,
+      boolean checkDuplicateFiles,
+      int parallelism,
+      String branch) {
+    importSparkPartitions(
+        spark,
+        partitions,
+        targetTable,
+        spec,
+        stagingDir,
+        checkDuplicateFiles,
+        false,
+        migrationService(parallelism),
+        branch);
+  }
+
+  private static void importSparkPartitions(
+      SparkSession spark,
+      List<SparkPartition> partitions,
+      Table targetTable,
+      PartitionSpec spec,
+      String stagingDir,
+      boolean checkDuplicateFiles,
+      boolean ignoreMissingFiles,
+      ExecutorService service,
+      String branch) {
     Configuration conf = spark.sessionState().newHadoopConf();
     SerializableConfiguration serializableConf = new SerializableConfiguration(conf);
     int listingParallelism =
@@ -857,7 +970,7 @@ public class SparkTableUtil {
               .map((MapFunction<DataFile, String>) ContentFile::location, Encoders.STRING())
               .toDF("file_path");
       Dataset<Row> existingFiles =
-          loadMetadataTable(spark, targetTable, MetadataTableType.ENTRIES).filter("status != 2");
+          loadImportEntries(spark, targetTable, branch).filter("status != 2");
       Column joinCond =
           existingFiles.col("data_file.file_path").equalTo(importedFiles.col("file_path"));
       Dataset<String> duplicates =
@@ -905,7 +1018,7 @@ public class SparkTableUtil {
             .collectAsList();
 
     try {
-      AppendFiles append = targetTable.newAppend();
+      AppendFiles append = branchAppend(targetTable, branch);
       manifests.forEach(append::appendManifest);
       append.commit();
 
