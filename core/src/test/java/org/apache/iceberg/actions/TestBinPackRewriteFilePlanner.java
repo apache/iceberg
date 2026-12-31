@@ -31,10 +31,12 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
+import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MockFileScanTask;
 import org.apache.iceberg.RewriteJobOrder;
 import org.apache.iceberg.StructLike;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TestBase;
 import org.apache.iceberg.TestTables;
 import org.apache.iceberg.actions.RewriteDataFiles.FileGroupInfo;
@@ -328,7 +330,8 @@ class TestBinPackRewriteFilePlanner {
                 BinPackRewriteFilePlanner.DELETE_FILE_THRESHOLD,
                 BinPackRewriteFilePlanner.DELETE_RATIO_THRESHOLD,
                 RewriteDataFiles.REWRITE_JOB_ORDER,
-                BinPackRewriteFilePlanner.MAX_FILES_TO_REWRITE));
+                BinPackRewriteFilePlanner.MAX_FILES_TO_REWRITE,
+                BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT));
   }
 
   @Test
@@ -617,6 +620,140 @@ class TestBinPackRewriteFilePlanner {
     assertThat(fileScanTasks).isLessThanOrEqualTo(numFiles).isLessThanOrEqualTo(500);
   }
 
+  @Test
+  void testRewriteNonDefaultFormatDisabledByDefault() {
+    FileScanTask avroTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1000L, FileFormat.AVRO));
+    FileScanTask orcTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1001L, FileFormat.ORC));
+    FileScanTask parquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1002L, FileFormat.PARQUET));
+    List<FileScanTask> tasks = ImmutableList.of(avroTask, orcTask, parquetTask);
+
+    BinPackRewriteFilePlanner defaultPlanner = new BinPackRewriteFilePlanner(table);
+    defaultPlanner.init(ImmutableMap.of(BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES, "0"));
+    assertThat(defaultPlanner.planFileGroups(tasks)).isEmpty();
+
+    BinPackRewriteFilePlanner explicitFalsePlanner = new BinPackRewriteFilePlanner(table);
+    explicitFalsePlanner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "0",
+            BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT,
+            "false"));
+    assertThat(explicitFalsePlanner.planFileGroups(tasks)).isEmpty();
+  }
+
+  @Test
+  void testRewriteNonDefaultFormat() {
+    FileScanTask avroTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1000L, FileFormat.AVRO));
+    FileScanTask orcTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1001L, FileFormat.ORC));
+    FileScanTask parquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1002L, FileFormat.PARQUET));
+    List<FileScanTask> tasks = ImmutableList.of(avroTask, orcTask, parquetTask);
+
+    BinPackRewriteFilePlanner planner = new BinPackRewriteFilePlanner(table);
+    planner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "0",
+            BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT,
+            "true"));
+
+    Iterable<List<FileScanTask>> groups = planner.planFileGroups(tasks);
+    assertThat(groups).as("Must have 1 group").hasSize(1);
+    assertThat(Iterables.getOnlyElement(groups))
+        .extracting(task -> task.file().location())
+        .containsExactlyInAnyOrder(avroTask.file().location(), orcTask.file().location());
+  }
+
+  @Test
+  void testRewriteNonDefaultFormatSingleFileBypassesMinInputFiles() {
+    FileScanTask avroTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1000L, FileFormat.AVRO));
+    FileScanTask parquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1001L, FileFormat.PARQUET));
+    List<FileScanTask> tasks = ImmutableList.of(avroTask, parquetTask);
+
+    BinPackRewriteFilePlanner planner = new BinPackRewriteFilePlanner(table);
+    planner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "0",
+            BinPackRewriteFilePlanner.MIN_INPUT_FILES,
+            "5",
+            BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT,
+            "true"));
+
+    Iterable<List<FileScanTask>> groups = planner.planFileGroups(tasks);
+    assertThat(groups).as("Must have 1 group").hasSize(1);
+    assertThat(Iterables.getOnlyElement(groups))
+        .extracting(task -> task.file().location())
+        .containsExactly(avroTask.file().location());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"orc", "ORC"})
+  void testRewriteNonDefaultFormatWithExplicitDefaultFormat(String defaultFormat) {
+    table.updateProperties().set(TableProperties.DEFAULT_FILE_FORMAT, defaultFormat).commit();
+    table.refresh();
+
+    FileScanTask avroTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1000L, FileFormat.AVRO));
+    FileScanTask orcTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1001L, FileFormat.ORC));
+    FileScanTask parquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 1002L, FileFormat.PARQUET));
+    List<FileScanTask> tasks = ImmutableList.of(avroTask, orcTask, parquetTask);
+
+    BinPackRewriteFilePlanner planner = new BinPackRewriteFilePlanner(table);
+    planner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "0",
+            BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT,
+            "true"));
+
+    Iterable<List<FileScanTask>> groups = planner.planFileGroups(tasks);
+    assertThat(groups).as("Must have 1 group").hasSize(1);
+    assertThat(Iterables.getOnlyElement(groups))
+        .extracting(task -> task.file().location())
+        .containsExactlyInAnyOrder(avroTask.file().location(), parquetTask.file().location());
+  }
+
+  @Test
+  void testRewriteNonDefaultFormatWithSizeThresholds() {
+    FileScanTask smallParquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 100L, FileFormat.PARQUET));
+    FileScanTask optimalParquetTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 450L, FileFormat.PARQUET));
+    FileScanTask optimalAvroTask =
+        new MockFileScanTask(newDataFile("data_bucket=0", 460L, FileFormat.AVRO));
+    List<FileScanTask> tasks =
+        ImmutableList.of(smallParquetTask, optimalParquetTask, optimalAvroTask);
+
+    BinPackRewriteFilePlanner planner = new BinPackRewriteFilePlanner(table);
+    planner.init(
+        ImmutableMap.of(
+            BinPackRewriteFilePlanner.MIN_FILE_SIZE_BYTES,
+            "250",
+            BinPackRewriteFilePlanner.TARGET_FILE_SIZE_BYTES,
+            "500",
+            BinPackRewriteFilePlanner.MAX_FILE_SIZE_BYTES,
+            "750",
+            BinPackRewriteFilePlanner.REWRITE_NON_DEFAULT_FORMAT,
+            "true"));
+
+    Iterable<List<FileScanTask>> groups = planner.planFileGroups(tasks);
+    assertThat(groups).as("Must have 1 group").hasSize(1);
+    assertThat(Iterables.getOnlyElement(groups))
+        .extracting(task -> task.file().location())
+        .containsExactlyInAnyOrder(
+            smallParquetTask.file().location(), optimalAvroTask.file().location());
+  }
+
   private void addFiles() {
     table
         .newAppend()
@@ -630,8 +767,13 @@ class TestBinPackRewriteFilePlanner {
   }
 
   private static DataFile newDataFile(String partitionPath, long fileSize) {
+    return newDataFile(partitionPath, fileSize, FileFormat.PARQUET);
+  }
+
+  private static DataFile newDataFile(String partitionPath, long fileSize, FileFormat format) {
     return DataFiles.builder(TestBase.SPEC)
-        .withPath("/path/to/data-" + UUID.randomUUID() + ".parquet")
+        .withPath(format.addExtension("/path/to/data-" + UUID.randomUUID()))
+        .withFormat(format)
         .withFileSizeInBytes(fileSize)
         .withPartitionPath(partitionPath)
         .withRecordCount(1)
