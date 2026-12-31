@@ -164,6 +164,10 @@ IOMETE is a fully-managed ready to use, batteries included Data Platform. IOMETE
 
 [LakeOps](https://lakeops.dev) is a managed service that monitors and maintains existing Apache Iceberg tables. It connects to AWS Glue and Iceberg REST catalogs, including Apache Polaris, for tables stored on Amazon S3 and S3-compatible storage. LakeOps reads table metadata to find small files, accumulated snapshots, delete files, and excess manifests, then runs compaction, snapshot expiration, delete file cleanup, manifest rewrites, and orphan file removal based on policies set by the user. Compaction runs on a Rust engine built on Apache DataFusion. Tables stay in their existing catalog and storage. See the [LakeOps documentation](https://lakeops.dev/docs) to get started.
 
+### [LynxDB](https://lynxdb.org/)
+
+LynxDB is an open-source search and columnar analytics database. It supports read-only queries over existing Apache Iceberg tables on S3, accessed by table location or through an Iceberg REST catalog. See the [query guide](https://docs.lynxdb.org/docs/sql/getting-started/) for examples.
+
 ### [Microsoft OneLake](https://learn.microsoft.com/en-us/fabric/onelake/)
 [Microsoft OneLake](https://learn.microsoft.com/en-us/fabric/onelake/) is a single unified data lake that brings together your entire data estate into an open, secure foundation for analytics across the organization. Built into Microsoft Fabric, OneLake delivers two powerful APIs: the Tables API and the Files API. The [OneLake Tables API](https://aka.ms/onelakeircdocs) supports the Apache Iceberg REST Catalog (IRC) specification, making it simple to create, manage, and integrate Iceberg tables with existing tools and workflows. The OneLake Files API offers full Azure Data Lake Storage (ADLS) compatibility, enabling seamless file operations and interoperability with familiar ADLS tools. Together, these APIs make OneLake a truly open and interoperable data lake, delivering flexibility and connectivity for modern analytics and AI-driven pipelines.
 
