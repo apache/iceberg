@@ -220,8 +220,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
 
     spark.conf().set(SparkSQLProperties.WAP_BRANCH, "audit");
     try {
-      assertThatThrownBy(
-              () -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
+      assertThatThrownBy(() -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
           .isInstanceOf(ValidationException.class)
           .hasMessageContaining("with a WAP ID or WAP branch set");
     } finally {
@@ -263,8 +262,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
 
     spark.conf().set(SparkSQLProperties.WAP_ID, "rtas-audit");
     try {
-      assertThatThrownBy(
-              () -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
+      assertThatThrownBy(() -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
           .isInstanceOf(ValidationException.class)
           .hasMessageContaining("with a WAP ID or WAP branch set");
     } finally {
