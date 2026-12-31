@@ -20,7 +20,6 @@ package org.apache.iceberg;
 
 import java.util.List;
 import java.util.Map;
-import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.util.PartitionSet;
 
