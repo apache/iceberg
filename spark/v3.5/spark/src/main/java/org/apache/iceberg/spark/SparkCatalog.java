@@ -20,6 +20,8 @@ package org.apache.iceberg.spark;
 
 import static org.apache.iceberg.TableProperties.GC_ENABLED;
 import static org.apache.iceberg.TableProperties.GC_ENABLED_DEFAULT;
+import static org.apache.iceberg.TableProperties.WRITE_AUDIT_PUBLISH_ENABLED;
+import static org.apache.iceberg.TableProperties.WRITE_AUDIT_PUBLISH_ENABLED_DEFAULT;
 
 import java.util.Arrays;
 import java.util.List;
@@ -318,6 +320,7 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
               .withLocation(properties.get("location"))
               .withProperties(Spark3Util.rebuildCreateProperties(properties))
               .replaceTransaction();
+      checkReplaceWithoutWap(transaction);
       return new StagedSparkTable(transaction);
     } catch (org.apache.iceberg.exceptions.NoSuchTableException e) {
       throw new NoSuchTableException(ident);
@@ -335,6 +338,7 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
             .withLocation(properties.get("location"))
             .withProperties(Spark3Util.rebuildCreateProperties(properties))
             .createOrReplaceTransaction();
+    checkReplaceWithoutWap(transaction);
     return new StagedSparkTable(transaction);
   }
 
@@ -856,6 +860,25 @@ public class SparkCatalog extends BaseCatalog implements SparkSupportsLoadContex
   @Override
   public String name() {
     return catalogName;
+  }
+
+  // replacing a table removes the main branch and changes table metadata, so it cannot be staged
+  private static void checkReplaceWithoutWap(Transaction transaction) {
+    org.apache.iceberg.Table table = transaction.table();
+    boolean wapEnabled =
+        PropertyUtil.propertyAsBoolean(
+            table.properties(),
+            WRITE_AUDIT_PUBLISH_ENABLED,
+            Boolean.parseBoolean(WRITE_AUDIT_PUBLISH_ENABLED_DEFAULT));
+    SparkSession spark = SparkSession.active();
+    boolean wapRequested =
+        spark.conf().get(SparkSQLProperties.WAP_ID, null) != null
+            || spark.conf().get(SparkSQLProperties.WAP_BRANCH, null) != null;
+
+    ValidationException.check(
+        !wapEnabled || !wapRequested || !table.snapshots().iterator().hasNext(),
+        "Cannot replace table %s with a WAP ID or WAP branch set",
+        table.name());
   }
 
   private static void commitChanges(
