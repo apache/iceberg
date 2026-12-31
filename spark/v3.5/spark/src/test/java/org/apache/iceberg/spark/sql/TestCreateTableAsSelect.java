@@ -22,10 +22,12 @@ import static org.apache.spark.sql.functions.col;
 import static org.apache.spark.sql.functions.lit;
 import static org.apache.spark.sql.functions.when;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.spark.CatalogTestBase;
 import org.apache.iceberg.spark.SparkCatalogConfig;
 import org.apache.iceberg.spark.SparkSQLProperties;
@@ -218,7 +220,10 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
 
     spark.conf().set(SparkSQLProperties.WAP_BRANCH, "audit");
     try {
-      sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName);
+      assertThatThrownBy(
+              () -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
+          .isInstanceOf(ValidationException.class)
+          .hasMessageContaining("with a WAP ID or WAP branch set");
     } finally {
       spark.conf().unset(SparkSQLProperties.WAP_BRANCH);
     }
@@ -226,7 +231,7 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     table.refresh();
 
     assertThat(table.currentSnapshot())
-        .as("RTAS with WAP must preserve the current main snapshot")
+        .as("Rejected RTAS must preserve the current main snapshot")
         .isNotNull();
 
     assertThat(table.currentSnapshot().snapshotId())
@@ -239,8 +244,8 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
         sql("SELECT id FROM %s ORDER BY id", tableName));
 
     assertEquals(
-        "Audit branch must contain the replacement data",
-        sql("SELECT 2 AS id"),
+        "Audit branch must be unchanged",
+        sql("SELECT 5 AS id"),
         sql("SELECT id FROM %s.branch_audit ORDER BY id", tableName));
   }
 
@@ -258,7 +263,10 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
 
     spark.conf().set(SparkSQLProperties.WAP_ID, "rtas-audit");
     try {
-      sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName);
+      assertThatThrownBy(
+              () -> sql("REPLACE TABLE %s USING iceberg AS SELECT 2 AS id", tableName))
+          .isInstanceOf(ValidationException.class)
+          .hasMessageContaining("with a WAP ID or WAP branch set");
     } finally {
       spark.conf().unset(SparkSQLProperties.WAP_ID);
     }
@@ -266,15 +274,15 @@ public class TestCreateTableAsSelect extends CatalogTestBase {
     table.refresh();
 
     assertThat(table.currentSnapshot())
-        .as("RTAS with WAP must preserve the current main snapshot")
+        .as("Rejected RTAS must preserve the current main snapshot")
         .isNotNull();
 
     assertThat(table.currentSnapshot().snapshotId())
-        .as("Unpublished RTAS must not change the main snapshot")
+        .as("Rejected RTAS must not change the main snapshot")
         .isEqualTo(mainSnapshotId);
 
     assertEquals(
-        "Main branch must retain its original data before publication",
+        "Main branch must retain its original data after rejection",
         sql("SELECT 5 AS id"),
         sql("SELECT id FROM %s ORDER BY id", tableName));
   }
