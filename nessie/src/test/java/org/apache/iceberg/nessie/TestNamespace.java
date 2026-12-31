@@ -37,6 +37,8 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.projectnessie.error.NessieNotFoundException;
 import org.projectnessie.model.ContentKey;
 import org.projectnessie.model.IcebergTable;
@@ -80,6 +82,17 @@ public class TestNamespace extends BaseTestIceberg {
     assertThat(namespaces).containsExactly(nsABC);
     namespaces = catalog.listNamespaces(nsB);
     assertThat(namespaces).containsExactly(nsBC);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"o'brien", "a\\b"})
+  public void testListNamespacesWithSpecialCharacters(String parentName) {
+    Namespace parent = Namespace.of(parentName);
+    Namespace child = Namespace.of(parentName, "child");
+    catalog.createNamespace(parent, ImmutableMap.of());
+    catalog.createNamespace(child, ImmutableMap.of());
+
+    assertThat(catalog.listNamespaces(parent)).containsExactly(child);
   }
 
   @Test
