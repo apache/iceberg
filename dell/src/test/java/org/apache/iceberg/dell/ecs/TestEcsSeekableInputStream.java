@@ -67,6 +67,23 @@ public class TestEcsSeekableInputStream {
   }
 
   @Test
+  public void testSeekBackToCurrentPosition() throws IOException {
+    String objectName = rule.randomObjectName();
+    rule.client()
+        .putObject(new PutObjectRequest(rule.bucket(), objectName, "0123456789".getBytes()));
+
+    try (EcsSeekableInputStream input =
+        new EcsSeekableInputStream(
+            rule.client(), new EcsURI(rule.bucket(), objectName), MetricsContext.nullMetrics())) {
+      assertThat(input.read()).isEqualTo('0');
+      input.seek(5);
+      input.seek(1);
+      assertThat(input.getPos()).isEqualTo(1);
+      assertThat(input.read()).isEqualTo('1');
+    }
+  }
+
+  @Test
   public void testReadOneByte() throws IOException {
     String objectName = rule.randomObjectName();
     rule.client()
