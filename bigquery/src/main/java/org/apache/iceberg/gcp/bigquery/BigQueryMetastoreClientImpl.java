@@ -48,6 +48,8 @@ import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.BigQueryRetryConfig;
 import com.google.cloud.bigquery.BigQueryRetryHelper;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -99,6 +101,12 @@ public final class BigQueryMetastoreClientImpl implements BigQueryMetastoreClien
                 : ExceptionHandler.Interceptor.RetryResult.CONTINUE_EVALUATION;
           }
 
+          if (exception instanceof RuntimeIOException
+              && (exception.getCause() instanceof ConnectException
+                  || exception.getCause() instanceof UnknownHostException)) {
+            return ExceptionHandler.Interceptor.RetryResult.RETRY;
+          }
+
           return ExceptionHandler.Interceptor.RetryResult.CONTINUE_EVALUATION;
         }
       };
@@ -115,9 +123,9 @@ public final class BigQueryMetastoreClientImpl implements BigQueryMetastoreClien
       ExceptionHandler.newBuilder()
           .abortOn(RuntimeException.class)
           // Retry on connection failures due to transient network issues.
-          .retryOn(java.net.ConnectException.class)
+          .retryOn(ConnectException.class)
           // Retry to recover from temporary DNS resolution failures.
-          .retryOn(java.net.UnknownHostException.class)
+          .retryOn(UnknownHostException.class)
           .addInterceptors(EXCEPTION_HANDLER_INTERCEPTOR)
           .build();
 
@@ -306,7 +314,7 @@ public final class BigQueryMetastoreClientImpl implements BigQueryMetastoreClien
               .executeUnparsed();
       return convertExceptionIfUnsuccessful(response).parseAs(Table.class);
     } catch (IOException e) {
-      throw new RuntimeIOException("%s", e);
+      throw new RuntimeIOException(e);
     } catch (AlreadyExistsException e) {
       throw new AlreadyExistsException(e, "Table already exists: %s", table);
     }
@@ -376,7 +384,7 @@ public final class BigQueryMetastoreClientImpl implements BigQueryMetastoreClien
 
       return convertExceptionIfUnsuccessful(response).parseAs(Table.class);
     } catch (IOException e) {
-      throw new RuntimeIOException("%s", e);
+      throw new RuntimeIOException(e);
     }
   }
 
