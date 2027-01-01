@@ -46,6 +46,8 @@ public class LeafFileEntry {
   public static final String FILE_PATH_FIELD_NAME = "file_path";
   public static final int POSITION_FIELD_ID = Integer.MAX_VALUE - 103;
   public static final String POSITION_FIELD_NAME = "position";
+  public static final int FILE_ID_FIELD_ID = Integer.MAX_VALUE - 104;
+  public static final String FILE_ID_FIELD_NAME = "file_id";
 
   /**
    * Build the leaf-file Parquet schema: the source table's key column (original field ID and type
@@ -74,15 +76,30 @@ public class LeafFileEntry {
    * is optional: nothing needs it to find the data files that may hold a key.
    */
   public static Schema schema(List<Types.NestedField> keyFields, boolean includePosition) {
+    return schema(keyFields, includePosition, false);
+  }
+
+  /**
+   * Returns the leaf file schema; with {@code fileIds}, entries store a data file ID (its position
+   * in the snapshot's data file dictionary) instead of the data file path.
+   */
+  public static Schema schema(
+      List<Types.NestedField> keyFields, boolean includePosition, boolean fileIds) {
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
     List<Types.NestedField> fields = Lists.newArrayList(keyFields);
     fields.add(
         Types.NestedField.required(
             TRANSFORM_VALUE_FIELD_ID, TRANSFORM_VALUE_FIELD_NAME, Types.LongType.get()));
-    fields.add(
-        Types.NestedField.required(
-            FILE_PATH_FIELD_ID, FILE_PATH_FIELD_NAME, Types.StringType.get()));
+    if (fileIds) {
+      fields.add(
+          Types.NestedField.required(
+              FILE_ID_FIELD_ID, FILE_ID_FIELD_NAME, Types.IntegerType.get()));
+    } else {
+      fields.add(
+          Types.NestedField.required(
+              FILE_PATH_FIELD_ID, FILE_PATH_FIELD_NAME, Types.StringType.get()));
+    }
     if (includePosition) {
       fields.add(
           Types.NestedField.required(POSITION_FIELD_ID, POSITION_FIELD_NAME, Types.LongType.get()));
@@ -96,7 +113,18 @@ public class LeafFileEntry {
    * files that do not can both be read, and the position is null when a file does not have it.
    */
   public static Schema readSchema(List<Types.NestedField> keyFields) {
-    List<Types.NestedField> fields = Lists.newArrayList(schema(keyFields, false).columns());
+    // Path, file ID and position are all optional, so one projection reads every leaf format
+    Preconditions.checkArgument(
+        keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
+    List<Types.NestedField> fields = Lists.newArrayList(keyFields);
+    fields.add(
+        Types.NestedField.required(
+            TRANSFORM_VALUE_FIELD_ID, TRANSFORM_VALUE_FIELD_NAME, Types.LongType.get()));
+    fields.add(
+        Types.NestedField.optional(
+            FILE_PATH_FIELD_ID, FILE_PATH_FIELD_NAME, Types.StringType.get()));
+    fields.add(
+        Types.NestedField.optional(FILE_ID_FIELD_ID, FILE_ID_FIELD_NAME, Types.IntegerType.get()));
     fields.add(
         Types.NestedField.optional(POSITION_FIELD_ID, POSITION_FIELD_NAME, Types.LongType.get()));
     return new Schema(fields);
@@ -105,13 +133,15 @@ public class LeafFileEntry {
   private final List<Object> keyValues;
   private final long transformValue;
   private final String filePath;
+  private final Integer fileId;
   private final Long position;
 
   private LeafFileEntry(
-      List<Object> keyValues, long transformValue, String filePath, Long position) {
+      List<Object> keyValues, long transformValue, String filePath, Integer fileId, Long position) {
     this.keyValues = keyValues;
     this.transformValue = transformValue;
     this.filePath = filePath;
+    this.fileId = fileId;
     this.position = position;
   }
 
@@ -134,9 +164,17 @@ public class LeafFileEntry {
     return transformValue;
   }
 
-  /** The source data file this row lives in. */
+  /** The source data file this row lives in, or null when the entry stores a file ID. */
   public String filePath() {
     return filePath;
+  }
+
+  /**
+   * The source data file's position in the snapshot's data file dictionary, or null when the entry
+   * stores the data file path.
+   */
+  public Integer fileId() {
+    return fileId;
   }
 
   /**
@@ -155,6 +193,7 @@ public class LeafFileEntry {
     private List<Object> keyValues;
     private long transformValue;
     private String filePath;
+    private Integer fileId;
     private Long position;
 
     /** Sets a single key value (single-column indexes). */
@@ -179,6 +218,11 @@ public class LeafFileEntry {
       return this;
     }
 
+    public Builder fileId(int id) {
+      this.fileId = id;
+      return this;
+    }
+
     public Builder position(long pos) {
       this.position = pos;
       return this;
@@ -187,10 +231,14 @@ public class LeafFileEntry {
     public LeafFileEntry build() {
       Preconditions.checkArgument(
           keyValues != null && !keyValues.isEmpty(), "at least one key value is required");
-      Preconditions.checkArgument(filePath != null && !filePath.isEmpty(), "filePath is required");
+      Preconditions.checkArgument(
+          (filePath != null && !filePath.isEmpty()) || fileId != null,
+          "filePath is required unless fileId is set");
+      Preconditions.checkArgument(
+          fileId == null || fileId >= 0, "fileId must be >= 0, got: %s", fileId);
       Preconditions.checkArgument(
           position == null || position >= 0, "position must be >= 0, got: %s", position);
-      return new LeafFileEntry(keyValues, transformValue, filePath, position);
+      return new LeafFileEntry(keyValues, transformValue, filePath, fileId, position);
     }
   }
 }

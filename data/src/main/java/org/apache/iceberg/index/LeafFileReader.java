@@ -156,8 +156,15 @@ public class LeafFileReader {
     LeafFileEntry.Builder entry =
         LeafFileEntry.builder()
             .keyValues(keyValues)
-            .transformValue((Long) record.getField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME))
-            .filePath((String) record.getField(LeafFileEntry.FILE_PATH_FIELD_NAME));
+            .transformValue((Long) record.getField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME));
+    String filePath = (String) record.getField(LeafFileEntry.FILE_PATH_FIELD_NAME);
+    if (filePath != null) {
+      entry.filePath(filePath);
+    }
+    Integer fileId = (Integer) record.getField(LeafFileEntry.FILE_ID_FIELD_NAME);
+    if (fileId != null) {
+      entry.fileId(fileId);
+    }
     Long position = (Long) record.getField(LeafFileEntry.POSITION_FIELD_NAME);
     if (position != null) {
       entry.position(position);

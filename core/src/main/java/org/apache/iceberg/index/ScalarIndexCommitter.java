@@ -81,6 +81,44 @@ public class ScalarIndexCommitter {
       Map<String, String> properties,
       String indexLocation,
       List<LeafFileMetadata> leafFiles) {
+    commit(
+        identifier,
+        tableUuid,
+        sourceTableSnapshotId,
+        indexType,
+        transformFunction,
+        keyColumnIds,
+        includedColumnIds,
+        properties,
+        indexLocation,
+        leafFiles,
+        null,
+        null);
+  }
+
+  /**
+   * Commit a full index build or incremental update whose leaf entries refer to data files by ID.
+   *
+   * @param dataFileDictionary location of the data file dictionary the leaf entries' file IDs refer
+   *     to, or null when leaf entries store data file paths
+   * @param dataFileCount number of paths in {@code dataFileDictionary}, or null without one
+   */
+  public void commit(
+      IndexIdentifier identifier,
+      String tableUuid,
+      long sourceTableSnapshotId,
+      String indexType,
+      String transformFunction,
+      List<Integer> keyColumnIds,
+      List<Integer> includedColumnIds,
+      Map<String, String> properties,
+      String indexLocation,
+      List<LeafFileMetadata> leafFiles,
+      String dataFileDictionary,
+      Integer dataFileCount) {
+    Preconditions.checkArgument(
+        (dataFileDictionary == null) == (dataFileCount == null),
+        "Data file dictionary and count must be set together");
 
     Preconditions.checkArgument(
         leafFiles != null && !leafFiles.isEmpty(), "leafFiles must be non-empty");
@@ -102,13 +140,16 @@ public class ScalarIndexCommitter {
 
     // 2. Build new IndexSnapshot
     long newSnapshotId = Math.abs(ThreadLocalRandom.current().nextLong());
-    IndexSnapshot snapshot =
+    GenericIndexSnapshot.Builder snapshotBuilder =
         GenericIndexSnapshot.builder()
             .snapshotId(newSnapshotId)
             .sourceTableSnapshotId(sourceTableSnapshotId)
             .timestampMs(System.currentTimeMillis())
-            .trackingFile(trackingFilePath)
-            .build();
+            .trackingFile(trackingFilePath);
+    if (dataFileDictionary != null) {
+      snapshotBuilder.dataFileDictionary(dataFileDictionary, dataFileCount);
+    }
+    IndexSnapshot snapshot = snapshotBuilder.build();
 
     // 3. Build updated IndexMetadata
     GenericIndexMetadata.Builder metaBuilder;

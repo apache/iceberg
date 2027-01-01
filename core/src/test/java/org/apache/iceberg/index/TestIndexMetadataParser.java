@@ -99,6 +99,61 @@ public class TestIndexMetadataParser {
   }
 
   @Test
+  public void roundTripWithDataFileDictionary() {
+    IndexSnapshot snapshot =
+        GenericIndexSnapshot.builder()
+            .snapshotId(2L)
+            .sourceTableSnapshotId(7L)
+            .timestampMs(1735689600000L)
+            .trackingFile(TRACKING_FILE)
+            .dataFileDictionary(LOCATION + "/metadata/data-files-1.avro", 40_000)
+            .build();
+    IndexMetadata metadata =
+        GenericIndexMetadata.builder()
+            .uuid(INDEX_UUID)
+            .tableUuid(TABLE_UUID)
+            .location(LOCATION)
+            .type("scalar")
+            .transformFunction("HASH")
+            .keyColumnIds(ImmutableList.of(3))
+            .addSnapshot(snapshot)
+            .build();
+
+    String json = IndexMetadataParser.toJson(metadata);
+    assertThat(json).contains("\"data-file-dictionary\"").contains("\"data-file-count\":40000");
+    IndexSnapshot restored = IndexMetadataParser.fromJson(json).snapshots().get(0);
+
+    assertThat(restored.dataFileDictionary()).isEqualTo(LOCATION + "/metadata/data-files-1.avro");
+    assertThat(restored.dataFileCount()).isEqualTo(40_000);
+  }
+
+  @Test
+  public void snapshotWithoutDictionaryOmitsTheFields() {
+    IndexSnapshot snapshot =
+        GenericIndexSnapshot.builder()
+            .snapshotId(3L)
+            .sourceTableSnapshotId(7L)
+            .timestampMs(1735689600000L)
+            .trackingFile(TRACKING_FILE)
+            .build();
+    IndexMetadata metadata =
+        GenericIndexMetadata.builder()
+            .uuid(INDEX_UUID)
+            .tableUuid(TABLE_UUID)
+            .location(LOCATION)
+            .type("scalar")
+            .transformFunction("HASH")
+            .keyColumnIds(ImmutableList.of(3))
+            .addSnapshot(snapshot)
+            .build();
+
+    String json = IndexMetadataParser.toJson(metadata);
+
+    assertThat(json).doesNotContain("data-file-dictionary").doesNotContain("data-file-count");
+    assertThat(IndexMetadataParser.fromJson(json).snapshots().get(0).dataFileDictionary()).isNull();
+  }
+
+  @Test
   public void roundTripWithIncludedColumns() {
     IndexMetadata metadata =
         GenericIndexMetadata.builder()

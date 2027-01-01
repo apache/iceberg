@@ -487,4 +487,75 @@ public class TestLeafFile {
     assertThat(entries.get(0).keyValue()).isEqualTo("abc");
     assertThat(entries.get(1).position()).isEqualTo(4L);
   }
+
+  @Test
+  void fileIdsRoundTrip() {
+    File file = newFile("leaf-file-ids.parquet");
+    try (LeafFileWriter writer =
+        new LeafFileWriter(
+            Files.localOutput(file),
+            ImmutableList.of(STRING_KEY_FIELD),
+            LeafFileWriter.DEFAULT_ROW_GROUP_SIZE_BYTES,
+            false,
+            null,
+            true)) {
+      writer.add(LeafFileEntry.builder().keyValue("a").transformValue(1L).fileId(0).build());
+      writer.add(LeafFileEntry.builder().keyValue("b").transformValue(1L).fileId(39_999).build());
+    }
+
+    List<LeafFileEntry> entries = LeafFileReader.readAll(Files.localInput(file), STRING_KEY_FIELD);
+
+    assertThat(entries).extracting(LeafFileEntry::fileId).containsExactly(0, 39_999);
+    assertThat(entries).extracting(LeafFileEntry::filePath).containsOnlyNulls();
+    assertThat(
+            LeafFileReader.readMatching(
+                Files.localInput(file),
+                STRING_KEY_FIELD,
+                Expressions.equal(STRING_KEY_FIELD.name(), "b")))
+        .extracting(LeafFileEntry::fileId)
+        .containsExactly(39_999);
+  }
+
+  @Test
+  void pathLeafStillReadsWithTheSameProjection() {
+    File file = newFile("leaf-paths.parquet");
+    try (LeafFileWriter writer = new LeafFileWriter(Files.localOutput(file), STRING_KEY_FIELD)) {
+      writer.add(
+          LeafFileEntry.builder()
+              .keyValue("a")
+              .transformValue(1L)
+              .filePath("s3://warehouse/t/data-0.parquet")
+              .position(3L)
+              .build());
+    }
+
+    LeafFileEntry entry = LeafFileReader.readAll(Files.localInput(file), STRING_KEY_FIELD).get(0);
+
+    assertThat(entry.filePath()).isEqualTo("s3://warehouse/t/data-0.parquet");
+    assertThat(entry.fileId()).isNull();
+  }
+
+  @Test
+  void idWriterRejectsAnEntryWithoutAFileId() {
+    File file = newFile("leaf-missing-id.parquet");
+    try (LeafFileWriter writer =
+        new LeafFileWriter(
+            Files.localOutput(file),
+            ImmutableList.of(STRING_KEY_FIELD),
+            LeafFileWriter.DEFAULT_ROW_GROUP_SIZE_BYTES,
+            false,
+            null,
+            true)) {
+      assertThatThrownBy(
+              () ->
+                  writer.add(
+                      LeafFileEntry.builder()
+                          .keyValue("a")
+                          .transformValue(1L)
+                          .filePath("s3://warehouse/t/data-0.parquet")
+                          .build()))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("file ID");
+    }
+  }
 }

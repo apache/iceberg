@@ -62,4 +62,27 @@ public interface IndexSnapshot {
    */
   @Nullable
   ByteBuffer keyMetadata();
+
+  /**
+   * Location of the data file dictionary, when leaf entries refer to data files by ID.
+   *
+   * <p>The dictionary lists the data file paths the snapshot's leaf entries refer to; an entry's
+   * file ID is its position in the dictionary.
+   *
+   * @return the dictionary location, or null when leaf entries store data file paths
+   */
+  @Nullable
+  default String dataFileDictionary() {
+    return null;
+  }
+
+  /**
+   * Number of data file paths in the {@link #dataFileDictionary() data file dictionary}.
+   *
+   * @return the dictionary's entry count, or null when there is no dictionary
+   */
+  @Nullable
+  default Integer dataFileCount() {
+    return null;
+  }
 }

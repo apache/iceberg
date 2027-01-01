@@ -61,6 +61,7 @@ public class LeafFileWriter implements AutoCloseable {
   private final Schema schema;
   private final List<Types.NestedField> keyFields;
   private final boolean includePosition;
+  private final boolean fileIds;
 
   private boolean hasWritten = false;
   private long lastTransformValue;
@@ -101,12 +102,27 @@ public class LeafFileWriter implements AutoCloseable {
       long rowGroupSizeBytes,
       boolean includePosition,
       String compressionCodec) {
+    this(outputFile, keyFields, rowGroupSizeBytes, includePosition, compressionCodec, false);
+  }
+
+  /**
+   * Creates a writer; with {@code fileIds}, entries store a data file ID instead of the data file
+   * path (see {@link LeafFileEntry#fileId()}).
+   */
+  public LeafFileWriter(
+      OutputFile outputFile,
+      List<Types.NestedField> keyFields,
+      long rowGroupSizeBytes,
+      boolean includePosition,
+      String compressionCodec,
+      boolean fileIds) {
     Preconditions.checkNotNull(outputFile, "outputFile is required");
     Preconditions.checkArgument(
         keyFields != null && !keyFields.isEmpty(), "at least one key field is required");
     this.keyFields = ImmutableList.copyOf(keyFields);
     this.includePosition = includePosition;
-    this.schema = LeafFileEntry.schema(this.keyFields, includePosition);
+    this.fileIds = fileIds;
+    this.schema = LeafFileEntry.schema(this.keyFields, includePosition, fileIds);
     try {
       Parquet.WriteBuilder builder =
           Parquet.write(outputFile)
@@ -140,6 +156,11 @@ public class LeafFileWriter implements AutoCloseable {
     Preconditions.checkArgument(
         !includePosition || entry.position() != null,
         "entry has no position but the writer stores positions");
+    Preconditions.checkArgument(
+        fileIds ? entry.fileId() != null : entry.filePath() != null,
+        "entry has no %s but the writer stores %s",
+        fileIds ? "file ID" : "file path",
+        fileIds ? "file IDs" : "file paths");
     checkOrder(entry);
 
     Record record = GenericRecord.create(schema);
@@ -147,7 +168,11 @@ public class LeafFileWriter implements AutoCloseable {
       record.setField(keyFields.get(i).name(), keyValues.get(i));
     }
     record.setField(LeafFileEntry.TRANSFORM_VALUE_FIELD_NAME, entry.transformValue());
-    record.setField(LeafFileEntry.FILE_PATH_FIELD_NAME, entry.filePath());
+    if (fileIds) {
+      record.setField(LeafFileEntry.FILE_ID_FIELD_NAME, entry.fileId());
+    } else {
+      record.setField(LeafFileEntry.FILE_PATH_FIELD_NAME, entry.filePath());
+    }
     if (includePosition) {
       record.setField(LeafFileEntry.POSITION_FIELD_NAME, entry.position());
     }

@@ -33,6 +33,8 @@ public class GenericIndexSnapshot implements IndexSnapshot {
   private final String trackingFile;
   private final Map<String, String> properties;
   private final ByteBuffer keyMetadata;
+  private final String dataFileDictionary;
+  private final Integer dataFileCount;
 
   private GenericIndexSnapshot(
       long snapshotId,
@@ -40,13 +42,17 @@ public class GenericIndexSnapshot implements IndexSnapshot {
       long timestampMs,
       String trackingFile,
       Map<String, String> properties,
-      ByteBuffer keyMetadata) {
+      ByteBuffer keyMetadata,
+      String dataFileDictionary,
+      Integer dataFileCount) {
     this.snapshotId = snapshotId;
     this.sourceTableSnapshotId = sourceTableSnapshotId;
     this.timestampMs = timestampMs;
     this.trackingFile = trackingFile;
     this.properties = properties != null ? ImmutableMap.copyOf(properties) : ImmutableMap.of();
     this.keyMetadata = keyMetadata;
+    this.dataFileDictionary = dataFileDictionary;
+    this.dataFileCount = dataFileCount;
   }
 
   @Override
@@ -80,6 +86,18 @@ public class GenericIndexSnapshot implements IndexSnapshot {
     return keyMetadata;
   }
 
+  @Override
+  @Nullable
+  public String dataFileDictionary() {
+    return dataFileDictionary;
+  }
+
+  @Override
+  @Nullable
+  public Integer dataFileCount() {
+    return dataFileCount;
+  }
+
   public static Builder builder() {
     return new Builder();
   }
@@ -91,6 +109,8 @@ public class GenericIndexSnapshot implements IndexSnapshot {
     private String trackingFile;
     private Map<String, String> properties;
     private ByteBuffer keyMetadata;
+    private String dataFileDictionary;
+    private Integer dataFileCount;
 
     private Builder() {}
 
@@ -124,11 +144,28 @@ public class GenericIndexSnapshot implements IndexSnapshot {
       return this;
     }
 
+    public Builder dataFileDictionary(String location, int count) {
+      this.dataFileDictionary = location;
+      this.dataFileCount = count;
+      return this;
+    }
+
     public GenericIndexSnapshot build() {
       Preconditions.checkArgument(trackingFile != null, "tracking-file is required");
       Preconditions.checkArgument(timestampMs > 0, "timestamp-ms is required");
+      Preconditions.checkArgument(
+          dataFileCount == null || dataFileCount >= 0,
+          "Invalid data-file-count: %s",
+          dataFileCount);
       return new GenericIndexSnapshot(
-          snapshotId, sourceTableSnapshotId, timestampMs, trackingFile, properties, keyMetadata);
+          snapshotId,
+          sourceTableSnapshotId,
+          timestampMs,
+          trackingFile,
+          properties,
+          keyMetadata,
+          dataFileDictionary,
+          dataFileCount);
     }
   }
 }

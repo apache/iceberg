@@ -36,6 +36,8 @@ class IndexSnapshotParser {
   private static final String TRACKING_FILE = "tracking-file";
   private static final String PROPERTIES = "properties";
   private static final String KEY_METADATA = "key-metadata";
+  private static final String DATA_FILE_DICTIONARY = "data-file-dictionary";
+  private static final String DATA_FILE_COUNT = "data-file-count";
 
   private IndexSnapshotParser() {}
 
@@ -50,6 +52,10 @@ class IndexSnapshotParser {
     }
     if (snapshot.keyMetadata() != null) {
       generator.writeBinaryField(KEY_METADATA, ByteBuffers.toByteArray(snapshot.keyMetadata()));
+    }
+    if (snapshot.dataFileDictionary() != null) {
+      generator.writeStringField(DATA_FILE_DICTIONARY, snapshot.dataFileDictionary());
+      generator.writeNumberField(DATA_FILE_COUNT, snapshot.dataFileCount());
     }
     generator.writeEndObject();
   }
@@ -70,6 +76,10 @@ class IndexSnapshotParser {
       } catch (IOException e) {
         throw new UncheckedIOException("Failed to read key-metadata", e);
       }
+    }
+    if (node.has(DATA_FILE_DICTIONARY)) {
+      builder.dataFileDictionary(
+          JsonUtil.getString(DATA_FILE_DICTIONARY, node), JsonUtil.getInt(DATA_FILE_COUNT, node));
     }
     return builder.build();
   }
