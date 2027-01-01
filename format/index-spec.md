@@ -65,7 +65,7 @@ may be referenced by more than one extract.
 
 ### Locations in Metadata
 
-Location strings stored in index metadata are classified and resolved as defined by
+Location strings stored in index metadata and tracking files are classified and resolved as defined by
 [paths in metadata](spec.md#paths-in-metadata) in the table specification. Relative locations are resolved against the
 index `location`, which must be an absolute location. The `location` may change, but existing extracts must still
 resolve to the same files.
@@ -111,9 +111,9 @@ Identity columns must follow these rules:
 
 * **Nesting** -- The source field of a top-level column may be nested in a struct or `file`, but not in a list or map.
   The source field of a nested column must be a direct child of the source field of its parent column.
-* **File** -- A `file` column has a single entry in `identity-fields`. Its sub-fields are implicit, and their field IDs
-  are assigned by offset from the field ID of the column, as in the [table specification](spec.md#file-type). The source
-  field of a sub-field is the sub-field of the source `file` with the same offset.
+* **File** -- Only the `file` column itself has an entry in `identity-fields`. Its sub-fields have field IDs assigned by
+  offset, as in the [table specification](spec.md#file-type), and map to the source sub-fields with the same offset. A
+  relative `uri` is resolved against the source table location.
 * **Type** -- A column must have the type of its source field, except that structs contain only the fields that are
   mapped.
 * **Nullability** -- A column must be optional if its source field is optional. A top-level column must also be optional
@@ -326,7 +326,7 @@ ascending order of their [`max_ordering_key`](#max-ordering-key).
 
 | Requirement | Field id, name                | Type     | Description                                                                                        |
 |-------------|-------------------------------|----------|----------------------------------------------------------------------------------------------------|
-| _required_  | **`100  file_path`**          | `string` | Full URI of the referenced region file                                                             |
+| _required_  | **`100  file_path`**          | `string` | Location of the referenced region file                                                             |
 | _required_  | **`101  file_format`**        | `string` | File format name, such as `parquet`, `avro`, or `orc`                                              |
 | _required_  | **`102  max_ordering_key`**   | `struct` | Ordering key of the last index entry in the region file, see [Max Ordering Key](#max-ordering-key) |
 | _required_  | **`103  record_count`**       | `long`   | Number of records contained in the referenced region file                                          |
