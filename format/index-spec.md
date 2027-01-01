@@ -122,10 +122,10 @@ Identity columns must follow these rules:
 
 ##### Extract Schema Evolution
 
-If no existing extract schema matches the source fields of a snapshot, a new one is appended to `schemas`. It must have
-the same field IDs, names, order, and nesting as the last schema in the list. Each field must have the same type or a
-valid [type promotion](spec.md#schema-evolution), and may become optional but not required. If the source field of an
-identity column is dropped, no new extracts can be created.
+If no existing extract schema matches the source fields of a snapshot, a new one is added to `schemas`. The extract
+schemas of an index may differ only in field types and in which fields are optional, and these changes are already
+covered by the [schema evolution](spec.md#schema-evolution) of the source table. If the source field of an identity
+column is dropped, no new extracts can be created.
 
 An extract schema may be removed when no extract references it.
 
@@ -133,9 +133,10 @@ Stats-only fields are shared by all extracts and must not change, except that `d
 schema requires it: the result type of `expr` under each extract schema must be `data-type` or a type that can be
 promoted to it.
 
-Each extract schema widens all earlier ones, so an extract can reuse region files written with its own or an earlier
-schema, but not a later one. If a type promotion changes the values of a stats-only field, extracts with the promoted
-type must not reuse earlier stats of the field, nor earlier region files if the field is in `ordering-key`.
+A region file can be reused with another extract schema if the only changes are
+[type promotions](spec.md#schema-evolution) and fields that became optional. If a type promotion changes the values of a
+stats-only field, extracts with the promoted type must not reuse earlier stats of the field, nor earlier region files if
+the field is in `ordering-key`.
 
 #### Stats-only Fields
 
@@ -407,12 +408,12 @@ Parquet page indexes, on stored fields that the ordering keeps sorted.
 
 ### Source Table Schema Evolution
 
-Source table schema evolution only limits which extracts can be created next. Extract schemas may differ only in changes
-that widen values, so a reused region file is read like a data file written before a promotion. Making a field required
-is unsafe, as region files may contain nulls, and never needed. Valid type promotions preserve the order of values but
-can change the result of an expression. For example, `bucket(256, d)` changes when `d` is promoted from `date` to
-`timestamp`, so region files ordered by it cannot be reused. Only the index writer can check this, as the source table
-evolves without knowledge of its indexes.
+Source table schema evolution only limits which extracts can be created next. A reused region file is read like a data
+file written before a promotion. It cannot be reused if a field is optional in the file but required in the extract
+schema, as the file may contain nulls. Valid type promotions preserve the order of values but can change the result of
+an expression. For example, `bucket(256, d)` changes when `d` is promoted from `date` to `timestamp`, so region files
+ordered by it cannot be reused. Only the index writer can check this, as the source table evolves without knowledge of
+its indexes.
 
 ### Atomic Commits
 
