@@ -47,11 +47,9 @@ class TestCompareSchemasVisitor {
     assertThat(
             CompareSchemasVisitor.visit(
                 new Schema(
-                    required(1, "id", StringType.get()),
-                    optional(2, "marker", StructType.of())),
+                    required(1, "id", StringType.get()), optional(2, "marker", StructType.of())),
                 new Schema(
-                    required(1, "id", StringType.get()),
-                    optional(2, "marker", StructType.of())),
+                    required(1, "id", StringType.get()), optional(2, "marker", StructType.of())),
                 CASE_SENSITIVE,
                 PRESERVE_COLUMNS))
         .isEqualTo(CompareSchemasVisitor.Result.SAME);
@@ -62,15 +60,9 @@ class TestCompareSchemasVisitor {
     assertThat(
             CompareSchemasVisitor.visit(
                 new Schema(
-                    optional(
-                        1,
-                        "outer",
-                        StructType.of(optional(2, "marker", StructType.of())))),
+                    optional(1, "outer", StructType.of(optional(2, "marker", StructType.of())))),
                 new Schema(
-                    optional(
-                        1,
-                        "outer",
-                        StructType.of(optional(2, "marker", StructType.of())))),
+                    optional(1, "outer", StructType.of(optional(2, "marker", StructType.of())))),
                 CASE_SENSITIVE,
                 PRESERVE_COLUMNS))
         .isEqualTo(CompareSchemasVisitor.Result.SAME);
@@ -84,8 +76,7 @@ class TestCompareSchemasVisitor {
             CompareSchemasVisitor.visit(
                 new Schema(optional(1, "marker", StructType.of())),
                 new Schema(
-                    optional(
-                        1, "marker", StructType.of(optional(2, "extra", StringType.get())))),
+                    optional(1, "marker", StructType.of(optional(2, "extra", StringType.get())))),
                 CASE_SENSITIVE,
                 PRESERVE_COLUMNS))
         .isEqualTo(CompareSchemasVisitor.Result.DATA_CONVERSION_NEEDED);
