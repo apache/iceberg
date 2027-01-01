@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.connector.sink2.CommittingSinkWriter;
@@ -249,7 +250,7 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
   }
 
   static class CachedTaskWriterFactory {
-    private final String tableUuid;
+    private final UUID tableUuid;
     private final String tableLocation;
     private final RowDataTaskWriterFactory factory;
 

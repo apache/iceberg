@@ -36,6 +36,7 @@ import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.flink.sink.DeltaManifests;
@@ -217,16 +218,16 @@ class TestDynamicWriteResultAggregator {
     }
   }
 
-
   @Test
   void writesManifestsToRecreatedTable() throws Exception {
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    catalog.createNamespace(Namespace.empty());
     TableIdentifier tableIdentifier = TableIdentifier.of("table");
-    Table table = CATALOG_EXTENSION.catalog().createTable(tableIdentifier, new Schema());
+    Table table = catalog.createTable(tableIdentifier, new Schema());
     String oldLocation = table.location();
 
     DynamicWriteResultAggregator aggregator =
-        new DynamicWriteResultAggregator(
-            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
+        new DynamicWriteResultAggregator(catalog.loader(), cacheMaximumSize, "sinkId");
     try (OneInputStreamOperatorTestHarness<
             CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
         testHarness = new OneInputStreamOperatorTestHarness<>(aggregator)) {
@@ -238,12 +239,10 @@ class TestDynamicWriteResultAggregator {
       assertThat(getManifestPaths(Lists.newArrayList(testHarness.getRecordOutput().iterator())))
           .allMatch(path -> path.startsWith(oldLocation));
 
-      CATALOG_EXTENSION.catalog().dropTable(tableIdentifier, true);
+      catalog.dropTable(tableIdentifier, true);
       String newLocation = oldLocation + "-recreated";
-      CATALOG_EXTENSION
-          .catalog()
-          .createTable(
-              tableIdentifier, new Schema(), PartitionSpec.unpartitioned(), newLocation, Map.of());
+      catalog.createTable(
+          tableIdentifier, new Schema(), PartitionSpec.unpartitioned(), newLocation, Map.of());
 
       testHarness.processElement(createRecord(tableKey, 2L, DATA_FILE.specId(), DATA_FILE));
       testHarness.prepareSnapshotPreBarrier(2L);

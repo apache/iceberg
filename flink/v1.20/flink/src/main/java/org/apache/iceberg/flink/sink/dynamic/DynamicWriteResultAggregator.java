@@ -245,7 +245,7 @@ class DynamicWriteResultAggregator
   }
 
   private static class CachedOutputFileFactory {
-    private final String tableUuid;
+    private final UUID tableUuid;
     private final String tableLocation;
     private final ManifestOutputFileFactory factory;
     private final int formatVersion;

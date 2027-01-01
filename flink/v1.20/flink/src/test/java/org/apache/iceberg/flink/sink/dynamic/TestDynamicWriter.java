@@ -35,6 +35,7 @@ import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
+import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.common.DynFields;
 import org.apache.iceberg.data.RegistryBasedFileWriterFactory;
@@ -329,17 +330,21 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     assertThat(firstFile.getName()).isNotEqualTo(secondFile.getName());
   }
 
-
   @Test
   void writesToRecreatedTable() throws Exception {
-    Catalog catalog = CATALOG_EXTENSION.catalog();
+    CloseCountingCatalog catalog = new CloseCountingCatalog();
+    catalog.createNamespace(Namespace.empty());
     Table table = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
     String oldLocation = table.location();
     DynamicWriter dynamicWriter = createDynamicWriter(catalog);
 
     dynamicWriter.write(getDynamicRecordInternal(table), null);
-    dynamicWriter.prepareCommit();
-    assertThat(getNumDataFiles(table)).isEqualTo(1);
+    Collection<DynamicWriteResult> initialResults = dynamicWriter.prepareCommit();
+    assertThat(initialResults).hasSize(1);
+    String initialLocation =
+        initialResults.iterator().next().writeResult().dataFiles()[0].location();
+    assertThat(initialLocation).startsWith(oldLocation);
+    assertThat(table.io().newInputFile(initialLocation).exists()).isTrue();
 
     catalog.dropTable(TABLE1, true);
     String newLocation = oldLocation + "-recreated";
@@ -351,9 +356,10 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
     Collection<DynamicWriteResult> writeResults = dynamicWriter.prepareCommit();
 
     assertThat(writeResults).hasSize(1);
-    assertThat(writeResults.iterator().next().writeResult().dataFiles()[0].location())
-        .startsWith(newLocation);
-    assertThat(getNumDataFiles(recreatedTable)).isEqualTo(1);
+    String recreatedFileLocation =
+        writeResults.iterator().next().writeResult().dataFiles()[0].location();
+    assertThat(recreatedFileLocation).startsWith(newLocation);
+    assertThat(recreatedTable.io().newInputFile(recreatedFileLocation).exists()).isTrue();
     dynamicWriter.close();
   }
 
