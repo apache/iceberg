@@ -18,22 +18,17 @@
  */
 package org.apache.iceberg.spark.source;
 
-import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MetadataColumns;
-import org.apache.iceberg.MetricsConfig;
-import org.apache.iceberg.MetricsModes;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.SchemaParser;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.spark.ImmutableOrcBatchReadConf;
 import org.apache.iceberg.spark.ImmutableParquetBatchReadConf;
@@ -42,8 +37,6 @@ import org.apache.iceberg.spark.ParquetBatchReadConf;
 import org.apache.iceberg.spark.SparkReadConf;
 import org.apache.iceberg.spark.SparkUtil;
 import org.apache.iceberg.types.Types;
-import org.apache.iceberg.util.PropertyUtil;
-import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.broadcast.Broadcast;
 import org.apache.spark.sql.connector.read.Batch;
 import org.apache.spark.sql.connector.read.InputPartition;
@@ -51,9 +44,9 @@ import org.apache.spark.sql.connector.read.PartitionReaderFactory;
 
 class SparkBatch implements Batch {
 
-  private final JavaSparkContext sparkContext;
   private final Table table;
   private final Supplier<FileIO> fileIO;
+  private final SparkScanBroadcasts broadcasts;
   private final String branch;
   private final SparkReadConf readConf;
   private final Types.StructType groupingKeyType;
@@ -66,17 +59,17 @@ class SparkBatch implements Batch {
   private final boolean cacheDeleteFilesOnExecutors;
 
   SparkBatch(
-      JavaSparkContext sparkContext,
       Table table,
       Supplier<FileIO> fileIO,
+      SparkScanBroadcasts broadcasts,
       SparkReadConf readConf,
       Types.StructType groupingKeyType,
       List<? extends ScanTaskGroup<?>> taskGroups,
       Schema expectedSchema,
       int scanHashCode) {
-    this.sparkContext = sparkContext;
     this.table = table;
     this.fileIO = fileIO;
+    this.broadcasts = broadcasts;
     this.branch = readConf.branch();
     this.readConf = readConf;
     this.groupingKeyType = groupingKeyType;
@@ -92,10 +85,8 @@ class SparkBatch implements Batch {
   @Override
   public InputPartition[] planInputPartitions() {
     // broadcast the table metadata as input partitions will be sent to executors
-    Broadcast<Table> tableBroadcast =
-        sparkContext.broadcast(SerializableTableWithSize.copyOf(table));
-    Broadcast<FileIO> fileIOBroadcast =
-        sparkContext.broadcast(SerializableFileIOWithSize.wrap(fileIO.get()));
+    Broadcast<Table> tableBroadcast = broadcasts.table();
+    Broadcast<FileIO> fileIOBroadcast = broadcasts.fileIO();
     String expectedSchemaString = SchemaParser.toJson(expectedSchema);
     String[][] locations = computePreferredLocations();
 
@@ -155,7 +146,8 @@ class SparkBatch implements Batch {
 
   // conditions for using Parquet batch reads:
   // - Parquet vectorization is enabled
-  // - only primitives, unshredded variant, or metadata columns are projected
+  // - only primitives, variant, metadata columns, or structs of these with no nested variant are
+  //   projected
   // - all tasks are of FileScanTask type and read only Parquet files
   private boolean useParquetBatchReads() {
     return readConf.parquetVectorizationEnabled()
@@ -170,18 +162,7 @@ class SparkBatch implements Batch {
 
     } else if (task.isFileScanTask() && !task.isDataTask()) {
       FileScanTask fileScanTask = task.asFileScanTask();
-      if (fileScanTask.file().format() != FileFormat.PARQUET) {
-        return false;
-      }
-      Map<Integer, ByteBuffer> lowerBounds = fileScanTask.file().lowerBounds();
-      if (lowerBounds != null) {
-        for (Types.NestedField field : expectedSchema.columns()) {
-          if (field.type().isVariantType() && lowerBounds.containsKey(field.fieldId())) {
-            return false;
-          }
-        }
-      }
-      return true;
+      return fileScanTask.file().format() == FileFormat.PARQUET;
 
     } else {
       return false;
@@ -189,26 +170,16 @@ class SparkBatch implements Batch {
   }
 
   private boolean supportsParquetBatchReads(Types.NestedField field) {
-    if (field.type().isVariantType()) {
-      boolean shredVariants =
-          PropertyUtil.propertyAsBoolean(
-              table.properties(),
-              TableProperties.PARQUET_SHRED_VARIANTS,
-              TableProperties.PARQUET_SHRED_VARIANTS_DEFAULT);
-      if (shredVariants) {
-        return false;
-      }
-
-      MetricsConfig metricsConfig = MetricsConfig.forTable(table);
-      MetricsModes.MetricsMode mode = metricsConfig.columnMode(field.fieldId());
-      if (mode == MetricsModes.None.get() || mode == MetricsModes.Counts.get()) {
-        return false;
-      }
-    }
-
     return field.type().isPrimitiveType()
         || field.type().isVariantType()
+        || (field.type().isStructType() && supportsParquetBatchReads(field.type().asStructType()))
         || MetadataColumns.isMetadataColumn(field.fieldId());
+  }
+
+  // a variant child cannot supply struct nulls yet, so structs holding one use the row reader
+  private boolean supportsParquetBatchReads(Types.StructType struct) {
+    return struct.fields().stream()
+        .allMatch(child -> !child.type().isVariantType() && supportsParquetBatchReads(child));
   }
 
   // conditions for using ORC batch reads:

@@ -23,7 +23,7 @@ import java.util.List;
 import org.apache.flink.annotation.Internal;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
+import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 
 /**
  * Result of equality convert planning. Produced by {@code EqualityConvertPlanner} and consumed by
@@ -31,8 +31,11 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
  * EqualityConvertCommitter} (for data files and staging deletes to commit).
  *
  * <p>A no-op cycle is encoded by {@link #stagingSnapshotId()} == {@link
- * #NO_OP_STAGING_SNAPSHOT_ID}. Use {@link #noOp(Long, long, long)} to construct one and {@link
- * #noOp()} to check.
+ * #NO_OP_STAGING_SNAPSHOT_ID}. Use {@link #noOp(Long, long, long, long)} to construct one and
+ * {@link #noOp()} to check.
+ *
+ * <p>A cycle-start marker is a no-op plan whose done timestamp is never reached. Use {@link
+ * #cycleStart(long)} to construct one.
  *
  * @param dataFiles new staging data files committed in the cycle
  * @param stagingDVFiles staging DVs passed through to main, used by DVWriter to merge with
@@ -47,6 +50,9 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
  * @param triggerTimestamp original trigger timestamp, forwarded by the Committer to the Aggregator
  * @param doneTimestamp timestamp after which all phase watermarks have been emitted; the DVWriter
  *     should only process the result when the watermark reaches or exceeds this value
+ * @param indexGeneration generation of the worker index the cycle ran on. The committer does not
+ *     commit a cycle on a generation whose update failed. {@link #NO_INDEX_GENERATION} for the
+ *     cycle-start marker.
  */
 @Internal
 public record EqualityConvertPlan(
@@ -56,10 +62,13 @@ public record EqualityConvertPlan(
     long stagingSnapshotId,
     Long mainSnapshotId,
     long triggerTimestamp,
-    long doneTimestamp)
+    long doneTimestamp,
+    long indexGeneration)
     implements Serializable {
 
   public static final long NO_OP_STAGING_SNAPSHOT_ID = -1L;
+
+  public static final long NO_INDEX_GENERATION = -1L;
 
   /** Returns {@code true} if this cycle has nothing to commit. */
   public boolean noOp() {
@@ -68,14 +77,25 @@ public record EqualityConvertPlan(
 
   /** No-op cycle: empty file lists, sentinel staging snapshot id. */
   public static EqualityConvertPlan noOp(
-      Long mainSnapshotId, long triggerTimestamp, long doneTimestamp) {
+      Long mainSnapshotId, long triggerTimestamp, long doneTimestamp, long indexGeneration) {
+    // Flink 1.20 serializes the lists with Kryo 2.x, which does not round-trip Guava
+    // ImmutableList: an empty one comes back with a null backing array.
     return new EqualityConvertPlan(
-        ImmutableList.of(),
-        ImmutableList.of(),
-        ImmutableList.of(),
+        Lists.newArrayList(),
+        Lists.newArrayList(),
+        Lists.newArrayList(),
         NO_OP_STAGING_SNAPSHOT_ID,
         mainSnapshotId,
         triggerTimestamp,
-        doneTimestamp);
+        doneTimestamp,
+        indexGeneration);
+  }
+
+  /**
+   * Cycle-start marker: a no-op plan whose done timestamp is never reached, so consumers hold it
+   * until the cycle's actual plan replaces it.
+   */
+  public static EqualityConvertPlan cycleStart(long triggerTimestamp) {
+    return noOp(null, triggerTimestamp, Long.MAX_VALUE, NO_INDEX_GENERATION);
   }
 }

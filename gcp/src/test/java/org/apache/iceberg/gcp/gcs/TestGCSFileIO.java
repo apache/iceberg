@@ -24,9 +24,14 @@ import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_REFRESH_CREDENTIAL
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN;
 import static org.apache.iceberg.gcp.GCPProperties.GCS_OAUTH2_TOKEN_EXPIRES_AT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.OAuth2Credentials;
@@ -34,6 +39,7 @@ import com.google.auth.oauth2.OAuth2CredentialsWithRefresh;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.StorageException;
 import com.google.cloud.storage.contrib.nio.testing.LocalStorageHelper;
 import java.io.IOException;
 import java.io.InputStream;
@@ -50,6 +56,8 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CatalogProperties;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.common.DynMethods;
+import org.apache.iceberg.gcp.GCPProperties;
+import org.apache.iceberg.io.BulkDeletionFailureException;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.IOUtil;
 import org.apache.iceberg.io.InputFile;
@@ -59,11 +67,17 @@ import org.apache.iceberg.io.StorageCredential;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.rest.HttpMethod;
+import org.apache.iceberg.rest.responses.ImmutableLoadCredentialsResponse;
+import org.apache.iceberg.rest.responses.LoadCredentialsResponseParser;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockserver.integration.ClientAndServer;
+import org.mockserver.model.HttpRequest;
+import org.mockserver.model.HttpResponse;
 
 public class TestGCSFileIO {
   private static final String TEST_BUCKET = "TEST_BUCKET";
@@ -183,6 +197,38 @@ public class TestGCSFileIO {
 
     assertThat(StreamSupport.stream(io.listPrefix(gsUri("del/")).spliterator(), false).count())
         .isEqualTo(1);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDeleteFilesThrowsBulkDeletionFailureException() {
+    Storage failing = mock(Storage.class);
+    when(failing.delete(any(Iterable.class)))
+        .thenThrow(new StorageException(403, "forbidden", "forbidden", null));
+
+    try (GCSFileIO failingIo = new GCSFileIO(() -> failing)) {
+      assertThatThrownBy(() -> failingIo.deleteFiles(ImmutableList.of(gsUri("a"), gsUri("b"))))
+          .isInstanceOf(BulkDeletionFailureException.class)
+          .hasMessageContaining("2");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDeleteFilesAttemptsRemainingBatchesAfterFailure() {
+    Storage failing = mock(Storage.class);
+    when(failing.delete(any(Iterable.class)))
+        .thenThrow(new StorageException(403, "forbidden", "forbidden", null))
+        .thenReturn(ImmutableList.of(true));
+
+    try (GCSFileIO failingIo = new GCSFileIO(() -> failing)) {
+      failingIo.initialize(ImmutableMap.of(GCPProperties.GCS_DELETE_BATCH_SIZE, "1"));
+      assertThatThrownBy(() -> failingIo.deleteFiles(ImmutableList.of(gsUri("a"), gsUri("b"))))
+          .isInstanceOf(BulkDeletionFailureException.class)
+          .hasMessageContaining("1");
+    }
+
+    verify(failing, times(2)).delete(any(Iterable.class));
   }
 
   @Test
@@ -403,6 +449,59 @@ public class TestGCSFileIO {
           .extracting("temporaryAccess")
           .isEqualTo(new AccessToken("gcsTokenFromProperties", new Date(1000L)));
     }
+  }
+
+  @Test
+  void refreshUsesCredentialOfStoragePrefix() throws IOException {
+    ClientAndServer mockServer = ClientAndServer.startClientAndServer();
+    try {
+      mockServer
+          .when(HttpRequest.request("/v1/credentials").withMethod(HttpMethod.GET.name()))
+          .respond(
+              HttpResponse.response(
+                      LoadCredentialsResponseParser.toJson(
+                          ImmutableLoadCredentialsResponse.builder()
+                              .addCredentials(
+                                  TestOAuth2RefreshCredentialsHandler.gcsCredential(
+                                      "gs://bucket/table1", "refreshedToken1"),
+                                  TestOAuth2RefreshCredentialsHandler.gcsCredential(
+                                      "gs://bucket/table2", "refreshedToken2"))
+                              .build()))
+                  .withStatusCode(200));
+
+      try (GCSFileIO fileIO = new GCSFileIO()) {
+        fileIO.setCredentials(
+            ImmutableList.of(
+                StorageCredential.create("gs://bucket/table1", tokenConfig("token1")),
+                StorageCredential.create("gs://bucket/table2", tokenConfig("token2"))));
+        fileIO.initialize(
+            ImmutableMap.of(
+                CatalogProperties.URI,
+                format("http://127.0.0.1:%d/v1/", mockServer.getPort()),
+                GCS_OAUTH2_REFRESH_CREDENTIALS_ENDPOINT,
+                format("http://127.0.0.1:%d/v1/credentials", mockServer.getPort())));
+
+        OAuth2Credentials table1 =
+            (OAuth2Credentials) fileIO.client("gs://bucket/table1/f").getOptions().getCredentials();
+        OAuth2Credentials table2 =
+            (OAuth2Credentials) fileIO.client("gs://bucket/table2/f").getOptions().getCredentials();
+        table1.refresh();
+        table2.refresh();
+
+        assertThat(table1.getAccessToken().getTokenValue()).isEqualTo("refreshedToken1");
+        assertThat(table2.getAccessToken().getTokenValue()).isEqualTo("refreshedToken2");
+      }
+    } finally {
+      mockServer.stop();
+    }
+  }
+
+  private static Map<String, String> tokenConfig(String token) {
+    return ImmutableMap.of(
+        GCS_OAUTH2_TOKEN,
+        token,
+        GCS_OAUTH2_TOKEN_EXPIRES_AT,
+        Long.toString(Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli()));
   }
 
   @ParameterizedTest

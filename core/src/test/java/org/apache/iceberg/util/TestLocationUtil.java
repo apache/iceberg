@@ -21,7 +21,10 @@ package org.apache.iceberg.util;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 public class TestLocationUtil {
 
@@ -48,15 +51,12 @@ public class TestLocationUtil {
         .isEmpty();
   }
 
-  @Test
-  public void testStripTrailingSlashWithInvalidPath() {
-    String[] invalidPaths = new String[] {null, ""};
-
-    for (String invalidPath : invalidPaths) {
-      assertThatThrownBy(() -> LocationUtil.stripTrailingSlash(invalidPath))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessage("path must not be null or empty");
-    }
+  @ParameterizedTest
+  @NullAndEmptySource
+  public void stripTrailingSlashWithInvalidPath(String invalidPath) {
+    assertThatThrownBy(() -> LocationUtil.stripTrailingSlash(invalidPath))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("path must not be null or empty");
   }
 
   @Test
@@ -291,5 +291,22 @@ public class TestLocationUtil {
 
     String resolved = LocationUtil.resolveLocation(tableLocation, relativized);
     assertThat(resolved).isEqualTo(absoluteLocation);
+  }
+
+  @Test
+  void longestMatchingPrefix() {
+    assertThat(
+            LocationUtil.longestMatchingPrefix(
+                "gs://bucket/warehouse/table",
+                List.of("gs", "gs://bucket/warehouse/table/data", "gs://bucket/warehouse")))
+        .isEqualTo("gs://bucket/warehouse");
+  }
+
+  @Test
+  void longestMatchingPrefixWithoutMatch() {
+    assertThat(
+            LocationUtil.longestMatchingPrefix(
+                "gs://other-bucket/table", List.of("gs://bucket/table1", "gs://bucket/table2")))
+        .isNull();
   }
 }

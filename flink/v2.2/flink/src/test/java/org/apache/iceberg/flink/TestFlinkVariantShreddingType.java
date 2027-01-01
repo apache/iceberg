@@ -31,7 +31,6 @@ import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Namespace;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -50,14 +49,13 @@ import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 class TestFlinkVariantShreddingType extends CatalogTestBase {
 
   private static final String TABLE_NAME = "test_table";
   private Table icebergTable;
 
-  @Parameters(name = "catalogType={0}, baseNamespace={1}")
   protected static List<Object[]> parameters() {
     List<Object[]> parameters = Lists.newArrayList();
     parameters.add(new Object[] {CatalogType.HADOOP, Namespace.empty()});
@@ -98,7 +96,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
         .setString("table.exec.resource.default-parallelism", "4");
   }
 
-  @TestTemplate
+  @Test
   public void testExcludingNullValue() throws IOException {
     String values =
         """
@@ -123,7 +121,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testInconsistentTypeNotShredded() throws IOException {
     String values =
         """
@@ -138,7 +136,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPrimitiveTypeAtRootNotShredded() throws IOException {
     String values =
         """
@@ -155,7 +153,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedDecimalAndStringAtRootNotShredded() throws IOException {
     String values =
         """
@@ -171,7 +169,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testBooleanType() throws IOException {
     String values =
         """
@@ -187,7 +185,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalTypeWithInconsistentScales() throws IOException {
     String values =
         """
@@ -207,7 +205,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalTypeWithConsistentScales() throws IOException {
     String values =
         """
@@ -227,7 +225,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testArrayType() throws IOException {
     String values =
         """
@@ -248,7 +246,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testNestedArrayType() throws IOException {
 
     String values =
@@ -273,7 +271,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testNestedObjectType() throws IOException {
 
     String values =
@@ -311,7 +309,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testLazyInitializationWithBufferedRows() throws IOException {
 
     String values =
@@ -343,7 +341,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(genericRowData()).hasSize(7);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnIndexTruncateLength() throws IOException {
     sql("ALTER TABLE %s SET('variant-inference-buffer-size'='3')", TABLE_NAME);
 
@@ -389,7 +387,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(genericRowData()).hasSize(10);
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerFamilyPromotion() throws IOException {
 
     // Mix of INT8, INT16, INT32, INT64 - should promote to INT64
@@ -413,7 +411,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalFamilyPromotion() throws IOException {
 
     // Test that they get promoted to the most capable decimal type observed
@@ -438,7 +436,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDataRoundTripWithShredding() throws IOException {
     String values =
         """
@@ -486,7 +484,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(rows.get(2).getField(2)).isEqualTo(35);
   }
 
-  @TestTemplate
+  @Test
   public void testVariantWithNullValues() throws IOException {
 
     String values =
@@ -503,7 +501,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testArrayOfNullElementsWithShredding() throws IOException {
 
     sql(
@@ -521,7 +519,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testInfrequentFieldPruning() throws IOException {
     // This test relies on the current VariantShreddingAnalyzer MIN_FIELD_FREQUENCY threshold of
     // 0.10: rare_field appears in 1/11 rows (~0.09), so it should be pruned.
@@ -569,7 +567,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedTypeFieldNotShredded() throws IOException {
     StringBuilder valuesBuilder = new StringBuilder();
     for (int i = 1; i <= 10; i++) {
@@ -606,7 +604,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     verifyParquetSchema(icebergTable, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testFieldOnlyAfterBuffer() throws IOException {
     getTableEnv()
         .getConfig()
@@ -665,7 +663,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     sql("DROP TEMPORARY VIEW IF EXISTS tmp_source");
   }
 
-  @TestTemplate
+  @Test
   public void testCrossFileDifferentShreddedType() throws IOException {
     sql("ALTER TABLE %s SET('variant-inference-buffer-size'='3')", TABLE_NAME);
 
@@ -714,7 +712,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(rows.get(5).getField(1)).isEqualTo("low");
   }
 
-  @TestTemplate
+  @Test
   public void testAllNullVariantColumn() throws IOException {
 
     String variantNullAbleTableName = "test_all_null_variant_column";
@@ -754,7 +752,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(rows.get(2).getField(1)).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBufferSizeOne() throws IOException {
     sql("ALTER TABLE %s SET('variant-inference-buffer-size'='1')", TABLE_NAME);
 
@@ -797,7 +795,7 @@ class TestFlinkVariantShreddingType extends CatalogTestBase {
     assertThat(rows.get(2).getField(1)).isEqualTo("Charlie");
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalFallbackAfterBuffer() throws IOException {
     getTableEnv()
         .getConfig()

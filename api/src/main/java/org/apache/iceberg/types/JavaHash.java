@@ -31,6 +31,10 @@ public interface JavaHash<T> {
         return (JavaHash<T>) JavaHashes.strings();
       case STRUCT:
         return (JavaHash<T>) JavaHashes.struct(type.asStructType());
+      case FILE:
+        // the spec does not define hashing for files, so files hash by their nested fields, which
+        // is useful for testing
+        return (JavaHash<T>) JavaHashes.struct(type.asFileType().asStruct());
       case LIST:
         return (JavaHash<T>) JavaHashes.list(type.asListType());
       default:

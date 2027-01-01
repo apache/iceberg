@@ -469,8 +469,11 @@ public class TestHiveViewCommits {
         .when(spyOps)
         .persistTable(any(), anyBoolean(), any());
 
+    ViewMetadata newMetadata =
+        ViewMetadata.buildFrom(metadataV2).setProperties(ImmutableMap.of("k2", "v2")).build();
+
     // Should throw a CommitFailedException so the commit could be retried
-    assertThatThrownBy(() -> spyOps.commit(metadataV2, metadataV1))
+    assertThatThrownBy(() -> spyOps.commit(metadataV2, newMetadata))
         .isInstanceOf(CommitFailedException.class)
         .hasMessageContaining("The view hivedb.test_iceberg_view has been modified concurrently");
 
@@ -479,8 +482,42 @@ public class TestHiveViewCommits {
     assertThat(ops.current()).as("Current metadata should not have changed").isEqualTo(metadataV2);
     assertThat(metadataFileExists(metadataV2)).as("Current metadata should still exist").isTrue();
     assertThat(metadataFileCount(metadataV2))
-        .as("New metadata files should not exist")
-        .isEqualTo(1);
+        .as("Only previously committed metadata files should exist")
+        .isEqualTo(2);
+  }
+
+  @Test
+  void noLockConcurrentModificationErrorAfterSuccessfulCommit()
+      throws TException, InterruptedException {
+    HiveViewOperations ops = (HiveViewOperations) ((BaseView) view).operations();
+    ViewMetadata metadataV1 = ops.current();
+
+    view.updateProperties().set("k1", "v1").commit();
+    ops.refresh();
+    ViewMetadata metadataV2 = ops.current();
+
+    HiveViewOperations spyOps = spy(ops);
+    doReturn(new NoLock()).when(spyOps).lockObject();
+
+    // Simulate the HMS client retrying an alter that was already applied
+    doAnswer(
+            i -> {
+              Table tbl = i.getArgument(0, Table.class);
+              String location = i.getArgument(2, String.class);
+              ops.persistTable(tbl, true, location);
+              throw new RuntimeException(
+                  "MetaException(message:The table has been modified. The parameter value for key 'metadata_location' is");
+            })
+        .when(spyOps)
+        .persistTable(any(), anyBoolean(), any());
+
+    spyOps.commit(metadataV2, metadataV1);
+
+    ops.refresh();
+    assertThat(ops.current().metadataFileLocation()).isEqualTo(metadataV1.metadataFileLocation());
+    assertThat(metadataFileExists(ops.current()))
+        .as("Committed metadata should still exist after the retried alter")
+        .isTrue();
   }
 
   @Test
@@ -594,6 +631,25 @@ public class TestHiveViewCommits {
     assertThatThrownBy(() -> spyOps.commit(ops.current(), metadataV1))
         .isInstanceOf(CommitStateUnknownException.class)
         .hasMessageStartingWith("null\nCannot determine whether the commit was successful or not");
+  }
+
+  @Test
+  public void testRegisterViewFailurePreservesMetadataFile() {
+    HiveViewOperations ops = (HiveViewOperations) ((BaseView) view).operations();
+    ViewMetadata metadata = ops.current();
+    String metadataLocation = metadata.metadataFileLocation();
+    assertThat(metadataFileExists(metadata))
+        .as("Metadata file should exist before registerView")
+        .isTrue();
+
+    TableIdentifier invalidIdentifier = TableIdentifier.of(DB_NAME, "`invalid_view`");
+    assertThatThrownBy(() -> catalog.registerView(invalidIdentifier, metadataLocation))
+        .isInstanceOf(ValidationException.class)
+        .hasMessage("Invalid Hive object for %s.%s", DB_NAME, "`invalid_view`");
+
+    assertThat(metadataFileExists(metadata))
+        .as("Registered metadata file should still exist after failed commit")
+        .isTrue();
   }
 
   private void commitAndThrowException(

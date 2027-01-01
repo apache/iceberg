@@ -173,8 +173,12 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
 
       if (listAllTables) {
         List<String> tableNames = clients.run(client -> client.getAllTables(database));
+        Set<String> viewNames =
+            Set.copyOf(
+                clients.run(client -> client.getTables(database, "*", TableType.VIRTUAL_VIEW)));
         tableIdentifiers =
             tableNames.stream()
+                .filter(tableName -> !viewNames.contains(tableName))
                 .map(t -> TableIdentifier.of(namespace, t))
                 .collect(Collectors.toList());
       } else {
@@ -241,7 +245,7 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
 
   @Override
   public boolean dropTable(TableIdentifier identifier, boolean purge) {
-    if (!isValidIdentifier(identifier)) {
+    if (!isValidIdentifier(identifier) || viewExists(identifier)) {
       return false;
     }
 
@@ -321,7 +325,7 @@ public class HiveCatalog extends BaseMetastoreViewCatalog
 
       LOG.info("Dropped view: {}", identifier);
       return true;
-    } catch (NoSuchObjectException e) {
+    } catch (NoSuchViewException | NoSuchObjectException e) {
       LOG.info("Skipping drop, view does not exist: {}", identifier, e);
       return false;
     } catch (TException e) {

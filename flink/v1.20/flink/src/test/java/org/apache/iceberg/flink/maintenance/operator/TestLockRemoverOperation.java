@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 @Timeout(value = 10)
-class TestLockRemoverOperation extends OperatorTestBase {
+class TestLockRemoverOperation extends MiniClusterTestBase {
   private static final String[] TASKS = new String[] {"task0", "task1", "task2"};
   private static final String OPERATOR_NAME = "TestCoordinator";
   private static final OperatorID TEST_OPERATOR_ID = new OperatorID(1234L, 5678L);

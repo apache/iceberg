@@ -23,8 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
@@ -34,15 +32,12 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.catalyst.analysis.NoSuchTableException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestReplaceBranch extends ExtensionsTestBase {
 
   private static final String[] TIME_UNITS = {"DAYS", "HOURS", "MINUTES"};
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -58,7 +53,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchFailsForTag() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     String tagName = "tag1";
@@ -82,7 +77,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
         .hasMessage("Ref tag1 is a tag not a branch");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranch() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -118,7 +113,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
     assertThat(ref.maxRefAgeMs().longValue()).isEqualTo(expectedMaxRefAgeMs);
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchDoesNotExist() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -136,7 +131,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
         .hasMessage("Branch does not exist: someBranch");
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchWithRetain() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -168,7 +163,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchWithSnapshotRetention() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -201,7 +196,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testReplaceBranchWithRetainAndSnapshotRetention() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =
@@ -243,7 +238,7 @@ public class TestReplaceBranch extends ExtensionsTestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCreateOrReplace() throws NoSuchTableException {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     List<SimpleRecord> records =

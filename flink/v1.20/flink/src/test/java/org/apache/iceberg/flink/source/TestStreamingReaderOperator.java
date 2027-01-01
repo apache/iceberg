@@ -35,8 +35,6 @@ import org.apache.flink.streaming.util.OneInputStreamOperatorTestHarness;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.types.Row;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TestBase;
@@ -51,10 +49,8 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.apache.iceberg.util.ThreadPools;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestStreamingReaderOperator extends TestBase {
 
   private static final Schema SCHEMA =
@@ -63,7 +59,6 @@ public class TestStreamingReaderOperator extends TestBase {
           Types.NestedField.required(2, "data", Types.StringType.get()));
   private static final FileFormat DEFAULT_FORMAT = FileFormat.PARQUET;
 
-  @Parameters(name = "formatVersion = {0}")
   protected static List<Object> parameters() {
     return Arrays.asList(1, 2);
   }
@@ -77,7 +72,7 @@ public class TestStreamingReaderOperator extends TestBase {
     table = create(SCHEMA, PartitionSpec.unpartitioned());
   }
 
-  @TestTemplate
+  @Test
   public void testProcessAllRecords() throws Exception {
     List<List<Record>> expectedRecords = generateRecordsAndCommitTxn(10);
 
@@ -105,7 +100,7 @@ public class TestStreamingReaderOperator extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testTriggerCheckpoint() throws Exception {
     // Received emitted splits: split1, split2, split3, checkpoint request is triggered when reading
     // records from
@@ -147,7 +142,7 @@ public class TestStreamingReaderOperator extends TestBase {
     }
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointRestore() throws Exception {
     List<List<Record>> expectedRecords = generateRecordsAndCommitTxn(15);
 

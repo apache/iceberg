@@ -24,17 +24,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotRef;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
 
   @AfterEach
@@ -42,7 +39,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardBranchUsingPositionalArgs() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -93,7 +90,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s order by id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardBranchUsingNamedArgs() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -126,7 +123,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         sql("SELECT * FROM %s order by id", tableName));
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardWhenTargetIsNotAncestorFails() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -160,7 +157,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot fast-forward: main is not an ancestor of testBranch");
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidFastForwardBranchCases() {
     assertThatThrownBy(
             () ->
@@ -193,7 +190,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         .hasMessage("Cannot handle an empty identifier for parameter 'table'");
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardNonExistingToRefFails() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     assertThatThrownBy(
@@ -205,7 +202,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         .hasMessage("Ref does not exist: non_existing_branch");
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardNonMain() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     sql("INSERT INTO TABLE %s VALUES (1, 'a')", tableName);
@@ -235,7 +232,7 @@ public class TestFastForwardBranchProcedure extends ExtensionsTestBase {
         .containsExactly(row(branch1, branch1Snapshot.snapshotId(), branch2Snapshot.snapshotId()));
   }
 
-  @TestTemplate
+  @Test
   public void testFastForwardNonExistingFromMainCreatesBranch() {
     sql("CREATE TABLE %s (id int NOT NULL, data string) USING iceberg", tableName);
     String branch1 = "branch1";

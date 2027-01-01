@@ -25,8 +25,6 @@ import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.iceberg.CatalogProperties;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.hadoop.HadoopFileIO;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
@@ -36,17 +34,14 @@ import org.apache.iceberg.spark.SparkCatalog;
 import org.apache.iceberg.spark.TestBaseWithCatalog;
 import org.apache.spark.sql.streaming.StreamingQuery;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Tests to verify that streaming checkpoints always use HadoopFileIO and never use the table's
  * FileIO implementation.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestStreamingCheckpointHadoopIO extends TestBaseWithCatalog {
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -76,7 +71,7 @@ public class TestStreamingCheckpointHadoopIO extends TestBaseWithCatalog {
     TrackingFileIO.reset();
   }
 
-  @TestTemplate
+  @Test
   public void testCheckpointsUseHadoopIONotTableIO() throws Exception {
     sql("CREATE TABLE %s (id INT, data STRING) USING iceberg", tableName);
     sql("INSERT INTO %s VALUES (1, 'a'), (2, 'b')", tableName);

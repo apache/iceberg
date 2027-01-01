@@ -27,13 +27,11 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSchemaID extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testNoChange() {
     int onlyId = table.schema().schemaId();
     Map<Integer, Schema> onlySchemaMap = schemaMap(table.schema());
@@ -65,7 +63,7 @@ public class TestSchemaID extends TestBase {
         .containsExactly(onlyId, onlyId, onlyId);
   }
 
-  @TestTemplate
+  @Test
   public void testSchemaIdChangeInSchemaUpdate() {
     Schema originalSchema = table.schema();
 
