@@ -762,6 +762,8 @@ Order id `0` is reserved for the unsorted order.
 
 Sorting floating-point numbers should produce the following behavior: `-NaN` < `-Infinity` < `-value` < `-0` < `0` < `value` < `Infinity` < `NaN`. This aligns with the implementation of Java floating-point types comparisons.
 
+Sorting `uuid` values should use unsigned byte-wise comparison.
+
 A data or delete file is associated with a sort order by the sort order's id within [a manifest](#manifests). Therefore, the table must declare all the sort orders for lookup. A table could also be configured with a default sort order id, indicating how the new data should be sorted by default. Writers should use this default sort order to sort the data on write, but are not required to if the default order is prohibitively expensive, as it would be for streaming writes.
 
 ### Constraints
@@ -1092,6 +1094,12 @@ For delete files, metrics must store bounds and counts for all deleted rows, or 
 ###### Bounds for Float and Double
 
 For `float` and `double`, the value `-0.0` must precede `+0.0`, as in the IEEE 754 `totalOrder` predicate. NaNs are not permitted as lower or upper bounds.
+
+###### Bounds for UUID
+
+`uuid` values are ordered by unsigned byte-wise comparison of the 16-byte big-endian value, the same as Parquet. This also applies to partition field bounds in [manifest lists](#manifest-lists).
+
+Some writers have produced `uuid` bounds using signed comparison, and the metadata does not record which comparison was used. Readers should not assume that `uuid` bounds are valid in unsigned order.
 
 ###### Bounds for Geometry and Geography
 
