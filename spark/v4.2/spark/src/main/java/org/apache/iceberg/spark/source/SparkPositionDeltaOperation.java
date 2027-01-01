@@ -110,6 +110,10 @@ class SparkPositionDeltaOperation implements RowLevelOperation, SupportsDelta {
       metaAttrs.add(SparkMetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.asRef());
     }
 
+    if (TableUtil.supportsRowTimestamp(table)) {
+      metaAttrs.add(SparkMetadataColumns.LAST_UPDATED_TIMESTAMP.asRef());
+    }
+
     return metaAttrs.toArray(new NamedReference[0]);
   }
 

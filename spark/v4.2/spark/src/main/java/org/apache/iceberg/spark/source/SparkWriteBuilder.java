@@ -112,18 +112,37 @@ class SparkWriteBuilder implements WriteBuilder, SupportsDynamicOverwrite, Suppo
         .orElse(false);
   }
 
+  private boolean writeNeedsRowTimestamp() {
+    return TableUtil.supportsRowTimestamp(table) && mode instanceof CopyOnWriteOperation;
+  }
+
+  private boolean writeIncludesRowTimestamp() {
+    return info.metadataSchema()
+        .map(
+            schema ->
+                schema.exists(
+                    field -> field.name().equals(MetadataColumns.LAST_UPDATED_TIMESTAMP.name())))
+        .orElse(false);
+  }
+
   private StructType sparkWriteSchema() {
+    StructType writeSchema = info.schema();
+
     if (writeIncludesRowLineage()) {
-      StructType writeSchema = info.schema();
       StructType metaSchema = info.metadataSchema().get();
       StructField rowId = metaSchema.apply(MetadataColumns.ROW_ID.name());
       writeSchema = writeSchema.add(rowId);
       StructField rowSeq = metaSchema.apply(MetadataColumns.LAST_UPDATED_SEQUENCE_NUMBER.name());
       writeSchema = writeSchema.add(rowSeq);
-      return writeSchema;
-    } else {
-      return info.schema();
     }
+
+    if (writeIncludesRowTimestamp()) {
+      StructType metaSchema = info.metadataSchema().get();
+      writeSchema =
+          writeSchema.add(metaSchema.apply(MetadataColumns.LAST_UPDATED_TIMESTAMP.name()));
+    }
+
+    return writeSchema;
   }
 
   @Override
@@ -186,6 +205,10 @@ class SparkWriteBuilder implements WriteBuilder, SupportsDynamicOverwrite, Suppo
         writeIncludesRowLineage() || !writeNeedsRowLineage(),
         "Row lineage information is missing for write in mode: %s",
         mode);
+    Preconditions.checkArgument(
+        writeIncludesRowTimestamp() || !writeNeedsRowTimestamp(),
+        "Row timestamp information is missing for write in mode: %s",
+        mode);
   }
 
   private Schema validateWriteSchema() {
@@ -212,7 +235,7 @@ class SparkWriteBuilder implements WriteBuilder, SupportsDynamicOverwrite, Suppo
   }
 
   private Schema addRowLineageIfNeeded(Schema schema) {
-    return writeNeedsRowLineage() ? MetadataColumns.schemaWithRowLineage(schema) : schema;
+    return writeNeedsRowLineage() ? TableUtil.schemaWithRowLineage(table, schema) : schema;
   }
 
   sealed interface Mode {

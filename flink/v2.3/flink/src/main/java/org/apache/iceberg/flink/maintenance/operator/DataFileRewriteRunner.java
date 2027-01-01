@@ -33,7 +33,6 @@ import org.apache.flink.util.Collector;
 import org.apache.iceberg.BaseCombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.TableUtil;
@@ -112,10 +111,10 @@ public class DataFileRewriteRunner
           value.group().rewrittenFiles().size());
     }
 
-    boolean preserveRowId = TableUtil.supportsRowLineage(value.table());
+    Schema rewriteSchema = TableUtil.schemaWithRowLineage(value.table(), value.table().schema());
 
-    try (TaskWriter<RowData> writer = writerFor(value, preserveRowId)) {
-      try (DataIterator<RowData> iterator = readerFor(value, preserveRowId)) {
+    try (TaskWriter<RowData> writer = writerFor(value, rewriteSchema)) {
+      try (DataIterator<RowData> iterator = readerFor(value, rewriteSchema)) {
         while (iterator.hasNext()) {
           writer.write(iterator.next());
         }
@@ -175,16 +174,12 @@ public class DataFileRewriteRunner
     }
   }
 
-  private TaskWriter<RowData> writerFor(PlannedGroup value, boolean preserveRowId) {
+  private TaskWriter<RowData> writerFor(PlannedGroup value, Schema writeSchema) {
     String formatString =
         PropertyUtil.propertyAsString(
             value.table().properties(),
             TableProperties.DEFAULT_FILE_FORMAT,
             TableProperties.DEFAULT_FILE_FORMAT_DEFAULT);
-    Schema writeSchema =
-        preserveRowId
-            ? MetadataColumns.schemaWithRowLineage(value.table().schema())
-            : value.table().schema();
     RowType flinkWriteType = FlinkSchemaUtil.convert(writeSchema);
     RowDataTaskWriterFactory factory =
         new RowDataTaskWriterFactory(
@@ -201,12 +196,7 @@ public class DataFileRewriteRunner
     return factory.create();
   }
 
-  private DataIterator<RowData> readerFor(PlannedGroup value, boolean preserveRowId) {
-    Schema projectedSchema =
-        preserveRowId
-            ? MetadataColumns.schemaWithRowLineage(value.table().schema())
-            : value.table().schema();
-
+  private DataIterator<RowData> readerFor(PlannedGroup value, Schema projectedSchema) {
     RowDataFileScanTaskReader reader =
         new RowDataFileScanTaskReader(
             value.table().schema(),
