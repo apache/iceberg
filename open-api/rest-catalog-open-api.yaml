@@ -1110,13 +1110,15 @@ paths:
         - in: query
           name: include-indexes
           description:
-            If `true`, the catalog SHOULD populate the `indexes` field in the
-            LoadTableResult with the indexes of the table, avoiding a second
-            round-trip for query planning. Defaults to `false`. Catalogs that do not
-            support indexes MAY ignore this parameter, and clients that do not
-            understand indexes MUST ignore the `indexes` field if it is present.
-            The catalog MUST omit indexes that the caller cannot load, including all
-            indexes when the caller's reads of the table are subject to read restrictions.
+            If `true`, a catalog that supports indexes MUST populate the `indexes` field in
+            the LoadTableResult with the indexes of the table, avoiding a second round-trip
+            for query planning. The list is empty if the table has no indexes that the caller
+            can load. Defaults to `false`. Catalogs that do not support indexes MUST ignore
+            this parameter and omit the `indexes` field, so a missing field means that the
+            catalog did not return indexes. Clients that do not understand indexes MUST
+            ignore the `indexes` field if it is present. The catalog MUST omit indexes that
+            the caller cannot load, including all indexes when the caller's reads of the
+            table are subject to read restrictions.
           required: false
           schema:
             type: boolean
@@ -2646,6 +2648,10 @@ components:
         different metadata content but represent the same version of table metadata.  For example,
         the `snapshots` query parameter may result in different metadata representations depending
         on whether `refs` or `all` is provided, therefore should have distinct ETags.
+
+        When a response includes the `indexes` field, its ETag MUST also change when any
+        index in the field changes, so that a 304 response never returns outdated indexes.
+        Responses with and without `indexes` should have distinct ETags.
       required: false
       schema:
         type: string
@@ -2933,24 +2939,6 @@ components:
           $ref: "#/components/schemas/PrimitiveTypeValue"
         write-default:
           $ref: "#/components/schemas/PrimitiveTypeValue"
-        derived:
-          $ref: '#/components/schemas/DerivedColumn'
-
-    DerivedColumn:
-      type: object
-      description: >
-        A column computed by a deterministic expression and stored, like a SQL generated column.
-        Defined by the derived column proposal, which this definition follows; used by index
-        extract schemas. Derived values that are not stored are stats-only fields.
-      required:
-        - kind
-        - expr
-      properties:
-        kind:
-          type: string
-          enum: ["generated-always"]
-        expr:
-          $ref: '#/components/schemas/ValueExpression'
 
     StatsOnlyField:
       type: object
@@ -2968,7 +2956,8 @@ components:
         type:
           type: string
           description: The kind of stats-only field, such as `expr-value`
-          example: "expr-value"
+          examples:
+            - "expr-value"
         data-type:
           $ref: '#/components/schemas/Type'
         expr:
@@ -4800,8 +4789,9 @@ components:
             The indexes of this table, returned only when the client requests them with
             the `include-indexes` query parameter on the load-table endpoint. Each entry
             is the same result that the loadIndex endpoint returns for that index, so a
-            planner does not need a second round-trip. Clients that do not understand
-            indexes MUST ignore this field.
+            planner does not need a second round-trip. An empty list means the table has
+            no indexes that the caller can load; a missing field means the catalog did not
+            return indexes. Clients that do not understand indexes MUST ignore this field.
           items:
             $ref: '#/components/schemas/LoadIndexResult'
 
@@ -6410,11 +6400,11 @@ components:
         name:
           type: string
           description: The index name, unique within the table
-      example:
-        table:
-          namespace: ["accounting", "tax"]
-          name: "paid"
-        name: "customer_id_index"
+      examples:
+        - table:
+            namespace: ["accounting", "tax"]
+            name: "paid"
+          name: "customer_id_index"
 
     IndexType:
       type: string
@@ -6424,7 +6414,8 @@ components:
         may define additional types. Writers MUST send the type in lower case, and
         readers MUST match it case-insensitively. Clients MUST ignore indexes whose
         type they do not support. Servers MUST preserve types they do not implement.
-      example: "scalar"
+      examples:
+        - "scalar"
 
     IndexSummary:
       type: object
@@ -6451,8 +6442,8 @@ components:
           type: array
           description: >
             The `source-id`s that the ordering key is computed from, in `ordering-key` order and
-            without duplicates. A derived column or stats-only field contributes the `source-id`s
-            of the identity columns it is computed from.
+            without duplicates. A stats-only field contributes the `source-id`s of the identity
+            columns it is computed from.
           items:
             type: integer
         source-table-snapshot-ids:
@@ -6478,9 +6469,9 @@ components:
         field-id:
           type: integer
           description: Extract schema field ID of the identity column
-      example:
-        source-id: 1
-        field-id: 1
+      examples:
+        - source-id: 1
+          field-id: 1
 
     IndexExtract:
       type: object
@@ -6563,7 +6554,9 @@ components:
           description: UUID of the indexed table
         location:
           type: string
-          description: Index root location
+          description:
+            Absolute index root location. Relative locations in index metadata and tracking files
+            are resolved against it, as defined by the index specification.
         last-updated-ms:
           type: integer
           format: int64
@@ -6578,27 +6571,29 @@ components:
         schemas:
           type: array
           description:
-            Extract schemas. Each field is either an identity column listed in `identity-fields`
-            or a derived column with a `derived` definition.
+            Extract schemas, as defined by the index specification. Every field, including
+            nested fields, is an identity column.
           items:
             $ref: '#/components/schemas/Schema'
         stats-fields:
           type: array
           description:
-            Stats-only fields of the index, shared by all extracts. Each MUST be an `expr-value`
-            field whose `expr` references only identity columns, by extract schema field ID.
-            Field IDs MUST be unique across extract schema field IDs and other stats-only fields.
+            Stats-only fields of the index, shared by all extracts, following the constraints of
+            the index specification. Each MUST be an `expr-value` field whose `expr` references
+            identity columns by extract schema field ID.
           items:
             $ref: '#/components/schemas/StatsOnlyField'
         ordering-key:
           type: array
           description:
-            Non-empty list of extract schema field IDs or stats-only field IDs, each of a
-            primitive type, whose values in list order form the ordering key
+            Non-empty list of extract schema field IDs or stats-only field IDs whose values in
+            list order form the ordering key. The allowed fields are defined by the index
+            specification.
           minItems: 1
           items:
             type: integer
-          example: [1]
+          examples:
+            - [1]
         properties:
           type: object
           additionalProperties:
@@ -6634,7 +6629,8 @@ components:
         name:
           type: string
           description: The name for the new index, unique within the table
-          example: "customer_id_index"
+          examples:
+            - "customer_id_index"
         table-uuid:
           type: string
           format: uuid
@@ -6660,10 +6656,11 @@ components:
           minItems: 1
           items:
             type: integer
-          example: [1]
+          examples:
+            - [1]
         location:
           type: string
-          description: Optional index root location; if omitted, the server chooses one
+          description: Optional absolute index root location; if omitted, the server chooses one
         properties:
           type: object
           additionalProperties:
@@ -6767,8 +6764,7 @@ components:
         An update to apply to an index. The index definition cannot be updated; a
         different definition requires a new index. The server MUST reject the commit if
         `add-schema` breaks the extract schema evolution rules of the index specification,
-        if `remove-schemas` removes the latest extract schema, or if a removed extract
-        schema is used by an extract.
+        or if `remove-schemas` removes an extract schema that is used by an extract.
       anyOf:
         - $ref: '#/components/schemas/AddSchemaUpdate'
         - $ref: '#/components/schemas/RemoveSchemasUpdate'
@@ -7424,23 +7420,19 @@ components:
           "fields": [
             { "id": 1, "name": "user_id", "required": true, "type": "long" },
             { "id": 2, "name": "file", "required": true, "type": "string" },
-            { "id": 3, "name": "pos", "required": true, "type": "long" },
-            {
-              "id": 4,
-              "name": "bucket",
-              "required": true,
-              "type": "int",
-              "derived": {
-                "kind": "generated-always",
-                "expr": {
-                  "type": "apply",
-                  "function": { "catalog": "iceberg_functions", "identifier": ["bucket"] },
-                  "arguments": [ 256, { "type": "reference", "id": 1 } ]
-                }
-              }
-            }
+            { "id": 3, "name": "pos", "required": true, "type": "long" }
           ]
         },
+        "stats-fields": [ {
+          "field-id": 4,
+          "type": "expr-value",
+          "data-type": "int",
+          "expr": {
+            "type": "apply",
+            "function": { "catalog": "iceberg_functions", "identifier": ["bucket"] },
+            "arguments": [ 256, { "type": "reference", "id": 1 } ]
+          }
+        } ],
         "ordering-key": [ 4, 1 ]
       }
 
@@ -7466,22 +7458,18 @@ components:
             "fields": [
               { "id": 1, "name": "user_id", "required": true, "type": "long" },
               { "id": 2, "name": "file", "required": true, "type": "string" },
-              { "id": 3, "name": "pos", "required": true, "type": "long" },
-              {
-                "id": 4,
-                "name": "bucket",
-                "required": true,
-                "type": "int",
-                "derived": {
-                  "kind": "generated-always",
-                  "expr": {
-                    "type": "apply",
-                    "function": { "catalog": "iceberg_functions", "identifier": ["bucket"] },
-                    "arguments": [ 256, { "type": "reference", "id": 1 } ]
-                  }
-                }
-              }
+              { "id": 3, "name": "pos", "required": true, "type": "long" }
             ]
+          } ],
+          "stats-fields": [ {
+            "field-id": 4,
+            "type": "expr-value",
+            "data-type": "int",
+            "expr": {
+              "type": "apply",
+              "function": { "catalog": "iceberg_functions", "identifier": ["bucket"] },
+              "arguments": [ 256, { "type": "reference", "id": 1 } ]
+            }
           } ],
           "ordering-key": [ 4, 1 ],
           "extracts": [ {

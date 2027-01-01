@@ -1425,7 +1425,7 @@ class IndexSummary(BaseModel):
     ordering_source_ids: list[int] = Field(
         ...,
         alias='ordering-source-ids',
-        description='The `source-id`s that the ordering key is computed from, in `ordering-key` order and without duplicates. A derived column or stats-only field contributes the `source-id`s of the identity columns it is computed from.\n',
+        description='The `source-id`s that the ordering key is computed from, in `ordering-key` order and without duplicates. A stats-only field contributes the `source-id`s of the identity columns it is computed from.\n',
     )
     source_table_snapshot_ids: list[int] = Field(
         ...,
@@ -1758,17 +1758,6 @@ class StructField(BaseModel):
     doc: str | None = None
     initial_default: PrimitiveTypeValue | None = Field(None, alias='initial-default')
     write_default: PrimitiveTypeValue | None = Field(None, alias='write-default')
-    derived: DerivedColumn | None = None
-
-
-class DerivedColumn(BaseModel):
-    """
-    A column computed by a deterministic expression and stored, like a SQL generated column. Defined by the derived column proposal, which this definition follows; used by index extract schemas. Derived values that are not stored are stats-only fields.
-
-    """
-
-    kind: Literal['generated-always']
-    expr: ValueExpression
 
 
 class StatsOnlyField(BaseModel):
@@ -2167,7 +2156,7 @@ class LoadTableResult(BaseModel):
     labels: Labels | None = None
     indexes: list[LoadIndexResult] | None = Field(
         None,
-        description='The indexes of this table, returned only when the client requests them with the `include-indexes` query parameter on the load-table endpoint. Each entry is the same result that the loadIndex endpoint returns for that index, so a planner does not need a second round-trip. Clients that do not understand indexes MUST ignore this field.',
+        description='The indexes of this table, returned only when the client requests them with the `include-indexes` query parameter on the load-table endpoint. Each entry is the same result that the loadIndex endpoint returns for that index, so a planner does not need a second round-trip. An empty list means the table has no indexes that the caller can load; a missing field means the catalog did not return indexes. Clients that do not understand indexes MUST ignore this field.',
     )
 
 
@@ -2512,7 +2501,10 @@ class IndexMetadata(BaseModel):
     table_uuid: UUID = Field(
         ..., alias='table-uuid', description='UUID of the indexed table'
     )
-    location: str = Field(..., description='Index root location')
+    location: str = Field(
+        ...,
+        description='Absolute index root location. Relative locations in index metadata and tracking files are resolved against it, as defined by the index specification.',
+    )
     last_updated_ms: int = Field(
         ...,
         alias='last-updated-ms',
@@ -2526,17 +2518,17 @@ class IndexMetadata(BaseModel):
     )
     schemas: list[Schema] = Field(
         ...,
-        description='Extract schemas. Each field is either an identity column listed in `identity-fields` or a derived column with a `derived` definition.',
+        description='Extract schemas, as defined by the index specification. Every field, including nested fields, is an identity column.',
     )
     stats_fields: list[StatsOnlyField] | None = Field(
         None,
         alias='stats-fields',
-        description='Stats-only fields of the index, shared by all extracts. Each MUST be an `expr-value` field whose `expr` references only identity columns, by extract schema field ID. Field IDs MUST be unique across extract schema field IDs and other stats-only fields.',
+        description='Stats-only fields of the index, shared by all extracts, following the constraints of the index specification. Each MUST be an `expr-value` field whose `expr` references identity columns by extract schema field ID.',
     )
     ordering_key: list[int] = Field(
         ...,
         alias='ordering-key',
-        description='Non-empty list of extract schema field IDs or stats-only field IDs, each of a primitive type, whose values in list order form the ordering key',
+        description='Non-empty list of extract schema field IDs or stats-only field IDs whose values in list order form the ordering key. The allowed fields are defined by the index specification.',
         examples=[[1]],
         min_length=1,
     )
@@ -2587,7 +2579,7 @@ class CreateIndexRequest(BaseModel):
     )
     location: str | None = Field(
         None,
-        description='Optional index root location; if omitted, the server chooses one',
+        description='Optional absolute index root location; if omitted, the server chooses one',
     )
     properties: dict[str, str] | None = Field(None, description='Index properties')
 
@@ -2773,7 +2765,7 @@ class IndexUpdate(
         | RemoveEncryptionKeyUpdate
     ) = Field(
         ...,
-        description='An update to apply to an index. The index definition cannot be updated; a different definition requires a new index. The server MUST reject the commit if `add-schema` breaks the extract schema evolution rules of the index specification, if `remove-schemas` removes the latest extract schema, or if a removed extract schema is used by an extract.',
+        description='An update to apply to an index. The index definition cannot be updated; a different definition requires a new index. The server MUST reject the commit if `add-schema` breaks the extract schema evolution rules of the index specification, or if `remove-schemas` removes an extract schema that is used by an extract.',
     )
 
 
@@ -2857,7 +2849,6 @@ class PlanTableScanResult(
 
 
 StructField.model_rebuild()
-DerivedColumn.model_rebuild()
 StatsOnlyField.model_rebuild()
 ListType.model_rebuild()
 MapType.model_rebuild()
