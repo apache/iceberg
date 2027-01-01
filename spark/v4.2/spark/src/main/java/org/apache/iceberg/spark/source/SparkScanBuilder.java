@@ -47,6 +47,7 @@ import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.Literal;
 import org.apache.iceberg.expressions.NamedReference;
 import org.apache.iceberg.expressions.UnboundPredicate;
+import org.apache.iceberg.index.DataFileDictionary;
 import org.apache.iceberg.index.IndexCatalog;
 import org.apache.iceberg.index.IndexMetadata;
 import org.apache.iceberg.index.IndexSnapshot;
@@ -436,7 +437,12 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       }
 
       return resolveAndSetFilePaths(
-          trackedLeafFiles, resolved, ImmutableList.of(keyField), columnName, uncoveredFilePaths);
+          trackedLeafFiles,
+          resolved,
+          ImmutableList.of(keyField),
+          columnName,
+          uncoveredFilePaths,
+          dataFilePaths(indexSnapshot));
     } catch (Exception e) {
       LOG.warn(
           "Failed to use SCALAR index on column {}, falling back to normal planning: {}",
@@ -515,7 +521,12 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
           new ResolvedPredicate(
               ImmutableList.of(bounding), combinePredicates(residualPredicates), columnNames);
       return resolveAndSetFilePaths(
-          trackedLeafFiles, resolved, keyFields, label, uncoveredFilePaths);
+          trackedLeafFiles,
+          resolved,
+          keyFields,
+          label,
+          uncoveredFilePaths,
+          dataFilePaths(indexSnapshot));
     } catch (Exception e) {
       LOG.warn(
           "Failed to use composite SCALAR index on {}, falling back to normal planning: {}",
@@ -628,7 +639,8 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
       ResolvedPredicate resolved,
       List<Types.NestedField> keyFields,
       String label,
-      Set<String> uncoveredFilePaths) {
+      Set<String> uncoveredFilePaths,
+      List<String> dataFilePaths) {
     // Dedupe by location: an IN predicate's separate target ranges can resolve to the same leaf
     // file (e.g. two IN values landing in the same HASH bucket), and reading it twice would just
     // waste work, not affect correctness.
@@ -668,7 +680,7 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     // covered by it, so they must always be scanned. With no match and no uncovered file, no data
     // file can contain the key and the scan plans no tasks.
     Set<String> matchedPaths = Sets.newHashSet();
-    matches.forEach(m -> matchedPaths.add(m.filePath()));
+    matches.forEach(m -> matchedPaths.add(dataFilePath(m, dataFilePaths)));
     this.scalarIndexMatchedFilePaths = matchedPaths;
     this.scalarIndexUncoveredFilePaths = uncoveredFilePaths;
     LOG.info(
@@ -722,6 +734,48 @@ public class SparkScanBuilder extends BaseSparkScanBuilder
     }
 
     return filter;
+  }
+
+  /**
+   * The snapshot's data file dictionary, or null when its leaf entries store paths. Throws, so the
+   * query plans without the index, if the dictionary does not hold the recorded number of paths.
+   */
+  private List<String> dataFilePaths(IndexSnapshot indexSnapshot) {
+    if (indexSnapshot.dataFileDictionary() == null) {
+      return null;
+    }
+
+    List<String> paths =
+        DataFileDictionary.read(table().io().newInputFile(indexSnapshot.dataFileDictionary()));
+    Preconditions.checkState(
+        indexSnapshot.dataFileCount() != null && paths.size() == indexSnapshot.dataFileCount(),
+        "Data file dictionary %s has %s paths, but the index snapshot recorded %s",
+        indexSnapshot.dataFileDictionary(),
+        paths.size(),
+        indexSnapshot.dataFileCount());
+    return paths;
+  }
+
+  /**
+   * The data file an entry refers to. Throws, so the query plans without the index, if the entry's
+   * file ID has no path in the dictionary: a wrong path could prune the file that holds the row.
+   */
+  private static String dataFilePath(LeafFileEntry entry, List<String> dataFilePaths) {
+    if (entry.fileId() == null) {
+      Preconditions.checkState(
+          entry.filePath() != null, "Leaf entry has neither a file path nor a file ID");
+      return entry.filePath();
+    }
+
+    Preconditions.checkState(
+        dataFilePaths != null, "Leaf entry has a file ID but the snapshot has no dictionary");
+    int fileId = entry.fileId();
+    Preconditions.checkState(
+        fileId < dataFilePaths.size(),
+        "File ID %s is outside the data file dictionary of %s paths",
+        fileId,
+        dataFilePaths.size());
+    return dataFilePaths.get(fileId);
   }
 
   // Index types are written in lower case, but indexes written earlier used upper case.

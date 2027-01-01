@@ -23,7 +23,9 @@ import static org.apache.spark.sql.functions.input_file_name;
 import static org.apache.spark.sql.functions.monotonically_increasing_id;
 import static org.apache.spark.sql.functions.row_number;
 
+import java.io.IOException;
 import java.io.Serializable;
+import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
@@ -32,11 +34,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.SnapshotSummary;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.index.DataFileDictionary;
 import org.apache.iceberg.index.IndexCatalog;
 import org.apache.iceberg.index.IndexIdentifier;
 import org.apache.iceberg.index.IndexMetadata;
@@ -49,12 +53,15 @@ import org.apache.iceberg.index.TrackingFileEntry;
 import org.apache.iceberg.index.TrackingFileReader;
 import org.apache.iceberg.index.TransformFunction;
 import org.apache.iceberg.index.TransformFunctions;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.spark.IndexSnapshotUtil;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkIndexCatalogs;
@@ -63,7 +70,9 @@ import org.apache.iceberg.spark.procedures.SparkProcedures.ProcedureBuilder;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.PropertyUtil;
+import org.apache.spark.api.java.JavaSparkContext;
 import org.apache.spark.api.java.function.MapPartitionsFunction;
+import org.apache.spark.broadcast.Broadcast;
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Encoders;
@@ -133,6 +142,10 @@ class BuildScalarIndexProcedure extends BaseProcedure {
   static final String TARGET_LEAF_FILE_SIZE_OPTION = "target-leaf-file-size-bytes";
   static final String INCLUDE_POSITION_OPTION = "include-position";
   static final String LEAF_COMPRESSION_CODEC_OPTION = "leaf.compression-codec";
+  // "id" stores a data file ID per leaf entry plus a data file dictionary per snapshot
+  static final String LEAF_FILE_REFERENCE_OPTION = "leaf.file-reference";
+  static final String FILE_REFERENCE_PATH = "path";
+  static final String FILE_REFERENCE_ID = "id";
   static final Set<String> SUPPORTED_LEAF_COMPRESSION_CODECS =
       ImmutableSet.of("gzip", "zstd", "snappy", "uncompressed");
   static final int DEFAULT_TARGET_LEAF_FILES = 4;
@@ -254,8 +267,13 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         IndexIdentifier.of(icebergTableIdent, String.join("_", keyColumnNames) + "_idx");
     IndexCatalog catalog = SparkIndexCatalogs.get().catalogFor(table);
 
+    IndexMetadata existing = catalog.indexExists(indexIdent) ? catalog.loadIndex(indexIdent) : null;
+    String fileReference = fileReference(options, existing);
+    boolean sameFileReference =
+        existing == null || fileReference(existing.properties()).equals(fileReference);
+
     String mode = options.getOrDefault("mode", "full").toLowerCase(Locale.ROOT);
-    if ("incremental".equals(mode) && catalog.indexExists(indexIdent)) {
+    if ("incremental".equals(mode) && existing != null && sameFileReference) {
       try {
         return buildIncremental(
             catalog,
@@ -275,6 +293,17 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       }
     }
 
+    if (existing != null && !sameFileReference) {
+      // A commit onto an existing index keeps its metadata, so an index whose leaf entries refer
+      // to data files the other way is replaced instead of updated.
+      LOG.info(
+          "Index {} refers to data files by {}, replacing it with one that refers to them by {}",
+          indexIdent,
+          fileReference(existing.properties()),
+          fileReference);
+      catalog.dropIndex(indexIdent);
+    }
+
     return buildFull(
         catalog,
         indexIdent,
@@ -284,7 +313,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         upperTransform,
         transformValueCol,
         keyColumnNames,
-        options);
+        options,
+        fileReference);
   }
 
   private BuildResult buildFull(
@@ -296,7 +326,8 @@ class BuildScalarIndexProcedure extends BaseProcedure {
       String upperTransform,
       Column transformValueCol,
       List<String> keyColumnNames,
-      Map<String, String> options) {
+      Map<String, String> options,
+      String fileReference) {
     Preconditions.checkArgument(
         table.currentSnapshot() != null, "Cannot build an index on a table without snapshots");
     // Read exactly the snapshot recorded as the index's source snapshot: a pruned scan trusts the
@@ -320,6 +351,9 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     String leafDataLocation = indexLocation + "/data";
     FileIO io = table.io();
 
+    boolean fileIds = FILE_REFERENCE_ID.equals(fileReference);
+    List<String> dataFilePaths = fileIds ? dataFilePaths(table, sourceSnapshotId) : null;
+    String dictionary = fileIds ? writeDictionary(io, indexLocation, dataFilePaths) : null;
     List<LeafFileWriteResult> writeResults =
         buildLeafFiles(
             sourceDf,
@@ -329,7 +363,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            LeafWriteOptions.from(options));
+            leafWriteOptions(options, dataFilePaths));
     List<LeafFileMetadata> leafFiles = toLeafFileMetadata(writeResults);
 
     Preconditions.checkArgument(
@@ -344,8 +378,15 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         INDEX_TYPE,
         upperTransform,
         keyColumnIds(keyFields),
+        ImmutableList.of(),
+        // The default is not written, so path-based indexes keep their metadata unchanged
+        fileIds
+            ? ImmutableMap.of(LEAF_FILE_REFERENCE_OPTION, FILE_REFERENCE_ID)
+            : ImmutableMap.of(),
         indexLocation,
-        leafFiles);
+        leafFiles,
+        dictionary,
+        fileIds ? dataFilePaths.size() : null);
 
     return new BuildResult(indexLocation, leafFiles.size(), sumRecordCount(leafFiles));
   }
@@ -397,6 +438,11 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             .collect(Collectors.toList());
 
     ScalarIndexCommitter committer = new ScalarIndexCommitter(catalog, io);
+    boolean fileIds = FILE_REFERENCE_ID.equals(fileReference(existing.properties()));
+    Preconditions.checkArgument(
+        !fileIds || existingSnapshot.dataFileDictionary() != null,
+        "Existing index %s uses file IDs but its snapshot has no data file dictionary",
+        indexIdent);
 
     if (sourceTableSnapshotId == currentTableSnapshotId) {
       // Already fresh -- nothing new to index. Commit is a no-op in effect (same leaf files,
@@ -419,8 +465,12 @@ class BuildScalarIndexProcedure extends BaseProcedure {
           INDEX_TYPE,
           upperTransform,
           keyColumnIds(keyFields),
+          ImmutableList.of(),
+          existing.properties(),
           existing.location(),
-          existingLeafFiles);
+          existingLeafFiles,
+          existingSnapshot.dataFileDictionary(),
+          existingSnapshot.dataFileCount());
       return new BuildResult(
           existing.location(), existingLeafFiles.size(), sumRecordCount(existingLeafFiles));
     }
@@ -436,6 +486,21 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     int targetLeafFiles = leafFileCount(options, addedRecords(table, existingLeafFiles));
     String leafDataLocation = existing.location() + "/data";
 
+    // Existing IDs never change: new data files get the next IDs in a new dictionary
+    List<String> dataFilePaths = null;
+    String dictionary = null;
+    if (fileIds) {
+      dataFilePaths =
+          Lists.newArrayList(
+              DataFileDictionary.read(io.newInputFile(existingSnapshot.dataFileDictionary())));
+      Set<String> known = Sets.newHashSet(dataFilePaths);
+      addedFilePaths.stream()
+          .filter(path -> !known.contains(path))
+          .sorted()
+          .forEach(dataFilePaths::add);
+      dictionary = writeDictionary(io, existing.location(), dataFilePaths);
+    }
+
     List<LeafFileWriteResult> newWriteResults =
         buildLeafFiles(
             newRowsDf,
@@ -445,7 +510,7 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             io,
             leafDataLocation,
             targetLeafFiles,
-            LeafWriteOptions.from(options));
+            leafWriteOptions(options, dataFilePaths));
     List<LeafFileMetadata> newLeafFiles = toLeafFileMetadata(newWriteResults);
     Preconditions.checkArgument(
         !newLeafFiles.isEmpty(),
@@ -461,10 +526,78 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         INDEX_TYPE,
         upperTransform,
         keyColumnIds(keyFields),
+        ImmutableList.of(),
+        existing.properties(),
         existing.location(),
-        allLeafFiles);
+        allLeafFiles,
+        dictionary,
+        fileIds ? dataFilePaths.size() : null);
 
     return new BuildResult(existing.location(), allLeafFiles.size(), sumRecordCount(allLeafFiles));
+  }
+
+  /** The requested leaf file reference; without the option, an existing index keeps its own. */
+  static String fileReference(Map<String, String> options, IndexMetadata existing) {
+    String requested = options.get(LEAF_FILE_REFERENCE_OPTION);
+    if (requested == null) {
+      return existing != null ? fileReference(existing.properties()) : FILE_REFERENCE_PATH;
+    }
+
+    String normalized = requested.toLowerCase(Locale.ROOT);
+    Preconditions.checkArgument(
+        FILE_REFERENCE_PATH.equals(normalized) || FILE_REFERENCE_ID.equals(normalized),
+        "Invalid %s: %s (expected %s or %s)",
+        LEAF_FILE_REFERENCE_OPTION,
+        requested,
+        FILE_REFERENCE_PATH,
+        FILE_REFERENCE_ID);
+    return normalized;
+  }
+
+  private static String fileReference(Map<String, String> properties) {
+    return properties
+        .getOrDefault(LEAF_FILE_REFERENCE_OPTION, FILE_REFERENCE_PATH)
+        .toLowerCase(Locale.ROOT);
+  }
+
+  /**
+   * The snapshot's data file paths, sorted so that file IDs are deterministic. The paths are the
+   * ones planning reports, which are also what the build reads through input_file_name().
+   */
+  private static List<String> dataFilePaths(Table table, long snapshotId) {
+    Set<String> paths = Sets.newTreeSet();
+    try (CloseableIterable<FileScanTask> tasks =
+        table.newScan().useSnapshot(snapshotId).planFiles()) {
+      tasks.forEach(task -> paths.add(task.file().location()));
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to list the data files of snapshot " + snapshotId, e);
+    }
+
+    return ImmutableList.copyOf(paths);
+  }
+
+  private static String writeDictionary(FileIO io, String indexLocation, List<String> paths) {
+    String location =
+        stripTrailingSlash(indexLocation) + "/metadata/data-files-" + UUID.randomUUID() + ".avro";
+    DataFileDictionary.write(io.newOutputFile(location), paths);
+    return location;
+  }
+
+  private LeafWriteOptions leafWriteOptions(
+      Map<String, String> options, List<String> dataFilePaths) {
+    LeafWriteOptions writeOptions = LeafWriteOptions.from(options);
+    if (dataFilePaths == null) {
+      return writeOptions;
+    }
+
+    Map<String, Integer> fileIds = Maps.newHashMapWithExpectedSize(dataFilePaths.size());
+    for (int id = 0; id < dataFilePaths.size(); id++) {
+      fileIds.put(dataFilePaths.get(id), id);
+    }
+
+    // Broadcast once instead of shipping the map with every leaf write task
+    JavaSparkContext sparkContext = JavaSparkContext.fromSparkContext(spark().sparkContext());
+    return writeOptions.withFileIds(sparkContext.broadcast(fileIds));
   }
 
   private static List<Integer> keyColumnIds(List<Types.NestedField> keyFields) {
@@ -508,19 +641,30 @@ class BuildScalarIndexProcedure extends BaseProcedure {
     private final long rowGroupSizeBytes;
     private final boolean includePosition;
     private final String compressionCodec;
+    // Data file path to file ID; null when entries store paths
+    private final Broadcast<Map<String, Integer>> fileIds;
 
     private LeafWriteOptions(
-        long rowGroupSizeBytes, boolean includePosition, String compressionCodec) {
+        long rowGroupSizeBytes,
+        boolean includePosition,
+        String compressionCodec,
+        Broadcast<Map<String, Integer>> fileIds) {
       this.rowGroupSizeBytes = rowGroupSizeBytes;
       this.includePosition = includePosition;
       this.compressionCodec = compressionCodec;
+      this.fileIds = fileIds;
     }
 
     static LeafWriteOptions from(Map<String, String> options) {
       return new LeafWriteOptions(
           leafRowGroupSizeBytes(options),
           PropertyUtil.propertyAsBoolean(options, INCLUDE_POSITION_OPTION, true),
-          leafCompressionCodec(options));
+          leafCompressionCodec(options),
+          null);
+    }
+
+    LeafWriteOptions withFileIds(Broadcast<Map<String, Integer>> ids) {
+      return new LeafWriteOptions(rowGroupSizeBytes, includePosition, compressionCodec, ids);
     }
   }
 
@@ -759,7 +903,10 @@ class BuildScalarIndexProcedure extends BaseProcedure {
             keyFields,
             writeOptions.rowGroupSizeBytes,
             writeOptions.includePosition,
-            writeOptions.compressionCodec)) {
+            writeOptions.compressionCodec,
+            writeOptions.fileIds != null)) {
+      Map<String, Integer> fileIds =
+          writeOptions.fileIds != null ? writeOptions.fileIds.value() : null;
       while (rows.hasNext()) {
         Row row = rows.next();
         List<Object> keyValues = Lists.newArrayListWithExpectedSize(dimensions);
@@ -769,10 +916,16 @@ class BuildScalarIndexProcedure extends BaseProcedure {
         long transformValue = row.getAs("__transform_value");
         String sourceFilePath = row.getAs("__source_file_path");
         LeafFileEntry.Builder entry =
-            LeafFileEntry.builder()
-                .keyValues(keyValues)
-                .transformValue(transformValue)
-                .filePath(sourceFilePath);
+            LeafFileEntry.builder().keyValues(keyValues).transformValue(transformValue);
+        if (fileIds != null) {
+          Integer fileId = fileIds.get(sourceFilePath);
+          // A path missing from the dictionary must fail the build, not write a wrong file ID
+          Preconditions.checkState(
+              fileId != null, "Data file %s is not in the data file dictionary", sourceFilePath);
+          entry.fileId(fileId);
+        } else {
+          entry.filePath(sourceFilePath);
+        }
         if (writeOptions.includePosition) {
           long position = row.getAs("__position");
           entry.position(position);

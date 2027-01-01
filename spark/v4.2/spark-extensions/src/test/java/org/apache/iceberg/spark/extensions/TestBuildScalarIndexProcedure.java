@@ -25,8 +25,10 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
+import org.apache.iceberg.index.DataFileDictionary;
 import org.apache.iceberg.index.IndexCatalog;
 import org.apache.iceberg.index.IndexIdentifier;
 import org.apache.iceberg.index.IndexMetadata;
@@ -34,6 +36,7 @@ import org.apache.iceberg.index.LeafFileEntry;
 import org.apache.iceberg.index.LeafFileReader;
 import org.apache.iceberg.index.TrackingFileEntry;
 import org.apache.iceberg.index.TrackingFileReader;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.spark.Spark3Util;
 import org.apache.iceberg.spark.SparkIndexCatalogs;
@@ -454,5 +457,140 @@ public class TestBuildScalarIndexProcedure extends ExtensionsTestBase {
     assertThat(sql("SELECT id FROM %s WHERE data IN ('key-7', 'key-1500', 'key-2999')", tableName))
         .containsExactlyInAnyOrder(row(7L), row(1500L), row(2999L));
     assertThat(sql("SELECT id FROM %s WHERE data = 'absent'", tableName)).isEmpty();
+  }
+
+  @Test
+  public void fileIdIndexAnswersLookups() throws Exception {
+    createStringRowsInFiles(4);
+    buildStringIndex("map('leaf.file-reference', 'id')");
+
+    IndexMetadata metadata = dataIndexMetadata();
+    assertThat(metadata.properties()).containsEntry("leaf.file-reference", "id");
+    assertThat(metadata.currentSnapshot().dataFileDictionary()).isNotNull();
+    assertThat(metadata.currentSnapshot().dataFileCount()).isEqualTo(dataFileCount());
+    assertEveryStringKeyIsFound();
+    assertThat(sql("SELECT id FROM %s WHERE data IN ('key-3', 'key-17', 'absent')", tableName))
+        .containsExactlyInAnyOrder(row(3L), row(17L));
+    assertThat(sql("SELECT id FROM %s WHERE data = 'absent'", tableName)).isEmpty();
+  }
+
+  @Test
+  public void incrementalFileIdBuildKeepsExistingIds() throws Exception {
+    createStringRowsInFiles(4);
+    buildStringIndex("map('leaf.file-reference', 'id')");
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    List<String> before =
+        DataFileDictionary.read(
+            table.io().newInputFile(dataIndexMetadata().currentSnapshot().dataFileDictionary()));
+
+    sql("INSERT INTO TABLE %s VALUES (21, 'key-21'), (22, 'key-22')", tableName);
+    buildStringIndex("map('mode', 'incremental')");
+
+    IndexMetadata metadata = dataIndexMetadata();
+    List<String> after =
+        DataFileDictionary.read(
+            table.io().newInputFile(metadata.currentSnapshot().dataFileDictionary()));
+    assertThat(metadata.snapshots()).hasSize(2);
+    assertThat(after).hasSizeGreaterThan(before.size()).startsWith(before.toArray(new String[0]));
+    assertEveryStringKeyIsFound();
+    assertThat(sql("SELECT id FROM %s WHERE data = 'key-22'", tableName)).containsExactly(row(22L));
+  }
+
+  @Test
+  public void missingDictionaryFallsBackToNormalPlanning() throws Exception {
+    createStringRowsInFiles(4);
+    buildStringIndex("map('leaf.file-reference', 'id')");
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    table.io().deleteFile(dataIndexMetadata().currentSnapshot().dataFileDictionary());
+
+    assertEveryStringKeyIsFound();
+  }
+
+  @Test
+  public void dictionaryWithTheWrongCountFallsBackToNormalPlanning() throws Exception {
+    createStringRowsInFiles(4);
+    buildStringIndex("map('leaf.file-reference', 'id')");
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    String dictionary = dataIndexMetadata().currentSnapshot().dataFileDictionary();
+    // Drops the last path, so the last file's IDs would have no path
+    List<String> paths = DataFileDictionary.read(table.io().newInputFile(dictionary));
+    DataFileDictionary.write(
+        table.io().newOutputFile(dictionary), paths.subList(0, paths.size() - 1));
+
+    assertEveryStringKeyIsFound();
+  }
+
+  @Test
+  public void fileIdIndexIsSmallerThanPathIndex() throws Exception {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    sql(
+        "INSERT INTO TABLE %s SELECT /*+ REPARTITION(200) */ id, concat('key-', CAST(id AS STRING))"
+            + " FROM range(0, 20000)",
+        tableName);
+
+    buildStringIndex("map('target-leaf-files', '4')");
+    long pathBytes = leafBytes();
+    buildStringIndex("map('target-leaf-files', '4', 'leaf.file-reference', 'id')");
+    long idBytes = leafBytes();
+
+    System.out.printf(
+        "SCALAR leaf bytes over %d data files: paths %,d, file IDs %,d%n",
+        dataFileCount(), pathBytes, idBytes);
+    assertThat(dataIndexMetadata().snapshots()).hasSize(1);
+    assertThat(idBytes).isLessThan(pathBytes);
+  }
+
+  private void createStringRowsInFiles(int files) {
+    sql("CREATE TABLE %s (id bigint NOT NULL, data string) USING iceberg", tableName);
+    for (int file = 0; file < files; file++) {
+      int first = file * 5 + 1;
+      sql(
+          "INSERT INTO TABLE %s SELECT id, concat('key-', CAST(id AS STRING)) FROM range(%d, %d)",
+          tableName, first, first + 5);
+    }
+  }
+
+  private void buildStringIndex(String options) {
+    sql(
+        "CALL %s.system.build_scalar_index(table => '%s', columns => array('data'),"
+            + " transform => 'HASH', options => %s)",
+        catalogName, tableIdent, options);
+  }
+
+  private IndexMetadata dataIndexMetadata() throws Exception {
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    IndexCatalog indexCatalog = SparkIndexCatalogs.get().catalogFor(table);
+    return indexCatalog.loadIndex(
+        IndexIdentifier.of(TableIdentifier.parse(table.name()), "data_idx"));
+  }
+
+  private void assertEveryStringKeyIsFound() {
+    for (long id = 1; id <= 20; id++) {
+      assertThat(sql("SELECT id FROM %s WHERE data = 'key-%d'", tableName, id))
+          .as("Lookup for key-%d", id)
+          .containsExactly(row(id));
+    }
+  }
+
+  private int dataFileCount() throws Exception {
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    int count = 0;
+    try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+      for (FileScanTask ignored : tasks) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private long leafBytes() throws Exception {
+    Table table = Spark3Util.loadIcebergTable(spark, tableName);
+    long bytes = 0;
+    for (TrackingFileEntry leaf :
+        TrackingFileReader.readAll(
+            table.io().newInputFile(dataIndexMetadata().currentSnapshot().trackingFile()))) {
+      bytes += leaf.fileSizeInBytes();
+    }
+    return bytes;
   }
 }
