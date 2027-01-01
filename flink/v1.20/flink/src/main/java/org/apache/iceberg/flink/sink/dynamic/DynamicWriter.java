@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.apache.flink.annotation.VisibleForTesting;
@@ -57,7 +58,7 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
 
   private static final Logger LOG = LoggerFactory.getLogger(DynamicWriter.class);
 
-  private final Map<WriteTarget, RowDataTaskWriterFactory> taskWriterFactories;
+  private final Map<WriteTarget, CachedTaskWriterFactory> taskWriterFactories;
   private final Map<WriteTarget, TaskWriter<RowData>> writers;
   private final Configuration flinkConfig;
   private final Map<String, String> commonWriteProperties;
@@ -99,55 +100,63 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
                 element.upsertMode(),
                 element.equalityFields()),
             writerKey -> {
-              RowDataTaskWriterFactory taskWriterFactory =
-                  taskWriterFactories.computeIfAbsent(
-                      writerKey,
-                      factoryKey -> {
-                        Table table =
-                            catalog.loadTable(TableIdentifier.parse(factoryKey.tableName()));
-
-                        Set<Integer> equalityFieldIds =
-                            getEqualityFields(table, element.equalityFields());
-                        if (element.upsertMode()) {
-                          Preconditions.checkState(
-                              !equalityFieldIds.isEmpty(),
-                              "Equality field columns shouldn't be empty when configuring to use UPSERT data.");
-
-                          if (!table.spec().isUnpartitioned()) {
-                            for (PartitionField partitionField : table.spec().fields()) {
-                              Preconditions.checkState(
-                                  equalityFieldIds.contains(partitionField.sourceId()),
-                                  "In UPSERT mode, partition field '%s' should be included in equality fields: '%s'",
-                                  partitionField,
-                                  equalityFieldIds);
-                            }
-                          }
-                        }
-
-                        FlinkWriteConf flinkWriteConf =
-                            new FlinkWriteConf(table, commonWriteProperties, flinkConfig);
-                        Map<String, String> tableWriteProperties =
-                            SinkUtil.writeProperties(
-                                flinkWriteConf.dataFileFormat(), flinkWriteConf, table);
-
-                        LOG.debug("Creating new writer factory for table '{}'", table.name());
-                        return new RowDataTaskWriterFactory(
-                            () -> table,
-                            FlinkSchemaUtil.convert(element.schema()),
-                            flinkWriteConf.targetDataFileSize(),
-                            flinkWriteConf.dataFileFormat(),
-                            tableWriteProperties,
-                            Lists.newArrayList(equalityFieldIds),
-                            element.upsertMode(),
-                            element.schema(),
-                            element.spec());
-                      });
+              Table table = catalog.loadTable(TableIdentifier.parse(writerKey.tableName()));
+              CachedTaskWriterFactory cachedFactory = taskWriterFactories.get(writerKey);
+              RowDataTaskWriterFactory taskWriterFactory;
+              if (cachedFactory != null && cachedFactory.matches(table)) {
+                taskWriterFactory = cachedFactory.factory;
+              } else {
+                if (cachedFactory != null) {
+                  LOG.info(
+                      "Table {} was re-created, rebuilding writer factory for the new table",
+                      writerKey.tableName());
+                }
+                taskWriterFactory = createTaskWriterFactory(table, element);
+                taskWriterFactories.put(
+                    writerKey, new CachedTaskWriterFactory(table, taskWriterFactory));
+              }
 
               taskWriterFactory.initialize(subTaskId, attemptId);
               return taskWriterFactory.create();
             })
         .write(element.rowData());
     metrics.mainMetricsGroup().getNumRecordsSendCounter().inc();
+  }
+
+  private RowDataTaskWriterFactory createTaskWriterFactory(
+      Table table, DynamicRecordInternal element) {
+    Set<Integer> equalityFieldIds = getEqualityFields(table, element.equalityFields());
+    if (element.upsertMode()) {
+      Preconditions.checkState(
+          !equalityFieldIds.isEmpty(),
+          "Equality field columns shouldn't be empty when configuring to use UPSERT data.");
+
+      if (!table.spec().isUnpartitioned()) {
+        for (PartitionField partitionField : table.spec().fields()) {
+          Preconditions.checkState(
+              equalityFieldIds.contains(partitionField.sourceId()),
+              "In UPSERT mode, partition field '%s' should be included in equality fields: '%s'",
+              partitionField,
+              equalityFieldIds);
+        }
+      }
+    }
+
+    FlinkWriteConf flinkWriteConf = new FlinkWriteConf(table, commonWriteProperties, flinkConfig);
+    Map<String, String> tableWriteProperties =
+        SinkUtil.writeProperties(flinkWriteConf.dataFileFormat(), flinkWriteConf, table);
+
+    LOG.debug("Creating new writer factory for table '{}'", table.name());
+    return new RowDataTaskWriterFactory(
+        () -> table,
+        FlinkSchemaUtil.convert(element.schema()),
+        flinkWriteConf.targetDataFileSize(),
+        flinkWriteConf.dataFileFormat(),
+        tableWriteProperties,
+        Lists.newArrayList(equalityFieldIds),
+        element.upsertMode(),
+        element.schema(),
+        element.spec());
   }
 
   @Override
@@ -220,7 +229,24 @@ class DynamicWriter implements CommittingSinkWriter<DynamicRecordInternal, Dynam
   }
 
   @VisibleForTesting
-  Map<WriteTarget, RowDataTaskWriterFactory> getTaskWriterFactories() {
+  Map<WriteTarget, CachedTaskWriterFactory> getTaskWriterFactories() {
     return taskWriterFactories;
+  }
+
+  static class CachedTaskWriterFactory {
+    private final String tableUuid;
+    private final String tableLocation;
+    private final RowDataTaskWriterFactory factory;
+
+    CachedTaskWriterFactory(Table table, RowDataTaskWriterFactory factory) {
+      this.tableUuid = table.uuid();
+      this.tableLocation = table.location();
+      this.factory = factory;
+    }
+
+    boolean matches(Table table) {
+      return Objects.equals(tableUuid, table.uuid())
+          && Objects.equals(tableLocation, table.location());
+    }
   }
 }

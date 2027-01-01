@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.apache.flink.core.io.SimpleVersionedSerialization;
 import org.apache.flink.streaming.api.connector.sink2.CommittableMessage;
@@ -34,6 +35,7 @@ import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 import org.apache.iceberg.flink.HadoopCatalogExtension;
 import org.apache.iceberg.flink.sink.DeltaManifests;
@@ -212,6 +214,42 @@ class TestDynamicWriteResultAggregator {
           .isEqualTo(testHarness.getEnvironment().getJobID().toString());
       assertThat(dynamicCommittable.operatorId())
           .isEqualTo(testHarness.getOperator().getOperatorID().toString());
+    }
+  }
+
+
+  @Test
+  void writesManifestsToRecreatedTable() throws Exception {
+    TableIdentifier tableIdentifier = TableIdentifier.of("table");
+    Table table = CATALOG_EXTENSION.catalog().createTable(tableIdentifier, new Schema());
+    String oldLocation = table.location();
+
+    DynamicWriteResultAggregator aggregator =
+        new DynamicWriteResultAggregator(
+            CATALOG_EXTENSION.catalogLoader(), cacheMaximumSize, "sinkId");
+    try (OneInputStreamOperatorTestHarness<
+            CommittableMessage<DynamicWriteResult>, CommittableMessage<DynamicCommittable>>
+        testHarness = new OneInputStreamOperatorTestHarness<>(aggregator)) {
+      testHarness.open();
+      TableKey tableKey = new TableKey("table", "branch");
+
+      testHarness.processElement(createRecord(tableKey, 1L, DATA_FILE.specId(), DATA_FILE));
+      testHarness.prepareSnapshotPreBarrier(1L);
+      assertThat(getManifestPaths(Lists.newArrayList(testHarness.getRecordOutput().iterator())))
+          .allMatch(path -> path.startsWith(oldLocation));
+
+      CATALOG_EXTENSION.catalog().dropTable(tableIdentifier, true);
+      String newLocation = oldLocation + "-recreated";
+      CATALOG_EXTENSION
+          .catalog()
+          .createTable(
+              tableIdentifier, new Schema(), PartitionSpec.unpartitioned(), newLocation, Map.of());
+
+      testHarness.processElement(createRecord(tableKey, 2L, DATA_FILE.specId(), DATA_FILE));
+      testHarness.prepareSnapshotPreBarrier(2L);
+
+      assertThat(getManifestPaths(Lists.newArrayList(testHarness.getRecordOutput().iterator())))
+          .anyMatch(path -> path.startsWith(newLocation));
     }
   }
 

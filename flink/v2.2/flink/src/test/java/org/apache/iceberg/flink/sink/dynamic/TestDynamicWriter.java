@@ -32,6 +32,7 @@ import org.apache.flink.configuration.Configuration;
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
 import org.apache.flink.table.data.RowData;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.Catalog;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -326,6 +327,34 @@ class TestDynamicWriter extends TestFlinkIcebergSinkBase {
 
     // File names must be different
     assertThat(firstFile.getName()).isNotEqualTo(secondFile.getName());
+  }
+
+
+  @Test
+  void writesToRecreatedTable() throws Exception {
+    Catalog catalog = CATALOG_EXTENSION.catalog();
+    Table table = catalog.createTable(TABLE1, SimpleDataUtil.SCHEMA);
+    String oldLocation = table.location();
+    DynamicWriter dynamicWriter = createDynamicWriter(catalog);
+
+    dynamicWriter.write(getDynamicRecordInternal(table), null);
+    dynamicWriter.prepareCommit();
+    assertThat(getNumDataFiles(table)).isEqualTo(1);
+
+    catalog.dropTable(TABLE1, true);
+    String newLocation = oldLocation + "-recreated";
+    Table recreatedTable =
+        catalog.createTable(
+            TABLE1, SimpleDataUtil.SCHEMA, PartitionSpec.unpartitioned(), newLocation, Map.of());
+
+    dynamicWriter.write(getDynamicRecordInternal(recreatedTable), null);
+    Collection<DynamicWriteResult> writeResults = dynamicWriter.prepareCommit();
+
+    assertThat(writeResults).hasSize(1);
+    assertThat(writeResults.iterator().next().writeResult().dataFiles()[0].location())
+        .startsWith(newLocation);
+    assertThat(getNumDataFiles(recreatedTable)).isEqualTo(1);
+    dynamicWriter.close();
   }
 
   @Test
