@@ -278,6 +278,14 @@ public final class TestStructuredStreamingRead3 extends CatalogTestBase {
   }
 
   @Test
+  public void testReadStreamWithLongMaxRows() throws Exception {
+    appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
+    assertMicroBatchRecordSizes(
+        ImmutableMap.of(SparkReadOptions.STREAMING_MAX_ROWS_PER_MICRO_BATCH, "4000000000"),
+        List.of(7L));
+  }
+
+  @Test
   public void testReadStreamWithCompositeReadLimit() throws Exception {
     appendDataAsMultipleSnapshots(TEST_DATA_MULTIPLE_SNAPSHOTS);
 
