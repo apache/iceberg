@@ -107,6 +107,51 @@ public class TestFileScanTaskParser {
     assertFileScanTaskEquals(fileScanTask, deserializedTask, specsById, caseSensitive);
   }
 
+  @Test
+  public void testFileScanTaskWithGlobalEqualityDeletesOfAlwaysNullSpec() {
+    boolean caseSensitive = true;
+    PartitionSpec alwaysNullSpec =
+        PartitionSpec.builderFor(TestBase.SCHEMA)
+            .withSpecId(1)
+            .alwaysNull("data", "data_bucket")
+            .build();
+    Map<Integer, PartitionSpec> specsById =
+        ImmutableMap.of(
+            TestBase.SPEC.specId(), TestBase.SPEC, alwaysNullSpec.specId(), alwaysNullSpec);
+    // a delete file read from a manifest of a spec with only void transforms has partition data
+    DeleteFile globalDeletes =
+        new GenericDeleteFile(
+            alwaysNullSpec.specId(),
+            FileContent.EQUALITY_DELETES,
+            "/path/to/global-eq-deletes.parquet",
+            FileFormat.PARQUET,
+            new PartitionData(alwaysNullSpec.partitionType()),
+            10,
+            new Metrics(1L),
+            new int[] {1},
+            SortOrder.unsorted().orderId(),
+            null,
+            null,
+            null,
+            null,
+            null);
+    FileScanTask fileScanTask =
+        new BaseFileScanTask(
+            TestBase.FILE_A,
+            new DeleteFile[] {TestBase.FILE_A2_DELETES, globalDeletes},
+            SchemaParser.toJson(TestBase.SCHEMA),
+            PartitionSpecParser.toJson(TestBase.SPEC),
+            ResidualEvaluator.unpartitioned(Expressions.alwaysTrue()));
+
+    assertThat(ScanTaskParser.toJson(fileScanTask))
+        .isEqualTo(fileScanTaskWithGlobalEqualityDeletesJson());
+
+    FileScanTask deserializedTask =
+        ScanTaskParser.fromJson(fileScanTaskWithGlobalEqualityDeletesJson(), caseSensitive);
+
+    assertFileScanTaskEquals(fileScanTask, deserializedTask, specsById, caseSensitive);
+  }
+
   private FileScanTask createFileScanTask(PartitionSpec spec, boolean caseSensitive) {
     ResidualEvaluator residualEvaluator;
     if (spec.isUnpartitioned()) {
