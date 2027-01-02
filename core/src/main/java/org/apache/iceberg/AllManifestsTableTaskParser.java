@@ -82,31 +82,39 @@ class AllManifestsTableTaskParser {
 
     Schema dataTableSchema = SchemaParser.fromJson(JsonUtil.get(DATA_TABLE_SCHEMA, jsonNode));
     FileIO fileIO = FileIOParser.fromJson(JsonUtil.get(FILE_IO, jsonNode), null);
-    Schema schema = SchemaParser.fromJson(JsonUtil.get(SCHEMA, jsonNode));
+    try {
+      Schema schema = SchemaParser.fromJson(JsonUtil.get(SCHEMA, jsonNode));
 
-    JsonNode specsArray = JsonUtil.get(SPECS, jsonNode);
-    Preconditions.checkArgument(
-        specsArray.isArray(), "Invalid JSON node for partition specs: non-array (%s)", specsArray);
+      JsonNode specsArray = JsonUtil.get(SPECS, jsonNode);
+      Preconditions.checkArgument(
+          specsArray.isArray(),
+          "Invalid JSON node for partition specs: non-array (%s)",
+          specsArray);
 
-    ImmutableList.Builder<PartitionSpec> specsBuilder = ImmutableList.builder();
-    for (JsonNode specNode : specsArray) {
-      PartitionSpec spec = PartitionSpecParser.fromJson(dataTableSchema, specNode);
-      specsBuilder.add(spec);
+      ImmutableList.Builder<PartitionSpec> specsBuilder = ImmutableList.builder();
+      for (JsonNode specNode : specsArray) {
+        PartitionSpec spec = PartitionSpecParser.fromJson(dataTableSchema, specNode);
+        specsBuilder.add(spec);
+      }
+
+      Map<Integer, PartitionSpec> specsById = PartitionUtil.indexSpecs(specsBuilder.build());
+      String manifestListLocation = JsonUtil.getString(MANIFEST_LIST_LOCATION, jsonNode);
+      String manifestListKeyId = JsonUtil.getStringOrNull(MANIFEST_LIST_KEY_ID, jsonNode);
+      Expression residualFilter = ExpressionParser.fromJson(JsonUtil.get(RESIDUAL, jsonNode));
+      long referenceSnapshotId = JsonUtil.getLong(REFERENCE_SNAPSHOT_ID, jsonNode);
+
+      return new AllManifestsTable.ManifestListReadTask(
+          dataTableSchema,
+          fileIO,
+          schema,
+          specsById,
+          new BaseManifestListFile(manifestListLocation, manifestListKeyId),
+          residualFilter,
+          referenceSnapshotId,
+          true);
+    } catch (RuntimeException | Error e) {
+      BaseMetadataTable.closeIOSuppressing(fileIO, e);
+      throw e;
     }
-
-    Map<Integer, PartitionSpec> specsById = PartitionUtil.indexSpecs(specsBuilder.build());
-    String manifestListLocation = JsonUtil.getString(MANIFEST_LIST_LOCATION, jsonNode);
-    String manifestListKeyId = JsonUtil.getStringOrNull(MANIFEST_LIST_KEY_ID, jsonNode);
-    Expression residualFilter = ExpressionParser.fromJson(JsonUtil.get(RESIDUAL, jsonNode));
-    long referenceSnapshotId = JsonUtil.getLong(REFERENCE_SNAPSHOT_ID, jsonNode);
-
-    return new AllManifestsTable.ManifestListReadTask(
-        dataTableSchema,
-        fileIO,
-        schema,
-        specsById,
-        new BaseManifestListFile(manifestListLocation, manifestListKeyId),
-        residualFilter,
-        referenceSnapshotId);
   }
 }

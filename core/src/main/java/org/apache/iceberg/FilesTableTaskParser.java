@@ -78,22 +78,28 @@ class FilesTableTaskParser {
     Schema projection = SchemaParser.fromJson(JsonUtil.get(PROJECTION, jsonNode));
 
     FileIO fileIO = FileIOParser.fromJson(JsonUtil.get(FILE_IO, jsonNode), null);
+    try {
+      JsonNode specsArray = JsonUtil.get(SPECS, jsonNode);
+      Preconditions.checkArgument(
+          specsArray.isArray(),
+          "Invalid JSON node for partition specs: non-array (%s)",
+          specsArray);
 
-    JsonNode specsArray = JsonUtil.get(SPECS, jsonNode);
-    Preconditions.checkArgument(
-        specsArray.isArray(), "Invalid JSON node for partition specs: non-array (%s)", specsArray);
+      ImmutableList.Builder<PartitionSpec> specsBuilder = ImmutableList.builder();
+      for (JsonNode specNode : specsArray) {
+        PartitionSpec spec = PartitionSpecParser.fromJson(dataTableSchema, specNode);
+        specsBuilder.add(spec);
+      }
 
-    ImmutableList.Builder<PartitionSpec> specsBuilder = ImmutableList.builder();
-    for (JsonNode specNode : specsArray) {
-      PartitionSpec spec = PartitionSpecParser.fromJson(dataTableSchema, specNode);
-      specsBuilder.add(spec);
+      Map<Integer, PartitionSpec> specsById = PartitionUtil.indexSpecs(specsBuilder.build());
+      Expression residualFilter = ExpressionParser.fromJson(JsonUtil.get(RESIDUAL, jsonNode));
+      ManifestFile manifestFile = ManifestFileParser.fromJson(JsonUtil.get(MANIFEST, jsonNode));
+
+      return new BaseFilesTable.ManifestReadTask(
+          dataTableSchema, fileIO, specsById, manifestFile, projection, residualFilter, true);
+    } catch (RuntimeException | Error e) {
+      BaseMetadataTable.closeIOSuppressing(fileIO, e);
+      throw e;
     }
-
-    Map<Integer, PartitionSpec> specsById = PartitionUtil.indexSpecs(specsBuilder.build());
-    Expression residualFilter = ExpressionParser.fromJson(JsonUtil.get(RESIDUAL, jsonNode));
-    ManifestFile manifestFile = ManifestFileParser.fromJson(JsonUtil.get(MANIFEST, jsonNode));
-
-    return new BaseFilesTable.ManifestReadTask(
-        dataTableSchema, fileIO, specsById, manifestFile, projection, residualFilter);
   }
 }

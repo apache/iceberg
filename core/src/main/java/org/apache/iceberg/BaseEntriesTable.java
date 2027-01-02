@@ -288,12 +288,13 @@ abstract class BaseEntriesTable extends BaseMetadataTable {
     private final Schema fileProjection;
     private final Schema dataTableSchema;
     private final FileIO io;
+    private final boolean ownsIO;
     private final ManifestFile manifest;
     private final Map<Integer, PartitionSpec> specsById;
 
     private ManifestReadTask(
         Table table, ManifestFile manifest, Schema projection, Expression filter) {
-      this(table.schema(), table.io(), table.specs(), manifest, projection, filter);
+      this(table.schema(), table.io(), table.specs(), manifest, projection, filter, false);
     }
 
     ManifestReadTask(
@@ -303,6 +304,17 @@ abstract class BaseEntriesTable extends BaseMetadataTable {
         ManifestFile manifest,
         Schema projection,
         Expression filter) {
+      this(dataTableSchema, io, specsById, manifest, projection, filter, false);
+    }
+
+    ManifestReadTask(
+        Schema dataTableSchema,
+        FileIO io,
+        Map<Integer, PartitionSpec> specsById,
+        ManifestFile manifest,
+        Schema projection,
+        Expression filter,
+        boolean ownsIO) {
       super(
           DataFiles.fromManifest(manifest),
           null,
@@ -311,6 +323,7 @@ abstract class BaseEntriesTable extends BaseMetadataTable {
           ResidualEvaluator.unpartitioned(filter));
       this.projection = projection;
       this.io = io;
+      this.ownsIO = ownsIO;
       this.manifest = manifest;
       this.specsById = Maps.newHashMap(specsById);
       this.dataTableSchema = dataTableSchema;
@@ -335,22 +348,28 @@ abstract class BaseEntriesTable extends BaseMetadataTable {
 
     @Override
     public CloseableIterable<StructLike> rows() {
-      Types.NestedField readableMetricsField = projection.findField(MetricsUtil.READABLE_METRICS);
+      return BaseMetadataTable.closeIOOnClose(
+          io,
+          ownsIO,
+          () -> {
+            Types.NestedField readableMetricsField =
+                projection.findField(MetricsUtil.READABLE_METRICS);
 
-      if (readableMetricsField == null) {
-        StructProjection structProjection = structProjection(projection);
+            if (readableMetricsField == null) {
+              StructProjection structProjection = structProjection(projection);
 
-        return CloseableIterable.transform(
-            entries(fileProjection), entry -> structProjection.wrap((StructLike) entry));
-      } else {
-        Schema requiredFileProjection = requiredFileProjection();
-        Schema actualProjection = removeReadableMetrics(projection, readableMetricsField);
-        StructProjection structProjection = structProjection(actualProjection);
+              return CloseableIterable.transform(
+                  entries(fileProjection), entry -> structProjection.wrap((StructLike) entry));
+            } else {
+              Schema requiredFileProjection = requiredFileProjection();
+              Schema actualProjection = removeReadableMetrics(projection, readableMetricsField);
+              StructProjection structProjection = structProjection(actualProjection);
 
-        return CloseableIterable.transform(
-            entries(requiredFileProjection),
-            entry -> withReadableMetrics(structProjection, entry, readableMetricsField));
-      }
+              return CloseableIterable.transform(
+                  entries(requiredFileProjection),
+                  entry -> withReadableMetrics(structProjection, entry, readableMetricsField));
+            }
+          });
     }
 
     /**

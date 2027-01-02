@@ -129,6 +129,7 @@ abstract class BaseFilesTable extends BaseMetadataTable {
   static class ManifestReadTask extends BaseFileScanTask implements DataTask {
 
     private final FileIO io;
+    private final boolean ownsIO;
     private final Map<Integer, PartitionSpec> specsById;
     private final ManifestFile manifest;
     private final Schema dataTableSchema;
@@ -136,7 +137,7 @@ abstract class BaseFilesTable extends BaseMetadataTable {
 
     private ManifestReadTask(
         Table table, ManifestFile manifest, Schema projection, Expression filter) {
-      this(table.schema(), table.io(), table.specs(), manifest, projection, filter);
+      this(table.schema(), table.io(), table.specs(), manifest, projection, filter, false);
     }
 
     ManifestReadTask(
@@ -146,6 +147,17 @@ abstract class BaseFilesTable extends BaseMetadataTable {
         ManifestFile manifest,
         Schema projection,
         Expression filter) {
+      this(dataTableSchema, io, specsById, manifest, projection, filter, false);
+    }
+
+    ManifestReadTask(
+        Schema dataTableSchema,
+        FileIO io,
+        Map<Integer, PartitionSpec> specsById,
+        ManifestFile manifest,
+        Schema projection,
+        Expression filter,
+        boolean ownsIO) {
       super(
           DataFiles.fromManifest(manifest),
           null,
@@ -153,6 +165,7 @@ abstract class BaseFilesTable extends BaseMetadataTable {
           PartitionSpecParser.toJson(PartitionSpec.unpartitioned()),
           ResidualEvaluator.unpartitioned(filter));
       this.io = io;
+      this.ownsIO = ownsIO;
       this.specsById = Maps.newHashMap(specsById);
       this.manifest = manifest;
       this.dataTableSchema = dataTableSchema;
@@ -161,16 +174,22 @@ abstract class BaseFilesTable extends BaseMetadataTable {
 
     @Override
     public CloseableIterable<StructLike> rows() {
-      Types.NestedField readableMetricsField = projection.findField(MetricsUtil.READABLE_METRICS);
+      return BaseMetadataTable.closeIOOnClose(
+          io,
+          ownsIO,
+          () -> {
+            Types.NestedField readableMetricsField =
+                projection.findField(MetricsUtil.READABLE_METRICS);
 
-      if (readableMetricsField == null) {
-        return CloseableIterable.transform(files(projection), file -> (StructLike) file);
-      } else {
-
-        Schema actualProjection = projectionForReadableMetrics(projection, readableMetricsField);
-        return CloseableIterable.transform(
-            files(actualProjection), f -> withReadableMetrics(f, readableMetricsField));
-      }
+            if (readableMetricsField == null) {
+              return CloseableIterable.transform(files(projection), file -> (StructLike) file);
+            } else {
+              Schema actualProjection =
+                  projectionForReadableMetrics(projection, readableMetricsField);
+              return CloseableIterable.transform(
+                  files(actualProjection), f -> withReadableMetrics(f, readableMetricsField));
+            }
+          });
     }
 
     @Override
