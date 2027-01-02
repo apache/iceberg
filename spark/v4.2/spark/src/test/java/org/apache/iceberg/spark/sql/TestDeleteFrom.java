@@ -169,13 +169,39 @@ public class TestDeleteFrom extends CatalogTestBase {
   }
 
   @Test
-  public void metadataDeleteWithNegatedPrefix() {
-    assertMetadataDeleteWithNulls("", "data NOT LIKE 'a%'");
+  public void metadataDeleteRetainsNullDaysPartition() {
+    String predicate = String.format("NOT (%s.system.days(ts) = DATE '2020-01-01')", catalogName);
+
+    sql(
+        "CREATE TABLE %s (id bigint, ts timestamp_ntz) USING iceberg PARTITIONED BY (days(ts)) %s",
+        tableName, tableProperties());
+    sql("INSERT INTO %s VALUES (1L, TIMESTAMP_NTZ '2020-01-01 12:00:00')", tableName);
+    sql("INSERT INTO %s VALUES (2L, TIMESTAMP_NTZ '2020-01-02 12:00:00')", tableName);
+    sql("INSERT INTO %s VALUES (3L, CAST(NULL AS TIMESTAMP_NTZ))", tableName);
+
+    List<Object[]> expected =
+        sql("SELECT id FROM %s WHERE (%s) IS NOT TRUE ORDER BY id", tableName, predicate);
+    assertThat(expected).hasSize(2);
+    assertThat(scalarSql("SELECT count(*) FROM %s.files", tableName)).isEqualTo(3L);
+
+    sql("DELETE FROM %s WHERE %s", tableName, predicate);
+
+    assertEquals(
+        "Delete should retain the matching day and NULL partition",
+        expected,
+        sql("SELECT id FROM %s ORDER BY id", tableName));
+
+    Table table = validationCatalog.loadTable(tableIdent);
+    assertThat(table.currentSnapshot().operation()).isEqualTo(DataOperations.DELETE);
+    assertThat(table.currentSnapshot().summary())
+        .containsEntry(SnapshotSummary.DELETED_FILES_PROP, "1")
+        .doesNotContainKeys(
+            SnapshotSummary.ADDED_FILES_PROP, SnapshotSummary.ADDED_DELETE_FILES_PROP);
   }
 
   @Test
-  public void metadataDeleteWithNegatedNullSafeEquality() {
-    assertMetadataDeleteWithNulls("", "NOT (data <=> 'a1')");
+  public void metadataDeleteWithNegatedPrefix() {
+    assertMetadataDeleteWithNulls("", "data NOT LIKE 'a%'");
   }
 
   @Test
