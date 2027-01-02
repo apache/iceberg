@@ -163,6 +163,7 @@ public class AllManifestsTable extends BaseMetadataTable {
   static class ManifestListReadTask implements DataTask {
     private final Schema dataTableSchema;
     private final FileIO io;
+    private final boolean ownsIO;
     private final Schema schema;
     private final Map<Integer, PartitionSpec> specs;
     private final ManifestListFile manifestList;
@@ -178,8 +179,21 @@ public class AllManifestsTable extends BaseMetadataTable {
         ManifestListFile manifestList,
         Expression residual,
         long referenceSnapshotId) {
+      this(dataTableSchema, io, schema, specs, manifestList, residual, referenceSnapshotId, false);
+    }
+
+    ManifestListReadTask(
+        Schema dataTableSchema,
+        FileIO io,
+        Schema schema,
+        Map<Integer, PartitionSpec> specs,
+        ManifestListFile manifestList,
+        Expression residual,
+        long referenceSnapshotId,
+        boolean ownsIO) {
       this.dataTableSchema = dataTableSchema;
       this.io = io;
+      this.ownsIO = ownsIO;
       this.schema = schema;
       this.specs = specs;
       this.manifestList = manifestList;
@@ -194,28 +208,36 @@ public class AllManifestsTable extends BaseMetadataTable {
 
     @Override
     public CloseableIterable<StructLike> rows() {
-      try (CloseableIterable<ManifestFile> manifests =
-          InternalData.read(FileFormat.AVRO, io.newInputFile(manifestList))
-              .setRootType(GenericManifestFile.class)
-              .setCustomType(
-                  ManifestFile.PARTITION_SUMMARIES_ELEMENT_ID, GenericPartitionFieldSummary.class)
-              .project(ManifestFile.schema())
-              .build()) {
+      return BaseMetadataTable.closeIOOnClose(
+          io,
+          ownsIO,
+          () -> {
+            try (CloseableIterable<ManifestFile> manifests =
+                InternalData.read(FileFormat.AVRO, io.newInputFile(manifestList))
+                    .setRootType(GenericManifestFile.class)
+                    .setCustomType(
+                        ManifestFile.PARTITION_SUMMARIES_ELEMENT_ID,
+                        GenericPartitionFieldSummary.class)
+                    .project(ManifestFile.schema())
+                    .build()) {
 
-        CloseableIterable<StructLike> rowIterable =
-            CloseableIterable.transform(
-                manifests,
-                manifest ->
-                    manifestFileToRow(
-                        specs.get(manifest.partitionSpecId()), manifest, referenceSnapshotId));
+              CloseableIterable<StructLike> rowIterable =
+                  CloseableIterable.transform(
+                      manifests,
+                      manifest ->
+                          manifestFileToRow(
+                              specs.get(manifest.partitionSpecId()),
+                              manifest,
+                              referenceSnapshotId));
 
-        StructProjection projection = StructProjection.create(MANIFEST_FILE_SCHEMA, schema);
-        return CloseableIterable.transform(rowIterable, projection::wrap);
+              StructProjection projection = StructProjection.create(MANIFEST_FILE_SCHEMA, schema);
+              return CloseableIterable.transform(rowIterable, projection::wrap);
 
-      } catch (IOException e) {
-        throw new RuntimeIOException(
-            e, "Cannot read manifest list file: %s", manifestList.location());
-      }
+            } catch (IOException e) {
+              throw new RuntimeIOException(
+                  e, "Cannot read manifest list file: %s", manifestList.location());
+            }
+          });
     }
 
     @Override

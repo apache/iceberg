@@ -18,13 +18,19 @@
  */
 package org.apache.iceberg;
 
+import java.io.IOException;
 import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.iceberg.encryption.EncryptionManager;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.CloseableIterator;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.LocationProvider;
 import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
@@ -229,6 +235,112 @@ public abstract class BaseMetadataTable extends BaseReadOnlyTable implements Ser
   @Override
   public String toString() {
     return name();
+  }
+
+  static <T> CloseableIterable<T> closeIOOnClose(
+      FileIO io, boolean ownsIO, Supplier<CloseableIterable<T>> rowsSupplier) {
+    if (!ownsIO) {
+      return rowsSupplier.get();
+    }
+
+    CloseableIterable<T> rows;
+    try {
+      rows = rowsSupplier.get();
+    } catch (RuntimeException | Error e) {
+      closeIOSuppressing(io, e);
+      throw e;
+    }
+
+    return new OwnedIORows<>(rows, io);
+  }
+
+  static void closeIOSuppressing(FileIO io, Throwable failure) {
+    try {
+      io.close();
+    } catch (RuntimeException | Error e) {
+      if (failure != null) {
+        failure.addSuppressed(e);
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  private static class OwnedIORows<T> implements CloseableIterable<T> {
+    private final CloseableIterable<T> rows;
+    private final FileIO io;
+    private final AtomicBoolean ioClosed = new AtomicBoolean(false);
+    private final AtomicInteger openIterators = new AtomicInteger(0);
+
+    private OwnedIORows(CloseableIterable<T> rows, FileIO io) {
+      this.rows = rows;
+      this.io = io;
+    }
+
+    @Override
+    public CloseableIterator<T> iterator() {
+      openIterators.incrementAndGet();
+      CloseableIterator<T> inner;
+      try {
+        inner = rows.iterator();
+      } catch (RuntimeException | Error e) {
+        if (openIterators.decrementAndGet() == 0) {
+          closeIO(e);
+        }
+
+        throw e;
+      }
+
+      AtomicBoolean iterClosed = new AtomicBoolean(false);
+      return new CloseableIterator<>() {
+        @Override
+        public boolean hasNext() {
+          return inner.hasNext();
+        }
+
+        @Override
+        public T next() {
+          return inner.next();
+        }
+
+        @Override
+        public void close() throws IOException {
+          if (iterClosed.compareAndSet(false, true)) {
+            boolean shouldCloseIO = openIterators.decrementAndGet() == 0;
+            Throwable failure = null;
+            try {
+              inner.close();
+            } catch (IOException | RuntimeException | Error e) {
+              failure = e;
+              throw e;
+            } finally {
+              if (shouldCloseIO) {
+                closeIO(failure);
+              }
+            }
+          }
+        }
+      };
+    }
+
+    @Override
+    public void close() throws IOException {
+      Throwable failure = null;
+      try {
+        rows.close();
+      } catch (IOException | RuntimeException | Error e) {
+        failure = e;
+        throw e;
+      } finally {
+        closeIO(failure);
+      }
+    }
+
+    private void closeIO(Throwable failure) {
+      if (ioClosed.compareAndSet(false, true)) {
+        closeIOSuppressing(io, failure);
+      }
+    }
   }
 
   final Object writeReplace() {

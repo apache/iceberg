@@ -24,15 +24,34 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.File;
+import java.io.IOException;
 import java.io.StringWriter;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopFileIO;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.CloseableIterator;
+import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.InputFile;
+import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.io.SeekableInputStream;
+import org.apache.iceberg.io.StorageCredential;
+import org.apache.iceberg.io.SupportsStorageCredentials;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.iceberg.relocated.com.google.common.collect.Sets;
+import org.apache.iceberg.types.TypeUtil;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
 import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestFilesTableTaskParser {
   @Test
@@ -76,6 +95,316 @@ public class TestFilesTableTaskParser {
     BaseFilesTable.ManifestReadTask deserializedTask =
         (BaseFilesTable.ManifestReadTask) ScanTaskParser.fromJson(jsonStr, false);
     assertTaskEquals(task, deserializedTask);
+  }
+
+  @Test
+  void parserWithStorageCredentials() {
+    TestCatalogUtil.TestFileIOWithStorageCredentials fileIO =
+        new TestCatalogUtil.TestFileIOWithStorageCredentials();
+    fileIO.initialize(ImmutableMap.of("k1", "v1", "k2", "v2"));
+    StorageCredential credential =
+        StorageCredential.create(
+            "s3://bucket",
+            ImmutableMap.of("s3.access-key-id", "key", "s3.secret-access-key", "secret"));
+    fileIO.setCredentials(ImmutableList.of(credential));
+
+    Schema schema = TestBase.SCHEMA;
+    Map<Integer, PartitionSpec> specsById =
+        PartitionUtil.indexSpecs(
+            Arrays.asList(PartitionSpec.builderFor(schema).bucket("data", 16).build()));
+    ManifestFile manifestFile = TestManifestFileParser.createManifestFile();
+    BaseFilesTable.ManifestReadTask task =
+        new BaseFilesTable.ManifestReadTask(
+            schema, fileIO, specsById, manifestFile, schema, Expressions.equal("id", 1));
+
+    String jsonStr = ScanTaskParser.toJson(task);
+    assertThat(jsonStr).contains("\"storage-credentials\":[{\"prefix\":\"s3://bucket\"");
+
+    BaseFilesTable.ManifestReadTask deserializedTask =
+        (BaseFilesTable.ManifestReadTask) ScanTaskParser.fromJson(jsonStr, false);
+    assertTaskEquals(task, deserializedTask);
+
+    assertThat(deserializedTask.io()).isInstanceOf(SupportsStorageCredentials.class);
+    assertThat(((SupportsStorageCredentials) deserializedTask.io()).credentials())
+        .containsExactly(credential);
+  }
+
+  @Test
+  void closesRestoredFileIOWhenRowIteratorClosed(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(manifestFile, TrackingFileIO.create(trackingId));
+      BaseFilesTable.ManifestReadTask deserializedTask =
+          (BaseFilesTable.ManifestReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      CloseableIterable<StructLike> rows = deserializedTask.rows();
+      try (CloseableIterator<StructLike> iter = rows.iterator()) {
+        assertThat(iter).toIterable().hasSize(1);
+      }
+
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+      rows.close();
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOWhenRowsIterableClosed(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(manifestFile, TrackingFileIO.create(trackingId));
+      BaseFilesTable.ManifestReadTask deserializedTask =
+          (BaseFilesTable.ManifestReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      try (CloseableIterable<StructLike> rows = deserializedTask.rows()) {
+        assertThat(rows).isNotNull();
+      }
+
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOOnlyAfterLastIteratorClosed(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(manifestFile, TrackingFileIO.create(trackingId));
+      BaseFilesTable.ManifestReadTask deserializedTask =
+          (BaseFilesTable.ManifestReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      CloseableIterable<StructLike> rows = deserializedTask.rows();
+      CloseableIterator<StructLike> first = rows.iterator();
+      CloseableIterator<StructLike> second = rows.iterator();
+
+      first.close();
+      assertThat(TrackingFileIO.closeCount(trackingId)).isZero();
+
+      second.close();
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOWhenRowsFails(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(
+              manifestFile, TrackingFileIO.create(trackingId, TrackingFileIO.FAIL_ON_OPEN));
+      BaseFilesTable.ManifestReadTask deserializedTask =
+          (BaseFilesTable.ManifestReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      assertThatThrownBy(deserializedTask::rows)
+          .isInstanceOf(RuntimeException.class)
+          .hasMessage("Failed to open input file");
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOWhenIteratorCreationFails(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(
+              manifestFile, TrackingFileIO.create(trackingId, TrackingFileIO.FAIL_ON_STREAM));
+      BaseFilesTable.ManifestReadTask deserializedTask =
+          (BaseFilesTable.ManifestReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      CloseableIterable<StructLike> rows = deserializedTask.rows();
+      assertThatThrownBy(rows::iterator)
+          .isInstanceOf(RuntimeException.class)
+          .hasMessage("Failed to open stream");
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOWhenTaskParsingFails(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      BaseFilesTable.ManifestReadTask task =
+          newManifestReadTask(manifestFile, TrackingFileIO.create(trackingId));
+      ObjectNode taskNode = (ObjectNode) JsonUtil.mapper().readTree(ScanTaskParser.toJson(task));
+      taskNode.put("partition-specs", 1);
+      String invalidJson = taskNode.toString();
+
+      assertThatThrownBy(() -> ScanTaskParser.fromJson(invalidJson, false))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Invalid JSON node for partition specs: non-array (1)");
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void doesNotCloseSharedFileIO(@TempDir File tempDir) throws IOException {
+    ManifestFile manifestFile = writeManifest(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      TrackingFileIO sharedIO = TrackingFileIO.create(trackingId);
+      BaseFilesTable.ManifestReadTask task = newManifestReadTask(manifestFile, sharedIO);
+
+      try (CloseableIterable<StructLike> rows = task.rows();
+          CloseableIterator<StructLike> iter = rows.iterator()) {
+        assertThat(iter).toIterable().hasSize(1);
+      }
+
+      assertThat(TrackingFileIO.closeCount(trackingId)).isZero();
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  static ManifestFile writeManifest(File tempDir) throws IOException {
+    PartitionSpec spec = PartitionSpec.unpartitioned();
+    File manifest = new File(tempDir, "manifest.avro");
+    try (ManifestWriter<DataFile> writer =
+        ManifestFiles.write(2, spec, Files.localOutput(manifest), 1L)) {
+      writer.add(
+          DataFiles.builder(spec)
+              .withPath("file:///data/a.parquet")
+              .withFormat(FileFormat.PARQUET)
+              .withFileSizeInBytes(10)
+              .withRecordCount(1)
+              .build());
+      writer.close();
+      return writer.toManifestFile();
+    }
+  }
+
+  private BaseFilesTable.ManifestReadTask newManifestReadTask(
+      ManifestFile manifestFile, FileIO fileIO) {
+    Schema projection =
+        TypeUtil.selectNot(
+            new Schema(DataFile.getType(Types.StructType.of()).fields()),
+            Sets.newHashSet(DataFile.PARTITION_ID));
+    Map<Integer, PartitionSpec> specsById =
+        PartitionUtil.indexSpecs(ImmutableList.of(PartitionSpec.unpartitioned()));
+    return new BaseFilesTable.ManifestReadTask(
+        TestBase.SCHEMA, fileIO, specsById, manifestFile, projection, Expressions.alwaysTrue());
+  }
+
+  public static class TrackingFileIO implements FileIO {
+    static final String TRACKING_ID = "tracking-id";
+    static final String FAIL_ON_OPEN = "fail-on-open";
+    static final String FAIL_ON_STREAM = "fail-on-stream";
+    private static final Map<String, AtomicInteger> CLOSE_COUNTS = Maps.newConcurrentMap();
+
+    private Map<String, String> properties = ImmutableMap.of();
+
+    public TrackingFileIO() {}
+
+    static TrackingFileIO create(String trackingId) {
+      return create(trackingId, null);
+    }
+
+    static TrackingFileIO create(String trackingId, String failureMode) {
+      CLOSE_COUNTS.put(trackingId, new AtomicInteger(0));
+      TrackingFileIO fileIO = new TrackingFileIO();
+      ImmutableMap.Builder<String, String> props =
+          ImmutableMap.<String, String>builder().put(TRACKING_ID, trackingId);
+      if (failureMode != null) {
+        props.put(failureMode, "true");
+      }
+
+      fileIO.initialize(props.buildOrThrow());
+      return fileIO;
+    }
+
+    static int closeCount(String trackingId) {
+      return CLOSE_COUNTS.get(trackingId).get();
+    }
+
+    static void remove(String trackingId) {
+      CLOSE_COUNTS.remove(trackingId);
+    }
+
+    @Override
+    public void initialize(Map<String, String> props) {
+      this.properties = props;
+    }
+
+    @Override
+    public Map<String, String> properties() {
+      return properties;
+    }
+
+    @Override
+    public InputFile newInputFile(String path) {
+      if (Boolean.parseBoolean(properties.get(FAIL_ON_OPEN))) {
+        throw new RuntimeException("Failed to open input file");
+      }
+
+      InputFile local = Files.localInput(path);
+      if (Boolean.parseBoolean(properties.get(FAIL_ON_STREAM))) {
+        return new InputFile() {
+          @Override
+          public long getLength() {
+            return local.getLength();
+          }
+
+          @Override
+          public SeekableInputStream newStream() {
+            throw new RuntimeException("Failed to open stream");
+          }
+
+          @Override
+          public String location() {
+            return local.location();
+          }
+
+          @Override
+          public boolean exists() {
+            return local.exists();
+          }
+        };
+      }
+
+      return local;
+    }
+
+    @Override
+    public OutputFile newOutputFile(String path) {
+      return Files.localOutput(path);
+    }
+
+    @Override
+    public void deleteFile(String path) {
+      throw new UnsupportedOperationException("Not supported");
+    }
+
+    @Override
+    public void close() {
+      CLOSE_COUNTS
+          .computeIfAbsent(properties.get(TRACKING_ID), key -> new AtomicInteger(0))
+          .incrementAndGet();
+    }
   }
 
   private BaseFilesTable.ManifestReadTask createTask() {
@@ -122,9 +451,14 @@ public class TestFilesTableTaskParser {
         .as("Projected schema should match")
         .isEqualTo(expected.projection().asStruct());
 
-    HadoopFileIO expectedIO = (HadoopFileIO) expected.io();
-    HadoopFileIO actualIO = (HadoopFileIO) expected.io();
+    FileIO expectedIO = expected.io();
+    FileIO actualIO = actual.io();
     assertThat(actualIO.properties()).isEqualTo(expectedIO.properties());
+    if (expectedIO instanceof SupportsStorageCredentials) {
+      assertThat(actualIO).isInstanceOf(SupportsStorageCredentials.class);
+      assertThat(((SupportsStorageCredentials) actualIO).credentials())
+          .isEqualTo(((SupportsStorageCredentials) expectedIO).credentials());
+    }
 
     assertThat(actual.specsById()).isEqualTo(expected.specsById());
     assertThat(actual.residual().toString()).isEqualTo(expected.residual().toString());

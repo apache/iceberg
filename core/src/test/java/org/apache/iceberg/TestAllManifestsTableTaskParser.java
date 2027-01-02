@@ -24,15 +24,28 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.File;
+import java.io.IOException;
 import java.io.StringWriter;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
+import org.apache.iceberg.TestFilesTableTaskParser.TrackingFileIO;
+import org.apache.iceberg.encryption.PlaintextEncryptionManager;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.hadoop.HadoopFileIO;
+import org.apache.iceberg.io.CloseableIterable;
+import org.apache.iceberg.io.CloseableIterator;
+import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.io.FileIO;
+import org.apache.iceberg.io.OutputFile;
+import org.apache.iceberg.relocated.com.google.common.collect.ImmutableList;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.util.JsonUtil;
 import org.apache.iceberg.util.PartitionUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 public class TestAllManifestsTableTaskParser {
   @Test
@@ -76,6 +89,96 @@ public class TestAllManifestsTableTaskParser {
     AllManifestsTable.ManifestListReadTask deserializedTask =
         (AllManifestsTable.ManifestListReadTask) ScanTaskParser.fromJson(jsonStr, false);
     assertTaskEquals(task, deserializedTask);
+  }
+
+  @Test
+  void closesRestoredFileIOWhenRowIteratorClosed(@TempDir File tempDir) throws IOException {
+    ManifestListFile manifestListFile = writeManifestList(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      AllManifestsTable.ManifestListReadTask task =
+          newManifestListReadTask(manifestListFile, TrackingFileIO.create(trackingId));
+      AllManifestsTable.ManifestListReadTask deserializedTask =
+          (AllManifestsTable.ManifestListReadTask)
+              ScanTaskParser.fromJson(ScanTaskParser.toJson(task), false);
+
+      CloseableIterable<StructLike> rows = deserializedTask.rows();
+      try (CloseableIterator<StructLike> iter = rows.iterator()) {
+        assertThat(iter).toIterable().hasSize(1);
+      }
+
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+      rows.close();
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void closesRestoredFileIOWhenTaskParsingFails(@TempDir File tempDir) throws IOException {
+    ManifestListFile manifestListFile = writeManifestList(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      AllManifestsTable.ManifestListReadTask task =
+          newManifestListReadTask(manifestListFile, TrackingFileIO.create(trackingId));
+      ObjectNode taskNode = (ObjectNode) JsonUtil.mapper().readTree(ScanTaskParser.toJson(task));
+      taskNode.put("partition-specs", 1);
+      String invalidJson = taskNode.toString();
+
+      assertThatThrownBy(() -> ScanTaskParser.fromJson(invalidJson, false))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Invalid JSON node for partition specs: non-array (1)");
+      assertThat(TrackingFileIO.closeCount(trackingId)).isEqualTo(1);
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  @Test
+  void doesNotCloseSharedFileIO(@TempDir File tempDir) throws IOException {
+    ManifestListFile manifestListFile = writeManifestList(tempDir);
+    String trackingId = UUID.randomUUID().toString();
+    try {
+      TrackingFileIO sharedIO = TrackingFileIO.create(trackingId);
+      AllManifestsTable.ManifestListReadTask task =
+          newManifestListReadTask(manifestListFile, sharedIO);
+
+      try (CloseableIterable<StructLike> rows = task.rows();
+          CloseableIterator<StructLike> iter = rows.iterator()) {
+        assertThat(iter).toIterable().hasSize(1);
+      }
+
+      assertThat(TrackingFileIO.closeCount(trackingId)).isZero();
+    } finally {
+      TrackingFileIO.remove(trackingId);
+    }
+  }
+
+  private ManifestListFile writeManifestList(File tempDir) throws IOException {
+    ManifestFile manifestFile = TestFilesTableTaskParser.writeManifest(tempDir);
+    OutputFile manifestList = Files.localOutput(new File(tempDir, "manifest-list.avro"));
+    try (FileAppender<ManifestFile> writer =
+        ManifestLists.write(
+            2, manifestList, PlaintextEncryptionManager.instance(), 1L, 0L, 1L, 0L)) {
+      writer.add(manifestFile);
+    }
+
+    return new BaseManifestListFile(manifestList.location(), null);
+  }
+
+  private AllManifestsTable.ManifestListReadTask newManifestListReadTask(
+      ManifestListFile manifestListFile, FileIO fileIO) {
+    Map<Integer, PartitionSpec> specsById =
+        PartitionUtil.indexSpecs(ImmutableList.of(PartitionSpec.unpartitioned()));
+    return new AllManifestsTable.ManifestListReadTask(
+        TestBase.SCHEMA,
+        fileIO,
+        AllManifestsTable.MANIFEST_FILE_SCHEMA,
+        specsById,
+        manifestListFile,
+        Expressions.alwaysTrue(),
+        1L);
   }
 
   private AllManifestsTable.ManifestListReadTask createTask() {
