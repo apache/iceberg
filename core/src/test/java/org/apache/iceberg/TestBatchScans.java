@@ -25,13 +25,11 @@ import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestBatchScans extends TestBase {
 
-  @TestTemplate
+  @Test
   public void testDataTableScan() {
     table.newFastAppend().appendFile(FILE_A).appendFile(FILE_B).commit();
 
@@ -62,7 +60,7 @@ public class TestBatchScans extends TestBase {
     V2Assert.assertEquals("Files count must match", 3, tg.filesCount());
   }
 
-  @TestTemplate
+  @Test
   public void testFilesTableScan() {
     table.newFastAppend().appendFile(FILE_A).commit();
     table.newFastAppend().appendFile(FILE_B).commit();

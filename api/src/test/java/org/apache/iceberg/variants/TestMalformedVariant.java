@@ -366,9 +366,8 @@ public class TestMalformedVariant {
     assertThatThrownBy(() -> finalCursor.get(0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            String.format(
-                "Invalid variant: nesting depth %d exceeds maximum %d",
-                VariantUtil.MAX_VARIANT_DEPTH + 1, VariantUtil.MAX_VARIANT_DEPTH));
+            "Invalid variant: nesting depth %d exceeds maximum %d",
+            VariantUtil.MAX_VARIANT_DEPTH + 1, VariantUtil.MAX_VARIANT_DEPTH);
   }
 
   @Test
@@ -417,9 +416,8 @@ public class TestMalformedVariant {
     assertThatThrownBy(() -> finalCursor.get("a"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
-            String.format(
-                "Invalid variant: nesting depth %d exceeds maximum %d",
-                VariantUtil.MAX_VARIANT_DEPTH + 1, VariantUtil.MAX_VARIANT_DEPTH));
+            "Invalid variant: nesting depth %d exceeds maximum %d",
+            VariantUtil.MAX_VARIANT_DEPTH + 1, VariantUtil.MAX_VARIANT_DEPTH);
   }
 
   @Test

@@ -18,56 +18,38 @@
  */
 package org.apache.iceberg;
 
+import static org.apache.iceberg.types.Types.NestedField.optional;
+import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
-import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.Test;
 
 class TestMetricsUtil {
 
   @Test
-  void copyWithoutFieldCountsDropsTotalBytesForExcludedFields() {
-    Metrics copy = MetricsUtil.copyWithoutFieldCounts(metricsWithTotalBytes(), ImmutableSet.of(1));
+  void readableMetricsSchemaOmitsVectorBounds() {
+    Schema schema =
+        new Schema(
+            required(1, "id", Types.LongType.get()),
+            optional(2, "emb", Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 2)));
 
-    assertThat(copy.totalBytes()).isEqualTo(ImmutableMap.of(2, 20L));
+    Types.StructType readableMetrics =
+        MetricsUtil.readableMetricsSchema(schema, new Schema())
+            .findField(MetricsUtil.READABLE_METRICS)
+            .type()
+            .asStructType();
+
+    assertThat(fieldNames(readableMetrics.field("emb")))
+        .doesNotContain("lower_bound", "upper_bound");
+    assertThat(fieldNames(readableMetrics.field("id"))).contains("lower_bound", "upper_bound");
   }
 
-  @Test
-  void copyWithoutFieldCountsAndBoundsDropsTotalBytesForExcludedFields() {
-    Metrics copy =
-        MetricsUtil.copyWithoutFieldCountsAndBounds(metricsWithTotalBytes(), ImmutableSet.of(1));
-
-    assertThat(copy.totalBytes()).isEqualTo(ImmutableMap.of(2, 20L));
-  }
-
-  @Test
-  void copyDropsTotalBytesEntirelyWhenAllFieldsExcluded() {
-    // once every tracked field is excluded the filtered map is empty, and copyWithoutKeys returns
-    // null rather than an empty map, matching the "null otherwise" contract of totalBytes()
-    Metrics copy =
-        MetricsUtil.copyWithoutFieldCounts(metricsWithTotalBytes(), ImmutableSet.of(1, 2));
-
-    assertThat(copy.totalBytes()).isNull();
-  }
-
-  @Test
-  void copyWithStatsReturnsNullTotalBytesWhenNoRequestedColumnMatches() {
-    DataFile file =
-        DataFiles.builder(PartitionSpec.unpartitioned())
-            .withPath("/path/to/data.parquet")
-            .withFileSizeInBytes(10)
-            .withRecordCount(1)
-            .withMetrics(metricsWithTotalBytes())
-            .build();
-
-    assertThat(file.copyWithStats(ImmutableSet.of(2)).totalBytes())
-        .isEqualTo(ImmutableMap.of(2, 20L));
-    assertThat(file.copyWithStats(ImmutableSet.of(3)).totalBytes()).isNull();
-  }
-
-  private static Metrics metricsWithTotalBytes() {
-    return new Metrics(
-        3L, null, null, null, null, null, null, ImmutableMap.of(1, 10L, 2, 20L), null);
+  private static List<String> fieldNames(Types.NestedField field) {
+    return field.type().asStructType().fields().stream()
+        .map(Types.NestedField::name)
+        .collect(Collectors.toList());
   }
 }

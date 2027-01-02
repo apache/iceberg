@@ -28,7 +28,6 @@ import java.nio.file.Path;
 import java.util.List;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.HasTableOperations;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.RewriteTablePathUtil;
 import org.apache.iceberg.SnapshotChanges;
 import org.apache.iceberg.Table;
@@ -39,11 +38,9 @@ import org.apache.iceberg.util.Pair;
 import org.apache.spark.sql.AnalysisException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
   @TempDir private Path staging;
   @TempDir private Path targetTableDir;
@@ -58,7 +55,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithPositionalArgument() {
     String location = targetTableDir.toFile().toURI().toString();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -80,7 +77,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     checkFileListLocationCount((String) result.get(0)[1], 1);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithNamedArgument() {
     Table table = validationCatalog.loadTable(tableIdent);
     String v0Metadata = RewriteTablePathUtil.fileName(TableUtil.metadataFileLocation(table));
@@ -119,7 +116,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     checkFileListLocationCount((String) result.get(0)[1], 4);
   }
 
-  @TestTemplate
+  @Test
   public void testProcedureWithInvalidInput() {
     String targetLocation = targetTableDir.toFile().toURI().toString();
 
@@ -178,7 +175,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
             "Cannot find provided version file %s in metadata log.", "v11.metadata.json");
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithoutFileList() {
     String location = targetTableDir.toFile().toURI().toString();
     Table table = validationCatalog.loadTable(tableIdent);
@@ -203,7 +200,7 @@ public class TestRewriteTablePathProcedure extends ExtensionsTestBase {
     assertThat(fileCount).isEqualTo(expectedFileCount);
   }
 
-  @TestTemplate
+  @Test
   public void testRewriteTablePathWithManifestAndDeleteCounts() throws IOException {
     sql("INSERT INTO %s VALUES (1, 'a')", tableName);
     sql("INSERT INTO %s VALUES (2, 'b')", tableName);

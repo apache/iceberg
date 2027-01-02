@@ -43,17 +43,14 @@ import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.CharSequenceSet;
 import org.apache.iceberg.util.ContentFileUtil;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class DeleteFileIndexTestBase<
         ScanT extends Scan<ScanT, T, G>, T extends ScanTask, G extends ScanTaskGroup<T>>
     extends TestBase {
 
-  @Parameters(name = "formatVersion = {0}")
-  protected static List<Integer> formatVersions() {
-    return TestHelpers.V2_AND_ABOVE;
+  protected static List<?> parameters() {
+    return TestHelpers.V2_AND_V3;
   }
 
   static final DeleteFile FILE_A_EQ_1 =
@@ -92,7 +89,7 @@ public abstract class DeleteFileIndexTestBase<
         .build();
   }
 
-  private static DeleteFile posDeletesWithMetrics(PartitionSpec spec, String path) {
+  static DeleteFile posDeletesWithMetrics(PartitionSpec spec, String lowerPath, String upperPath) {
     return FileMetadata.deleteFileBuilder(spec)
         .ofPositionDeletes()
         .withPath(UUID.randomUUID() + "/path/to/data-partitioned-pos-deletes.parquet")
@@ -109,12 +106,12 @@ public abstract class DeleteFileIndexTestBase<
                     1,
                     ByteBuffer.wrap(new byte[10]),
                     MetadataColumns.DELETE_FILE_PATH.fieldId(),
-                    ByteBuffer.wrap(path.getBytes(StandardCharsets.UTF_8))),
+                    ByteBuffer.wrap(lowerPath.getBytes(StandardCharsets.UTF_8))),
                 ImmutableMap.of(
                     1,
                     ByteBuffer.wrap(new byte[10]),
                     MetadataColumns.DELETE_FILE_PATH.fieldId(),
-                    ByteBuffer.wrap(path.getBytes(StandardCharsets.UTF_8)))))
+                    ByteBuffer.wrap(upperPath.getBytes(StandardCharsets.UTF_8)))))
         .build();
   }
 
@@ -167,7 +164,7 @@ public abstract class DeleteFileIndexTestBase<
 
   protected abstract ScanT newScan(Table table);
 
-  @TestTemplate
+  @Test
   public void testMinSequenceNumberFilteringForFiles() {
     PartitionSpec partSpec = PartitionSpec.unpartitioned();
 
@@ -189,7 +186,7 @@ public abstract class DeleteFileIndexTestBase<
     assertThat(index.forDataFile(0, file)).as("Only one delete file should apply").hasSize(1);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedDeletes() {
     PartitionSpec partSpec = PartitionSpec.unpartitioned();
 
@@ -245,7 +242,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(Arrays.copyOfRange(deleteFiles, 0, 2));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedDeleteIndex() {
     DeleteFile[] deleteFiles = {
       withDataSequenceNumber(4, partitionedEqDeletes(SPEC, FILE_A.partition())),
@@ -305,7 +302,7 @@ public abstract class DeleteFileIndexTestBase<
         .hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTableScan() throws IOException {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
     Table unpartitioned =
@@ -346,7 +343,7 @@ public abstract class DeleteFileIndexTestBase<
             Sets.newHashSet(unpartitionedPosDeletes.location(), unpartitionedEqDeletes.location()));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithPartitionPosDeletes() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -365,7 +362,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(fileADeletes().location());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithPartitionEqDeletes() {
     table.newAppend().appendFile(FILE_A).commit();
 
@@ -384,7 +381,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(FILE_A_EQ_1.location());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithUnrelatedPartitionDeletes() {
     table.newAppend().appendFile(FILE_B).commit();
 
@@ -400,7 +397,7 @@ public abstract class DeleteFileIndexTestBase<
     assertThat(task.deletes()).as("Should have no delete files to apply").hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithOlderPartitionDeletes() {
     assumeThat(formatVersion).as("DVs are not filtered using sequence numbers").isEqualTo(2);
 
@@ -418,7 +415,7 @@ public abstract class DeleteFileIndexTestBase<
     assertThat(task.deletes()).as("Should have no delete files to apply").hasSize(0);
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableScanWithGlobalDeletes() {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
 
@@ -448,7 +445,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(unpartitionedEqDeletes.location());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableScanWithGlobalAndPartitionDeletes() {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
 
@@ -480,7 +477,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(Sets.newHashSet(unpartitionedEqDeletes.location(), FILE_A_EQ_1.location()));
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableSequenceNumbers() {
     table.newRowDelta().addRows(FILE_A).addDeletes(FILE_A_EQ_1).addDeletes(fileADeletes()).commit();
 
@@ -497,7 +494,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(fileADeletes().location());
   }
 
-  @TestTemplate
+  @Test
   public void testUnpartitionedTableSequenceNumbers() throws IOException {
     assumeThat(formatVersion).as("Requires V2 position deletes").isEqualTo(2);
     Table unpartitioned =
@@ -536,7 +533,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(unpartitionedPosDeleteFile.location());
   }
 
-  @TestTemplate
+  @Test
   public void testPartitionedTableWithExistingDeleteFile() {
     table.updateProperties().set(TableProperties.MANIFEST_MERGE_ENABLED, "false").commit();
 
@@ -603,46 +600,7 @@ public abstract class DeleteFileIndexTestBase<
         .isEqualTo(Sets.newHashSet(FILE_A_EQ_1.location(), fileADeletes().location()));
   }
 
-  @TestTemplate
-  public void testPositionDeleteDiscardMetrics() {
-    assumeThat(formatVersion).isEqualTo(2);
-
-    Table table =
-        TestTables.create(tableDir, "partitioned", SCHEMA, PartitionSpec.unpartitioned(), 2);
-
-    table.newAppend().appendFile(FILE_A).commit();
-
-    // add a delete file
-    DeleteFile posDeletesWithMetrics = posDeletesWithMetrics(table.spec(), FILE_A.location());
-    table.newRowDelta().addDeletes(posDeletesWithMetrics).commit();
-
-    List<T> tasks = Lists.newArrayList(newScan(table).planFiles().iterator());
-    assertThat(tasks).as("Should have one task").hasSize(1);
-
-    FileScanTask task = (FileScanTask) tasks.get(0);
-    assertThat(task.file().location())
-        .as("Should have the correct data file path")
-        .isEqualTo(FILE_A.location());
-    assertThat(task.deletes()).as("Should have one associated delete file").hasSize(1);
-
-    // verify scanned delete file only contains metrics for 'file_path' field
-    int fieldId = MetadataColumns.DELETE_FILE_PATH.fieldId();
-    DeleteFile deleteFile = task.deletes().get(0);
-    assertThat(deleteFile.columnSizes()).containsExactly(Map.entry(fieldId, 2L));
-    assertThat(deleteFile.valueCounts()).containsExactly(Map.entry(fieldId, 2L));
-    assertThat(deleteFile.nullValueCounts()).containsExactly(Map.entry(fieldId, 2L));
-    assertThat(deleteFile.nanValueCounts()).containsExactly(Map.entry(fieldId, 2L));
-    assertThat(deleteFile.lowerBounds())
-        .containsExactly(
-            Map.entry(
-                fieldId, ByteBuffer.wrap(FILE_A.location().getBytes(StandardCharsets.UTF_8))));
-    assertThat(deleteFile.upperBounds())
-        .containsExactly(
-            Map.entry(
-                fieldId, ByteBuffer.wrap(FILE_A.location().getBytes(StandardCharsets.UTF_8))));
-  }
-
-  @TestTemplate
+  @Test
   public void testEqualityDeleteDiscardMetrics() {
     Table table = TestTables.create(tableDir, "partitioned", SCHEMA, SPEC, formatVersion);
 
@@ -674,7 +632,7 @@ public abstract class DeleteFileIndexTestBase<
         .containsExactly(Map.entry(fieldId, ByteBuffer.wrap(new byte[20])));
   }
 
-  @TestTemplate
+  @Test
   public void testPositionDeletesGroup() {
     DeleteFile file1 = withDataSequenceNumber(1, partitionedPosDeletes(SPEC, FILE_A.partition()));
     DeleteFile file2 = withDataSequenceNumber(2, partitionedPosDeletes(SPEC, FILE_A.partition()));
@@ -712,7 +670,7 @@ public abstract class DeleteFileIndexTestBase<
         .hasMessage("Can't add files upon indexing");
   }
 
-  @TestTemplate
+  @Test
   public void testEqualityDeletesGroup() {
     DeleteFile file1 = withDataSequenceNumber(1, partitionedEqDeletes(SPEC, FILE_A.partition()));
     DeleteFile file2 = withDataSequenceNumber(2, partitionedEqDeletes(SPEC, FILE_A.partition()));
@@ -749,7 +707,7 @@ public abstract class DeleteFileIndexTestBase<
         .hasMessage("Can't add files upon indexing");
   }
 
-  @TestTemplate
+  @Test
   public void testMixDeleteFilesAndDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -773,7 +731,7 @@ public abstract class DeleteFileIndexTestBase<
     assertThat(ContentFileUtil.isDV(fileBDeletes[1])).isFalse();
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleDVs() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
 
@@ -786,7 +744,7 @@ public abstract class DeleteFileIndexTestBase<
         .hasMessageContaining("Can't index multiple DVs for %s", FILE_A.location());
   }
 
-  @TestTemplate
+  @Test
   public void testInvalidDVSequenceNumber() {
     assumeThat(formatVersion).isGreaterThanOrEqualTo(3);
     DeleteFile dv = withDataSequenceNumber(1, newDV(FILE_A));

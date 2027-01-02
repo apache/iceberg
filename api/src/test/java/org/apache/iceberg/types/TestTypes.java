@@ -23,7 +23,10 @@ import static org.apache.iceberg.types.Types.NestedField.required;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import org.apache.iceberg.expressions.Literal;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class TestTypes {
 
@@ -62,6 +65,26 @@ public class TestTypes {
     assertThat(Types.fromTypeName("geography ( srid:4269 , karney )"))
         .isEqualTo(Types.GeographyType.of("srid:4269", EdgeAlgorithm.KARNEY));
 
+    // a file is not resolvable by name because its nested ids come from the field that holds it
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.fromTypeName("file"))
+        .withMessage("Cannot parse type string to primitive: file");
+
+    assertThat(Types.fromTypeName("vector(int32, 768)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 768));
+    assertThat(Types.fromTypeName("Vector(Float32, 3)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
+    assertThat(Types.fromTypeName("vector(float32, 1)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 1));
+    assertThat(Types.fromTypeName("vector(INT8, 16)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT8, 16));
+    assertThat(Types.fromTypeName("vector(Int16, 64)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT16, 64));
+    assertThat(Types.fromTypeName("vector(Float16, 32)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT16, 32));
+    assertThat(Types.fromTypeName("vector( float64 , 1536 )"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT64, 1536));
+
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromTypeName("abcdefghij"))
         .withMessage("Cannot parse type string to primitive: abcdefghij");
@@ -85,12 +108,21 @@ public class TestTypes {
 
     assertThat(Types.fromPrimitiveString("Decimal(2,3)")).isEqualTo(Types.DecimalType.of(2, 3));
 
+    assertThat(Types.fromPrimitiveString("vector(int32, 768)"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 768));
+    assertThat(Types.fromPrimitiveString("Vector( Float32 , 3 )"))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 3));
+
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromPrimitiveString("variant"))
         .withMessage("Cannot parse type string: variant is not a primitive type");
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromPrimitiveString("Variant"))
         .withMessage("Cannot parse type string: variant is not a primitive type");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.fromPrimitiveString("file"))
+        .withMessage("Cannot parse type string to primitive: file");
 
     assertThatExceptionOfType(IllegalArgumentException.class)
         .isThrownBy(() -> Types.fromPrimitiveString("abcdefghij"))
@@ -213,6 +245,81 @@ public class TestTypes {
     assertThat(Types.GeographyType.of("ogc:crs84"))
         .isEqualTo(Types.GeographyType.crs84())
         .hasSameHashCodeAs(Types.GeographyType.crs84());
+  }
+
+  @Test
+  void vectorType() {
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 768);
+
+    assertThat(vector.typeId()).isEqualTo(Type.TypeID.VECTOR);
+    assertThat(vector.isPrimitiveType()).isTrue();
+    assertThat(vector.elementType()).isEqualTo(Types.VectorType.ElementType.FLOAT32);
+    assertThat(vector.dimension()).isEqualTo(768);
+    assertThat(vector.toString()).isEqualTo("vector(float32, 768)");
+  }
+
+  @Test
+  void vectorTypeEquality() {
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .hasSameHashCodeAs(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8));
+
+    // different element type
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT64, 8));
+
+    // different dimension
+    assertThat(Types.VectorType.of(Types.VectorType.ElementType.INT32, 8))
+        .isNotEqualTo(Types.VectorType.of(Types.VectorType.ElementType.INT32, 16));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Types.VectorType.ElementType.class)
+  void vectorTypeToStringRoundTrip(Types.VectorType.ElementType elementType) {
+    Types.VectorType vector = Types.VectorType.of(elementType, 128);
+    assertThat(Types.fromTypeName(vector.toString())).isEqualTo(vector);
+  }
+
+  @Test
+  void vectorTypeInvalidDimension() {
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, 0))
+        .withMessage("Vector dimension must be at least 1: 0");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.VectorType.of(Types.VectorType.ElementType.FLOAT32, -1))
+        .withMessage("Vector dimension must be at least 1: -1");
+  }
+
+  @Test
+  void vectorTypeInvalidElementType() {
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.VectorType.ElementType.fromName("string"))
+        .withMessage("Invalid vector element type: string");
+
+    assertThatExceptionOfType(NullPointerException.class)
+        .isThrownBy(() -> Types.VectorType.ElementType.fromName(null))
+        .withMessage("Invalid vector element type: null");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.fromTypeName("vector(string, 8)"))
+        .withMessage("Invalid vector element type: string");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(() -> Types.fromTypeName("vector(float, 8)"))
+        .withMessage("Invalid vector element type: float");
+  }
+
+  @Test
+  void vectorRejectsNonNullDefault() {
+    Types.VectorType vector = Types.VectorType.of(Types.VectorType.ElementType.INT32, 3);
+    Literal<?> defaultValue = Literal.of("unused");
+
+    assertThatExceptionOfType(IllegalArgumentException.class)
+        .isThrownBy(
+            () -> required("emb").withId(1).ofType(vector).withInitialDefault(defaultValue).build())
+        .withMessageStartingWith("Invalid default value for vector(int32, 3):")
+        .withMessageContaining("must be null");
   }
 
   @Test

@@ -31,9 +31,6 @@ import org.apache.iceberg.AppendFiles;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileFormat;
-import org.apache.iceberg.Parameter;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
@@ -51,12 +48,15 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
+import org.junit.jupiter.params.provider.MethodSource;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "fileFormat={0}")
+@MethodSource("parameters")
 class TestFlinkUnknownType {
   private static final long TARGET_FILE_SIZE = 128 * 1024 * 1024;
   private static final Schema SCHEMA_WITH_UNKNOWN_COL =
@@ -83,7 +83,6 @@ class TestFlinkUnknownType {
 
   private Table table;
 
-  @Parameters(name = "fileFormat={0}")
   public static Iterable<Object[]> parameters() {
     return ImmutableList.of(
         new Object[] {FileFormat.PARQUET},
@@ -104,7 +103,7 @@ class TestFlinkUnknownType {
                 ImmutableMap.of("format-version", "3", "write.format.default", fileFormat.name()));
   }
 
-  @TestTemplate
+  @Test
   void testV3TableUnknownTypeRead() throws Exception {
     new GenericAppenderHelper(table, fileFormat, warehouseDir).appendToTable(EXPECTED_RECORDS);
     table.refresh();
@@ -128,7 +127,7 @@ class TestFlinkUnknownType {
     assertThat(genericRowData).containsExactlyInAnyOrderElementsOf(EXCEPTED_ROW_DATA);
   }
 
-  @TestTemplate
+  @Test
   void testV3TableUnknownTypeWrite() throws Exception {
     try (TaskWriter<RowData> taskWriter = createTaskWriter()) {
       for (GenericRowData rowData : EXCEPTED_ROW_DATA) {

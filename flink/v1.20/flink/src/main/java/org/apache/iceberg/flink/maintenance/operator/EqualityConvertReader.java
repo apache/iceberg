@@ -38,8 +38,11 @@ import org.apache.iceberg.StructLike;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.data.BaseDeleteLoader;
 import org.apache.iceberg.data.DeleteLoader;
+import org.apache.iceberg.data.InternalRecordWrapper;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.deletes.PositionDeleteIndex;
+import org.apache.iceberg.encryption.EncryptingFileIO;
+import org.apache.iceberg.encryption.InputFilesDecryptor;
 import org.apache.iceberg.flink.TableLoader;
 import org.apache.iceberg.formats.FormatModelRegistry;
 import org.apache.iceberg.formats.ReadBuilder;
@@ -56,9 +59,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Parallel reader that processes {@link ReadCommand}s from the planner and emits {@link
- * IndexCommand}s. Dispatches on the wrapped {@link ContentScanTask} subtype: {@link FileScanTask}
- * (data file) emits {@code ADD_DATA_ROW} per row, our equality-delete task emits {@code
- * RESOLVE_DELETE} per row.
+ * IndexCommand}s, one per row: {@code ADD_DATA_ROW} or {@code ADD_STAGING_DATA_ROW} for a data
+ * file, {@code REMOVE_DATA_ROW} for a removed data file, {@code RESOLVE_DELETE} for an equality
+ * delete file.
  */
 @Internal
 public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCommand> {
@@ -75,7 +78,10 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
   private transient Table table;
   private transient Schema keySchema;
   private transient StructLikeSerializer fieldSerializer;
-  private transient DeleteLoader deleteLoader;
+  // Generic records hold java.time values; the serializer expects Iceberg's internal
+  // representation (e.g. days for DATE, micros for TIMESTAMP).
+  private transient InternalRecordWrapper keyWrapper;
+  private transient EncryptingFileIO encryptingIO;
 
   public EqualityConvertReader(
       TableLoader tableLoader, Set<Integer> eqFieldIds, boolean stagingOnTargetBranch) {
@@ -102,7 +108,8 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
         "Equality field IDs %s not present in table schema",
         eqFieldIds);
     fieldSerializer = new StructLikeSerializer();
-    deleteLoader = new BaseDeleteLoader(deleteFile -> table.io().newInputFile(deleteFile));
+    keyWrapper = new InternalRecordWrapper(keySchema.asStruct());
+    encryptingIO = EncryptingFileIO.combine(table.io(), table.encryption());
   }
 
   @Override
@@ -111,20 +118,24 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     ContentScanTask<?> task = cmd.task();
     ContentFile<?> file = task.file();
     try {
-      if (task instanceof FileScanTask dataTask) {
-        processDataFile(
-            dataTask,
-            cmd.mainSnapshotId(),
-            cmd.indexGeneration(),
-            cmd.dataSequenceNumber(),
-            cmd.staging(),
-            out);
-      } else if (task instanceof EqualityDeleteFileScanTask deleteTask) {
-        processDeleteFile(
-            deleteTask, cmd.mainSnapshotId(), cmd.indexGeneration(), cmd.dataSequenceNumber(), out);
-      } else {
-        throw new IllegalStateException(
-            "Unexpected ContentScanTask type: " + task.getClass().getName());
+      // The task subtype is paired with the command type in ReadCommand's constructor.
+      switch (cmd.type()) {
+        case DATA_FILE, STAGING_DATA_FILE, REMOVED_DATA_FILE ->
+            processDataFile(
+                (FileScanTask) task,
+                cmd.type(),
+                cmd.mainSnapshotId(),
+                cmd.indexGeneration(),
+                cmd.dataSequenceNumber(),
+                out);
+        case EQ_DELETE_FILE ->
+            processDeleteFile(
+                (EqualityDeleteFileScanTask) task,
+                cmd.mainSnapshotId(),
+                cmd.indexGeneration(),
+                cmd.dataSequenceNumber(),
+                out);
+        default -> throw new IllegalStateException("Unexpected read command type: " + cmd.type());
       }
     } catch (Exception e) {
       LOG.error("Reader failed to process command for file={}", file.location(), e);
@@ -135,15 +146,16 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
 
   private void processDataFile(
       FileScanTask task,
+      ReadCommand.Type type,
       Long mainSnapshotId,
       Long indexGeneration,
       long dataSequenceNumber,
-      boolean staging,
       Collector<IndexCommand> out)
       throws IOException {
     ContentFile<?> file = task.file();
     Schema readSchema = appendRowPosition(keySchema);
-    PositionDeleteIndex existingDeletes = loadExistingDVs(task, file.location());
+    InputFilesDecryptor decryptor = InputFilesDecryptor.fromTasks(List.of(task), encryptingIO);
+    PositionDeleteIndex existingDeletes = loadExistingDVs(task, file.location(), decryptor);
 
     int specId = file.specId();
     StructLike partition = file.partition();
@@ -152,7 +164,7 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     Types.StructType partitionType = task.spec().partitionType();
     byte[] partitionBytes = fieldSerializer.encodePartition(partition, partitionType);
 
-    InputFile input = table.io().newInputFile(file.location());
+    InputFile input = decryptor.getInputFile(file.location());
     ReadBuilder<Record, Schema> builder =
         FormatModelRegistry.readBuilder(file.format(), Record.class, input);
     try (CloseableIterable<Record> records =
@@ -165,18 +177,32 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
           continue;
         }
 
-        SerializedEqualityValues key = fieldSerializer.serializeKey(record, keySchema.asStruct());
-        out.collect(
-            IndexCommand.addDataRow(
-                mainSnapshotId,
-                indexGeneration,
-                key,
-                file.location(),
-                position,
-                specId,
-                partitionBytes,
-                dataSequenceNumber,
-                staging));
+        SerializedEqualityValues key =
+            fieldSerializer.serializeKey(keyWrapper.wrap(record), keySchema.asStruct());
+        if (type == ReadCommand.Type.REMOVED_DATA_FILE) {
+          out.collect(
+              IndexCommand.removeDataRow(
+                  mainSnapshotId,
+                  indexGeneration,
+                  key,
+                  file.location(),
+                  position,
+                  specId,
+                  partitionBytes,
+                  dataSequenceNumber));
+        } else {
+          out.collect(
+              IndexCommand.addDataRow(
+                  mainSnapshotId,
+                  indexGeneration,
+                  key,
+                  file.location(),
+                  position,
+                  specId,
+                  partitionBytes,
+                  dataSequenceNumber,
+                  type == ReadCommand.Type.STAGING_DATA_FILE));
+        }
       }
     }
   }
@@ -196,12 +222,13 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     // and may lack specs added after startup.
     int deleteSpecId = task.spec().isUnpartitioned() ? IndexCommand.GLOBAL_DELETE_SPEC_ID : specId;
 
-    InputFile input = table.io().newInputFile(file.location());
+    InputFile input = encryptingIO.newInputFile(task.file());
     ReadBuilder<Record, Schema> builder =
         FormatModelRegistry.readBuilder(file.format(), Record.class, input);
     try (CloseableIterable<Record> records = builder.project(keySchema).reuseContainers().build()) {
       for (Record record : records) {
-        SerializedEqualityValues key = fieldSerializer.serializeKey(record, keySchema.asStruct());
+        SerializedEqualityValues key =
+            fieldSerializer.serializeKey(keyWrapper.wrap(record), keySchema.asStruct());
         out.collect(
             IndexCommand.resolveDelete(
                 mainSnapshotId, indexGeneration, key, dataSequenceNumber, deleteSpecId));
@@ -221,7 +248,8 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
     return new Schema(columns);
   }
 
-  private PositionDeleteIndex loadExistingDVs(FileScanTask task, String dataFilePath) {
+  private PositionDeleteIndex loadExistingDVs(
+      FileScanTask task, String dataFilePath, InputFilesDecryptor decryptor) {
     List<DeleteFile> dvs = Lists.newArrayList();
     for (DeleteFile deleteFile : task.deletes()) {
       if (ContentFileUtil.isDV(deleteFile)) {
@@ -249,6 +277,8 @@ public class EqualityConvertReader extends ProcessFunction<ReadCommand, IndexCom
       return null;
     }
 
+    DeleteLoader deleteLoader =
+        new BaseDeleteLoader(deleteFile -> decryptor.getInputFile(deleteFile.location()));
     return deleteLoader.loadPositionDeletes(dvs, dataFilePath);
   }
 }

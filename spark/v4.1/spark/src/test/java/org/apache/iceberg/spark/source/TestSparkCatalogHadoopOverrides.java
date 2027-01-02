@@ -22,8 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.hadoop.conf.Configuration;
 import org.apache.iceberg.KryoHelpers;
-import org.apache.iceberg.ParameterizedTestExtension;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TestHelpers;
 import org.apache.iceberg.hadoop.HadoopConfigurable;
@@ -35,10 +33,8 @@ import org.apache.spark.sql.connector.catalog.Identifier;
 import org.apache.spark.sql.connector.catalog.TableCatalog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
-@ExtendWith(ParameterizedTestExtension.class)
 public class TestSparkCatalogHadoopOverrides extends CatalogTestBase {
 
   private static final String CONFIG_TO_OVERRIDE = "fs.s3a.buffer.dir";
@@ -47,7 +43,6 @@ public class TestSparkCatalogHadoopOverrides extends CatalogTestBase {
   private static final String HADOOP_PREFIXED_CONFIG_TO_OVERRIDE = "hadoop." + CONFIG_TO_OVERRIDE;
   private static final String CONFIG_OVERRIDE_VALUE = "/tmp-overridden";
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   public static Object[][] parameters() {
     return new Object[][] {
       {
@@ -90,7 +85,7 @@ public class TestSparkCatalogHadoopOverrides extends CatalogTestBase {
     sql("DROP TABLE IF EXISTS %s", tableName(tableIdent.name()));
   }
 
-  @TestTemplate
+  @Test
   public void testTableFromCatalogHasOverrides() throws Exception {
     Table table = getIcebergTableFromSparkCatalog();
     Configuration conf = ((HadoopConfigurable) table.io()).getConf();
@@ -101,7 +96,7 @@ public class TestSparkCatalogHadoopOverrides extends CatalogTestBase {
         .isEqualTo(CONFIG_OVERRIDE_VALUE);
   }
 
-  @TestTemplate
+  @Test
   public void ensureRoundTripSerializedTableRetainsHadoopConfig() throws Exception {
     Table table = getIcebergTableFromSparkCatalog();
     Configuration originalConf = ((HadoopConfigurable) table.io()).getConf();

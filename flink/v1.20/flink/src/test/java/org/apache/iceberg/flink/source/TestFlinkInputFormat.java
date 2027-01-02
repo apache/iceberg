@@ -45,7 +45,7 @@ import org.apache.iceberg.flink.TestFixtures;
 import org.apache.iceberg.flink.TestHelpers;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
 import org.apache.iceberg.types.Types;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 /** Test {@link FlinkInputFormat}. */
 public class TestFlinkInputFormat extends TestFlinkSource {
@@ -60,7 +60,7 @@ public class TestFlinkInputFormat extends TestFlinkSource {
     return runFormat(formatBuilder.tableLoader(tableLoader()).buildFormat());
   }
 
-  @TestTemplate
+  @Test
   public void testNestedProjection() throws Exception {
     Schema schema =
         new Schema(
@@ -106,7 +106,7 @@ public class TestFlinkInputFormat extends TestFlinkSource {
     TestHelpers.assertRows(result, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testBasicProjection() throws IOException {
     Schema writeSchema =
         new Schema(
@@ -140,7 +140,7 @@ public class TestFlinkInputFormat extends TestFlinkSource {
     TestHelpers.assertRows(result, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testReadPartitionColumn() throws Exception {
     assumeThat(fileFormat).as("Temporary skip ORC").isNotEqualTo(FileFormat.ORC);
 
@@ -187,7 +187,7 @@ public class TestFlinkInputFormat extends TestFlinkSource {
     TestHelpers.assertRows(result, expected);
   }
 
-  @TestTemplate
+  @Test
   public void testValidation() {
     CATALOG_EXTENSION.catalog().createTable(TestFixtures.TABLE_IDENTIFIER, SCHEMA);
 

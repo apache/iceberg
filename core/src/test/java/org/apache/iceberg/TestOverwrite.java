@@ -38,10 +38,11 @@ import org.apache.iceberg.exceptions.ValidationException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.types.Types;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.Parameter;
+import org.junit.jupiter.params.ParameterizedClass;
 
-@ExtendWith(ParameterizedTestExtension.class)
+@ParameterizedClass(name = "formatVersion = {0}, branch = {1}")
 public class TestOverwrite extends TestBase {
   private static final Schema DATE_SCHEMA =
       new Schema(
@@ -105,12 +106,11 @@ public class TestOverwrite extends TestBase {
                   ))
           .build();
 
-  @Parameter(index = 1)
+  @Parameter(1)
   private String branch;
 
-  @Parameters(name = "formatVersion = {0}, branch = {1}")
   protected static List<Object> parameters() {
-    return TestHelpers.ALL_VERSIONS.stream()
+    return TestHelpers.V3_AND_BELOW.stream()
         .flatMap(
             v ->
                 Stream.of(
@@ -132,25 +132,25 @@ public class TestOverwrite extends TestBase {
     commit(table, table.newAppend().appendFile(FILE_0_TO_4).appendFile(FILE_5_TO_9), branch);
   }
 
-  @TestTemplate
+  @Test
   public void deleteDataFilesProducesDeleteOperation() {
     commit(table, table.newOverwrite().deleteFile(FILE_A).deleteFile(FILE_B), branch);
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.DELETE);
   }
 
-  @TestTemplate
+  @Test
   public void addAndDeleteDataFilesProducesOverwriteOperation() {
     commit(table, table.newOverwrite().addFile(FILE_10_TO_14).deleteFile(FILE_B), branch);
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.OVERWRITE);
   }
 
-  @TestTemplate
+  @Test
   public void overwriteByRowFilterProducesDeleteOperation() {
     commit(table, table.newOverwrite().overwriteByRowFilter(equal("date", "2018-06-08")), branch);
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.DELETE);
   }
 
-  @TestTemplate
+  @Test
   public void addAndOverwriteByRowFilterProducesOverwriteOperation() {
     commit(
         table,
@@ -163,13 +163,13 @@ public class TestOverwrite extends TestBase {
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.OVERWRITE);
   }
 
-  @TestTemplate
+  @Test
   public void addFilesProducesAppendOperation() {
     commit(table, table.newOverwrite().addFile(FILE_10_TO_14).addFile(FILE_5_TO_9), branch);
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.APPEND);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteWithoutAppend() {
     TableMetadata base = TestTables.readMetadata(TABLE_NAME);
     long baseId = latestSnapshot(base, branch).snapshotId();
@@ -189,7 +189,7 @@ public class TestOverwrite extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteFailsDelete() {
     TableMetadata base = TestTables.readMetadata(TABLE_NAME);
     long baseId =
@@ -207,7 +207,7 @@ public class TestOverwrite extends TestBase {
     assertThat(latestSnapshot(base, branch).snapshotId()).isEqualTo(baseId);
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteWithAppendOutsideOfDelete() {
     TableMetadata base = TestTables.readMetadata(TABLE_NAME);
     Snapshot latestSnapshot = latestSnapshot(base, branch);
@@ -241,7 +241,7 @@ public class TestOverwrite extends TestBase {
         statuses(Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testOverwriteWithMergedAppendOutsideOfDelete() {
     // ensure the overwrite results in a merge
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
@@ -271,7 +271,7 @@ public class TestOverwrite extends TestBase {
         statuses(Status.ADDED, Status.DELETED, Status.EXISTING));
   }
 
-  @TestTemplate
+  @Test
   public void testValidatedOverwriteWithAppendOutsideOfDelete() {
     // ensure the overwrite results in a merge
     table.updateProperties().set(TableProperties.MANIFEST_MIN_MERGE_COUNT, "1").commit();
@@ -295,7 +295,7 @@ public class TestOverwrite extends TestBase {
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.APPEND);
   }
 
-  @TestTemplate
+  @Test
   public void testValidatedOverwriteWithAppendOutsideOfDeleteMetrics() {
     TableMetadata base = TestTables.readMetadata(TABLE_NAME);
     long baseId =
@@ -316,7 +316,7 @@ public class TestOverwrite extends TestBase {
     assertThat(latestSnapshot(table, branch).operation()).isEqualTo(DataOperations.APPEND);
   }
 
-  @TestTemplate
+  @Test
   public void testValidatedOverwriteWithAppendSuccess() {
     TableMetadata base = TestTables.readMetadata(TABLE_NAME);
     long baseId =

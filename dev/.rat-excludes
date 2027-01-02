@@ -12,7 +12,6 @@ dev/.rat-excludes
 **/NOTICE
 **/revapi.yml
 gradlew
-examples/**
 gradle/**
 **/*.sql
 **/*.html
@@ -30,3 +29,5 @@ sitemap.xml
 **/*_index.md
 **/.venv/**
 **/runtime-deps.txt
+.agents/**
+.claude/**

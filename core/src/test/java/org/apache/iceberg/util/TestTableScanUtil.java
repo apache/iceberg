@@ -25,12 +25,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.iceberg.AddedRowsScanTask;
 import org.apache.iceberg.BaseCombinedScanTask;
 import org.apache.iceberg.BaseFileScanTask;
 import org.apache.iceberg.CombinedScanTask;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DataFiles;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.DeletedDataFileScanTask;
+import org.apache.iceberg.DeletedRowsScanTask;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.MergeableScanTask;
@@ -38,6 +41,7 @@ import org.apache.iceberg.MockFileScanTask;
 import org.apache.iceberg.PartitionScanTask;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.PartitionSpecParser;
+import org.apache.iceberg.PositionDeletesScanTask;
 import org.apache.iceberg.ScanTask;
 import org.apache.iceberg.ScanTaskGroup;
 import org.apache.iceberg.Schema;
@@ -55,6 +59,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 public class TestTableScanUtil {
+
+  private static final DataFile DATA_FILE = Mockito.mock(DataFile.class);
+  private static final DeleteFile DELETE_FILE = Mockito.mock(DeleteFile.class);
 
   private List<FileScanTask> tasksWithDataAndDeleteSizes(List<Pair<Long, Long[]>> sizePairs) {
     return sizePairs.stream()
@@ -407,6 +414,64 @@ public class TestTableScanUtil {
 
     assertThat(splits).hasSize(1);
     assertThat(splits.get(0)).isSameAs(task);
+  }
+
+  @Test
+  void referencedFilesOfFileScanTask() {
+    FileScanTask task = new MockFileScanTask(DATA_FILE, new DeleteFile[] {DELETE_FILE});
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfAddedRowsScanTask() {
+    AddedRowsScanTask task = Mockito.mock(AddedRowsScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.deletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfDeletedDataFileScanTask() {
+    DeletedDataFileScanTask task = Mockito.mock(DeletedDataFileScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.existingDeletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesOfDeletedRowsScanTask() {
+    DeleteFile existingDeleteFile = Mockito.mock(DeleteFile.class);
+
+    DeletedRowsScanTask task = Mockito.mock(DeletedRowsScanTask.class);
+    Mockito.when(task.file()).thenReturn(DATA_FILE);
+    Mockito.when(task.addedDeletes()).thenReturn(ImmutableList.of(DELETE_FILE));
+    Mockito.when(task.existingDeletes()).thenReturn(ImmutableList.of(existingDeleteFile));
+
+    assertThat(TableScanUtil.referencedFiles(task))
+        .containsExactlyInAnyOrder(DATA_FILE, DELETE_FILE, existingDeleteFile);
+  }
+
+  @Test
+  void referencedFilesOfPositionDeletesScanTask() {
+    PositionDeletesScanTask task = Mockito.mock(PositionDeletesScanTask.class);
+    Mockito.when(task.file()).thenReturn(DELETE_FILE);
+
+    assertThat(TableScanUtil.referencedFiles(task)).containsExactly(DELETE_FILE);
+  }
+
+  @Test
+  void referencedFilesFailsForUnsupportedTask() {
+    ScanTask task = Mockito.mock(ScanTask.class);
+
+    assertThatThrownBy(() -> TableScanUtil.referencedFiles(task))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported scan task type: " + task.getClass().getName());
   }
 
   private BaseFileScanTask newScanTask(

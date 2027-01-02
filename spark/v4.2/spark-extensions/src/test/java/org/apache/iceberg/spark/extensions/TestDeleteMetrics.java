@@ -21,20 +21,17 @@ package org.apache.iceberg.spark.extensions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
-import org.apache.iceberg.ParameterizedTestExtension;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.util.SnapshotUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.Test;
 
 /**
  * Tests for verifying that delete metrics from Spark's DeleteSummary are persisted in Iceberg's
  * snapshot summary.
  */
-@ExtendWith(ParameterizedTestExtension.class)
 public abstract class TestDeleteMetrics extends SparkRowLevelOperationsTestBase {
 
   @BeforeAll
@@ -49,7 +46,7 @@ public abstract class TestDeleteMetrics extends SparkRowLevelOperationsTestBase 
 
   protected abstract long expectedRowsCopied(long unchangedRowsInModifiedFiles);
 
-  @TestTemplate
+  @Test
   public void testDeleteMetrics() {
     createAndInitTable(
         "id INT, dep STRING",

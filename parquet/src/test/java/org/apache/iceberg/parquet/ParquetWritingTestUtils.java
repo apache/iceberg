@@ -18,6 +18,7 @@
  */
 package org.apache.iceberg.parquet;
 
+import static org.apache.iceberg.Files.localInput;
 import static org.apache.iceberg.Files.localOutput;
 
 import java.io.Closeable;
@@ -31,11 +32,23 @@ import org.apache.avro.generic.GenericData;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.io.FileAppender;
+import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.relocated.com.google.common.collect.Lists;
+import org.apache.parquet.column.ParquetProperties;
+import org.apache.parquet.column.ParquetProperties.WriterVersion;
+import org.apache.parquet.example.data.simple.SimpleGroupFactory;
+import org.apache.parquet.hadoop.example.ExampleParquetWriter;
+import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit;
 import org.apache.parquet.schema.MessageType;
+import org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName;
+import org.apache.parquet.schema.Types;
 
 /** Utilities for tests that need to write Parquet files. */
 public class ParquetWritingTestUtils {
+
+  static final int MIN_MILLIS = 43_200_123;
+  static final int MAX_MILLIS = 86_399_999;
 
   private ParquetWritingTestUtils() {}
 
@@ -74,5 +87,35 @@ public class ParquetWritingTestUtils {
     File tmpFolder = temp.resolve("parquet").toFile();
     String filename = UUID.randomUUID().toString();
     return new File(tmpFolder, FileFormat.PARQUET.addExtension(filename));
+  }
+
+  static InputFile writeTimeMillis(File temp, boolean adjustedToUTC) throws IOException {
+    return writeTimeMillis(temp, adjustedToUTC, ParquetProperties.DEFAULT_WRITER_VERSION);
+  }
+
+  static InputFile writeTimeMillis(File temp, boolean adjustedToUTC, WriterVersion writerVersion)
+      throws IOException {
+    MessageType schema =
+        new MessageType(
+            "test",
+            Types.required(PrimitiveTypeName.INT32)
+                .as(LogicalTypeAnnotation.timeType(adjustedToUTC, TimeUnit.MILLIS))
+                .id(1)
+                .named("t"));
+    File file = new File(temp, "times.parquet");
+    try (var writer =
+        ExampleParquetWriter.builder(ParquetIO.file(localOutput(file)))
+            .withType(schema)
+            .withWriterVersion(writerVersion)
+            .build()) {
+      SimpleGroupFactory groups = new SimpleGroupFactory(schema);
+      // Repeat both values so Parquet keeps dictionary encoding.
+      for (int i = 0; i < 10; i += 1) {
+        writer.write(groups.newGroup().append("t", MIN_MILLIS));
+        writer.write(groups.newGroup().append("t", MAX_MILLIS));
+      }
+    }
+
+    return localInput(file);
   }
 }

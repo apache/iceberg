@@ -31,7 +31,6 @@ import java.util.Map;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.Path;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.Parameters;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
@@ -56,7 +55,7 @@ import org.apache.spark.sql.internal.SQLConf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.TestTemplate;
+import org.junit.jupiter.api.Test;
 
 public class TestVariantShredding extends CatalogTestBase {
 
@@ -71,7 +70,6 @@ public class TestVariantShredding extends CatalogTestBase {
           Types.NestedField.optional(2, "address", Types.VariantType.get()),
           Types.NestedField.optional(3, "metadata", Types.VariantType.get()));
 
-  @Parameters(name = "catalogName = {0}, implementation = {1}, config = {2}")
   protected static Object[][] parameters() {
     return new Object[][] {
       {
@@ -125,7 +123,7 @@ public class TestVariantShredding extends CatalogTestBase {
     validationCatalog.dropTable(tableIdent, true);
   }
 
-  @TestTemplate
+  @Test
   public void testVariantShreddingDisabled() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "false");
 
@@ -139,7 +137,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testExcludingNullValue() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -168,7 +166,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testInconsistentTypeNotShredded() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -192,7 +190,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(0)[0]).isEqualTo(30);
   }
 
-  @TestTemplate
+  @Test
   public void testPrimitiveType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -212,7 +210,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedPrimitiveTypesAtRootNotShredded() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -227,7 +225,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testBooleanType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -247,7 +245,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalTypeWithInconsistentScales() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -271,7 +269,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalTypeWithConsistentScales() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -295,7 +293,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testArrayType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -319,7 +317,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testNestedArrayType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -346,7 +344,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testNestedObjectType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -386,7 +384,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testLazyInitializationWithBufferedRows() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "5");
@@ -423,7 +421,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rowCount).isEqualTo(7);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleRowGroups() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "3");
@@ -462,7 +460,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rowCount).isEqualTo(numRows);
   }
 
-  @TestTemplate
+  @Test
   public void testColumnIndexTruncateLength() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "3");
@@ -505,7 +503,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rowCount).isEqualTo(10);
   }
 
-  @TestTemplate
+  @Test
   public void testIntegerFamilyPromotion() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -531,7 +529,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalFamilyPromotion() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -558,7 +556,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testDataRoundTripWithShredding() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -605,7 +603,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(2)[2]).isEqualTo(35);
   }
 
-  @TestTemplate
+  @Test
   public void testMultipleVariantsWithShredding() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -641,7 +639,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testVariantWithNullValues() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -660,7 +658,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testArrayOfNullElementsWithShredding() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -677,7 +675,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedNullAndNonNullVariantValues() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -709,7 +707,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rowCount).isEqualTo(3);
   }
 
-  @TestTemplate
+  @Test
   public void testWriteOptionOverridesSessionConfig() throws IOException, NoSuchTableException {
     // Disable shredding at session level
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "false");
@@ -738,7 +736,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testInfrequentFieldPruning() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "11");
@@ -773,7 +771,7 @@ public class TestVariantShredding extends CatalogTestBase {
     verifyParquetSchema(table, expectedSchema);
   }
 
-  @TestTemplate
+  @Test
   public void testMixedTypeFieldNotShredded() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "10");
@@ -805,7 +803,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(5)[1]).isEqualTo("text6");
   }
 
-  @TestTemplate
+  @Test
   public void testFieldOnlyAfterBuffer() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "3");
@@ -851,7 +849,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(6)[2]).isEqualTo(91);
   }
 
-  @TestTemplate
+  @Test
   public void testCrossFileDifferentShreddedType() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "3");
@@ -895,7 +893,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(5)[1]).isEqualTo("low");
   }
 
-  @TestTemplate
+  @Test
   public void testAllNullVariantColumn() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
 
@@ -913,7 +911,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(2)[1]).isNull();
   }
 
-  @TestTemplate
+  @Test
   public void testBufferSizeOne() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "1");
@@ -951,7 +949,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(2)[1]).isEqualTo("Charlie");
   }
 
-  @TestTemplate
+  @Test
   public void testDecimalFallbackAfterBuffer() throws IOException {
     spark.conf().set(SparkSQLProperties.SHRED_VARIANTS, "true");
     spark.conf().set(SparkSQLProperties.VARIANT_INFERENCE_BUFFER_SIZE, "3");
@@ -982,7 +980,7 @@ public class TestVariantShredding extends CatalogTestBase {
     assertThat(rows.get(5)[1]).isEqualTo(new BigDecimal("12.3000"));
   }
 
-  @TestTemplate
+  @Test
   public void testShreddedLargeIntegerVariantReadBack() {
     // DECIMAL16 (20-digit integer, above Long.MAX_VALUE) shreds to a FIXED_LEN_BYTE_ARRAY
     // typed_value whose declared length must equal what FixedDecimalWriter emits.

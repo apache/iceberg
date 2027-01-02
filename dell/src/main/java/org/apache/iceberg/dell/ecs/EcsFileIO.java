@@ -114,7 +114,7 @@ public class EcsFileIO implements FileIO {
   @Override
   public void close() {
     // handles concurrent calls to close()
-    if (isResourceClosed.compareAndSet(false, true)) {
+    if (isResourceClosed.compareAndSet(false, true) && client != null) {
       client.destroy();
     }
   }
