@@ -431,6 +431,7 @@ Iceberg can compact data files in parallel using Spark with the `rewriteDataFile
 | `sort_order`  |    | string | For Zorder use a comma separated list of columns within zorder(). Example: zorder(c1,c2,c3). <br/>For Hilbert use a comma separated list of columns within hilbert(). Example: hilbert(c1,c2,c3). <br/>Else, Comma separated sort orders in the format (ColumnName SortDirection NullOrder). <br/>Where SortDirection can be ASC or DESC. NullOrder can be NULLS FIRST or NULLS LAST. <br/>Defaults to the table's sort order |
 | `options`     | ️   | map<string, string> | Options to be used for actions|
 | `where`       | ️   | string | predicate as a string used for filtering the files. Note that all files that may contain data matching the filter will be selected for rewriting|
+| `branch`      |    | string | Name of the branch to rewrite data files in. Overrides a branch in the table identifier |
 
 #### Options
 
