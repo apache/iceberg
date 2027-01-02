@@ -30,7 +30,7 @@ import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.JsonUtil;
 
 public class ContentFileParser {
-  private static final String SPEC_ID = "spec-id";
+  static final String SPEC_ID = "spec-id";
   private static final String CONTENT = "content";
   private static final String FILE_PATH = "file-path";
   private static final String FILE_FORMAT = "file-format";
@@ -57,8 +57,23 @@ public class ContentFileParser {
 
   private ContentFileParser() {}
 
-  private static boolean hasPartitionData(StructLike partitionData) {
-    return partitionData != null && partitionData.size() > 0;
+  private static boolean hasPartitionData(boolean isPartitioned, StructLike partitionData) {
+    if (partitionData == null) {
+      return false;
+    }
+
+    if (isPartitioned) {
+      return partitionData.size() > 0;
+    }
+
+    // void transforms produce only nulls, which are not partition data of an unpartitioned spec
+    for (int pos = 0; pos < partitionData.size(); ++pos) {
+      if (partitionData.get(pos, Object.class) != null) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   public static String toJson(ContentFile<?> contentFile, PartitionSpec spec) {
@@ -76,11 +91,12 @@ public class ContentFileParser {
         "Invalid partition spec id from content file: expected = %s, actual = %s",
         spec.specId(),
         contentFile.specId());
+    boolean isPartitioned = spec.isPartitioned();
     Preconditions.checkArgument(
-        spec.isPartitioned() == hasPartitionData(contentFile.partition()),
+        isPartitioned == hasPartitionData(isPartitioned, contentFile.partition()),
         "Invalid partition data from content file: expected = %s, actual = %s",
-        spec.isPartitioned() ? "partitioned" : "unpartitioned",
-        hasPartitionData(contentFile.partition()) ? "partitioned" : "unpartitioned");
+        isPartitioned ? "partitioned" : "unpartitioned",
+        isPartitioned ? "unpartitioned" : "partitioned");
 
     generator.writeStartObject();
 
