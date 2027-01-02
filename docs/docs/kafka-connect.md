@@ -386,6 +386,32 @@ See above for creating two tables.
 }
 ```
 
+## Recovering after a table rollback or catalog restore
+
+If a table is rolled back, or its catalog is restored from a backup, the coordinator group can be
+ahead of the table, and the missing files are not committed again on their own.
+
+Do not remove orphan files before recovering. Recovery needs the missing data and delete files, and
+their control topic messages, to still exist.
+
+1. Stop the connector.
+2. In the restored table, find the latest snapshot on the commit branch with the summary property
+   `kafka.connect.offsets.<control-topic>.<connect-group-id>`. It maps control topic partitions to
+   offsets. Use `0` if the backup is older than the first commit.
+3. Reset the coordinator group, once for each control topic partition:
+
+    ```bash
+    kafka-consumer-groups.sh --bootstrap-server <servers> \
+      --group <connect-group-id>-coord \
+      --topic <control-topic>:<partition> \
+      --reset-offsets --to-offset <offset> --execute
+    ```
+
+4. Resume the connector.
+
+The connect group ID defaults to `connect-<connector-name>`. If several tables were restored, use the
+lowest offset for each partition.
+
 ## SMTs for the Apache Iceberg Sink Connector
 
 This project contains some SMTs that could be useful when transforming Kafka data for use by
