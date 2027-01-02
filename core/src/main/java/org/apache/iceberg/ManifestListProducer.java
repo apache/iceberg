@@ -576,7 +576,7 @@ class ManifestListProducer implements ProducerActions {
 
   private class DataFileFilterManager extends ManifestFilterManager<DataFile> {
     private DataFileFilterManager() {
-      super(ops.current().specsById(), () -> workerPool);
+      super(() -> ops.current().specsById(), () -> workerPool);
     }
 
     @Override
@@ -644,7 +644,7 @@ class ManifestListProducer implements ProducerActions {
 
   private class DeleteFileFilterManager extends ManifestFilterManager<DeleteFile> {
     private DeleteFileFilterManager() {
-      super(ops.current().specsById(), () -> workerPool);
+      super(() -> ops.current().specsById(), () -> workerPool);
     }
 
     @Override

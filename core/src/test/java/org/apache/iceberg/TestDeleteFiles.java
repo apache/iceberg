@@ -798,4 +798,203 @@ public class TestDeleteFiles extends TestBase {
 
     return io;
   }
+
+  @Test
+  public void testDeleteByRowFilterAfterConcurrentSpecEvolution() {
+    commit(table, table.newAppend().appendFile(DATA_FILE_BUCKET_0_IDS_0_2), branch);
+
+    // Prepare DeleteFiles before spec evolution captures initial specsById in ManifestListProducer
+    DeleteFiles delete = table.newDelete().deleteFromRowFilter(Expressions.equal("id", 5));
+
+    // Evolve partition spec and append a file using the new spec
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    DataFile fileInNewSpec =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-evolved-spec.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withMetrics(
+                new Metrics(
+                    5L,
+                    null,
+                    ImmutableMap.of(1, 5L, 2, 5L),
+                    ImmutableMap.of(1, 0L, 2, 0L),
+                    null,
+                    ImmutableMap.of(1, longToBuffer(5L)),
+                    ImmutableMap.of(1, longToBuffer(5L))))
+            .build();
+    commit(table, table.newAppend().appendFile(fileInNewSpec), branch);
+
+    commit(table, delete, branch);
+
+    Snapshot afterDelete = latestSnapshot(readMetadata(), branch);
+    assertThat(afterDelete.removedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(fileInNewSpec.location());
+    assertThat(table.newScan().useSnapshot(afterDelete.snapshotId()).planFiles())
+        .extracting(task -> task.file().location())
+        .containsExactly(DATA_FILE_BUCKET_0_IDS_0_2.location());
+  }
+
+  @Test
+  public void testDeleteByPathAfterConcurrentSpecEvolution() {
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+
+    // Prepare DeleteFiles before spec evolution captures initial specsById in ManifestListProducer
+    String targetPath = "/path/to/data-evolved-path-delete.parquet";
+    DeleteFiles delete = table.newDelete().deleteFile(targetPath);
+
+    // Evolve partition spec and append the file using the new spec
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    DataFile fileInNewSpec =
+        DataFiles.builder(newSpec)
+            .withPath(targetPath)
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withRecordCount(1)
+            .build();
+    commit(table, table.newAppend().appendFile(fileInNewSpec), branch);
+
+    commit(table, delete, branch);
+
+    Snapshot afterDelete = latestSnapshot(readMetadata(), branch);
+    assertThat(afterDelete.removedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(targetPath);
+  }
+
+  @Test
+  public void testDeleteDataFileAfterConcurrentSpecEvolution() {
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+
+    // Delete FILE_A (spec 0) prepared before concurrent spec evolution; commit must still inspect
+    // manifests written with spec 1 without NPE in canContainDroppedFiles.
+    DeleteFiles delete = table.newDelete().deleteFile(FILE_A);
+
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    DataFile fileInNewSpec =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-evolved-spec-kept.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withRecordCount(1)
+            .build();
+    commit(table, table.newAppend().appendFile(fileInNewSpec), branch);
+
+    commit(table, delete, branch);
+
+    Snapshot afterDelete = latestSnapshot(readMetadata(), branch);
+    assertThat(afterDelete.removedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(FILE_A.location());
+    assertThat(table.newScan().useSnapshot(afterDelete.snapshotId()).planFiles())
+        .extracting(task -> task.file().location())
+        .containsExactly(fileInNewSpec.location());
+  }
+
+  @Test
+  public void testDeleteFilesWithEqualityDeleteAfterConcurrentSpecEvolution() {
+    assumeThat(formatVersion).isGreaterThanOrEqualTo(2);
+    commit(table, table.newAppend().appendFile(DATA_FILE_BUCKET_0_IDS_0_2), branch);
+
+    // Prepare DeleteFiles (creates DeleteFileFilterManager with initial specsById)
+    DeleteFiles delete = table.newDelete().deleteFromRowFilter(Expressions.equal("id", 5));
+
+    // Evolve partition spec and add both a data file and an equality delete file under spec 1
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    DataFile fileInNewSpec =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-evolved-eq-delete.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withMetrics(
+                new Metrics(
+                    5L,
+                    null,
+                    ImmutableMap.of(1, 5L, 2, 5L),
+                    ImmutableMap.of(1, 0L, 2, 0L),
+                    null,
+                    ImmutableMap.of(1, longToBuffer(5L)),
+                    ImmutableMap.of(1, longToBuffer(5L))))
+            .build();
+    DeleteFile eqDeleteInNewSpec =
+        FileMetadata.deleteFileBuilder(newSpec)
+            .ofEqualityDeletes(1)
+            .withPath("/path/to/eq-delete-evolved-spec.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withMetrics(
+                new Metrics(
+                    1L,
+                    null,
+                    ImmutableMap.of(1, 1L),
+                    ImmutableMap.of(1, 0L),
+                    null,
+                    ImmutableMap.of(1, longToBuffer(5L)),
+                    ImmutableMap.of(1, longToBuffer(5L))))
+            .build();
+    commit(table, table.newRowDelta().addRows(fileInNewSpec).addDeletes(eqDeleteInNewSpec), branch);
+
+    commit(table, delete, branch);
+
+    Snapshot afterDelete = latestSnapshot(readMetadata(), branch);
+    assertThat(afterDelete.removedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(fileInNewSpec.location());
+    assertThat(afterDelete.removedDeleteFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(eqDeleteInNewSpec.location());
+    assertThat(table.newScan().useSnapshot(afterDelete.snapshotId()).planFiles())
+        .extracting(task -> task.file().location())
+        .containsExactly(DATA_FILE_BUCKET_0_IDS_0_2.location());
+  }
+
+  @Test
+  public void testDeleteDataFileInEvolvedSpecAfterPrepareAndReplacePartitions() {
+    commit(table, table.newAppend().appendFile(FILE_A), branch);
+
+    // Construct DeleteFiles and ReplacePartitions before spec evolution captures specsById
+    DeleteFiles delete = table.newDelete();
+    ReplacePartitions replace = table.newReplacePartitions();
+
+    table.updateSpec().addField("id").commit();
+    PartitionSpec newSpec = table.spec();
+    DataFile fileInNewSpec =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-evolved-spec-direct-delete.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=5")
+            .withRecordCount(1)
+            .build();
+    commit(table, table.newAppend().appendFile(fileInNewSpec), branch);
+
+    // Exercises SpecAwarePartitionSet refresh in ManifestFilterManager.delete(file)
+    delete.deleteFile(fileInNewSpec);
+    commit(table, delete, branch);
+
+    Snapshot afterDelete = latestSnapshot(readMetadata(), branch);
+    assertThat(afterDelete.removedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(fileInNewSpec.location());
+
+    // Exercises SpecAwarePartitionSet refresh in BaseReplacePartitions.addFile & dropPartition
+    DataFile replacement =
+        DataFiles.builder(newSpec)
+            .withPath("/path/to/data-evolved-spec-replacement.parquet")
+            .withFileSizeInBytes(10)
+            .withPartitionPath("data_bucket=0/id=6")
+            .withRecordCount(1)
+            .build();
+    replace.addFile(replacement);
+    commit(table, replace, branch);
+
+    Snapshot afterReplace = latestSnapshot(readMetadata(), branch);
+    assertThat(afterReplace.addedDataFiles(FILE_IO))
+        .extracting(ContentFile::location)
+        .containsExactly(replacement.location());
+  }
 }
